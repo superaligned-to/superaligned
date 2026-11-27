@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect'
-import { MAX_REQUEST_BYTES, type RequestOptions, type Settings } from './config.ts'
+import { isValidToken, MAX_REQUEST_BYTES, type RequestOptions, type Settings } from './config.ts'
 import {
   type BfmError,
   CancelledError,
@@ -20,17 +20,25 @@ interface Reply {
   readonly text: string
 }
 
-export interface Call<S extends Schema.Constraint> {
+export interface CallSpec {
   readonly op: Operation
   readonly path?: string
   readonly query?: Query
   readonly body?: unknown
-  readonly response: S
   readonly accept?: readonly number[]
+}
+
+export interface Call<S extends Schema.Constraint> extends CallSpec {
+  readonly response: S
 }
 
 export const pathOf = (op: Operation, id: string): string =>
   op.path.replace('{id}', encodeURIComponent(id))
+
+export const graphPathOf = (op: Operation, graph: string, id?: string): string => {
+  const withGraph = op.path.replace('{graph}', encodeURIComponent(graph))
+  return id === undefined ? withGraph : withGraph.replace('{id}', encodeURIComponent(id))
+}
 
 export const validated = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
   schema: S,
@@ -91,12 +99,21 @@ const errorOf = (reply: Reply): BfmError => {
     : serverError(reply.status, undefined, `the server answered ${reply.status}`, retryAfter)
 }
 
-export const call = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
+const sendRaw = (
   settings: Settings,
-  spec: Call<S>,
+  spec: CallSpec,
+  acceptHeader: string,
   opts: RequestOptions | undefined,
-): Effect.Effect<S['Type'], BfmError> =>
+): Effect.Effect<Reply, BfmError> =>
   Effect.suspend(() => {
+    const onBehalfOf = opts?.onBehalfOf ?? settings.onBehalfOf
+    if (opts?.onBehalfOf !== undefined && !isValidToken(opts.onBehalfOf)) {
+      return Effect.fail(
+        new InvalidRequest({
+          message: 'onBehalfOf must be a non-empty token id without spaces or control characters',
+        }),
+      )
+    }
     const json = spec.body === undefined ? undefined : JSON.stringify(spec.body)
     if (json !== undefined && new TextEncoder().encode(json).byteLength > MAX_REQUEST_BYTES) {
       return Effect.fail(
@@ -111,12 +128,15 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
     }
     const query = params.size === 0 ? '' : `?${params.toString()}`
     const url = `${settings.base}${spec.path ?? spec.op.path}${query}`
-    const headers: Record<string, string> = { accept: 'application/json' }
+    const headers: Record<string, string> = { accept: acceptHeader }
     if (spec.op.method !== 'GET') {
       headers['content-type'] = 'application/json'
     }
     if (settings.bearer !== undefined) {
       headers.authorization = `Bearer ${settings.bearer}`
+    }
+    if (onBehalfOf !== undefined) {
+      headers['bfm-on-behalf-of'] = onBehalfOf
     }
     const timeout = AbortSignal.timeout(opts?.timeoutMs ?? settings.timeoutMs)
     let sent = false
@@ -140,20 +160,35 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
       },
       catch: (cause) => failureOf(cause, sent, timeout, opts?.signal),
     }).pipe(
-      Effect.flatMap((reply) => {
-        if (!accept.includes(reply.status)) {
-          return Effect.fail(errorOf(reply))
-        }
-        const body = parseJson(reply.text)
-        return Schema.decodeUnknownEffect(spec.response)(body).pipe(
-          Effect.mapError(
-            () =>
-              new DecodeError({
-                message: 'the response does not match the expected shape',
-                operation: spec.op.id,
-              }),
-          ),
-        )
-      }),
+      Effect.flatMap((reply) =>
+        accept.includes(reply.status) ? Effect.succeed(reply) : Effect.fail(errorOf(reply)),
+      ),
     )
   })
+
+export const call = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
+  settings: Settings,
+  spec: Call<S>,
+  opts: RequestOptions | undefined,
+): Effect.Effect<S['Type'], BfmError> =>
+  sendRaw(settings, spec, 'application/json', opts).pipe(
+    Effect.flatMap((reply) =>
+      Schema.decodeUnknownEffect(spec.response)(parseJson(reply.text)).pipe(
+        Effect.mapError(
+          () =>
+            new DecodeError({
+              message: 'the response does not match the expected shape',
+              operation: spec.op.id,
+            }),
+        ),
+      ),
+    ),
+  )
+
+export const callText = (
+  settings: Settings,
+  spec: CallSpec,
+  acceptHeader: string,
+  opts: RequestOptions | undefined,
+): Effect.Effect<string, BfmError> =>
+  sendRaw(settings, spec, acceptHeader, opts).pipe(Effect.map((reply) => reply.text))

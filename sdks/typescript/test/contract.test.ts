@@ -28,6 +28,7 @@ const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
 )
 
 const notImplemented = [
+  'me',
   'diagnostics',
   'settings.get',
   'memories.confirm',
@@ -64,6 +65,9 @@ describe('vendored contract', () => {
     const implemented = new Set(Object.values(OPERATIONS).map((op) => op.id))
     for (const op of operations) {
       expect(implemented.has(op.id) || notImplemented.includes(op.id), op.id).toBe(true)
+      if (op.path.startsWith('/v1/graphs')) {
+        expect(implemented.has(op.id), `${op.id} (${op.path})`).toBe(true)
+      }
     }
     for (const id of notImplemented) {
       expect(implemented.has(id), id).toBe(false)
@@ -86,6 +90,10 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['recalls.list', S.RecallLog, S.RecallLog],
   ['recalls.feedback', S.RecallFeedback, S.RecallFeedbackResult],
   ['turns.send', S.TurnRequest, S.TurnResult],
+  ['graphs.projections.put', S.PutProjectionRequest, S.ProjectionRecord],
+  ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
+  ['graphs.paths', S.GraphPathRequest, S.GraphPathResponse],
+  ['graphs.pagerank', S.GraphPageRankRequest, S.GraphPageRankResponse],
 ]
 
 const examples = (id: string) => {

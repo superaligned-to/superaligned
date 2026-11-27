@@ -154,6 +154,15 @@ impl Error {
         }
     }
 
+    pub(crate) fn decode_text(status: u16) -> Self {
+        Self {
+            status: Some(status),
+            detail: Some("the response is not valid utf-8"),
+            request_sent: true,
+            ..Self::new(ErrorKind::Decode)
+        }
+    }
+
     pub(crate) fn unexpected_status(status: u16) -> Self {
         Self {
             status: Some(status),

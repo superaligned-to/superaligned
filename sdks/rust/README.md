@@ -154,6 +154,9 @@ yet. Calls time out after 30 seconds (`ClientBuilder::timeout`).
 
 ## Scope
 
-Covers health, memories, recalls, turns, ingest and the graph, as
+Covers health, memories, recalls, turns, ingest, the graph (`/v1/graph`), and
+the versioned graph API (`/v1/graphs/...`, via `client.graphs()`, including
+`revision`/`as_of` reads and `BFM-On-Behalf-Of` delegation via
+`ClientBuilder::on_behalf_of` and `Client::with_on_behalf_of`), as
 described in `contracts/openapi.json`. Admin and settings routes are not here.
 The API may change in minor releases before 1.0. MIT licensed.

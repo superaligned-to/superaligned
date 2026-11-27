@@ -7,6 +7,7 @@ use crate::ops::{self, Op, Verb};
 const DOC: &str = include_str!("../contracts/openapi.json");
 
 const NOT_YET: &[&str] = &[
+    "me",
     "diagnostics",
     "settings.get",
     "memories.confirm",
@@ -33,6 +34,7 @@ fn verb_key(verb: Verb) -> &'static str {
     match verb {
         Verb::Get => "get",
         Verb::Post => "post",
+        Verb::Put => "put",
         Verb::Patch => "patch",
         Verb::Delete => "delete",
     }
@@ -102,6 +104,16 @@ fn every_route_in_the_contract_is_a_method_or_a_named_gap() {
         local, expected,
         "the contract and the client disagree: add a method or list the gap"
     );
+    for op in &listed {
+        if op.path.starts_with("/v1/graphs") {
+            assert!(
+                implemented.contains(op.id.as_str()),
+                "graph route {} ({}) must be implemented",
+                op.id,
+                op.path
+            );
+        }
+    }
 }
 
 fn example(node: &Value, pointer: &str) -> Option<Value> {
@@ -188,6 +200,45 @@ fn request_examples_are_what_the_builders_produce() {
         serde_json::to_value(json!({"items": items})).ok(),
         Some(ingest)
     );
+
+    let proj = crate::ProjectionDefinition::new(["person", "project"])
+        .edge_type("works_on", 1.5)
+        .temporal(crate::TemporalConstraint::Any);
+    assert_eq!(
+        serde_json::to_value(json!({"definition": proj})).ok(),
+        Some(request_example("graphs.projections.put"))
+    );
+
+    let traverse = crate::GraphTraverse::new(["node_1"])
+        .edge_types(["works_on"])
+        .edge_weight("works_on", 0.9)
+        .max_hops(3)
+        .max_nodes(100)
+        .max_edges(1000);
+    assert_eq!(
+        serde_json::to_value(traverse).ok(),
+        Some(request_example("graphs.traverse"))
+    );
+
+    let paths = crate::GraphPath::new("node_1", "node_2")
+        .edge_types(["knows", "works_on"])
+        .max_hops(6)
+        .max_nodes(500)
+        .max_edges(5000);
+    assert_eq!(
+        serde_json::to_value(paths).ok(),
+        Some(request_example("graphs.paths"))
+    );
+
+    let pagerank = crate::GraphPageRank::new([crate::GraphSeed::weighted("node_1", 1.0)])
+        .damping(0.85)
+        .max_iters(100)
+        .max_nodes(5000)
+        .max_edges(50000);
+    assert_eq!(
+        serde_json::to_value(pagerank).ok(),
+        Some(request_example("graphs.pagerank"))
+    );
 }
 
 #[test]
@@ -208,6 +259,21 @@ fn response_examples_decode_into_the_result_types() {
     let ingest: crate::IngestResult =
         serde_json::from_value(response_example("ingest.send", "202")).unwrap();
     assert_eq!(ingest.accepted, 2);
+
+    let traverse: crate::GraphTraverseResponse =
+        serde_json::from_value(response_example("graphs.traverse", "200")).unwrap();
+    assert_eq!(traverse.graph, "team_graph");
+    assert_eq!(traverse.hits.len(), 2);
+
+    let paths: crate::GraphPathResponse =
+        serde_json::from_value(response_example("graphs.paths", "200")).unwrap();
+    assert!(paths.found);
+    assert_eq!(paths.path.as_ref().map(|p| p.hops), Some(1));
+
+    let pagerank: crate::GraphPageRankResponse =
+        serde_json::from_value(response_example("graphs.pagerank", "200")).unwrap();
+    assert!(pagerank.converged);
+    assert_eq!(pagerank.scores.len(), 2);
 }
 
 #[test]

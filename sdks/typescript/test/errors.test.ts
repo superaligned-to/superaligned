@@ -55,6 +55,8 @@ describe('client failures', () => {
       { baseUrl: 'not a url' },
       { baseUrl: 'ftp://host' },
       { baseUrl: 'http://h', bearer: 'has space' },
+      { baseUrl: 'http://h', onBehalfOf: '' },
+      { baseUrl: 'http://h', onBehalfOf: 'has space' },
       { baseUrl: 'http://h', timeoutMs: 0 },
     ]
     for (const opts of bad) {
@@ -67,6 +69,7 @@ describe('client failures', () => {
     const m = mockFetch(() => json({}))
     const c = await clientOf(m.fetch)
     const bad: ReadonlyArray<Effect.Effect<unknown, BfmError>> = [
+      c.health({ onBehalfOf: 'bad token' }),
       c.recalls.run({ prompt: 'x', limit: -1 }),
       c.recalls.feedback({ memoryIds: [], verdict: 'used' }),
       c.recalls.feedback({

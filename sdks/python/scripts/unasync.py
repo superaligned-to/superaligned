@@ -11,6 +11,7 @@ PKG = Path(__file__).resolve().parent.parent / "src" / "bfm"
 
 PAIRS = {
     "_resources_async.py": "_resources_sync.py",
+    "_graphs_async.py": "_graphs_sync.py",
     "_client_async.py": "_client_sync.py",
 }
 
@@ -22,7 +23,7 @@ RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\baclose\b"), "close"),
     (re.compile(r"__aenter__"), "__enter__"),
     (re.compile(r"__aexit__"), "__exit__"),
-    (re.compile(r"_(resources|client|transport)_async"), r"_\1_sync"),
+    (re.compile(r"_(resources|graphs|client|transport)_async"), r"_\1_sync"),
     (re.compile(r"Async(?=[A-Z])"), ""),
     (re.compile(r"\basynchronous\b"), "synchronous"),
     (re.compile(r"\bfrom asyncio code\b"), "from threaded or plain code"),

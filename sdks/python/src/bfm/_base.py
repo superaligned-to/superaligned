@@ -15,3 +15,13 @@ class WireModel(BaseModel):
         extra="allow",
         frozen=True,
     )
+
+
+class GraphModel(BaseModel):
+    """snake_case on the wire (explicit aliases where camelCase), extra fields kept."""
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        extra="allow",
+        frozen=True,
+    )
