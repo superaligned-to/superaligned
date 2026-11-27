@@ -47,6 +47,7 @@ fn token(id: &str, user: &str, admin: bool, revoked: bool) -> Token {
         },
         grants: Grants::default(),
         revoked,
+        delegate: false,
     }
 }
 
@@ -114,6 +115,7 @@ async fn a_token_resolves_until_it_is_revoked_its_user_disabled_or_either_remove
             token: "t-ada".to_owned(),
             catalog: CatalogScopes::default().with(CatalogScope::Admin),
             grants: Grants::default(),
+            delegate: false,
         })
     );
     let found = find(&accounts, "t-bot").await;
@@ -251,6 +253,7 @@ async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_
     );
     let mut wide = token("t-wide", "ada", false, false);
     wide.grants = held.clone();
+    wide.delegate = true;
     let bare = token("t-bare", "ada", true, false);
     load(
         &accounts,
@@ -260,6 +263,12 @@ async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_
     .await;
     let found = find(&accounts, "t-wide").await;
     assert_eq!(found.as_ref().map(|c| &c.grants), Some(&held));
+    assert_eq!(found.as_ref().map(|c| c.delegate), Some(true));
+    assert!(
+        found
+            .as_ref()
+            .is_some_and(|c| c.access().delegate && !bare_access_delegate(&bare))
+    );
     assert_eq!(
         found.map(|c| c.access().grants.on(&graph("default"))),
         Some(scopes(&[Scope::Read, Scope::Write, Scope::Lifecycle]))
@@ -301,7 +310,12 @@ async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_
     let revoked = accounts.resolve("t-wide").await;
     assert_eq!(revoked.unwrap_or_else(|e| panic!("{e}")), None);
     wide.revoked = false;
+    wide.delegate = false;
     load(&accounts, std::slice::from_ref(&ada), &[wide]).await;
+    assert_eq!(
+        find(&accounts, "t-wide").await.map(|c| c.delegate),
+        Some(false)
+    );
     assert_eq!(
         find(&accounts, "t-wide").await.map(|c| c.grants.all()),
         Some(Scopes::default()),
@@ -312,4 +326,8 @@ async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_
 
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::tests_support::drop_schema(&url, &schema).await;
+}
+
+fn bare_access_delegate(token: &Token) -> bool {
+    token.delegate
 }

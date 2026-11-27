@@ -498,6 +498,72 @@ pub trait StorageLike: Send + Sync {
             "graph edges are not supported by this backend",
         )))
     }
+
+    /// Stores `definition` as the next version of projection `name`, unless the
+    /// live version already holds it. Answers the live version and whether a
+    /// new version was written.
+    fn put_projection(
+        &self,
+        name: &str,
+        definition: &Value,
+        actor: &str,
+    ) -> impl Future<Output = Result<(StoredProjection, bool), StoreError>> + Send {
+        let _ = (name, definition, actor);
+        std::future::ready(Err(StoreError::message(
+            "graph projections are not supported by this backend",
+        )))
+    }
+
+    /// The live version of projection `name`, or `version` of it when given.
+    fn get_projection(
+        &self,
+        name: &str,
+        version: Option<i64>,
+    ) -> impl Future<Output = Result<Option<StoredProjection>, StoreError>> + Send {
+        let _ = (name, version);
+        std::future::ready(Ok(None))
+    }
+
+    /// The live version of every projection of the graph, ordered by name.
+    fn list_projections(
+        &self,
+    ) -> impl Future<Output = Result<Vec<StoredProjection>, StoreError>> + Send {
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Every version of projection `name`, oldest first, retirements included.
+    fn projection_history(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = Result<Vec<StoredProjection>, StoreError>> + Send {
+        let _ = name;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Retires projection `name`, keeping its history. Answers `false` when no
+    /// live version exists.
+    fn delete_projection(
+        &self,
+        name: &str,
+        actor: &str,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        let _ = (name, actor);
+        std::future::ready(Err(StoreError::message(
+            "graph projections are not supported by this backend",
+        )))
+    }
+}
+
+/// One stored version of a named projection of a graph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredProjection {
+    pub name: String,
+    pub version: i64,
+    pub definition: Value,
+    /// Whether this version retired the name.
+    pub deleted: bool,
+    pub created_at: String,
+    pub created_by: Option<String>,
 }
 
 /// A frontmatter patch: explicit writes in order. `clear` on `update_memory`

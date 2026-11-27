@@ -62,12 +62,11 @@ pub fn usage() -> Vec<String> {
     v
 }
 
-const STORE_BOUND: [&str; 7] = [
+const STORE_BOUND: [&str; 6] = [
     "purge",
     "ingest-log",
     "ingest-queue",
     "export",
-    "alias",
     "embeddings",
     "sources",
 ];
@@ -137,6 +136,16 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
                 &sys.home,
             ) {
                 Ok(c) => postgres::run_postgres(&rest, &c.data_dir, sys).await,
+                Err(e) => CommandResult::fail(vec![e.text().to_owned()]),
+            };
+        }
+        if command == "alias" {
+            return match bfm_service::config::parse_config(
+                &serde_json::Value::Object(Vec::new().into_iter().collect()),
+                &sys.env,
+                &sys.home,
+            ) {
+                Ok(c) => alias::run_alias(&c, &rest).await,
                 Err(e) => CommandResult::fail(vec![e.text().to_owned()]),
             };
         }

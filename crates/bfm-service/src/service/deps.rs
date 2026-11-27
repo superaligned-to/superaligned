@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use bfm_core::access::GraphName;
+use bfm_core::access::{GraphName, Need, Permit};
 use bfm_core::log;
 use bfm_core::ontology::{CompiledOntology, GraphOntology};
 use bfm_core::vocab::Vocabulary;
@@ -16,7 +16,7 @@ use super::clock::Clock;
 use super::{Eff, FeedbackWindows, IngestPolicy, PolicyReader, projection, recorder, sources};
 use crate::config::Config;
 use crate::embeddings::Embeddings;
-use crate::fault::Fault;
+use crate::fault::{Fault, ServiceCode};
 use crate::http::TransportFuture;
 use crate::ingest_log::{LogEntry, append_log_entry};
 use crate::profile::{self, Vocabulary as ProfileVocabulary};
@@ -187,6 +187,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self.graph
     }
 
+    pub(crate) fn check_graph<N: Need>(&self, permit: Permit<'_, N>) -> Result<(), Fault> {
+        if permit.graph() != self.graph() {
+            return Err(Fault::service(
+                ServiceCode::Forbidden,
+                format!(
+                    "permit is for graph {}, not {}",
+                    permit.graph(),
+                    self.graph()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn invalidate_ontology_cache(&self) {
         if let Some(cache) = &self.ontology_cache {
             let graph = self.graph.as_str();
@@ -331,5 +345,177 @@ mod tests {
             .instance_id();
         assert_ne!(id1, id2);
         assert!(id2 > id1);
+    }
+
+    #[tokio::test]
+    async fn new_service_methods_refuse_wrong_graph_permit() {
+        use super::super::{
+            GraphPageRankRequest, GraphPathRequest, GraphTraverseRequest, HybridQuery, NodeQuery,
+            NodeView, Probe, ProvenanceSearchRequest, RecordTurnInput,
+        };
+        use bfm_core::access::{Access, Read, Write};
+
+        let dir = temp_dir("memory-wrong-graph-");
+        let storage = Arc::new(dir.storage());
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &serde_json::json!({
+                "data_dir": dir.path(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+                "embedding_driver": "none",
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let svc =
+            MemoryService::open(ServiceDeps::new(cfg, storage)).unwrap_or_else(|e| panic!("{e}"));
+
+        let access = Access::full("embedded");
+        let other = GraphName::parse("other").unwrap_or_else(|| panic!("valid graph name"));
+        let wrong_read =
+            || -> Permit<'_, Read> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
+        let wrong_write =
+            || -> Permit<'_, Write> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
+        let assert_forbidden = |label: &str, res: Result<(), Fault>| {
+            let Err(err) = res else {
+                panic!("{label}: expected forbidden error");
+            };
+            assert!(
+                matches!(err, Fault::Service(ref e) if e.code == ServiceCode::Forbidden),
+                "{label}: {err}"
+            );
+        };
+
+        assert_forbidden(
+            "search_lexical",
+            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_vector",
+            svc.search_vector(
+                wrong_read(),
+                NodeView::default(),
+                Probe::Text("q"),
+                5,
+                tokio::time::Instant::now(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_hybrid",
+            svc.search_hybrid(
+                wrong_read(),
+                NodeView::default(),
+                HybridQuery {
+                    text: "q",
+                    probe: Probe::Text("q"),
+                    lexical_weight: 0.5,
+                    vector_weight: 0.5,
+                },
+                5,
+                tokio::time::Instant::now(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "query_nodes",
+            svc.query_nodes(
+                wrong_read(),
+                NodeView::default(),
+                &NodeQuery {
+                    kind: None,
+                    conditions: vec![],
+                    order_by: None,
+                    limit: 5,
+                },
+                None,
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "traverse_graph",
+            svc.traverse_graph(wrong_read(), &GraphTraverseRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "shortest_path_graph",
+            svc.shortest_path_graph(wrong_read(), &GraphPathRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "pagerank_graph",
+            svc.pagerank_graph(wrong_read(), &GraphPageRankRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "bump_recurrence",
+            svc.bump_recurrence(wrong_write(), "n1", None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_provenance_candidates",
+            svc.search_provenance_candidates(
+                wrong_read(),
+                ProvenanceSearchRequest {
+                    query: "q".to_owned(),
+                    sessions: None,
+                    exclude_ids: vec![],
+                    limit: Some(1),
+                    as_of: None,
+                },
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "extraction_snapshot",
+            svc.extraction_snapshot(wrong_read(), false)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden("alias_log", svc.alias_log(wrong_read()).await.map(|_| ()));
+        assert_forbidden(
+            "commit_aliases",
+            svc.commit_aliases(wrong_write(), &[]).await.map(|_| ()),
+        );
+        assert_forbidden(
+            "record_source_turn",
+            svc.record_source_turn(
+                wrong_write(),
+                RecordTurnInput {
+                    id: "t-1".to_owned(),
+                    session_key: "s-1".to_owned(),
+                    role: "user".to_owned(),
+                    text: "hi".to_owned(),
+                    at: None,
+                },
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "get_source_turn",
+            svc.get_source_turn(wrong_read(), "t-1").await.map(|_| ()),
+        );
+        assert_forbidden(
+            "list_source_turns",
+            svc.list_source_turns(wrong_read(), None, None, None)
+                .await
+                .map(|_| ()),
+        );
     }
 }

@@ -1,12 +1,16 @@
 //! Vector search over the graph: snapshots, arming, the search backend, and
 //! vectors the caller computed itself.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+use bfm_core::graph::types::Node;
 use bfm_core::namespaces::{namespace_set, namespace_set_key};
 use bfm_core::search::bm25::Bm25Index;
+use bfm_core::search::hybrid::fuse;
+use bfm_core::search::nodes::text_of;
 use bfm_core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::source::{MapSource, MemorySource};
 use bfm_core::temporal::is_indexable;
@@ -14,13 +18,16 @@ use bfm_store::port::{StorageLike, StoreError};
 use bfm_store::registry::vector_store_at;
 use bfm_store::vectors::{AnyVectorStore, Owner, VectorError, VectorRow, check_vector};
 
-use super::MemoryService;
+use super::read::check_deadline;
+use super::write::ensure_screened;
+use super::{MemoryService, NodeView};
 use crate::config::EmbeddingDriver;
 use crate::embeddings::vector_store::{
     ScoredId, VectorStore, db_space, no_store, to_f32, vector_store_for,
 };
 use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings, space_id};
 use crate::fault::{Fault, ServiceCode};
+use crate::sanitize::{NeverStoreRule, screen_content};
 
 /// The node vectors of the configured embedding space.
 pub fn node_vectors(
@@ -149,6 +156,315 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 }
 
+/// What a vector arm searches with.
+#[derive(Clone, Copy, Debug)]
+pub enum Probe<'a> {
+    /// A text the configured embedding driver turns into a query vector.
+    Text(&'a str),
+    /// A vector the caller computed, in a space they name.
+    Embedding { space: &'a str, vector: &'a [f64] },
+}
+
+/// Inputs for a hybrid lexical + vector search merged with reciprocal-rank fusion.
+#[derive(Clone, Copy, Debug)]
+pub struct HybridQuery<'a> {
+    pub text: &'a str,
+    pub probe: Probe<'a>,
+    pub lexical_weight: f64,
+    pub vector_weight: f64,
+}
+
+/// One ranked node. The ranks say which arm found it.
+#[derive(Clone, Debug)]
+pub struct Ranked {
+    pub node: Node,
+    pub score: f64,
+    pub lexical_rank: Option<usize>,
+    pub vector_rank: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Ranking {
+    pub hits: Vec<Ranked>,
+    /// The space the vector arm searched, when one did.
+    pub space: Option<String>,
+    /// Why the vector arm returned nothing while the lexical arm answered.
+    pub degraded_reason: Option<String>,
+}
+
+/// Most vectors read before the visibility filter drops retracted and
+/// out-of-window nodes.
+const MAX_FETCH: usize = 4000;
+
+fn no_driver() -> Fault {
+    Fault::bad_request(
+        "vector search by text needs an embedding driver, and embedding_driver is \"none\"; \
+         send a `vector` and its `space` instead",
+    )
+}
+
+fn overfetch(limit: usize) -> usize {
+    if limit == 0 {
+        return 0;
+    }
+    limit.saturating_mul(8).clamp(256, MAX_FETCH).max(limit)
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    /// BM25 over the text of the nodes visible at `view`, best first.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure, when it cannot read the revision, or unavailable
+    /// when `deadline` expires.
+    pub async fn search_lexical(
+        &self,
+        p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
+        view: NodeView,
+        text: &str,
+        limit: usize,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(text, &policy.never_store))?;
+        check_deadline(deadline)?;
+        if limit == 0 {
+            return Ok(Ranking::default());
+        }
+        let nodes = self.visible_nodes(view, deadline).await?;
+        Ok(Ranking {
+            hits: lexical_arm(&nodes, text, limit, deadline)?
+                .into_iter()
+                .enumerate()
+                .map(|(i, (node, score))| Ranked {
+                    node,
+                    score,
+                    lexical_rank: Some(i + 1),
+                    vector_rank: None,
+                })
+                .collect(),
+            ..Ranking::default()
+        })
+    }
+
+    /// The visible nodes nearest `probe`, best first.
+    ///
+    /// # Errors
+    ///
+    /// Bad request when a text probe has no embedding driver behind it, and
+    /// unavailable when the driver fails or runs out of `deadline`.
+    pub async fn search_vector(
+        &self,
+        p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
+        view: NodeView,
+        probe: Probe<'_>,
+        limit: usize,
+        deadline: tokio::time::Instant,
+    ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        screen_probe(probe, &policy.never_store)?;
+        if let Probe::Text(_) = probe
+            && self.embeddings.is_none()
+        {
+            return Err(no_driver());
+        }
+        let (nodes_res, probe_res) = tokio::join!(
+            self.visible_nodes(view, Some(deadline)),
+            self.resolve_probe(probe, deadline)
+        );
+        let nodes = nodes_res?;
+        let (space, query, space_required) = probe_res.map_err(|failure| match failure {
+            ArmFailure::Embed(reason) => Fault::unavailable(reason),
+            ArmFailure::Fault(fault) => fault,
+        })?;
+        let hits = self
+            .filter_nearest(p, &nodes, &space, &query, space_required, limit)
+            .await?;
+        Ok(Ranking {
+            hits: hits
+                .into_iter()
+                .enumerate()
+                .map(|(i, (node, score))| Ranked {
+                    node,
+                    score,
+                    lexical_rank: None,
+                    vector_rank: Some(i + 1),
+                })
+                .collect(),
+            space: Some(space),
+            degraded_reason: None,
+        })
+    }
+
+    /// Lexical and vector arms merged by reciprocal-rank fusion. A provider
+    /// failure on a text probe leaves the lexical answer and says why; a
+    /// missing driver is an error, since nothing would ever be hybrid.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::search_vector`], apart from a provider failure.
+    pub async fn search_hybrid(
+        &self,
+        p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
+        view: NodeView,
+        query: HybridQuery<'_>,
+        limit: usize,
+        deadline: tokio::time::Instant,
+    ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(query.text, &policy.never_store))?;
+        screen_probe(query.probe, &policy.never_store)?;
+        if let Probe::Text(_) = query.probe
+            && self.embeddings.is_none()
+        {
+            return Err(no_driver());
+        }
+        let (nodes_res, probe_res) = tokio::join!(
+            self.visible_nodes(view, Some(deadline)),
+            self.resolve_probe(query.probe, deadline)
+        );
+        let nodes = nodes_res?;
+        let width = limit.saturating_mul(4).clamp(limit, 1000);
+        let lexical = lexical_arm(&nodes, query.text, width, Some(deadline))?;
+        let (space, vector, degraded_reason) = match probe_res {
+            Ok((space, vec, space_required)) => {
+                let hits = self
+                    .filter_nearest(p, &nodes, &space, &vec, space_required, width)
+                    .await?;
+                (Some(space), hits, None)
+            }
+            Err(ArmFailure::Embed(reason)) => (None, Vec::new(), Some(reason)),
+            Err(ArmFailure::Fault(fault)) => return Err(fault),
+        };
+        let rank = |arm: &[(Node, f64)]| -> Vec<SearchHit> {
+            arm.iter()
+                .map(|(n, score)| SearchHit {
+                    id: n.id.clone(),
+                    score: *score,
+                })
+                .collect()
+        };
+        let fused = fuse(
+            &rank(&lexical),
+            &rank(&vector),
+            query.lexical_weight,
+            query.vector_weight,
+            limit,
+        );
+        let mut by_id: HashMap<String, Node> = lexical
+            .into_iter()
+            .chain(vector)
+            .map(|(n, _)| (n.id.clone(), n))
+            .collect();
+        Ok(Ranking {
+            hits: fused
+                .into_iter()
+                .filter_map(|f| {
+                    by_id.remove(&f.id).map(|node| Ranked {
+                        node,
+                        score: f.score,
+                        lexical_rank: f.lexical_rank,
+                        vector_rank: f.vector_rank,
+                    })
+                })
+                .collect(),
+            space,
+            degraded_reason,
+        })
+    }
+
+    async fn resolve_probe(
+        &self,
+        probe: Probe<'_>,
+        deadline: tokio::time::Instant,
+    ) -> Result<(String, Vec<f64>, bool), ArmFailure> {
+        match probe {
+            Probe::Embedding { space, vector } => Ok((space.to_owned(), vector.to_vec(), true)),
+            Probe::Text(text) => {
+                let embeddings = self
+                    .embeddings
+                    .as_deref()
+                    .ok_or_else(|| ArmFailure::Fault(no_driver()))?;
+                let query = embed_query(embeddings, text, Some(deadline))
+                    .await
+                    .map_err(|reason| {
+                        if tokio::time::Instant::now() >= deadline || reason == EXCEEDED {
+                            ArmFailure::Fault(Fault::unavailable(EXCEEDED))
+                        } else {
+                            ArmFailure::Embed(reason)
+                        }
+                    })?;
+                let space = embeddings
+                    .space()
+                    .map_err(|e| ArmFailure::Embed(e.to_string()))?;
+                Ok((space.id, query, false))
+            }
+        }
+    }
+
+    async fn filter_nearest(
+        &self,
+        p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
+        visible: &[Node],
+        space: &str,
+        query: &[f64],
+        space_required: bool,
+        limit: usize,
+    ) -> Result<Vec<(Node, f64)>, Fault> {
+        if !space_required && self.vectors()?.space(space).await?.is_none() {
+            return Ok(Vec::new());
+        }
+        let scored = self.nearest(p, space, query, overfetch(limit)).await?;
+        let mut by_id: HashMap<&str, &Node> = visible.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut out = Vec::new();
+        for hit in scored {
+            if out.len() == limit {
+                break;
+            }
+            if let Some(node) = by_id.remove(hit.id.as_str()) {
+                out.push((node.clone(), hit.score));
+            }
+        }
+        Ok(out)
+    }
+}
+
+enum ArmFailure {
+    Embed(String),
+    Fault(Fault),
+}
+
+fn lexical_arm(
+    nodes: &[Node],
+    text: &str,
+    limit: usize,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<Vec<(Node, f64)>, Fault> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut docs: Vec<(&str, Cow<'_, str>)> = Vec::new();
+    for (idx, node) in nodes.iter().enumerate() {
+        if idx & 255 == 0 {
+            check_deadline(deadline)?;
+        }
+        if let Some(body) = text_of(node) {
+            docs.push((node.id.as_str(), body));
+        }
+    }
+    let mut index = Bm25Index::new();
+    index.replace(&docs);
+    let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    Ok(index
+        .search(text, i64::try_from(limit).unwrap_or(i64::MAX))
+        .into_iter()
+        .filter_map(|(id, score)| by_id.get(id.as_str()).map(|n| ((*n).clone(), score)))
+        .collect())
+}
+
 pub async fn snapshot<S: StorageLike>(
     storage: &S,
     namespaces: &[String],
@@ -178,8 +494,13 @@ async fn embed_query(
                 if remaining.is_zero() {
                     return Err(EXCEEDED.to_owned());
                 }
+                let ceil_ms =
+                    u64::try_from(remaining.as_nanos().saturating_add(999_999) / 1_000_000)
+                        .unwrap_or(u64::MAX)
+                        .max(1);
                 EmbedOpts {
-                    timeout_ms: Some((remaining.as_millis() as u64).max(1)),
+                    // Let timeout_at(deadline, ...) win cleanly instead of a sub-ms HTTP race.
+                    timeout_ms: Some(ceil_ms.saturating_add(1)),
                     max_retries: Some(0),
                     ..EmbedOpts::default()
                 }
@@ -406,6 +727,13 @@ pub(super) async fn arm_with_turns(
     let facts = search_half(data_dir, embeddings, Owner::Node, &query, limit).await;
     let turns = search_half(data_dir, embeddings, Owner::Turn, &query, limit).await;
     (HashMap::from([(text.to_owned(), facts)]), turns)
+}
+
+fn screen_probe(probe: Probe<'_>, rules: &[NeverStoreRule]) -> Result<(), Fault> {
+    match probe {
+        Probe::Text(text) => ensure_screened(screen_content(text, rules)),
+        Probe::Embedding { space, .. } => ensure_screened(screen_content(space, rules)),
+    }
 }
 
 #[cfg(test)]

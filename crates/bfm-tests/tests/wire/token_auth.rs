@@ -80,6 +80,7 @@ fn declared(revoked: &[&str], disabled: &[&str]) -> (Vec<User>, Vec<Token>) {
             )
         },
         revoked: revoked.contains(&id),
+        delegate: false,
     };
     (
         vec![

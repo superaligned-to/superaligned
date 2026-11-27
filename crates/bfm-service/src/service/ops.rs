@@ -351,6 +351,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             scrub_audit(scoped_dir.as_ref(), ids, &artifacts.needles).await?;
         }
         self.invalidate_ontology_cache();
+        self.projections.evict_namespace(namespace).await;
         self.reindex(namespace);
         Ok(())
     }

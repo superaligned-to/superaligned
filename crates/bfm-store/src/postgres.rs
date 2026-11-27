@@ -62,6 +62,9 @@ mod memory_tests;
 mod nodes;
 #[cfg(test)]
 mod nodes_tests;
+mod projections;
+#[cfg(test)]
+mod projections_tests;
 mod queue;
 #[cfg(test)]
 mod queue_tests;
@@ -72,6 +75,7 @@ pub use aliases::{ALIAS, IMPORTED};
 pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
+pub use crate::port::StoredProjection;
 pub use state::PostgresStateStore;
 pub(crate) use state::{LIST_KEYS, READ_BODIES};
 
@@ -1428,6 +1432,35 @@ impl StorageLike for PostgresStorage {
 
     async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
         self.close_edge(id).await
+    }
+
+    async fn put_projection(
+        &self,
+        name: &str,
+        definition: &Value,
+        actor: &str,
+    ) -> Result<(StoredProjection, bool), StoreError> {
+        self.put_projection(name, definition, actor).await
+    }
+
+    async fn get_projection(
+        &self,
+        name: &str,
+        version: Option<i64>,
+    ) -> Result<Option<StoredProjection>, StoreError> {
+        self.get_projection(name, version).await
+    }
+
+    async fn list_projections(&self) -> Result<Vec<StoredProjection>, StoreError> {
+        self.list_projections().await
+    }
+
+    async fn projection_history(&self, name: &str) -> Result<Vec<StoredProjection>, StoreError> {
+        self.projection_history(name).await
+    }
+
+    async fn delete_projection(&self, name: &str, actor: &str) -> Result<bool, StoreError> {
+        self.delete_projection(name, actor).await
     }
 }
 

@@ -529,10 +529,37 @@
     "operationId": "graphs.vectors.search",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Search nearest nodes in a vector space",
+    "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
     "body": { "ref": "VectorSearchRequest", "required": true },
     "responses": { "200": { "ref": "VectorSearchResponse" } },
-    "errors": [400, 401, 403, 404]
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/search/lexical": {
+    "operationId": "graphs.search.lexical",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "BM25 search over visible nodes in a graph, optionally as of a revision or instant",
+    "body": { "ref": "LexicalSearchRequest", "required": true },
+    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/search/hybrid": {
+    "operationId": "graphs.search.hybrid",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
+    "body": { "ref": "HybridSearchRequest", "required": true },
+    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/query": {
+    "operationId": "graphs.query",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Structured query over visible nodes by type and property filters, optionally as of a revision or instant",
+    "body": { "ref": "NodeQueryRequest", "required": true },
+    "responses": { "200": { "ref": "NodeList" } },
+    "errors": [400, 401, 403, 404, 503, 504]
   },
   "GET /v1/graphs/{graph}/ontology": {
     "operationId": "graphs.ontology.export",
@@ -557,5 +584,267 @@
     "body": { "ref": "OntologyImportRequest", "required": true },
     "responses": { "200": { "ref": "OntologyImportOutcome" } },
     "errors": [400, 401, 403, 404, 413]
+  },
+  "GET /v1/graphs/{graph}/projections": {
+    "operationId": "graphs.projections.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List live projection definitions of a graph",
+    "responses": { "200": { "ref": "ProjectionList" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "PUT /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.put",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Create or store a new version of a named projection definition",
+    "body": {
+      "ref": "PutProjectionRequest",
+      "required": true,
+      "example": {
+        "definition": {
+          "node_types": ["person", "project"],
+          "edge_types": { "works_on": 1.5 },
+          "temporal": { "kind": "any" }
+        }
+      }
+    },
+    "responses": {
+      "200": { "ref": "ProjectionRecord" },
+      "201": { "ref": "ProjectionRecord" }
+    },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the live version or a numbered version of a projection definition",
+    "query": [
+      { "name": "version", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "ProjectionRecord" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "DELETE /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.delete",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Retire a projection definition while keeping its numbered versions readable",
+    "responses": { "200": { "ref": "ProjectionDeleted" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}/versions": {
+    "operationId": "graphs.projections.versions",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List all stored versions of a projection definition, oldest first",
+    "responses": { "200": { "ref": "ProjectionVersions" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}/resolve": {
+    "operationId": "graphs.projections.resolve",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
+    "query": [
+      { "name": "version", "type": "integer" },
+      { "name": "revision", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "ResolvedProjection" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/aliases": {
+    "operationId": "graphs.aliases.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the entity alias decision log for a graph",
+    "responses": { "200": { "ref": "AliasLogResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/aliases": {
+    "operationId": "graphs.aliases.commit",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Append entity alias decisions to a graph's alias log",
+    "body": { "ref": "CommitAliasesRequest", "required": true },
+    "responses": { "200": { "ref": "CommitAliasesResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/source-turns": {
+    "operationId": "graphs.sourceTurns.record",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Record a conversation source turn in a graph",
+    "body": { "ref": "RecordSourceTurnRequest", "required": true },
+    "responses": { "200": { "ref": "RecordSourceTurnResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/source-turns": {
+    "operationId": "graphs.sourceTurns.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Look up source turns in a graph by id or session",
+    "query": [
+      { "name": "ids", "type": "string", "description": "Comma separated turn ids (or repeated ids parameter)." },
+      { "name": "session_key", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "SourceTurnListResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/source-turns/{id}": {
+    "operationId": "graphs.sourceTurns.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read a single source turn from a graph",
+    "responses": { "200": { "ref": "SourceTurn" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/nodes/{id}/recurrence": {
+    "operationId": "graphs.nodes.bumpRecurrence",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Increment the recurrence counter of a current memory node",
+    "body": { "ref": "BumpRecurrenceRequest", "required": false },
+    "responses": { "200": { "ref": "RecurrenceBumpResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/corrections/candidates": {
+    "operationId": "graphs.corrections.candidates",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Scored lexical and vector candidate search filtered by provenance session",
+    "body": { "ref": "ProvenanceSearchRequest", "required": true },
+    "responses": { "200": { "ref": "ProvenanceSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "GET /v1/graphs/{graph}/extraction/snapshot": {
+    "operationId": "graphs.extraction.snapshot",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the stored memory corpus, canonical entities, and alias log for extraction lookup",
+    "query": [
+      { "name": "include_superseded", "type": "boolean" }
+    ],
+    "responses": { "200": { "ref": "ExtractionSnapshotResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/traverse": {
+    "operationId": "graphs.traverse",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Best-first traversal from seed nodes with edge-type filters, per-type weights, and caps",
+    "description": "Walks the graph as of an instant or revision, honoring node and edge validity windows and read scope on the graph.",
+    "body": {
+      "ref": "GraphTraverseRequest",
+      "required": true,
+      "example": {
+        "seeds": ["node_1"],
+        "edge_types": ["works_on"],
+        "edge_weights": { "works_on": 0.9 },
+        "max_hops": 3,
+        "max_nodes": 100,
+        "max_edges": 1000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphTraverseResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "hits": [
+            { "id": "node_1", "score": 1.0, "hops": 0 },
+            { "id": "node_2", "score": 0.72, "hops": 1, "via": "works_on", "from": "node_1" }
+          ],
+          "telemetry": {
+            "deepest_hop": 1,
+            "exhausted": true,
+            "nodes_visited": 2,
+            "edges_walked": 1,
+            "skipped_by_max_nodes": 0,
+            "capped_by_max_nodes": 0,
+            "stopped_by_max_edges": false,
+            "culled_by_score": [0, 0],
+            "evicted_by_beam": [0, 0]
+          }
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "POST /v1/graphs/{graph}/paths": {
+    "operationId": "graphs.paths",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Find the shortest path between two nodes (fewest hops, then strongest edge weight product)",
+    "description": "Searches the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/hop caps.",
+    "body": {
+      "ref": "GraphPathRequest",
+      "required": true,
+      "example": {
+        "from": "node_1",
+        "to": "node_2",
+        "edge_types": ["knows", "works_on"],
+        "max_hops": 6,
+        "max_nodes": 500,
+        "max_edges": 5000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphPathResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "found": true,
+          "path": {
+            "nodes": ["node_1", "node_2"],
+            "via": ["works_on"],
+            "hops": 1,
+            "score": 0.9
+          }
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "POST /v1/graphs/{graph}/pagerank": {
+    "operationId": "graphs.pagerank",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Compute Personalized PageRank scores from seed nodes",
+    "description": "Propagates relevance from seeds over the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/iteration caps.",
+    "body": {
+      "ref": "GraphPageRankRequest",
+      "required": true,
+      "example": {
+        "seeds": [{ "id": "node_1", "score": 1.0 }],
+        "damping": 0.85,
+        "max_iters": 100,
+        "max_nodes": 5000,
+        "max_edges": 50000
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphPageRankResponse",
+        "example": {
+          "graph": "team_graph",
+          "revision": 1,
+          "as_of": "2026-11-27T10:00:00.000Z",
+          "iterations": 12,
+          "converged": true,
+          "scores": [
+            { "id": "node_1", "score": 0.6 },
+            { "id": "node_2", "score": 0.4 }
+          ]
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 503]
   }
 }

@@ -113,14 +113,15 @@ pub const INSERT_SCHEMA_VERSION: &str =
 /// SHA-256 of a token's secret and `catalog` its bit set of catalog scopes.
 /// A `token_grants` row holds the bit set of graph scopes a token has on one
 /// graph, or on every graph when `graph` is `*`.
-pub const CATALOG_STATEMENTS: [&str; 8] = [
+pub const CATALOG_STATEMENTS: [&str; 9] = [
     "create table if not exists graphs (name text primary key, ontology text[], ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
     "alter table graphs add column if not exists ontology_graph text",
     "alter table graphs add column if not exists ontology_revision bigint",
     "alter table graphs add column if not exists schemaless boolean not null default false",
     "insert into graphs(name) values ('default') on conflict do nothing",
     "create table if not exists users (id text primary key, kind text not null check (kind in ('user', 'service')), name text not null, email text, disabled_at timestamptz)",
-    "create table if not exists tokens (id text primary key, hash text not null unique, user_id text not null references users(id) on delete cascade, catalog smallint not null default 0, created_at timestamptz not null default now(), revoked_at timestamptz)",
+    "create table if not exists tokens (id text primary key, hash text not null unique, user_id text not null references users(id) on delete cascade, catalog smallint not null default 0, delegate boolean not null default false, created_at timestamptz not null default now(), revoked_at timestamptz)",
+    "alter table tokens add column if not exists delegate boolean not null default false",
     "create table if not exists token_grants (token_id text not null references tokens(id) on delete cascade, graph text not null, scopes smallint not null check (scopes between 1 and 31), primary key (token_id, graph))",
 ];
 
@@ -383,7 +384,28 @@ pub async fn migrate(
         }
         crate::postgres_vectors::install(client).await?;
     }
+    install_projections(client).await?;
     Ok(identity)
+}
+
+/// The projection definitions of a graph: one row per version of a named
+/// projection, kept as history. `deleted` marks the version that retired the
+/// name. Every statement is idempotent, so a store of any recognized version
+/// gains the table in place on its next open.
+pub const PROJECTION_STATEMENTS: [&str; 1] = [
+    "create table if not exists graph_projections (name text not null, version bigint not null, definition jsonb not null, deleted boolean not null default false, created_at timestamptz not null default now(), created_by text, primary key (name, version))",
+];
+
+/// Creates the projection table in the connection's schema. Idempotent, and
+/// run inside the migration transaction.
+pub async fn install_projections(client: &Client) -> Result<(), StoreError> {
+    for statement in PROJECTION_STATEMENTS {
+        client
+            .execute(statement, &[])
+            .await
+            .map_err(|error| StoreError::message(error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Creates the graph catalog in the connection's schema and lists graph

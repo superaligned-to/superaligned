@@ -1023,36 +1023,112 @@
   },
   "VectorSearchRequest": {
     "type": "object",
-    "required": ["space", "vector"],
     "properties": {
-      "space": { "type": "string" },
+      "text": { "type": "string", "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space." },
+      "space": { "type": "string", "description": "Vector space id when supplying an embedding." },
       "vector": {
         "type": "array",
-        "items": { "type": "number" }
+        "items": { "type": "number" },
+        "description": "Caller-supplied query embedding."
       },
-      "limit": { "type": "integer" }
+      "as_of": { "type": "string", "description": "ISO-8601 instant; defaults to now." },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
     }
   },
-  "VectorSearchHit": {
+  "GraphSearchHit": {
     "type": "object",
-    "required": ["id", "score"],
+    "required": ["id", "type", "score", "node"],
     "properties": {
       "id": { "type": "string" },
-      "score": { "type": "number" }
+      "type": { "type": "string" },
+      "score": { "type": "number" },
+      "lexical_rank": { "type": "integer", "minimum": 1 },
+      "vector_rank": { "type": "integer", "minimum": 1 },
+      "node": { "$ref": "#/components/schemas/GraphNodeRecord" }
     },
     "additionalProperties": false
   },
   "VectorSearchResponse": {
     "type": "object",
-    "required": ["space", "hits"],
+    "required": ["graph", "revision", "space", "hits", "degraded"],
     "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
       "space": { "type": "string" },
       "hits": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/VectorSearchHit" }
-      }
+        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+      },
+      "degraded": { "type": "boolean" },
+      "degraded_reason": { "type": "string" }
     },
     "additionalProperties": false
+  },
+  "LexicalSearchRequest": {
+    "type": "object",
+    "required": ["text"],
+    "properties": {
+      "text": { "type": "string" },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
+  },
+  "HybridSearchRequest": {
+    "type": "object",
+    "required": ["text"],
+    "properties": {
+      "text": { "type": "string" },
+      "space": { "type": "string" },
+      "vector": {
+        "type": "array",
+        "items": { "type": "number" }
+      },
+      "weights": {
+        "type": "object",
+        "properties": {
+          "lexical": { "type": "number", "minimum": 0 },
+          "vector": { "type": "number", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
+  },
+  "GraphSearchResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "hits", "degraded"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "space": { "type": "string" },
+      "hits": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+      },
+      "degraded": { "type": "boolean" },
+      "degraded_reason": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "NodeQueryRequest": {
+    "type": "object",
+    "properties": {
+      "type": { "type": "string" },
+      "where": { "type": "object", "additionalProperties": true },
+      "order_by": { "type": "string" },
+      "order": { "type": "string", "enum": ["asc", "desc"] },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
   },
   "OntologyDocument": {
     "type": "object",
@@ -1076,6 +1152,575 @@
       "revision": { "type": "integer" },
       "node_types": { "type": "integer" },
       "edge_types": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "TemporalConstraint": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["any"] }
+        },
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "required": ["kind", "at"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["as_of"] },
+          "at": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["within"] },
+          "from": { "type": ["string", "null"] },
+          "to": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    ]
+  },
+  "ProjectionDefinitionInput": {
+    "type": "object",
+    "required": ["node_types"],
+    "properties": {
+      "node_types": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string" }
+      },
+      "edge_types": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionDefinition": {
+    "type": "object",
+    "required": ["node_types", "edge_types", "temporal"],
+    "properties": {
+      "node_types": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string" }
+      },
+      "edge_types": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+    },
+    "additionalProperties": false
+  },
+  "PutProjectionRequest": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["definition"],
+        "properties": {
+          "definition": { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+        },
+        "additionalProperties": false
+      },
+      { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+    ]
+  },
+  "ProjectionRecord": {
+    "type": "object",
+    "required": ["name", "version", "definition", "created_at"],
+    "properties": {
+      "name": { "type": "string" },
+      "version": { "type": "integer" },
+      "definition": { "$ref": "#/components/schemas/ProjectionDefinition" },
+      "deleted": { "type": "boolean" },
+      "created_at": { "type": "string" },
+      "created_by": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionList": {
+    "type": "object",
+    "required": ["graph", "projections"],
+    "properties": {
+      "graph": { "type": "string" },
+      "projections": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionVersions": {
+    "type": "object",
+    "required": ["name", "versions"],
+    "properties": {
+      "name": { "type": "string" },
+      "versions": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionDeleted": {
+    "type": "object",
+    "required": ["name", "deleted"],
+    "properties": {
+      "name": { "type": "string" },
+      "deleted": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionSubgraphNode": {
+    "type": "object",
+    "required": ["id", "type"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionSubgraphEdge": {
+    "type": "object",
+    "required": ["id", "type", "from", "to", "weight"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" },
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "weight": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "ResolvedProjection": {
+    "type": "object",
+    "required": ["graph", "projection", "version", "revision", "digest", "nodes", "edges"],
+    "properties": {
+      "graph": { "type": "string" },
+      "projection": { "type": "string" },
+      "version": { "type": "integer" },
+      "revision": { "type": "integer" },
+      "digest": { "type": "string" },
+      "nodes": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionSubgraphNode" }
+      },
+      "edges": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionSubgraphEdge" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "AliasVerdict": { "type": "string", "enum": ["same", "distinct"] },
+  "AliasEntry": {
+    "type": "object",
+    "required": ["from", "to", "verdict", "at"],
+    "properties": {
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "verdict": { "$ref": "#/components/schemas/AliasVerdict" },
+      "at": { "type": "string" },
+      "reason": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "AliasLogResponse": {
+    "type": "object",
+    "required": ["graph", "entries"],
+    "properties": {
+      "graph": { "type": "string" },
+      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+    },
+    "additionalProperties": false
+  },
+  "AliasEntryInput": {
+    "type": "object",
+    "required": ["from", "to", "verdict"],
+    "properties": {
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "verdict": { "$ref": "#/components/schemas/AliasVerdict" },
+      "at": { "type": "string" },
+      "reason": { "type": ["string", "null"] }
+    }
+  },
+  "CommitAliasesRequest": {
+    "type": "object",
+    "required": ["entries"],
+    "properties": {
+      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntryInput" } }
+    }
+  },
+  "CommitAliasesResponse": {
+    "type": "object",
+    "required": ["graph", "committed", "entries"],
+    "properties": {
+      "graph": { "type": "string" },
+      "committed": { "type": "integer" },
+      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+    },
+    "additionalProperties": false
+  },
+  "SourceTurn": {
+    "type": "object",
+    "required": ["id", "namespace", "sessionKey", "pos", "role", "at", "text"],
+    "properties": {
+      "id": { "type": "string" },
+      "namespace": { "type": "string" },
+      "sessionKey": { "type": "string" },
+      "pos": { "type": "integer" },
+      "role": { "type": "string" },
+      "at": { "type": "string" },
+      "text": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "RecordSourceTurnRequest": {
+    "type": "object",
+    "required": ["session_key", "role", "text"],
+    "properties": {
+      "id": { "type": "string" },
+      "observation_id": { "type": "string" },
+      "session_key": { "type": "string" },
+      "role": { "type": "string" },
+      "text": { "type": "string" },
+      "at": { "type": "string" }
+    }
+  },
+  "RecordSourceTurnResponse": {
+    "type": "object",
+    "required": ["graph", "stored", "duplicate", "filtered", "turn"],
+    "properties": {
+      "graph": { "type": "string" },
+      "stored": { "type": "boolean" },
+      "duplicate": { "type": "boolean" },
+      "filtered": { "type": "boolean" },
+      "turn": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/SourceTurn" },
+          { "type": "null" }
+        ]
+      }
+    },
+    "additionalProperties": false
+  },
+  "SourceTurnListResponse": {
+    "type": "object",
+    "required": ["graph", "turns", "missing"],
+    "properties": {
+      "graph": { "type": "string" },
+      "turns": { "type": "array", "items": { "$ref": "#/components/schemas/SourceTurn" } },
+      "missing": { "type": "array", "items": { "type": "string" } }
+    },
+    "additionalProperties": false
+  },
+  "BumpRecurrenceRequest": {
+    "type": "object",
+    "properties": {
+      "at": { "type": ["string", "null"] }
+    }
+  },
+  "RecurrenceCounters": {
+    "type": "object",
+    "required": ["count"],
+    "properties": {
+      "count": { "type": "integer" },
+      "firstSeen": { "type": "string" },
+      "lastSeen": { "type": "string" }
+    },
+    "additionalProperties": true
+  },
+  "RecurrenceBumpResponse": {
+    "type": "object",
+    "required": ["id", "recurrence"],
+    "properties": {
+      "id": { "type": "string" },
+      "recurrence": { "$ref": "#/components/schemas/RecurrenceCounters" }
+    },
+    "additionalProperties": false
+  },
+  "ProvenanceSearchRequest": {
+    "type": "object",
+    "required": ["query"],
+    "properties": {
+      "query": { "type": "string" },
+      "sessions": { "type": "array", "items": { "type": "string" } },
+      "exclude_ids": { "type": "array", "items": { "type": "string" } },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "ProvenanceCandidate": {
+    "type": "object",
+    "required": ["id", "score", "locator", "content", "frontmatter"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" },
+      "locator": { "type": "string" },
+      "content": { "type": "string" },
+      "frontmatter": { "type": "object", "additionalProperties": true }
+    },
+    "additionalProperties": false
+  },
+  "ProvenanceSearchResponse": {
+    "type": "object",
+    "required": ["graph", "degraded", "candidates"],
+    "properties": {
+      "graph": { "type": "string" },
+      "degraded": { "type": "boolean" },
+      "degraded_reason": { "type": "string" },
+      "candidates": { "type": "array", "items": { "$ref": "#/components/schemas/ProvenanceCandidate" } }
+    },
+    "additionalProperties": false
+  },
+  "SnapshotMemory": {
+    "type": "object",
+    "required": ["id", "locator", "frontmatter", "content"],
+    "properties": {
+      "id": { "type": "string" },
+      "locator": { "type": "string" },
+      "frontmatter": { "type": "object", "additionalProperties": true },
+      "content": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "SnapshotEntity": {
+    "type": "object",
+    "required": ["id", "slug", "importance", "degree"],
+    "properties": {
+      "id": { "type": "string" },
+      "slug": { "type": "string" },
+      "subtype": { "type": "string" },
+      "importance": { "type": "number" },
+      "validAt": { "type": "string" },
+      "invalidAt": { "type": "string" },
+      "degree": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "ExtractionSnapshotResponse": {
+    "type": "object",
+    "required": ["graph", "asOf", "asOfMs", "corpus", "entities", "aliases"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "asOf": { "type": "string" },
+      "asOfMs": { "type": "number" },
+      "corpus": { "type": "array", "items": { "$ref": "#/components/schemas/SnapshotMemory" } },
+      "entities": { "type": "array", "items": { "$ref": "#/components/schemas/SnapshotEntity" } },
+      "aliases": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+    },
+    "additionalProperties": false
+  },
+  "GraphSeedInput": {
+    "oneOf": [
+      { "type": "string" },
+      {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "score": { "type": "number" }
+        },
+        "additionalProperties": false
+      }
+    ]
+  },
+  "GraphTraverseRequest": {
+    "type": "object",
+    "required": ["seeds"],
+    "properties": {
+      "seeds": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+      },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "max_hops": { "type": "integer", "minimum": 0 },
+      "beam_width": { "type": "integer", "minimum": 1 },
+      "min_score": { "type": "number", "minimum": 0 },
+      "hop_decay": { "type": "number" },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphTraversalHit": {
+    "type": "object",
+    "required": ["id", "score", "hops"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" },
+      "hops": { "type": "integer" },
+      "via": { "type": "string" },
+      "from": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "GraphTraversalTelemetry": {
+    "type": "object",
+    "required": [
+      "deepest_hop",
+      "exhausted",
+      "nodes_visited",
+      "edges_walked",
+      "skipped_by_max_nodes",
+      "capped_by_max_nodes",
+      "stopped_by_max_edges",
+      "culled_by_score",
+      "evicted_by_beam"
+    ],
+    "properties": {
+      "deepest_hop": { "type": "integer" },
+      "exhausted": { "type": "boolean" },
+      "nodes_visited": { "type": "integer" },
+      "edges_walked": { "type": "integer" },
+      "skipped_by_max_nodes": { "type": "integer" },
+      "capped_by_max_nodes": { "type": "integer" },
+      "stopped_by_max_edges": { "type": "boolean" },
+      "culled_by_score": { "type": "array", "items": { "type": "integer" } },
+      "evicted_by_beam": { "type": "array", "items": { "type": "integer" } }
+    },
+    "additionalProperties": false
+  },
+  "GraphTraverseResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "hits", "telemetry"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "hits": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphTraversalHit" }
+      },
+      "telemetry": { "$ref": "#/components/schemas/GraphTraversalTelemetry" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPathRequest": {
+    "type": "object",
+    "required": ["from", "to"],
+    "properties": {
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "max_hops": { "type": "integer", "minimum": 0 },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphPath": {
+    "type": "object",
+    "required": ["nodes", "via", "hops", "score"],
+    "properties": {
+      "nodes": { "type": "array", "items": { "type": "string" } },
+      "via": { "type": "array", "items": { "type": "string" } },
+      "hops": { "type": "integer" },
+      "score": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPathResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "found"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "found": { "type": "boolean" },
+      "path": { "$ref": "#/components/schemas/GraphPath" },
+      "reason": { "type": "string", "enum": ["unreachable", "budget_spent"] }
+    },
+    "additionalProperties": false
+  },
+  "GraphPageRankRequest": {
+    "type": "object",
+    "required": ["seeds"],
+    "properties": {
+      "seeds": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+      },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "damping": { "type": "number" },
+      "tolerance": { "type": "number" },
+      "max_iters": { "type": "integer", "minimum": 0 },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "limit": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphPageRankScore": {
+    "type": "object",
+    "required": ["id", "score"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPageRankResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "iterations", "converged", "scores"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "iterations": { "type": "integer" },
+      "converged": { "type": "boolean" },
+      "scores": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphPageRankScore" }
+      }
     },
     "additionalProperties": false
   }

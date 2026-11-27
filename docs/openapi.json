@@ -3,7 +3,7 @@
   "info": {
     "title": "BFM HTTP API",
     "version": "0.2.0",
-    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.",
+    "description": "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. A caller whose token sets delegate may also send BFM-On-Behalf-Of: <token-id> to act within the intersection of the caller's and origin token's grants, attributing writes to the origin token.",
     "license": {
       "name": "MIT"
     }
@@ -2239,7 +2239,7 @@
         "tags": [
           "graphs"
         ],
-        "summary": "Search nearest nodes in a vector space",
+        "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
         "parameters": [
           {
             "name": "graph",
@@ -2282,6 +2282,192 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/search/lexical": {
+      "post": {
+        "operationId": "graphs.search.lexical",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "BM25 search over visible nodes in a graph, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LexicalSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/search/hybrid": {
+      "post": {
+        "operationId": "graphs.search.hybrid",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HybridSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/query": {
+      "post": {
+        "operationId": "graphs.query",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Structured query over visible nodes by type and property filters, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
           }
         },
         "x-coverage": "full"
@@ -2416,6 +2602,1078 @@
         },
         "x-coverage": "full"
       }
+    },
+    "/v1/graphs/{graph}/projections": {
+      "get": {
+        "operationId": "graphs.projections.list",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "List live projection definitions of a graph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/projections/{id}": {
+      "put": {
+        "operationId": "graphs.projections.put",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Create or store a new version of a named projection definition",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutProjectionRequest"
+              },
+              "example": {
+                "definition": {
+                  "node_types": [
+                    "person",
+                    "project"
+                  ],
+                  "edge_types": {
+                    "works_on": 1.5
+                  },
+                  "temporal": {
+                    "kind": "any"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionRecord"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "get": {
+        "operationId": "graphs.projections.get",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Read the live version or a numbered version of a projection definition",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "delete": {
+        "operationId": "graphs.projections.delete",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Retire a projection definition while keeping its numbered versions readable",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionDeleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/projections/{id}/versions": {
+      "get": {
+        "operationId": "graphs.projections.versions",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "List all stored versions of a projection definition, oldest first",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionVersions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/projections/{id}/resolve": {
+      "get": {
+        "operationId": "graphs.projections.resolve",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedProjection"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/aliases": {
+      "get": {
+        "operationId": "graphs.aliases.list",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Read the entity alias decision log for a graph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasLogResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "post": {
+        "operationId": "graphs.aliases.commit",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Append entity alias decisions to a graph's alias log",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitAliasesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitAliasesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/source-turns": {
+      "post": {
+        "operationId": "graphs.sourceTurns.record",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Record a conversation source turn in a graph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordSourceTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordSourceTurnResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "get": {
+        "operationId": "graphs.sourceTurns.list",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Look up source turns in a graph by id or session",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma separated turn ids (or repeated ids parameter)."
+          },
+          {
+            "name": "session_key",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTurnListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/source-turns/{id}": {
+      "get": {
+        "operationId": "graphs.sourceTurns.get",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Read a single source turn from a graph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTurn"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/nodes/{id}/recurrence": {
+      "post": {
+        "operationId": "graphs.nodes.bumpRecurrence",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Increment the recurrence counter of a current memory node",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BumpRecurrenceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurrenceBumpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/corrections/candidates": {
+      "post": {
+        "operationId": "graphs.corrections.candidates",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Scored lexical and vector candidate search filtered by provenance session",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProvenanceSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvenanceSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/extraction/snapshot": {
+      "get": {
+        "operationId": "graphs.extraction.snapshot",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Read the stored memory corpus, canonical entities, and alias log for extraction lookup",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_superseded",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionSnapshotResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/traverse": {
+      "post": {
+        "operationId": "graphs.traverse",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Best-first traversal from seed nodes with edge-type filters, per-type weights, and caps",
+        "description": "Walks the graph as of an instant or revision, honoring node and edge validity windows and read scope on the graph.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphTraverseRequest"
+              },
+              "example": {
+                "seeds": [
+                  "node_1"
+                ],
+                "edge_types": [
+                  "works_on"
+                ],
+                "edge_weights": {
+                  "works_on": 0.9
+                },
+                "max_hops": 3,
+                "max_nodes": 100,
+                "max_edges": 1000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphTraverseResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "hits": [
+                    {
+                      "id": "node_1",
+                      "score": 1.0,
+                      "hops": 0
+                    },
+                    {
+                      "id": "node_2",
+                      "score": 0.72,
+                      "hops": 1,
+                      "via": "works_on",
+                      "from": "node_1"
+                    }
+                  ],
+                  "telemetry": {
+                    "deepest_hop": 1,
+                    "exhausted": true,
+                    "nodes_visited": 2,
+                    "edges_walked": 1,
+                    "skipped_by_max_nodes": 0,
+                    "capped_by_max_nodes": 0,
+                    "stopped_by_max_edges": false,
+                    "culled_by_score": [
+                      0,
+                      0
+                    ],
+                    "evicted_by_beam": [
+                      0,
+                      0
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/paths": {
+      "post": {
+        "operationId": "graphs.paths",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Find the shortest path between two nodes (fewest hops, then strongest edge weight product)",
+        "description": "Searches the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/hop caps.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPathRequest"
+              },
+              "example": {
+                "from": "node_1",
+                "to": "node_2",
+                "edge_types": [
+                  "knows",
+                  "works_on"
+                ],
+                "max_hops": 6,
+                "max_nodes": 500,
+                "max_edges": 5000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphPathResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "found": true,
+                  "path": {
+                    "nodes": [
+                      "node_1",
+                      "node_2"
+                    ],
+                    "via": [
+                      "works_on"
+                    ],
+                    "hops": 1,
+                    "score": 0.9
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/pagerank": {
+      "post": {
+        "operationId": "graphs.pagerank",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Compute Personalized PageRank scores from seed nodes",
+        "description": "Propagates relevance from seeds over the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/iteration caps.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPageRankRequest"
+              },
+              "example": {
+                "seeds": [
+                  {
+                    "id": "node_1",
+                    "score": 1.0
+                  }
+                ],
+                "damping": 0.85,
+                "max_iters": 100,
+                "max_nodes": 5000,
+                "max_edges": 50000
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphPageRankResponse"
+                },
+                "example": {
+                  "graph": "team_graph",
+                  "revision": 1,
+                  "as_of": "2026-11-27T10:00:00.000Z",
+                  "iterations": 12,
+                  "converged": true,
+                  "scores": [
+                    {
+                      "id": "node_1",
+                      "score": 0.6
+                    },
+                    {
+                      "id": "node_2",
+                      "score": 0.4
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
     }
   },
   "components": {
@@ -2506,6 +3764,16 @@
       },
       "Unavailable": {
         "description": "A dependency is not ready, such as the embedding provider. Code unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TimedOut": {
+        "description": "The call exceeded its time limit. Code unavailable.",
         "content": {
           "application/json": {
             "schema": {
@@ -4816,11 +6084,145 @@
       },
       "VectorSearchRequest": {
         "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
+          },
+          "space": {
+            "type": "string",
+            "description": "Vector space id when supplying an embedding."
+          },
+          "vector": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Caller-supplied query embedding."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "ISO-8601 instant; defaults to now."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
+      },
+      "GraphSearchHit": {
+        "type": "object",
         "required": [
-          "space",
-          "vector"
+          "id",
+          "type",
+          "score",
+          "node"
         ],
         "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "lexical_rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "vector_rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "node": {
+            "$ref": "#/components/schemas/GraphNodeRecord"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VectorSearchResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "space",
+          "hits",
+          "degraded"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "space": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphSearchHit"
+            }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degraded_reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LexicalSearchRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
+      },
+      "HybridSearchRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
           "space": {
             "type": "string"
           },
@@ -4830,45 +6232,110 @@
               "type": "number"
             }
           },
+          "weights": {
+            "type": "object",
+            "properties": {
+              "lexical": {
+                "type": "number",
+                "minimum": 0
+              },
+              "vector": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
           "limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
           }
         }
       },
-      "VectorSearchHit": {
+      "GraphSearchResponse": {
         "type": "object",
         "required": [
-          "id",
-          "score"
+          "graph",
+          "revision",
+          "hits",
+          "degraded"
         ],
         "properties": {
-          "id": {
+          "graph": {
             "type": "string"
           },
-          "score": {
-            "type": "number"
-          }
-        },
-        "additionalProperties": false
-      },
-      "VectorSearchResponse": {
-        "type": "object",
-        "required": [
-          "space",
-          "hits"
-        ],
-        "properties": {
+          "revision": {
+            "type": "integer"
+          },
           "space": {
             "type": "string"
           },
           "hits": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/VectorSearchHit"
+              "$ref": "#/components/schemas/GraphSearchHit"
             }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degraded_reason": {
+            "type": "string"
           }
         },
         "additionalProperties": false
+      },
+      "NodeQueryRequest": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "where": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "order_by": {
+            "type": "string"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
       },
       "OntologyDocument": {
         "type": "object",
@@ -4924,6 +6391,1215 @@
           },
           "edge_types": {
             "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TemporalConstraint": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "any"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "at"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "as_of"
+                ]
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "within"
+                ]
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ProjectionDefinitionInput": {
+        "type": "object",
+        "required": [
+          "node_types"
+        ],
+        "properties": {
+          "node_types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "temporal": {
+            "$ref": "#/components/schemas/TemporalConstraint"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionDefinition": {
+        "type": "object",
+        "required": [
+          "node_types",
+          "edge_types",
+          "temporal"
+        ],
+        "properties": {
+          "node_types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "temporal": {
+            "$ref": "#/components/schemas/TemporalConstraint"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PutProjectionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "definition"
+            ],
+            "properties": {
+              "definition": {
+                "$ref": "#/components/schemas/ProjectionDefinitionInput"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "$ref": "#/components/schemas/ProjectionDefinitionInput"
+          }
+        ]
+      },
+      "ProjectionRecord": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "definition",
+          "created_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/ProjectionDefinition"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionList": {
+        "type": "object",
+        "required": [
+          "graph",
+          "projections"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "projections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionRecord"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionVersions": {
+        "type": "object",
+        "required": [
+          "name",
+          "versions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionRecord"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionDeleted": {
+        "type": "object",
+        "required": [
+          "name",
+          "deleted"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionSubgraphNode": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectionSubgraphEdge": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "from",
+          "to",
+          "weight"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResolvedProjection": {
+        "type": "object",
+        "required": [
+          "graph",
+          "projection",
+          "version",
+          "revision",
+          "digest",
+          "nodes",
+          "edges"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "projection": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionSubgraphNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionSubgraphEdge"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AliasVerdict": {
+        "type": "string",
+        "enum": [
+          "same",
+          "distinct"
+        ]
+      },
+      "AliasEntry": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "verdict",
+          "at"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/AliasVerdict"
+          },
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AliasLogResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "entries"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AliasEntry"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AliasEntryInput": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "verdict"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/AliasVerdict"
+          },
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CommitAliasesRequest": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AliasEntryInput"
+            }
+          }
+        }
+      },
+      "CommitAliasesResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "committed",
+          "entries"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "committed": {
+            "type": "integer"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AliasEntry"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceTurn": {
+        "type": "object",
+        "required": [
+          "id",
+          "namespace",
+          "sessionKey",
+          "pos",
+          "role",
+          "at",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "sessionKey": {
+            "type": "string"
+          },
+          "pos": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordSourceTurnRequest": {
+        "type": "object",
+        "required": [
+          "session_key",
+          "role",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "observation_id": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "RecordSourceTurnResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "stored",
+          "duplicate",
+          "filtered",
+          "turn"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "filtered": {
+            "type": "boolean"
+          },
+          "turn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceTurn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SourceTurnListResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "turns",
+          "missing"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceTurn"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "BumpRecurrenceRequest": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RecurrenceCounters": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "firstSeen": {
+            "type": "string"
+          },
+          "lastSeen": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "RecurrenceBumpResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "recurrence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/RecurrenceCounters"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProvenanceSearchRequest": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exclude_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "ProvenanceCandidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "score",
+          "locator",
+          "content",
+          "frontmatter"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "locator": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "frontmatter": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProvenanceSearchResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "degraded",
+          "candidates"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degraded_reason": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvenanceCandidate"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotMemory": {
+        "type": "object",
+        "required": [
+          "id",
+          "locator",
+          "frontmatter",
+          "content"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "string"
+          },
+          "frontmatter": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotEntity": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "importance",
+          "degree"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "subtype": {
+            "type": "string"
+          },
+          "importance": {
+            "type": "number"
+          },
+          "validAt": {
+            "type": "string"
+          },
+          "invalidAt": {
+            "type": "string"
+          },
+          "degree": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExtractionSnapshotResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "asOf",
+          "asOfMs",
+          "corpus",
+          "entities",
+          "aliases"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "asOfMs": {
+            "type": "number"
+          },
+          "corpus": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotMemory"
+            }
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotEntity"
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AliasEntry"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphSeedInput": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GraphTraverseRequest": {
+        "type": "object",
+        "required": [
+          "seeds"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/GraphSeedInput"
+            }
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "max_hops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "beam_width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "min_score": {
+            "type": "number",
+            "minimum": 0
+          },
+          "hop_decay": {
+            "type": "number"
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphTraversalHit": {
+        "type": "object",
+        "required": [
+          "id",
+          "score",
+          "hops"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "hops": {
+            "type": "integer"
+          },
+          "via": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphTraversalTelemetry": {
+        "type": "object",
+        "required": [
+          "deepest_hop",
+          "exhausted",
+          "nodes_visited",
+          "edges_walked",
+          "skipped_by_max_nodes",
+          "capped_by_max_nodes",
+          "stopped_by_max_edges",
+          "culled_by_score",
+          "evicted_by_beam"
+        ],
+        "properties": {
+          "deepest_hop": {
+            "type": "integer"
+          },
+          "exhausted": {
+            "type": "boolean"
+          },
+          "nodes_visited": {
+            "type": "integer"
+          },
+          "edges_walked": {
+            "type": "integer"
+          },
+          "skipped_by_max_nodes": {
+            "type": "integer"
+          },
+          "capped_by_max_nodes": {
+            "type": "integer"
+          },
+          "stopped_by_max_edges": {
+            "type": "boolean"
+          },
+          "culled_by_score": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "evicted_by_beam": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphTraverseResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "hits",
+          "telemetry"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphTraversalHit"
+            }
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/GraphTraversalTelemetry"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPathRequest": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "max_hops": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphPath": {
+        "type": "object",
+        "required": [
+          "nodes",
+          "via",
+          "hops",
+          "score"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "via": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "hops": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPathResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "found"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "path": {
+            "$ref": "#/components/schemas/GraphPath"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unreachable",
+              "budget_spent"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPageRankRequest": {
+        "type": "object",
+        "required": [
+          "seeds"
+        ],
+        "properties": {
+          "seeds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/GraphSeedInput"
+            }
+          },
+          "edge_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edge_weights": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming",
+              "both"
+            ]
+          },
+          "damping": {
+            "type": "number"
+          },
+          "tolerance": {
+            "type": "number"
+          },
+          "max_iters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_nodes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_edges": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "as_of": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphPageRankScore": {
+        "type": "object",
+        "required": [
+          "id",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphPageRankResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "as_of",
+          "iterations",
+          "converged",
+          "scores"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "iterations": {
+            "type": "integer"
+          },
+          "converged": {
+            "type": "boolean"
+          },
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphPageRankScore"
+            }
           }
         },
         "additionalProperties": false

@@ -417,7 +417,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 }
 
-fn ensure_screened(verdict: ScrubVerdict) -> Result<(), Fault> {
+pub(crate) fn ensure_screened(verdict: ScrubVerdict) -> Result<(), Fault> {
     if verdict.store {
         return Ok(());
     }

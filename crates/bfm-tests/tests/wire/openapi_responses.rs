@@ -464,7 +464,11 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
 
-    run("GET /v1/graphs", call(port, "GET", "/v1/graphs", None).await, &d);
+    run(
+        "GET /v1/graphs",
+        call(port, "GET", "/v1/graphs", None).await,
+        &d,
+    );
     let onto_created = call(
         port,
         "POST",
@@ -529,6 +533,10 @@ async fn real_responses_match_their_documented_schemas() {
         .as_str()
         .unwrap_or_else(|| panic!("node id: {:?}", mutated.body))
         .to_owned();
+    let node_b_id = mutated.body["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("node b id: {:?}", mutated.body))
+        .to_owned();
     let edge_id = mutated.body["results"][2]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("edge id: {:?}", mutated.body))
@@ -584,6 +592,240 @@ async fn real_responses_match_their_documented_schemas() {
             "POST",
             "/v1/graphs/data_oapi/vectors/search",
             Some(&json!({"space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    let mem_written = call(
+        port,
+        "POST",
+        "/v1/graphs/data_oapi/mutate",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Amber cache runs on sqlite.",
+                "category": "fact",
+                "entity_ref": "amber",
+                "session_key": "sess-oapi",
+                "sources": [{"id": "obs-oapi-1", "observedAt": "2026-06-01T00:00:00.000Z"}]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(mem_written.status, 200, "{:?}", mem_written.body);
+    let mem_id = mem_written.body["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("mem id: {:?}", mem_written.body))
+        .to_owned();
+    run(
+        "POST /v1/graphs/{graph}/aliases",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/aliases",
+            Some(&json!({"entries": [{"from": "amber_cache", "to": "amber", "verdict": "same"}]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/aliases",
+        call(port, "GET", "/v1/graphs/data_oapi/aliases", None).await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/source-turns",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/source-turns",
+            Some(&json!({
+                "observation_id": "obs-oapi-1",
+                "session_key": "sess-oapi",
+                "role": "user",
+                "text": "Amber cache runs on sqlite."
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/source-turns",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/source-turns?ids=turn-obs-oapi-1",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/source-turns/{id}",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/source-turns/turn-obs-oapi-1",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/nodes/{id}/recurrence",
+        call(
+            port,
+            "POST",
+            &format!("/v1/graphs/data_oapi/nodes/{mem_id}/recurrence"),
+            Some(&json!({})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/corrections/candidates",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/corrections/candidates",
+            Some(&json!({"query": "amber sqlite", "sessions": ["sess-oapi"]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/extraction/snapshot",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/extraction/snapshot",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/search/lexical",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/search/lexical",
+            Some(&json!({"text": "Ada", "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/search/hybrid",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/search/hybrid",
+            Some(&json!({"text": "Ada", "space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/query",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/query",
+            Some(&json!({"type": "person", "where": {"name": "Ada"}, "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/traverse",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/traverse",
+            Some(&json!({"seeds": [node_id]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/paths",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/paths",
+            Some(&json!({"from": node_id, "to": node_b_id})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/pagerank",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/pagerank",
+            Some(&json!({"seeds": [node_id]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "PUT /v1/graphs/{graph}/projections/{id}",
+        call(
+            port,
+            "PUT",
+            "/v1/graphs/data_oapi/projections/people",
+            Some(&json!({
+                "definition": {
+                    "node_types": ["person"],
+                    "edge_types": { "knows": 1.5 },
+                    "temporal": { "kind": "any" }
+                }
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections",
+        call(port, "GET", "/v1/graphs/data_oapi/projections", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}",
+        call(port, "GET", "/v1/graphs/data_oapi/projections/people", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}/versions",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/projections/people/versions",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}/resolve",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/projections/people/resolve",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "DELETE /v1/graphs/{graph}/projections/{id}",
+        call(
+            port,
+            "DELETE",
+            "/v1/graphs/data_oapi/projections/people",
+            None,
         )
         .await,
         &d,
