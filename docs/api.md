@@ -1,171 +1,277 @@
 # HTTP API
 
-JSON over HTTP on port 8787. [openapi.json](openapi.json) lists every route.
-Errors answer `{error: {code, message}}` with a stable `code`.
+JSON over HTTP on port `8787` (default). [openapi.json](openapi.json) is the authoritative schema for every route, parameter, and response body. Errors return `{"error": {"code": "...", "message": "..."}}` with a stable `code`.
 
-## Link facts to an entity
+When `auth_mode = "tokens"` is enabled, every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. Service tokens with `delegate = true` may also send `BFM-On-Behalf-Of: <origin_token_id>` to operate within the intersection of both tokens' grants while attributing writes to the origin token.
 
-`entityRef` puts a memory on an entity node. Every memory with
-`project:orbit` hangs off `entity:project:orbit`, and recall walks those edges.
+Most read, search, query, projection, and graph-algorithm endpoints accept two optional point-in-time filters:
 
-```bash
-curl -fsS localhost:8787/v1/memories -H 'Content-Type: application/json' \
-  -d '{"content":"Orbit stores everything in PostgreSQL 18.","category":"decision",
-       "entityRef":"project:orbit","structuredAttributes":{"owner":"platform"}}'
+- `revision` (integer): pin an exact graph commit (transaction time).
+- `as_of` (RFC 3339 timestamp): filter to nodes and edges valid at that instant (valid time).
 
-curl -fsS localhost:8787/v1/memories -H 'Content-Type: application/json' \
-  -d '{"content":"Orbit deploys go through Coolify.","category":"fact","entityRef":"project:orbit"}'
-```
+## Graphs
 
-## Say where a memory came from
+BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, vector spaces, projections, community runs, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
-A direct write can carry its evidence. `sources` records where the claim came
-from: each source needs a `quote` (2,000 characters at most), an `id` or a
-`url`, and may add `kind`, `title`, `author`, `channel`, `observedAt` and
-`turnId`. `links` draws edges to stored memories: `kind` is `supports`,
-`contradicts`, `elaborates`, `corrects` or `relation`, `targetId` names a
-memory the caller can read, a `relation` link needs a `label`, and `weight`
-from 0 to 1 is optional. Both are stored on the memory under `sources` and
-`links`, the keys extraction writes.
+| Method & Path               | Scope          | Purpose                                         |
+| --------------------------- | -------------- | ----------------------------------------------- |
+| `GET /v1/graphs`            | `admin`        | List all graphs in the catalog                  |
+| `POST /v1/graphs`           | `graph-create` | Create a named graph with an ontology binding   |
+| `GET /v1/graphs/{graph}`    | `read`         | Inspect a graph, its ontology, and `revision`   |
+| `DELETE /v1/graphs/{graph}` | `admin`        | Drop a graph and its PostgreSQL schema          |
+
+`POST /v1/graphs` accepts `name` and an optional `ontology` binding: `"default"`, `"none"`, `"metamodel"`, or `{"graph": "<source_graph>", "revision": <n>}` to bind to another graph's ontology.
 
 ```bash
-curl -fsS localhost:8787/v1/memories -H 'Content-Type: application/json' \
-  -d '{"content":"Orbit moves off Redis in Q3.","category":"decision","idempotencyKey":"orbit-redis-1",
-       "sources":[{"kind":"slack","url":"https://example.test/archives/C1/p17","author":"ada",
-                   "quote":"we are moving Orbit off Redis next quarter"}],
-       "links":[{"kind":"contradicts","targetId":"mem-c54d686ee84cb4196aa70fc8"},
-                {"kind":"relation","label":"rests_on","targetId":"mem-0b1f2a3c4d5e6f708192a3b4","weight":0.4}]}'
-```
-
-An unknown link kind, a target that is not stored, a missing label or an
-overlong quote refuses the whole write with `400`. A write that repeats a stored
-memory or an `idempotencyKey` answers `duplicate: true` and stores nothing, so
-its sources and links are not added to the memory already held.
-
-## Add links to a stored memory
-
-`POST /v1/memories/{id}/links` adds links from a memory that is already stored.
-`links` takes the entries a write takes, so a link back to a memory written
-later can close a cycle. The memory is changed in place and the reply is the
-updated memory.
-
-```bash
-curl -fsS localhost:8787/v1/memories/mem-c54d686ee84cb4196aa70fc8/links \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs \
   -H 'Content-Type: application/json' \
-  -d '{"links":[{"kind":"supports","targetId":"mem-0b1f2a3c4d5e6f708192a3b4"}]}'
+  -d '{"name": "orbit", "ontology": "default"}'
+
+curl -fsS http://127.0.0.1:8787/v1/graphs/orbit
 ```
 
-A link the memory already holds, by `kind` and `targetId`, is kept as stored,
-so sending it again changes nothing. An invalid link, a link to the memory
-itself or a target that is not stored refuses the whole request with `400`, and
-an unknown `{id}` answers `404`. A memory holds at most 50 links.
+## Ontologies
 
-## Change a memory's attributes
+Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension in JSON or TOML. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
 
-`PATCH /v1/memories/{id}` merges keys into `structuredAttributes`. A string
-sets a key, `null` removes it and keys left out are kept. The memory is changed
-in place: same id, same content, no new memory. Each change is appended to the
-memory's `attributeEdits` with the instant, the keys set and removed, and the
-values they replaced; the newest 50 are kept.
+| Method & Path                            | Scope            | Query params                       | Purpose                              |
+| ---------------------------------------- | ---------------- | ---------------------------------- | ------------------------------------ |
+| `GET /v1/graphs/{graph}/ontology`        | `read`           | `format=json\|toml`, `revision=<n>` | Export the graph's ontology document |
+| `POST /v1/graphs/{graph}/ontology/import`| `ontology-admin` | `format=json\|toml`                | Import a JSON or TOML ontology       |
 
 ```bash
-curl -fsS -X PATCH localhost:8787/v1/memories/mem-c54d686ee84cb4196aa70fc8 \
+# Export as JSON (or ?format=toml)
+curl -fsS 'http://127.0.0.1:8787/v1/graphs/orbit/ontology?format=json'
+
+# Import a custom ontology (JSON)
+curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import?format=json' \
   -H 'Content-Type: application/json' \
-  -d '{"structuredAttributes":{"owner":"platform","draft":null}}'
+  -d '{
+    "name": "orbit-ops",
+    "node_types": [
+      {"name": "service", "description": "A deployed service"},
+      {"name": "incident", "description": "A production incident"}
+    ],
+    "edge_types": [
+      {"name": "affects", "from": ["incident"], "to": ["service"], "weight": 0.8}
+    ]
+  }'
 ```
 
-A patch does not supersede anything by itself. Supersession compares a new
-write's `entityRef` and attributes with the stored ones, so a patched memory is
-matched on its new attributes by later writes.
+## Atomic mutation batches
 
-## Read a replaced memory
+`POST /v1/graphs/{graph}/mutate` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results.
 
-`GET /v1/memories/{id}` returns a replaced memory with `status: "superseded"`
-and `supersededBy` naming its successor, so a trail can show what was replaced.
-A forgotten memory answers `404`. Lists, search and recall return current
-memories only.
+Supported `operations` entries (`"op"` field):
 
-## See what was contradicted
+| `op`                | Key fields                                                                                                    | Behavior                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `write`             | `content`, `category`, `entity_ref?`, `subject?`, `structured_attributes?`, `tags?`, `valid_at?`, `observed_at?`, `confidence?`, `sources?`, `links?`, `condition?` | Write a memory node with optional `condition`: `"always"` (default), `"if_absent_by_hash"`, or `"supersede_by_key"` / `{"supersede_by_key": {"cause": "direct"\|"correction"\|"dependency"}}` |
+| `add_node`          | `type`, `ref_id?`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                   | Create a typed graph node. `ref_id` lets later `add_edge` ops in the same batch reference it  |
+| `set_node`          | `id`, `type`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                        | Create a new version of an open node                                                          |
+| `close_node`        | `id`                                                                                                          | Close an open node and its incident edges at this revision                                    |
+| `add_edge`          | `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                | Create a typed edge between existing node IDs or intra-batch `ref_id`s                        |
+| `set_edge`          | `id`, `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                          | Create a new version of an open edge                                                          |
+| `close_edge`        | `id`                                                                                                          | Close an open edge at this revision                                                           |
+| `retract`           | `target_id`, `cause?`, `reason?`, `session_key?`, `trigger?`                                                  | Retract a node (`cause`: `"direct"`, `"correction"`, or `"dependency"`)                       |
+| `add_links`         | `target_id`, `links`                                                                                          | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node |
+| `update_attributes` | `target_id`, `patch`                                                                                          | Merge keys into `structured_attributes` (`null` removes a key)                                |
 
-`GET /v1/memories/changes` lists what changed over a window. A `contradicted`
-change names both sides and the edge between them:
+```bash
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/mutate \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "idempotency_key": "orbit-init-1",
+    "operations": [
+      {
+        "op": "add_node",
+        "ref_id": "svc-api",
+        "type": "service",
+        "properties": {"name": "orbit-api", "owner": "platform"}
+      },
+      {
+        "op": "add_node",
+        "ref_id": "inc-42",
+        "type": "incident",
+        "properties": {"title": "Redis OOM on retry queue", "severity": "p1"}
+      },
+      {
+        "op": "add_edge",
+        "type": "affects",
+        "from": "inc-42",
+        "to": "svc-api"
+      },
+      {
+        "op": "write",
+        "content": "Orbit moved its job queue from Redis to PostgreSQL 18.",
+        "category": "decision",
+        "entity_ref": "project:orbit",
+        "structured_attributes": {"owner": "platform"},
+        "condition": {"supersede_by_key": {"cause": "direct"}},
+        "sources": [{"kind": "slack", "url": "https://example.test/p17", "quote": "moving Orbit off Redis"}]
+      }
+    ]
+  }'
+```
+
+## Reading and erasing nodes and edges
+
+| Method & Path                         | Scope   | Query params                                      | Purpose                                                   |
+| ------------------------------------- | ------- | ------------------------------------------------- | --------------------------------------------------------- |
+| `GET /v1/graphs/{graph}/nodes`        | `read`  | `type`, `limit`, `revision`, `as_of`              | List nodes in a graph                                     |
+| `GET /v1/graphs/{graph}/nodes/{id}`   | `read`  | `revision`, `as_of`                               | Read a single node                                        |
+| `DELETE /v1/graphs/{graph}/nodes/{id}`| `erase` | —                                                 | Hard-erase a node, all its versions, vectors, and derived rows |
+| `GET /v1/graphs/{graph}/edges`        | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of`| List edges in a graph                                     |
+| `GET /v1/graphs/{graph}/edges/{id}`   | `read`  | `revision`, `as_of`                               | Read a single edge                                        |
+| `GET /v1/graph`                       | `read`  | `asOf`, `attributes`                              | Read the `default` graph snapshot (nodes and edges)       |
+
+`DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node, its versions, and its vectors across all embedding spaces. Point-in-time backups taken before an erase remain immutable until those snapshots expire or are deleted.
+
+## Retrieval primitives
+
+Every retrieval route is graph-scoped and supports `revision` and `as_of` (and `timeout_ms` on search/query routes).
+
+### Lexical search
+
+`POST /v1/graphs/{graph}/search/lexical` searches node text with full-text ranking (no embedding model required).
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/lexical \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "PostgreSQL job queue", "limit": 10}'
+```
+
+### Vector storage and search
+
+Callers can attach vectors directly to any node in a named vector space (even when `embedding_driver = "none"`), and search either by `text` (using the configured embedding driver) or by caller-supplied `space` + `vector`:
+
+- `PUT /v1/graphs/{graph}/nodes/{id}/vectors` (scope `write`): body `{"space": {"id": "custom-384", "model": "...", "dimensions": 384}, "vector": [...]}`.
+- `POST /v1/graphs/{graph}/vectors/search` (scope `read`): body `{"text": "..."}` or `{"space": "custom-384", "vector": [...], "limit": 10}`.
+
+### Hybrid search
+
+`POST /v1/graphs/{graph}/search/hybrid` combines lexical, vector, and optional community scores with explicit `weights` (`lexical`, `vector`, `community`).
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/hybrid \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "job queue datastore", "weights": {"lexical": 0.4, "vector": 0.6}, "limit": 10}'
+```
+
+### Structured node query
+
+`POST /v1/graphs/{graph}/query` filters nodes by `type` and property predicates in `where`, with `order_by`, `order` (`"asc"` or `"desc"`), and `limit`.
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/query \
+  -H 'Content-Type: application/json' \
+  -d '{"type": "service", "where": {"owner": "platform"}, "order_by": "name", "order": "asc", "limit": 20}'
+```
+
+### Traversal, path discovery, and PageRank
+
+- `POST /v1/graphs/{graph}/traverse` — Best-first neighborhood traversal from `seeds` (array of node IDs or `{"id": "...", "score": 1.0}`), with `edge_types`, `edge_weights`, `direction` (`"outgoing"`, `"incoming"`, `"both"`), `max_hops`, `beam_width`, `min_score`, `hop_decay`, `max_nodes`, `max_edges`.
+- `POST /v1/graphs/{graph}/paths` — Shortest-path discovery between `from` and `to`, with `edge_types`, `edge_weights`, `direction`, `max_hops`, `max_nodes`, `max_edges`.
+- `POST /v1/graphs/{graph}/pagerank` — Personalized PageRank from `seeds`, with `edge_types`, `edge_weights`, `direction`, `damping`, `tolerance`, `max_iters`, `max_nodes`, `max_edges`, `limit`.
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
+  -H 'Content-Type: application/json' \
+  -d '{"seeds": ["node_1"], "edge_types": ["affects"], "direction": "both", "max_hops": 2, "beam_width": 20}'
+
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/paths \
+  -H 'Content-Type: application/json' \
+  -d '{"from": "node_1", "to": "node_9", "max_hops": 4}'
+
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/pagerank \
+  -H 'Content-Type: application/json' \
+  -d '{"seeds": [{"id": "node_1", "score": 1.0}], "damping": 0.85, "limit": 10}'
+```
+
+### Community-aware retrieval
+
+`search/lexical`, `vectors/search`, `search/hybrid`, and `query` accept an optional `community` object referencing a stored community run:
 
 ```json
 {
-  "kind": "contradicted",
-  "id": "mem-c54d686ee84cb4196aa70fc8",
-  "at": "2026-03-01T10:00:00.000Z",
-  "contradictedBy": ["mem-9e8d7c6b5a4f3e2d1c0b9a88"],
-  "edge": {
-    "from": "mem-9e8d7c6b5a4f3e2d1c0b9a88",
-    "to": "mem-c54d686ee84cb4196aa70fc8",
-    "kind": "contradicts",
-    "weight": 0.85
+  "text": "retry queue",
+  "community": {
+    "run_id": "crun_01...",
+    "level": 0,
+    "expand": true,
+    "community_ids": [2, 5],
+    "weight": 0.25
   }
 }
 ```
 
-## Feed it raw material
+- `community_id` or `community_ids` filters results to specific communities.
+- `expand: true` expands seed hits to all visible nodes sharing their communities.
+- `weight` (on lexical, vector, and hybrid search; or `weights.community` on hybrid search) boosts community peers and scores expanded hits.
 
-Most memories should come from what already happened. Send conversation turns
-and the server extracts facts, entities and the relations between them.
-`flush` extracts now instead of waiting for more turns. Extraction needs a model;
-see [configuration.md](configuration.md). Without a working key the call
-answers `503 unavailable` naming `llm_api_key`, and the turn is still kept and
-recalled as a source turn.
+### Prompt-ready recall
 
-```bash
-curl -fsS localhost:8787/v1/turns -H 'Content-Type: application/json' \
-  -d '{"sessionKey":"chat-42","role":"user","content":"We are moving Orbit off Redis, it keeps running out of memory.","flush":true}'
-```
-
-Documents, facts and events from other systems go through the queue.
-`externalId` makes a retry a duplicate instead of a second copy.
+`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Related routes: `GET /v1/recalls` (recall log), `POST /v1/recalls/feedback`, and `POST /v1/recalls/diagnoses`.
 
 ```bash
-curl -fsS localhost:8787/v1/ingest -H 'Content-Type: application/json' \
-  -d '{"items":[{"source":"wiki","kind":"document","externalId":"wiki:orbit-runbook",
-       "payload":{"title":"Orbit runbook","text":"Orbit is owned by the platform team. Rollbacks use the previous image tag."}}]}'
-
-curl -fsS 'localhost:8787/v1/ingest-log?limit=5'
+curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "How do we ship Orbit?", "maxHops": 2, "trace": true}'
 ```
 
-Streams of NDJSON go to `POST /v1/ingest/stream`; see [ingest.md](ingest.md).
+## Named projections
 
-## Read the graph
+Projections define reusable, versioned subgraph views over a graph's nodes, weighted edge types, and temporal window (`{"kind": "any"}`, `{"kind": "as_of", "at": "..."}`, or `{"kind": "within", "from": "...", "to": "..."}`).
 
-Memory nodes, entity nodes and the edges recall walks. `asOf` returns the graph
-as it was believed at that instant. Each edge carries `kind`, `weight` and
-`confidence`; a `relation` edge also carries its `label`, and an edge built
-from a written link carries the weight its writer gave it. Recall still walks
-an edge at the weight of its kind. `attributes=true` adds
-`structuredAttributes` to each memory node that has any.
+| Method & Path                                        | Scope            | Purpose                                           |
+| ---------------------------------------------------- | ---------------- | ------------------------------------------------- |
+| `GET /v1/graphs/{graph}/projections`                 | `read`           | List named projections                            |
+| `PUT /v1/graphs/{graph}/projections/{id}`            | `ontology-admin` | Create or publish a new version of a projection   |
+| `GET /v1/graphs/{graph}/projections/{id}`            | `read`           | Read a projection (optional `?version=<n>`)       |
+| `DELETE /v1/graphs/{graph}/projections/{id}`         | `ontology-admin` | Delete a projection                               |
+| `GET /v1/graphs/{graph}/projections/{id}/versions`   | `read`           | List all versions of a projection                 |
+| `GET /v1/graphs/{graph}/projections/{id}/resolve`    | `read`           | Resolve matching subgraph (`?version=<n>&revision=<r>`) |
 
 ```bash
-curl -fsS localhost:8787/v1/graph | jq '.edges[] | select(.to == "entity:project:orbit")'
-curl -fsS 'localhost:8787/v1/graph?asOf=2026-01-01T00:00:00Z' | jq '.nodes | length'
-curl -fsS 'localhost:8787/v1/graph?attributes=true' | jq '.nodes[] | select(.structuredAttributes)'
+curl -fsS -X PUT http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "definition": {
+      "node_types": ["service", "incident"],
+      "edge_types": {"affects": 1.0},
+      "temporal": {"kind": "any"}
+    }
+  }'
+
+curl -fsS http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents/resolve
 ```
 
-## Recall
+## Derived communities
+
+Community detection runs Leiden clustering over a graph revision (or over a named projection) and stores hierarchical levels and memberships as derived data without mutating canonical nodes or edges.
+
+| Method & Path                                                 | Scope   | Purpose                                                          |
+| ------------------------------------------------------------- | ------- | ---------------------------------------------------------------- |
+| `POST /v1/graphs/{graph}/communities/runs`                    | `read`  | Create or look up a Leiden run (`revision`, `projection`, `projection_version`, `resolution`, `max_iterations`, `max_nodes`, `max_edges`, `seed`) |
+| `GET /v1/graphs/{graph}/communities/runs`                     | `read`  | List stored community runs                                       |
+| `GET /v1/graphs/{graph}/communities/runs/{id}`                | `read`  | Inspect a run and its hierarchy level summaries                  |
+| `DELETE /v1/graphs/{graph}/communities/runs/{id}`             | `write` | Delete a stored run and its levels/memberships                   |
+| `POST /v1/graphs/{graph}/communities/runs/{id}/cancel`        | `read`  | Request cooperative cancellation of an in-flight run             |
+| `GET /v1/graphs/{graph}/communities/runs/{id}/levels`         | `read`  | Query hierarchy levels and parent-child community links          |
+| `GET /v1/graphs/{graph}/communities/runs/{id}/members`        | `read`  | Query node memberships (`?level=<n>&community=<c>`)              |
+| `GET /v1/graphs/{graph}/communities/evolution`                | `read`  | Compare two runs (`?from=<run_a>&to=<run_b>&level=<n>`): classifies `continued`, `split`, `merged`, `born`, `dissolved` |
 
 ```bash
-curl -fsS localhost:8787/v1/recalls -H 'Content-Type: application/json' \
-  -d '{"prompt":"How do we ship Orbit?","maxHops":2,"trace":true}'
-
-curl -fsS localhost:8787/v1/recalls -H 'Content-Type: application/json' \
-  -d '{"prompt":"Which datastore did Orbit use in March?","asOf":"2026-03-31T00:00:00Z"}'
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"projection": "incidents", "resolution": 1.0, "seed": 42}'
 ```
 
-`context` is Markdown packed under a token budget, ready for a prompt. `trace`
-returns the ranking behind it.
+## Ingestion, worker helpers, and lifecycle
 
-## Erase, purge, and backups
+Raw turns, documents, and external events go through the ingestion queue, which `bfm-worker` processes asynchronously and writes back via `/v1/graphs/{graph}/mutate`:
 
-`POST /v1/memories/erase` and `POST /v1/purge` remove the target memory, its
-node and source-turn vectors across configured and legacy embedding spaces, and
-scrub matching records in derived ledgers and logs (`corrections.jsonl`,
-`recall-feedback.jsonl`, `recall-log.jsonl`, `ingest-log.jsonl`, `audit.jsonl`).
-Point-in-time backups taken before an erase or purge are immutable snapshots
-and continue to retain the prior content until those backup snapshots expire or
-are deleted.
+- **Ingestion**: `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/ingest/stream`, `GET /v1/ingest-log`, `GET /v1/ingest-log/health`, `GET /v1/ingest-queue`, `GET /v1/ingest-queue/stats`, `POST /v1/ingest-queue/retry`, `GET /v1/activity`, `POST /v1/imports`, `GET /v1/imports/{id}`, `GET /v1/documents`. See [ingest.md](ingest.md).
+- **Worker & provenance helpers**: `GET/POST /v1/graphs/{graph}/aliases`, `POST/GET /v1/graphs/{graph}/source-turns`, `GET /v1/graphs/{graph}/source-turns/{id}`, `POST /v1/graphs/{graph}/nodes/{id}/recurrence`, `POST /v1/graphs/{graph}/corrections/candidates`, `GET /v1/graphs/{graph}/extraction/snapshot`.
+- **Lifecycle & purge**: `POST /v1/corrections/{id}/undo` (scope `lifecycle`) and `POST /v1/purges` (scope `erase`; dry-run first, then pass `apply: true` with `expect: <count>`).
+- **Operational**: `GET /v1/health`, `GET /v1/me`, `GET /v1/diagnostics`, `GET /v1/settings` (plus unauthenticated `/healthz` and `/readyz`).

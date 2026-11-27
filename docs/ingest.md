@@ -1,8 +1,12 @@
-# Ingesting into BFM
+# Ingesting into BFM and `bfm-worker`
 
-Anything that can send HTTP can feed BFM. A request is checked, saved in the ingest queue and answered at once; a worker does the slow part (extraction, import, writing) later. There is no source registry: a source is a free-text label you put on each item, and access is the same bearer token as every other route.
+BFM separates ingestion from the graph engine. The engine validates incoming items, persists them to the ingest queue, and returns immediately. Extraction, turn buffering, document chunking, and entity resolution run outside the engine in `bfm-worker`, which writes results back over HTTP using `POST /v1/graphs/{graph}/mutate` and the graph-scoped worker helper routes.
 
-Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queue. They call `POST /v1/turns` or the ACLP `input.submitted` event, which wait for the extracted count; the routes below do not wait.
+- When you run `bfm serve`, the CLI locates `bfm-worker` (via `BFM_WORKER_BIN`, next to the `bfm` binary, or on `PATH`) and spawns it automatically.
+- When you run `bfm serve --no-worker`, no worker starts. Queue-backed routes (`POST /v1/turns`, `POST /v1/ingest`, `POST /v1/imports`, `POST /v1/ingest-queue/retry`) return `503` (`unavailable`: `worker not running`), and `POST /v1/ingest/stream` rejects lines with reason `unavailable`.
+- In self-hosted or multi-process setups, run `bfm-worker` as a standalone process pointing at the engine URL and PostgreSQL database.
+
+Harness hooks and the ACLP endpoint (`listen_port + 1`) use the same queue via `POST /v1/turns` or ACLP `input.submitted`. There is no source registry: `source` is a free-text label on each item, and access uses the same bearer token as other routes.
 
 ## The envelope
 
@@ -21,19 +25,19 @@ Harness hooks and the ACLP endpoint (`listen_port + 1`) go through the same queu
 | Field        | Required | Meaning                                                                                |
 | ------------ | -------- | -------------------------------------------------------------------------------------- |
 | `source`     | yes      | Who sent it. Free text, up to 128 characters.                                          |
-| `kind`       | yes      | `turn`, `document`, `fact` or `event`.                                                 |
+| `kind`       | yes      | `turn`, `document`, `fact`, or `event`.                                                |
 | `externalId` | no       | Idempotency key within the source, up to 256 characters.                               |
 | `at`         | no       | ISO 8601 time of the item. Defaults to now. More than a day in the future is rejected. |
 | `session`    | turn     | The session the turn belongs to. Turns of one session are extracted together.          |
 | `actor`      | no       | A label for who acted. Defaults to the token id.                                       |
 | `payload`    | yes      | An object, up to 256 KiB, shaped by the kind.                                          |
 
-| Kind       | Payload                                                            | What happens                                                                                    |
-| ---------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's buffer and is extracted with the rest of the session after the idle window. |
-| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | A worker writes it as a memory through the same screening as `POST /v1/memories`.               |
-| `document` | `{text, title?, slug?, maxChunks?}`                                | A worker starts an import job. `path` and `url` sources are refused; send the text.             |
-| `event`    | `{text?, ...}`                                                     | Recorded in the ingest log and kept as a done queue item. It is never extracted.                |
+| Kind       | Payload                                                            | What happens                                                                                      |
+| ---------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's signal buffer and is extracted with the session after the idle flush window.  |
+| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | `bfm-worker` writes it through `POST /v1/graphs/{graph}/mutate` (`write` op).                     |
+| `document` | `{text, title?, slug?, maxChunks?}`                                | `bfm-worker` chunks and imports the text. `path` and `url` sources are refused; send the text.    |
+| `event`    | `{text?, ...}`                                                     | Recorded in the ingest log and marked done in the queue. Never sent to extraction.                |
 
 ## Send a batch
 
@@ -47,9 +51,9 @@ curl -fsS 'http://127.0.0.1:8787/v1/ingest' \
   ]}'
 ```
 
-A body that is one envelope instead of `{items: [...]}` is a batch of one. The batch holds at most `ingest_max_batch` items and `ingest_max_body_bytes` bytes.
+Sending a single envelope object instead of `{"items": [...]}` is treated as a batch of one. A batch holds at most `ingest_max_batch` items and `ingest_max_body_bytes` bytes.
 
-The answer lists each item by its position:
+The response reports each item by index:
 
 ```json
 {
@@ -73,20 +77,18 @@ The answer lists each item by its position:
 | 400    | The body is not JSON, or `items` is empty or not an array.                     |
 | 413    | The body is over `ingest_max_body_bytes` or the batch over `ingest_max_batch`. |
 | 429    | The queue holds `ingest_queue_max_depth` items. Retry after `Retry-After`.     |
+| 503    | The engine was started with `--no-worker`.                                     |
 
-Rejection reasons: `item_invalid`, `source_missing`, `source_too_long`, `kind_missing`, `kind_invalid`, `external_id_invalid`, `external_id_too_long`, `at_invalid`, `at_in_future`, `session_invalid`, `session_missing`, `payload_missing`, `payload_invalid`, `payload_too_large`, `role_invalid`, `content_missing`, `category_missing`, `text_missing`, `structured_attributes_invalid`, `document_source_unsupported` and `never_store` (a turn that matches a never-store rule).
+Rejection reasons: `item_invalid`, `source_missing`, `source_too_long`, `kind_missing`, `kind_invalid`, `external_id_invalid`, `external_id_too_long`, `at_invalid`, `at_in_future`, `session_invalid`, `session_missing`, `payload_missing`, `payload_invalid`, `payload_too_large`, `role_invalid`, `content_missing`, `category_missing`, `text_missing`, `structured_attributes_invalid`, `document_source_unsupported`, and `never_store` (a turn that matches a never-store rule).
 
-## Idempotency
+## Idempotency and backpressure
 
-The same source and `externalId` is accepted once. A resend answers `duplicate` with the id of the first item and changes nothing, so a sender can retry any request safely. A turn without an `externalId` is identified by its session, role, `at` and text, so a resend is a duplicate only when it repeats the same `at`; leave `at` out and every send is new. Other kinds without an `externalId` are not deduplicated by the queue.
+- **Idempotency:** The same `source` and `externalId` is accepted once; resending returns `duplicate` with the original id. A `turn` without an `externalId` is deduplicated by session, role, `at`, and text. Other kinds without an `externalId` are not deduplicated by the queue.
+- **Backpressure:** `depth` is the count of waiting or claimed items and `credit` is how many more items the queue will accept, capped at `ingest_max_batch`. When full, the batch is refused with `429` and `Retry-After: 30`.
 
-## Backpressure
+## NDJSON stream
 
-`depth` is the number of items waiting or claimed and `credit` is how many more items the queue will take, capped at `ingest_max_batch`. A sender that keeps `credit` above zero never sees a 429. When the queue is full the whole batch is refused with 429 and `Retry-After: 30`, and nothing in it is saved.
-
-## Stream
-
-`POST /v1/ingest/stream` takes one envelope per line (NDJSON) over a request that stays open, and answers with one NDJSON line per item as it is queued.
+`POST /v1/ingest/stream` accepts one envelope per line (NDJSON) over a chunked request and writes one NDJSON result line per item:
 
 ```bash
 { echo '{"source":"ci","kind":"event","payload":{"text":"step 1"}}'; sleep 1;
@@ -102,20 +104,60 @@ The same source and `externalId` is accepted once. A resend answers `duplicate` 
 {"done":true,"lines":2,"accepted":1,"duplicate":0,"rejected":1,"retry":0}
 ```
 
-- Lines are queued in batches of up to `ingest_max_batch`, and after each batch the stream sends `{"credit": n}`. A sender that waits for credit before sending more never fills the queue. When the server stops reading, TCP slows the sender.
-- A bad line is rejected with its line number and the stream goes on. A line over 1 MiB is rejected as `line_too_long`.
-- A full queue answers `{"line":n,"status":"retry","reason":"queue_full"}` for each item of the batch and `{"credit":0,"retryAfter":30}`. Send those lines again later.
-- The stream ends with a `done` line at EOF. It ends early with `"done":false` and an `error` of `idle_timeout` after `ingest_stream_idle_secs` without data, or `stream_item_limit` after `ingest_stream_max_items` items.
-- A request without a bearer token needs `Content-Type: application/x-ndjson` (or `application/json`).
+- Lines are queued in batches of up to `ingest_max_batch`, emitting `{"credit": n}` after each batch.
+- A malformed line is rejected with its line number and the stream continues. Lines over 1 MiB fail with `line_too_long`.
+- A full queue emits `{"line":n,"status":"retry","reason":"queue_full"}` and `{"credit":0,"retryAfter":30}`.
+- The stream ends with `done: true` at EOF, or `done: false` on `idle_timeout` (`ingest_stream_idle_secs`) or `stream_item_limit` (`ingest_stream_max_items`).
+
+## Running `bfm-worker` standalone
+
+`bfm-worker` is a standalone binary that polls its own PostgreSQL schema (`bfm_worker` by default, automatically draining any legacy rows from `bfm.ingest_queue` unless `--no-legacy-migrate` is set) and calls the engine HTTP API via the Rust SDK (`bfm`).
+
+```bash
+bfm-worker \
+  --database-url "$BFM_DATABASE_URL" \
+  --server-url http://127.0.0.1:8787 \
+  --token "$BFM_WORKER_TOKEN" \
+  --provider openai \
+  --llm-base-url https://api.openai.com/v1 \
+  --llm-model gpt-4.1-mini \
+  --llm-api-key "$BFM_LLM_API_KEY"
+```
+
+When `auth_mode = "tokens"` is active on the engine, give `bfm-worker` a non-admin service token with `delegate = true` and the required per-graph grants (`read`, `write`). The worker forwards `BFM-On-Behalf-Of` for origin-attributed writes.
+
+| Flag                              | Environment variable     | Default                 | Meaning                                                                             |
+| --------------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------- |
+| `--config <PATH>`                 | `BFM_WORKER_CONFIG`      | none                    | Worker JSON config file (loaded before env and CLI overrides)                       |
+| `--database-url <DSN>`            | `BFM_DATABASE_URL`       | required                | PostgreSQL connection URL                                                           |
+| `--server-url <URL>`              | `BFM_SERVER_URL`         | `http://127.0.0.1:8787` | BFM engine HTTP base URL                                                            |
+| `--token <TOKEN>`                 | `BFM_WORKER_TOKEN`       | none                    | Bearer token for the engine HTTP API                                                |
+| `--worker-schema <NAME>`          | `BFM_WORKER_SCHEMA`      | `bfm_worker`            | PostgreSQL schema owned by the worker                                               |
+| `--engine-schema <NAME>`          | `BFM_ENGINE_SCHEMA`      | `bfm`                   | Legacy engine schema to drain `ingest_queue` from                                   |
+| `--no-legacy-migrate`             | —                        | off                     | Skip migrating rows from the legacy engine `ingest_queue` table                     |
+| `--graph <NAME>`                  | `BFM_DEFAULT_GRAPH`      | `default`               | Default target graph for items without an explicit graph                            |
+| `--provider <NAME>`               | `BFM_WORKER_PROVIDER`    | `passthrough` (or `openai` if base URL + model are set) | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `agy`, or `pi` |
+| `--llm-base-url <URL>`            | `BFM_LLM_BASE_URL`       | none                    | OpenAI-compatible chat completions base URL                                         |
+| `--llm-model <MODEL>`             | `BFM_LLM_MODEL`          | none                    | Model name for OpenAI or harness provider                                           |
+| `--llm-api-key <KEY>`             | `BFM_LLM_API_KEY`        | none                    | API key for OpenAI-compatible provider                                              |
+| `--harness-bin <PATH>`            | `BFM_HARNESS_BIN`        | none                    | Override path for a harness CLI binary                                              |
+| `--graph-instructions <G>=<TEXT>` | `BFM_GRAPH_INSTRUCTIONS` | none                    | Per-graph extraction instructions (repeatable; JSON map in env)                     |
+| `--poll-ms <MS>`                  | —                        | `1000`                  | Queue poll interval in milliseconds                                                 |
+| `--idle-flush-ms <MS>`            | —                        | `30000`                 | Signal buffer idle flush interval in milliseconds                                   |
+| `--batch-size <N>`                | —                        | `32`                    | Maximum queue items claimed per tick                                                |
+| `--once`                          | —                        | off                     | Run one migration + drain + flush pass and exit                                     |
 
 ## From the command line and MCP
 
 ```bash
 bfm ingest --file items.ndjson --source billing --kind fact
 bfm ingest --file items.ndjson --stream
+bfm ingest-queue stats
+bfm ingest-queue --status failed
+bfm ingest-queue retry
 ```
 
-`bfm ingest` reads JSON (an array, an `{items: [...]}` object or one envelope) or NDJSON from `--file` or standard input, fills `source` and `kind` where an item lacks them, and posts it to the running daemon in batches. It exits non-zero when any item is rejected. The MCP tool `ingest` takes the same `items`.
+`bfm ingest` reads JSON (an array, `{"items": [...]}`, or one envelope) or NDJSON from `--file` or stdin, fills `source` and `kind` where missing, and posts batches to the running server. It exits non-zero if any item is rejected. The MCP tool `ingest` accepts the same `items`.
 
 ## Limits
 
@@ -126,6 +168,4 @@ bfm ingest --file items.ndjson --stream
 | `ingest_stream_idle_secs` | `60`      | Seconds without data before a stream is closed     |
 | `ingest_stream_max_items` | `1000000` | Items one stream may carry                         |
 
-The queue limit `ingest_queue_max_depth` is in [configuration.md](configuration.md).
-
-A fact or document that fails is retried with a growing delay and parked as failed after 8 attempts. `bfm ingest-queue --status failed` lists them and `bfm ingest-queue retry` puts them back. A document import that starts but fails later is reported by its import job, not by the queue item.
+`ingest_queue_max_depth` (default `10000`) is documented in [configuration.md](configuration.md). Failing items retry with backoff and park as `failed` after 8 attempts.
