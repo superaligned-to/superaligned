@@ -7,7 +7,7 @@ const SCHEMAS: &str = include_str!("../openapi/schemas.json");
 
 pub const COMMITTED: &str = include_str!("../../../docs/openapi.json");
 
-const ERRORS: [(u16, &str, &str); 8] = [
+const ERRORS: [(u16, &str, &str); 9] = [
     (
         400,
         "InvalidRequest",
@@ -43,6 +43,11 @@ const ERRORS: [(u16, &str, &str); 8] = [
         503,
         "Unavailable",
         "A dependency is not ready, such as the embedding provider. Code unavailable.",
+    ),
+    (
+        504,
+        "TimedOut",
+        "The call exceeded its time limit. Code unavailable.",
     ),
 ];
 

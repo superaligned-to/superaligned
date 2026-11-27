@@ -44,7 +44,7 @@ fn graph_json(graph: &Graph, revision: Option<i64>) -> Value {
     Value::Object(out)
 }
 
-fn node_json(node: &Node) -> Value {
+pub(super) fn node_json(node: &Node) -> Value {
     let mut out = Map::new();
     out.insert("id".to_owned(), Value::String(node.id.clone()));
     out.insert("type".to_owned(), Value::String(node.kind.clone()));
@@ -106,7 +106,7 @@ fn parse_revision_param(raw: Option<&str>) -> Result<Option<i64>, Fail> {
     Ok(Some(rev))
 }
 
-fn parse_as_of_param(raw: Option<&str>) -> Result<Option<f64>, Fail> {
+pub(super) fn parse_as_of_param(raw: Option<&str>) -> Result<Option<f64>, Fail> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
@@ -167,7 +167,7 @@ fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
     }
 }
 
-fn req_str<'a>(obj: &'a Map<String, Value>, field: &str, ctx: &str) -> Result<&'a str, Fail> {
+pub(super) fn req_str<'a>(obj: &'a Map<String, Value>, field: &str, ctx: &str) -> Result<&'a str, Fail> {
     obj.get(field)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -175,7 +175,7 @@ fn req_str<'a>(obj: &'a Map<String, Value>, field: &str, ctx: &str) -> Result<&'
         .ok_or_else(|| Fail::range(format!("{ctx}: {field} must be a non-empty string")))
 }
 
-fn opt_str(obj: &Map<String, Value>, field: &str) -> Result<Option<String>, Fail> {
+pub(super) fn opt_str(obj: &Map<String, Value>, field: &str) -> Result<Option<String>, Fail> {
     match obj.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -383,7 +383,7 @@ fn parse_mutate_request(c: &Call<'_>) -> Result<MutationBatchRequest, Fail> {
     })
 }
 
-fn parse_vector(val: Option<&Value>, field: &str) -> Result<Vec<f64>, Fail> {
+pub(super) fn parse_vector(val: Option<&Value>, field: &str) -> Result<Vec<f64>, Fail> {
     let arr = val
         .and_then(Value::as_array)
         .ok_or_else(|| Fail::range(format!("{field} must be an array of numbers")))?;
@@ -720,43 +720,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 "id": id,
                 "space": space.id,
                 "dimensions": space.dimensions,
-            })))
-        }
-        .await,
-        "POST /v1/graphs/{graph}/vectors/search" => async {
-            let read = c.permit::<Read>()?;
-            let space_id = c
-                .body
-                .get("space")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| Fail::range("space must be a non-empty string"))?;
-            let vector = parse_vector(c.body.get("vector"), "vector")?;
-            let limit = match c.body.get("limit") {
-                None | Some(Value::Null) => 10_usize,
-                Some(v) => {
-                    let n = v
-                        .as_u64()
-                        .ok_or_else(|| Fail::range("limit must be a positive integer"))?;
-                    if n == 0 || n > 1000 {
-                        return Err(Fail::range("limit must be between 1 and 1000"));
-                    }
-                    usize::try_from(n).unwrap_or(1000)
-                }
-            };
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let hits = svc
-                .nearest(read, space_id, &vector, limit)
-                .await
-                .map_err(fault)?;
-            let items: Vec<Value> = hits
-                .into_iter()
-                .map(|h| json!({ "id": h.id, "score": h.score }))
-                .collect();
-            Ok(Out::Json(json!({
-                "space": space_id,
-                "hits": items,
             })))
         }
         .await,

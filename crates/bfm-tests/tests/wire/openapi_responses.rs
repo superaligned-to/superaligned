@@ -589,6 +589,39 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "POST /v1/graphs/{graph}/search/lexical",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/search/lexical",
+            Some(&json!({"text": "Ada", "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/search/hybrid",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/search/hybrid",
+            Some(&json!({"text": "Ada", "space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/query",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/query",
+            Some(&json!({"type": "person", "where": {"name": "Ada"}, "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    run(
         "DELETE /v1/graphs/{graph}/nodes/{id}",
         call(
             port,

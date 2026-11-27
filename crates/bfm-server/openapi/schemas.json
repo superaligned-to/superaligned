@@ -1023,36 +1023,112 @@
   },
   "VectorSearchRequest": {
     "type": "object",
-    "required": ["space", "vector"],
     "properties": {
-      "space": { "type": "string" },
+      "text": { "type": "string", "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space." },
+      "space": { "type": "string", "description": "Vector space id when supplying an embedding." },
       "vector": {
         "type": "array",
-        "items": { "type": "number" }
+        "items": { "type": "number" },
+        "description": "Caller-supplied query embedding."
       },
-      "limit": { "type": "integer" }
+      "as_of": { "type": "string", "description": "ISO-8601 instant; defaults to now." },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
     }
   },
-  "VectorSearchHit": {
+  "GraphSearchHit": {
     "type": "object",
-    "required": ["id", "score"],
+    "required": ["id", "type", "score", "node"],
     "properties": {
       "id": { "type": "string" },
-      "score": { "type": "number" }
+      "type": { "type": "string" },
+      "score": { "type": "number" },
+      "lexical_rank": { "type": "integer", "minimum": 1 },
+      "vector_rank": { "type": "integer", "minimum": 1 },
+      "node": { "$ref": "#/components/schemas/GraphNodeRecord" }
     },
     "additionalProperties": false
   },
   "VectorSearchResponse": {
     "type": "object",
-    "required": ["space", "hits"],
+    "required": ["graph", "revision", "space", "hits", "degraded"],
     "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
       "space": { "type": "string" },
       "hits": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/VectorSearchHit" }
-      }
+        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+      },
+      "degraded": { "type": "boolean" },
+      "degraded_reason": { "type": "string" }
     },
     "additionalProperties": false
+  },
+  "LexicalSearchRequest": {
+    "type": "object",
+    "required": ["text"],
+    "properties": {
+      "text": { "type": "string" },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
+  },
+  "HybridSearchRequest": {
+    "type": "object",
+    "required": ["text"],
+    "properties": {
+      "text": { "type": "string" },
+      "space": { "type": "string" },
+      "vector": {
+        "type": "array",
+        "items": { "type": "number" }
+      },
+      "weights": {
+        "type": "object",
+        "properties": {
+          "lexical": { "type": "number", "minimum": 0 },
+          "vector": { "type": "number", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
+  },
+  "GraphSearchResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "hits", "degraded"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "space": { "type": "string" },
+      "hits": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+      },
+      "degraded": { "type": "boolean" },
+      "degraded_reason": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "NodeQueryRequest": {
+    "type": "object",
+    "properties": {
+      "type": { "type": "string" },
+      "where": { "type": "object", "additionalProperties": true },
+      "order_by": { "type": "string" },
+      "order": { "type": "string", "enum": ["asc", "desc"] },
+      "as_of": { "type": "string" },
+      "revision": { "type": "integer", "minimum": 0 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+    }
   },
   "OntologyDocument": {
     "type": "object",

@@ -103,7 +103,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 44] = [
+pub const ROUTES: [Route; 47] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -146,6 +146,9 @@ pub const ROUTES: [Route; 44] = [
     write("POST /v1/graphs/{graph}/mutate"),
     write("PUT /v1/graphs/{graph}/nodes/{id}/vectors"),
     read("POST /v1/graphs/{graph}/vectors/search"),
+    read("POST /v1/graphs/{graph}/search/lexical"),
+    read("POST /v1/graphs/{graph}/search/hybrid"),
+    read("POST /v1/graphs/{graph}/query"),
     read("GET /v1/graphs/{graph}/ontology"),
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
 ];

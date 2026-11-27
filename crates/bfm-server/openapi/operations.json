@@ -529,10 +529,37 @@
     "operationId": "graphs.vectors.search",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Search nearest nodes in a vector space",
+    "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
     "body": { "ref": "VectorSearchRequest", "required": true },
     "responses": { "200": { "ref": "VectorSearchResponse" } },
-    "errors": [400, 401, 403, 404]
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/search/lexical": {
+    "operationId": "graphs.search.lexical",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "BM25 search over visible nodes in a graph, optionally as of a revision or instant",
+    "body": { "ref": "LexicalSearchRequest", "required": true },
+    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/search/hybrid": {
+    "operationId": "graphs.search.hybrid",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
+    "body": { "ref": "HybridSearchRequest", "required": true },
+    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503, 504]
+  },
+  "POST /v1/graphs/{graph}/query": {
+    "operationId": "graphs.query",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Structured query over visible nodes by type and property filters, optionally as of a revision or instant",
+    "body": { "ref": "NodeQueryRequest", "required": true },
+    "responses": { "200": { "ref": "NodeList" } },
+    "errors": [400, 401, 403, 404, 503, 504]
   },
   "GET /v1/graphs/{graph}/ontology": {
     "operationId": "graphs.ontology.export",
