@@ -383,7 +383,28 @@ pub async fn migrate(
         }
         crate::postgres_vectors::install(client).await?;
     }
+    install_projections(client).await?;
     Ok(identity)
+}
+
+/// The projection definitions of a graph: one row per version of a named
+/// projection, kept as history. `deleted` marks the version that retired the
+/// name. Every statement is idempotent, so a store of any recognized version
+/// gains the table in place on its next open.
+pub const PROJECTION_STATEMENTS: [&str; 1] = [
+    "create table if not exists graph_projections (name text not null, version bigint not null, definition jsonb not null, deleted boolean not null default false, created_at timestamptz not null default now(), created_by text, primary key (name, version))",
+];
+
+/// Creates the projection table in the connection's schema. Idempotent, and
+/// run inside the migration transaction.
+pub async fn install_projections(client: &Client) -> Result<(), StoreError> {
+    for statement in PROJECTION_STATEMENTS {
+        client
+            .execute(statement, &[])
+            .await
+            .map_err(|error| StoreError::message(error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Creates the graph catalog in the connection's schema and lists graph

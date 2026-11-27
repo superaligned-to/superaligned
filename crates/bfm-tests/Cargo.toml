@@ -42,6 +42,10 @@ path = "tests/wire/frontmatter_golden.rs"
 name = "wire_graph_routes"
 path = "tests/wire/graph_routes.rs"
 
+[[test]]
+name = "wire_graph_projections"
+path = "tests/wire/graph_projections.rs"
+
 
 [[test]]
 name = "wire_search_golden"
