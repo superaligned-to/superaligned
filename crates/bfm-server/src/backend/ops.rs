@@ -1,13 +1,13 @@
 use bfm_memory::service::diagnose_recall;
 use bfm_service::activity::{ActivityRequest, UnlinkedInput};
 use bfm_service::fault::Fault;
-use bfm_service::service::{ConfirmRequest, IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn};
+use bfm_service::service::{IngestLogIn, IngestQueueIn, PurgeRequest, RecallLogIn};
 use bfm_store::port::StorageLike;
 use bfm_worker::service::{StartImport, Verdict};
 use serde_json::Value;
 
 use super::agent::recall_in;
-use super::agent_conv::{bflag, bnum, braw, list_response, n, obj, qstr, s};
+use super::agent_conv::{bflag, bnum, list_response, obj, qstr, s};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 use bfm_core::json::ser;
@@ -250,18 +250,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     true,
                     |page| Value::Array(page.iter().map(ser).collect()),
                 )
-            }
-            .await
-        }
-        "POST /v1/memories/confirm" => {
-            async {
-                let req = ConfirmRequest {
-                    ids: braw(body, "ids").unwrap_or(Value::Null),
-                };
-                svc.confirm(c.permit()?, &req)
-                    .await
-                    .map(|count| Out::Json(obj(vec![("confirmed", n(count as f64))])))
-                    .map_err(fault)
             }
             .await
         }

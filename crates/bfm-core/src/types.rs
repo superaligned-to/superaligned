@@ -219,8 +219,9 @@ impl MemoryLink {
     }
 }
 
-/// A memory record's frontmatter: the six required strings plus any key the
-/// writer or a foreign file carried, in key order.
+/// Internal memory-profile / migration frontmatter map: the six required
+/// strings plus any key the writer or a legacy file carried, in key order.
+#[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFrontmatter {
     fields: BTreeMap<String, Value>,
@@ -348,8 +349,9 @@ impl MemoryFrontmatter {
     }
 }
 
-/// A record as a backend hands it out: the opaque handle, the frontmatter and
-/// the body.
+/// Internal memory-profile / migration record: the opaque handle, the
+/// frontmatter and the body. Not part of the engine's public wire API.
+#[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFile {
     /// Backend-defined handle, stable across reads; nothing outside storage

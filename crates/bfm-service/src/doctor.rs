@@ -379,14 +379,16 @@ mod tests {
     async fn a_socket_failure_keeps_its_reason() {
         let outcome = probe_once(
             &FailingFetch,
-            "http://127.0.0.1:8787/v1/memories",
+            "http://127.0.0.1:8787/v1/graphs/default/nodes",
             &ProbeRequest::default(),
             5000,
         )
         .await;
         match outcome {
             ProbeOutcome::Unreachable(message) => {
-                assert!(message.starts_with("http://127.0.0.1:8787/v1/memories is unreachable"));
+                assert!(message.starts_with(
+                    "http://127.0.0.1:8787/v1/graphs/default/nodes is unreachable"
+                ));
                 assert!(message.contains(SERVICE_DOWN), "{message}");
             }
             ProbeOutcome::Answered(_) => panic!("the fetch failed"),

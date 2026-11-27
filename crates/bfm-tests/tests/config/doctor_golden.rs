@@ -111,7 +111,7 @@ async fn connection_refusal_keeps_its_classification() {
     };
     match doctor::probe_once(
         &fetch,
-        "http://box:8787/v1/memories",
+        "http://box:8787/v1/graphs/default/nodes",
         &ProbeRequest::default(),
         5000,
     )

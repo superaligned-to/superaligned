@@ -129,6 +129,10 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> McpBackend
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
         self.call(ctx, call).await
     }
+
+    fn instance_id(&self) -> u64 {
+        self.b.svc.instance_id()
+    }
 }
 
 pub(super) async fn dispatch<S: StorageLike + 'static, P: Identity + Send + Sync + 'static>(

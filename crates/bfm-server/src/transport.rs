@@ -289,12 +289,12 @@ mod tests {
 
     #[test]
     fn parses_request_url_and_classifies_local_routes() {
-        let url = ParsedUrl::parse("/v1/memories", "namespace=alpha")
+        let url = ParsedUrl::parse("/v1/graphs/default/nodes", "limit=10")
             .unwrap_or_else(|| panic!("valid request URL"));
-        assert_eq!(url.pathname, "/v1/memories");
-        assert_eq!(url.get("namespace"), Some("alpha"));
+        assert_eq!(url.pathname, "/v1/graphs/default/nodes");
+        assert_eq!(url.get("limit"), Some("10"));
         assert!(is_api_path("/mcp"));
-        assert!(is_api_path("/v1/memories"));
+        assert!(is_api_path("/v1/graphs/default/nodes"));
         assert!(!is_api_path("/"));
         assert!(!is_api_path("/v1x"));
     }

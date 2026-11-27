@@ -77,15 +77,15 @@ fn a_server_without_a_worker_or_a_model_serves_memory_and_refuses_ingestion() {
         let (status, written) = call(
             port,
             "POST",
-            "/v1/memories",
-            Some(&json!({"content": fact, "category": "decision"})),
+            "/v1/graphs/default/mutate",
+            Some(&json!({"operations": [{"op": "write", "content": fact, "category": "decision"}]})),
         )
         .await;
         assert_eq!(status, 200, "{written}");
-        let id = written["id"]
+        let id = written["results"][0]["id"]
             .as_str()
             .unwrap_or_else(|| panic!("{written}"));
-        let (status, got) = call(port, "GET", &format!("/v1/memories/{id}"), None).await;
+        let (status, got) = call(port, "GET", &format!("/v1/graphs/default/nodes/{id}"), None).await;
         assert_eq!(status, 200, "{got}");
         let (status, graph) = call(port, "GET", "/v1/graph", None).await;
         assert_eq!(status, 200, "{graph}");

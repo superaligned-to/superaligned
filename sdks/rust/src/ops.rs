@@ -177,12 +177,6 @@ pub(crate) const GRAPHS_PAGERANK: Op =
 #[cfg(test)]
 pub(crate) const ALL: &[Op] = &[
     HEALTH,
-    MEMORIES_LIST,
-    MEMORIES_WRITE,
-    MEMORIES_GET,
-    MEMORIES_UPDATE,
-    MEMORIES_LINK,
-    MEMORIES_FORGET,
     GRAPH,
     RECALLS_RUN,
     RECALLS_LIST,

@@ -148,7 +148,7 @@ async fn check_bridge<F: ProbeFetch>(
         ));
         return true;
     };
-    let probe = match Url::parse(&base).and_then(|u| u.join("/v1/memories")) {
+    let probe = match Url::parse(&base).and_then(|u| u.join("/v1/graphs/default/nodes")) {
         Ok(u) => u.to_string(),
         Err(_) => {
             err.push(format!(

@@ -2,7 +2,6 @@ mod admin;
 mod admin_views;
 pub mod agent;
 pub mod agent_conv;
-pub mod agent_search;
 mod communities;
 mod graph_algo;
 mod graph_projections;

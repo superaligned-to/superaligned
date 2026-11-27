@@ -119,18 +119,11 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 72] = [
+pub const ROUTES: [Route; 65] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
     admin("GET /v1/settings"),
-    read("GET /v1/memories"),
-    write("POST /v1/memories"),
-    lifecycle("POST /v1/memories/confirm"),
-    read("GET /v1/memories/{id}"),
-    write("PATCH /v1/memories/{id}"),
-    write("POST /v1/memories/{id}/links"),
-    lifecycle("DELETE /v1/memories/{id}"),
     read("GET /v1/graph"),
     read("POST /v1/recalls"),
     read("GET /v1/recalls"),
@@ -286,13 +279,9 @@ mod tests {
 
     #[test]
     fn ids_bind_to_their_pattern() {
-        let (k, p) = hit("GET /v1/memories/m_1").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "GET /v1/memories/{id}");
-        assert_eq!(p.id(), Some("m_1"));
-
-        let (k, p) = hit("POST /v1/memories/m_1/links").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "POST /v1/memories/{id}/links");
-        assert_eq!(p.id(), Some("m_1"));
+        let (k, p) = hit("GET /v1/imports/imp_1").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "GET /v1/imports/{id}");
+        assert_eq!(p.id(), Some("imp_1"));
 
         let (k, p) = hit("POST /v1/corrections/c_9/undo").unwrap_or_else(|| panic!("match"));
         assert_eq!(k, "POST /v1/corrections/{id}/undo");
@@ -329,7 +318,9 @@ mod tests {
 
     #[test]
     fn unknown_and_empty_ids_do_not_match() {
+        assert_eq!(hit("GET /v1/memories"), None);
         assert_eq!(hit("GET /v1/memories/"), None);
+        assert_eq!(hit("GET /v1/memories/m_1"), None);
         assert_eq!(hit("PUT /v1/memories/m_1"), None);
         assert_eq!(hit("GET /v1/get"), None);
         assert_eq!(hit("GET /v1/graphs/"), None);

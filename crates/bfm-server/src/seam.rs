@@ -79,7 +79,7 @@ pub enum Out {
 }
 
 pub struct Call<'a, P = ()> {
-    /// The matched route pattern, such as `GET /v1/memories/{id}`.
+    /// The matched route pattern, such as `GET /v1/graphs/{graph}/nodes/{id}`.
     pub key: &'a str,
     pub id: Option<&'a str>,
     pub principal: &'a P,

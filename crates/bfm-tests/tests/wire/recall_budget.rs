@@ -264,11 +264,14 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
 
         let write = request(
             live.port(),
-            "/v1/memories",
+            "/v1/graphs/default/mutate",
             json!({
-                "content": "The cobalt deployment guide is kept in the release handbook.",
-                "category": "fact",
-                "subject": "cobalt deployment guide"
+                "operations": [{
+                    "op": "write",
+                    "content": "The cobalt deployment guide is kept in the release handbook.",
+                    "category": "fact",
+                    "subject": "world"
+                }]
             }),
         )
         .await;
@@ -276,7 +279,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let id = write
             .json
             .as_ref()
-            .and_then(|value| value.get("id"))
+            .and_then(|value| value["results"][0].get("id"))
             .and_then(Value::as_str)
             .expect("written memory id")
             .to_owned();

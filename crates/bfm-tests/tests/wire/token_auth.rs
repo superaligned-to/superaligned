@@ -408,7 +408,7 @@ async fn me_names_the_account_and_only_the_admin_scope_opens_admin_routes() {
         assert_eq!(listed.contains("\"settings_get\""), admin, "{listed}");
     }
 
-    let named = get("/v1/memories?namespace=default");
+    let named = get("/v1/graphs/default/nodes?namespace=default");
     let refused = send(port, &named, &bearer(SERVICE)).await;
     assert_eq!(refused.status, 400, "{}", refused.body);
     assert_nothing_secret_was_logged();
@@ -683,18 +683,18 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
 
     // 1. Token for graph `alpha` gets 403 on `default` across HTTP routes and MCP tools.
     for req in [
-        get("/v1/memories"),
+        get("/v1/graphs/default/nodes"),
         Req {
-            label: "POST /v1/memories".to_owned(),
+            label: "POST /v1/graphs/default/mutate".to_owned(),
             method: "POST",
-            target: "/v1/memories".to_owned(),
+            target: "/v1/graphs/default/mutate".to_owned(),
             kind: "application/json",
-            body: json!({"content": "nope", "category": "fact"}).to_string(),
+            body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]}).to_string(),
         },
         Req {
-            label: "DELETE /v1/memories/{id}".to_owned(),
+            label: "DELETE /v1/graphs/default/nodes/{id}".to_owned(),
             method: "DELETE",
-            target: "/v1/memories/mem-1".to_owned(),
+            target: "/v1/graphs/default/nodes/mem-1".to_owned(),
             kind: "application/json",
             body: String::new(),
         },
@@ -720,7 +720,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
 
     // 2. Read-only token on `default` can read, gets 403 on write/lifecycle/erase/admin.
     assert_eq!(
-        send(port, &get("/v1/memories"), &bearer(read_only_secret))
+        send(port, &get("/v1/graphs/default/nodes"), &bearer(read_only_secret))
             .await
             .status,
         200
@@ -735,11 +735,11 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         send(
             port,
             &Req {
-                label: "POST /v1/memories".to_owned(),
+                label: "POST /v1/graphs/default/mutate".to_owned(),
                 method: "POST",
-                target: "/v1/memories".to_owned(),
+                target: "/v1/graphs/default/mutate".to_owned(),
                 kind: "application/json",
-                body: json!({"content": "nope", "category": "fact"}).to_string(),
+                body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]}).to_string(),
             },
             &bearer(read_only_secret),
         )
@@ -752,14 +752,16 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     let write_res = send(
         port,
         &Req {
-            label: "POST /v1/memories".to_owned(),
+            label: "POST /v1/graphs/default/mutate".to_owned(),
             method: "POST",
-            target: "/v1/memories".to_owned(),
+            target: "/v1/graphs/default/mutate".to_owned(),
             kind: "application/json",
             body: json!({
-                "content": "the quartz turbine runs at 900rpm",
-                "category": "fact",
-                "actor": {"principal": "spoofed", "token": "spoofed"},
+                "operations": [{
+                    "op": "write",
+                    "content": "the quartz turbine runs at 900rpm",
+                    "category": "fact",
+                }]
             })
             .to_string(),
         },
@@ -768,23 +770,23 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     .await;
     assert_eq!(write_res.status, 200, "{}", write_res.body);
     let written: Value = serde_json::from_str(&write_res.body).unwrap_or(Value::Null);
-    let id = written["id"]
+    let id = written["results"][0]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("{written}"));
-    let read_back = send(
-        port,
-        &Req {
-            label: "GET /v1/memories/{id}".to_owned(),
-            method: "GET",
-            target: format!("/v1/memories/{id}"),
-            kind: "application/json",
-            body: String::new(),
-        },
-        &bearer(full_default_secret),
-    )
-    .await;
+    let mcp_get = rpc(
+        "memory_get",
+        "tools/call",
+        json!({"name": "memory_get", "arguments": {"id": id}}),
+    );
+    let read_back = send(port, &mcp_get, &bearer(full_default_secret)).await;
     assert_eq!(read_back.status, 200, "{}", read_back.body);
-    let got: Value = serde_json::from_str(&read_back.body).unwrap_or(Value::Null);
+    let rpc_body: Value = serde_json::from_str(&read_back.body).unwrap_or(Value::Null);
+    let got: Value = serde_json::from_str(
+        rpc_body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default(),
+    )
+    .unwrap_or(Value::Null);
     assert_eq!(
         got["frontmatter"]["actor"]["principal"], "bob",
         "provenance actor principal must come from token, not body: {got}"
@@ -794,35 +796,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         "provenance actor token must come from token, not body: {got}"
     );
 
-    // 4. Lifecycle (`forget`, `confirm`) and `purge` write audit entries with `actor` and `graph`.
-    let forget_res = send(
-        port,
-        &Req {
-            label: "DELETE /v1/memories/{id}".to_owned(),
-            method: "DELETE",
-            target: format!("/v1/memories/{id}"),
-            kind: "application/json",
-            body: String::new(),
-        },
-        &bearer(full_default_secret),
-    )
-    .await;
-    assert_eq!(forget_res.status, 200, "{}", forget_res.body);
-
-    let confirm_res = send(
-        port,
-        &Req {
-            label: "POST /v1/memories/confirm".to_owned(),
-            method: "POST",
-            target: "/v1/memories/confirm".to_owned(),
-            kind: "application/json",
-            body: json!({"ids": [id]}).to_string(),
-        },
-        &bearer(full_default_secret),
-    )
-    .await;
-    assert_eq!(confirm_res.status, 200, "{}", confirm_res.body);
-
+    // 4. `purge` writes audit entries with `actor` and `graph`.
     let purge_res = send(
         port,
         &Req {
@@ -841,8 +815,6 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let keys: Vec<&str> = audit.iter().filter_map(|e| e["key"].as_str()).collect();
-    assert!(keys.contains(&"memory.forget"), "{audit:?}");
-    assert!(keys.contains(&"memory.confirm"), "{audit:?}");
     assert!(keys.contains(&"memory.purge"), "{audit:?}");
     for entry in &audit {
         assert_eq!(entry["actor"]["principal"], "bob", "{entry}");

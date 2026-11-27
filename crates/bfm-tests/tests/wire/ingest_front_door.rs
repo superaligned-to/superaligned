@@ -304,7 +304,7 @@ fn a_fact_becomes_a_memory_through_the_worker() {
         let res = post(port, "/v1/ingest", &fact).await;
         assert_eq!(res.status, 202, "{}", res.body);
         until("the fact to be written", || async {
-            let list = call(port, "GET", "/v1/memories", None, "").await;
+            let list = call(port, "GET", "/v1/graphs/default/nodes", None, "").await;
             list.body
                 .to_string()
                 .contains("invoice export runs nightly")
