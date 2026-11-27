@@ -1,65 +1,23 @@
-//! Queue processor that executes ingestion strictly over the public BFM HTTP API
-//! using `sdks/rust` (`bfm::Client`) and `BFM-On-Behalf-Of` origin attribution.
+//! Queue processor that executes ontology-driven ingestion strictly over the
+//! public BFM HTTP API using `sdks/rust` (`bfm::Client`) and `BFM-On-Behalf-Of`
+//! origin attribution.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfm::graphs::{
-    AliasEntryInput, AliasVerdict, BatchOp, BatchWrite, BatchWriteCondition, MutateBatch,
-    RecordSourceTurn,
+    AliasEntryInput, AliasVerdict, BatchAddEdge, BatchAddNode, BatchOp, BatchRetract,
+    BatchSetNode, BatchWrite, BatchWriteCondition, MutateBatch, RecordSourceTurn,
+    SupersessionCause,
 };
 use bfm::{Client, ErrorKind};
-use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
+pub use crate::connectors::{Origin, TurnPayload};
+use crate::connectors::{ConnectorRegistry, ConnectorUnit};
 use crate::llm::{ExtractionInput, Extractor};
+use crate::ontology::OntologySpec;
 use crate::queue::{BufferedTurn, IngestLogEntry, QueueItem, WorkerStore};
-
-/// Origin identity carried by a queued payload.
-///
-/// Only `principal` and `token` (or legacy `access.tokenId`) are read.
-/// Stored grants are NEVER read or replayed; the engine evaluates the live
-/// intersection of the worker's delegating token and the origin token on every request.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Origin {
-    pub principal: String,
-    pub token: String,
-}
-
-fn deserialize_origin<'de, D: Deserializer<'de>>(de: D) -> Result<Origin, D::Error> {
-    #[derive(Deserialize)]
-    struct Stored {
-        #[serde(default)]
-        principal: String,
-        #[serde(default, alias = "tokenId")]
-        token: String,
-    }
-    let stored = Stored::deserialize(de)?;
-    Ok(Origin {
-        principal: stored.principal,
-        token: stored.token,
-    })
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnPayload {
-    #[serde(default)]
-    pub session_key: String,
-    #[serde(default)]
-    pub observation_id: String,
-    #[serde(default = "default_role")]
-    pub role: String,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub at: String,
-    #[serde(default, alias = "access", deserialize_with = "deserialize_origin")]
-    pub origin: Origin,
-}
-
-fn default_role() -> String {
-    "user".to_owned()
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DrainSummary {
@@ -72,6 +30,8 @@ pub struct DrainSummary {
 pub struct Processor {
     client: Client,
     extractor: Arc<dyn Extractor>,
+    connectors: ConnectorRegistry,
+    graph_instructions: BTreeMap<String, String>,
     worker_id: String,
     batch_size: usize,
     max_attempts: u32,
@@ -92,12 +52,28 @@ impl Processor {
         Self {
             client,
             extractor,
+            connectors: ConnectorRegistry::with_defaults(),
+            graph_instructions: BTreeMap::new(),
             worker_id: format!("bfm-worker-{}", uuid::Uuid::new_v4().simple()),
             batch_size,
             max_attempts,
             lease_ms,
             retry_base_ms,
         }
+    }
+
+    /// Replaces the connector registry (for plugging in custom [`crate::connectors::SourceConnector`]s).
+    #[must_use]
+    pub fn with_connectors(mut self, connectors: ConnectorRegistry) -> Self {
+        self.connectors = connectors;
+        self
+    }
+
+    /// Configures per-graph ingestion instructions (worker config, never engine config).
+    #[must_use]
+    pub fn with_graph_instructions(mut self, instructions: BTreeMap<String, String>) -> Self {
+        self.graph_instructions = instructions;
+        self
     }
 
     /// Builds the SDK client for a queued item's origin.
@@ -180,16 +156,24 @@ impl Processor {
                         turn.origin_token.clone()
                     },
                 };
-                let payload = TurnPayload {
+                let mut provenance = BTreeMap::new();
+                provenance.insert("source".to_owned(), json!("agent-session"));
+                provenance.insert("session_key".to_owned(), json!(row.session_key));
+                provenance.insert("observation_id".to_owned(), json!(turn.observation_id));
+                let unit = ConnectorUnit {
                     session_key: row.session_key.clone(),
                     observation_id: turn.observation_id.clone(),
                     role: turn.role.clone(),
                     content: turn.content.clone(),
                     at: turn.at.clone(),
                     origin,
+                    record_source_turn: true,
+                    buffer_only: false,
+                    document_ref: None,
+                    provenance,
                 };
                 if self
-                    .process_turn(store, &row.graph, &payload, now_ms)
+                    .process_unit(store, &row.graph, "agent-session", &unit, now_ms)
                     .await
                     .is_ok()
                 {
@@ -206,115 +190,116 @@ impl Processor {
         item: &QueueItem,
         now_ms: i64,
     ) -> Result<(), ItemError> {
-        let mut payload: TurnPayload = serde_json::from_str(&item.payload)
-            .map_err(|e| ItemError::Permanent(format!("invalid queue payload JSON: {e}")))?;
-        if payload.session_key.is_empty()
-            && let Some(session) = &item.session
-        {
-            payload.session_key = session.clone();
-        }
-        if payload.at.is_empty() {
-            payload.at = item.at.clone();
-        }
-        if payload.observation_id.is_empty() {
-            payload.observation_id = item
-                .external_id
-                .clone()
-                .unwrap_or_else(|| format!("q-{}", item.id));
-        }
-        if payload.origin.token.is_empty()
-            && let Some(actor) = &item.actor
-        {
-            payload.origin.token = actor.clone();
-        }
-        if payload.session_key.is_empty() {
-            payload.session_key = "default".to_owned();
+        let (connector_name, units) = self
+            .connectors
+            .decode(item)
+            .map_err(ItemError::Permanent)?;
+
+        for unit in units {
+            let _ = store
+                .append_log(&IngestLogEntry {
+                    at: unit.at.clone(),
+                    graph: item.graph.clone(),
+                    session_key: unit.session_key.clone(),
+                    observation_id: unit.observation_id.clone(),
+                    stage: "observed".to_owned(),
+                    role: Some(unit.role.clone()),
+                    batch_id: None,
+                    verdict: Some("queued".to_owned()),
+                    reason: None,
+                    payload: json!({
+                        "queueId": item.id,
+                        "source": item.source,
+                        "kind": item.kind,
+                        "connector": connector_name,
+                    }),
+                    created_ms: now_ms,
+                })
+                .await;
+
+            if unit.buffer_only {
+                let turn = BufferedTurn {
+                    observation_id: unit.observation_id.clone(),
+                    role: unit.role.clone(),
+                    content: unit.content.clone(),
+                    at: unit.at.clone(),
+                    origin_token: unit.origin.token.clone(),
+                    origin_principal: unit.origin.principal.clone(),
+                };
+                store
+                    .buffer_push(
+                        &item.graph,
+                        &unit.origin.token,
+                        &unit.session_key,
+                        &turn,
+                        now_ms,
+                    )
+                    .await
+                    .map_err(ItemError::Transient)?;
+                continue;
+            }
+
+            self.process_unit(store, &item.graph, connector_name, &unit, now_ms)
+                .await?;
         }
 
-        // Record observed stage in bfm_worker.ingest_log.
-        let _ = store
-            .append_log(&IngestLogEntry {
-                at: payload.at.clone(),
-                graph: item.graph.clone(),
-                session_key: payload.session_key.clone(),
-                observation_id: payload.observation_id.clone(),
-                stage: "observed".to_owned(),
-                role: Some(payload.role.clone()),
-                batch_id: None,
-                verdict: Some("queued".to_owned()),
-                reason: None,
-                payload: json!({ "queueId": item.id, "source": item.source, "kind": item.kind }),
-                created_ms: now_ms,
-            })
-            .await;
-
-        if item.kind == "buffer" {
-            let turn = BufferedTurn {
-                observation_id: payload.observation_id.clone(),
-                role: payload.role.clone(),
-                content: payload.content.clone(),
-                at: payload.at.clone(),
-                origin_token: payload.origin.token.clone(),
-                origin_principal: payload.origin.principal.clone(),
-            };
-            store
-                .buffer_push(
-                    &item.graph,
-                    &payload.origin.token,
-                    &payload.session_key,
-                    &turn,
-                    now_ms,
-                )
-                .await
-                .map_err(ItemError::Transient)?;
-            return Ok(());
-        }
-
-        self.process_turn(store, &item.graph, &payload, now_ms).await
+        Ok(())
     }
 
-    async fn process_turn(
+    async fn process_unit(
         &self,
         store: &WorkerStore,
         graph: &str,
-        payload: &TurnPayload,
+        connector_name: &str,
+        unit: &ConnectorUnit,
         now_ms: i64,
     ) -> Result<(), ItemError> {
         let client = self
-            .delegated_client(&payload.origin)
+            .delegated_client(&unit.origin)
             .map_err(ItemError::Permanent)?;
         let graphs = client.graphs();
 
-        // 1. Record the source turn through the public graph API.
-        let mut turn_req = RecordSourceTurn::with_observation_id(
-            &payload.observation_id,
-            &payload.session_key,
-            &payload.role,
-            &payload.content,
-        );
-        if !payload.at.is_empty() {
-            turn_req = turn_req.at(&payload.at);
+        // 1. Record the source turn through the public graph API (when applicable).
+        if unit.record_source_turn {
+            let mut turn_req = RecordSourceTurn::with_observation_id(
+                &unit.observation_id,
+                &unit.session_key,
+                &unit.role,
+                &unit.content,
+            );
+            if !unit.at.is_empty() {
+                turn_req = turn_req.at(&unit.at);
+            }
+            graphs
+                .record_source_turn(graph, &turn_req)
+                .await
+                .map_err(|e| classify_sdk_error("source_turn", &e))?;
         }
-        graphs
-            .record_source_turn(graph, &turn_req)
-            .await
-            .map_err(|e| classify_sdk_error(store, graph, payload, now_ms, "source_turn", &e))?;
 
-        // 2. Read extraction snapshot through the public graph API.
+        // 2. Read the destination graph's ontology through the public API.
+        let ontology_doc = graphs
+            .export_ontology(graph, None)
+            .await
+            .map_err(|e| classify_sdk_error("export_ontology", &e))?;
+        let ontology = OntologySpec::from_document(&ontology_doc);
+
+        // 3. Read extraction snapshot through the public graph API.
         let snapshot = graphs
             .extraction_snapshot(graph, Some(false))
             .await
-            .map_err(|e| {
-                classify_sdk_error(store, graph, payload, now_ms, "extraction_snapshot", &e)
-            })?;
+            .map_err(|e| classify_sdk_error("extraction_snapshot", &e))?;
 
-        // 3. Run extraction.
+        // 4. Run ontology-driven extraction.
         let input = ExtractionInput {
             graph: graph.to_owned(),
-            session_key: payload.session_key.clone(),
-            role: payload.role.clone(),
-            content: payload.content.clone(),
-            at: payload.at.clone(),
+            source: connector_name.to_owned(),
+            session_key: unit.session_key.clone(),
+            role: unit.role.clone(),
+            content: unit.content.clone(),
+            at: unit.at.clone(),
+            document_ref: unit.document_ref.clone(),
+            ontology,
+            instructions: self.graph_instructions.get(graph).cloned(),
             snapshot,
         };
         let plan = self
@@ -325,21 +310,27 @@ impl Processor {
 
         let _ = store
             .append_log(&IngestLogEntry {
-                at: payload.at.clone(),
+                at: unit.at.clone(),
                 graph: graph.to_owned(),
-                session_key: payload.session_key.clone(),
-                observation_id: payload.observation_id.clone(),
+                session_key: unit.session_key.clone(),
+                observation_id: unit.observation_id.clone(),
                 stage: "extraction".to_owned(),
-                role: Some(payload.role.clone()),
+                role: Some(unit.role.clone()),
                 batch_id: None,
-                verdict: Some(if plan.memories.is_empty() {
+                verdict: Some(if plan.is_empty() {
                     "empty".to_owned()
                 } else {
                     "extracted".to_owned()
                 }),
                 reason: None,
                 payload: json!({
+                    "nodes": plan.nodes.len(),
+                    "edges": plan.edges.len(),
+                    "updates": plan.updates.len(),
+                    "close_nodes": plan.close_nodes.len(),
+                    "close_edges": plan.close_edges.len(),
                     "memories": plan.memories.len(),
+                    "retractions": plan.retractions.len(),
                     "recurrences": plan.recurrences.len(),
                     "aliases": plan.aliases.len(),
                 }),
@@ -347,46 +338,113 @@ impl Processor {
             })
             .await;
 
-        // 4. Write extracted memories via atomic graph batch mutation.
-        if !plan.memories.is_empty() {
-            let mut ops = Vec::with_capacity(plan.memories.len());
-            for mem in &plan.memories {
-                let mut w = BatchWrite::new(&mem.content, &mem.category)
-                    .session_key(&payload.session_key)
-                    .condition(BatchWriteCondition::IfAbsentByHash);
-                if let Some(entity_ref) = &mem.entity_ref {
-                    w = w.entity_ref(entity_ref);
-                }
-                if !mem.tags.is_empty() {
-                    w = w.tags(mem.tags.clone());
-                }
-                if let Some(valid_at) = &mem.valid_at {
-                    w = w.valid_at(valid_at);
-                }
-                if !payload.at.is_empty() {
-                    w = w.observed_at(&payload.at);
-                }
-                ops.push(BatchOp::write(w));
+        // 5. Commit all graph mutations (nodes, updates, closures, edges, memories, retractions)
+        //    in a single atomic `POST /v1/graphs/{graph}/mutate` batch.
+        let mut ops: Vec<BatchOp> = Vec::with_capacity(plan.mutation_count());
+
+        for node in &plan.nodes {
+            let mut op = BatchAddNode::new(&node.node_type).properties(node.properties.clone());
+            if let Some(ref_id) = &node.ref_id {
+                op = op.ref_id(ref_id);
             }
+            if let Some(valid_at) = &node.valid_at {
+                op = op.valid_at(valid_at);
+            } else if !unit.at.is_empty() {
+                op = op.valid_at(&unit.at);
+            }
+            if !unit.provenance.is_empty() {
+                op = op.provenance(unit.provenance.clone());
+            }
+            ops.push(BatchOp::add_node(op));
+        }
+
+        for upd in &plan.updates {
+            let mut op =
+                BatchSetNode::new(&upd.id, &upd.node_type).properties(upd.properties.clone());
+            if let Some(valid_at) = &upd.valid_at {
+                op = op.valid_at(valid_at);
+            }
+            if !unit.provenance.is_empty() {
+                op = op.provenance(unit.provenance.clone());
+            }
+            ops.push(BatchOp::set_node(op));
+        }
+
+        for id in &plan.close_nodes {
+            ops.push(BatchOp::close_node(id));
+        }
+
+        for edge in &plan.edges {
+            let mut op = BatchAddEdge::new(&edge.edge_type, &edge.from, &edge.to)
+                .properties(edge.properties.clone());
+            if let Some(valid_at) = &edge.valid_at {
+                op = op.valid_at(valid_at);
+            } else if !unit.at.is_empty() {
+                op = op.valid_at(&unit.at);
+            }
+            if !unit.provenance.is_empty() {
+                op = op.provenance(unit.provenance.clone());
+            }
+            ops.push(BatchOp::add_edge(op));
+        }
+
+        for id in &plan.close_edges {
+            ops.push(BatchOp::close_edge(id));
+        }
+
+        for mem in &plan.memories {
+            let mut w = BatchWrite::new(&mem.content, &mem.category)
+                .session_key(&unit.session_key)
+                .condition(BatchWriteCondition::IfAbsentByHash);
+            if let Some(entity_ref) = &mem.entity_ref {
+                w = w.entity_ref(entity_ref);
+            }
+            if !mem.tags.is_empty() {
+                w = w.tags(mem.tags.clone());
+            }
+            if let Some(valid_at) = &mem.valid_at {
+                w = w.valid_at(valid_at);
+            }
+            if !unit.at.is_empty() {
+                w = w.observed_at(&unit.at);
+            }
+            if let Some(doc_ref) = &unit.document_ref {
+                w = w.document_ref(doc_ref);
+            }
+            ops.push(BatchOp::write(w));
+        }
+
+        for ret in &plan.retractions {
+            let mut r = BatchRetract::new(&ret.target_id)
+                .cause(SupersessionCause::Correction)
+                .session_key(&unit.session_key);
+            if let Some(reason) = &ret.reason {
+                r = r.reason(reason);
+            }
+            ops.push(BatchOp::retract(r));
+        }
+
+        let mutated_ops = ops.len();
+        if !ops.is_empty() {
             let batch = MutateBatch::new(ops)
-                .idempotency_key(format!("worker:{}:{}", graph, payload.observation_id))
-                .session_key(&payload.session_key);
+                .idempotency_key(format!("worker:{}:{}", graph, unit.observation_id))
+                .session_key(&unit.session_key);
             graphs
                 .mutate(graph, &batch)
                 .await
-                .map_err(|e| classify_sdk_error(store, graph, payload, now_ms, "mutate", &e))?;
+                .map_err(|e| classify_sdk_error("mutate", &e))?;
         }
 
-        // 5. Bump recurrence for any re-observed nodes.
+        // 6. Bump recurrence for any re-observed nodes.
         for node_id in &plan.recurrences {
-            let at = (!payload.at.is_empty()).then_some(payload.at.as_str());
+            let at = (!unit.at.is_empty()).then_some(unit.at.as_str());
             graphs
                 .bump_recurrence(graph, node_id, at)
                 .await
-                .map_err(|e| classify_sdk_error(store, graph, payload, now_ms, "recurrence", &e))?;
+                .map_err(|e| classify_sdk_error("recurrence", &e))?;
         }
 
-        // 6. Commit any alias decisions.
+        // 7. Commit entity resolution / alias decisions via public worker route.
         if !plan.aliases.is_empty() {
             let entries: Vec<AliasEntryInput> = plan
                 .aliases
@@ -398,8 +456,8 @@ impl Processor {
                         AliasVerdict::Distinct
                     };
                     let mut entry = AliasEntryInput::new(&a.from, &a.to, verdict);
-                    if !payload.at.is_empty() {
-                        entry = entry.at(&payload.at);
+                    if !unit.at.is_empty() {
+                        entry = entry.at(&unit.at);
                     }
                     if let Some(reason) = &a.reason {
                         entry = entry.reason(reason);
@@ -410,21 +468,27 @@ impl Processor {
             graphs
                 .commit_aliases(graph, &entries)
                 .await
-                .map_err(|e| classify_sdk_error(store, graph, payload, now_ms, "aliases", &e))?;
+                .map_err(|e| classify_sdk_error("aliases", &e))?;
         }
 
         let _ = store
             .append_log(&IngestLogEntry {
-                at: payload.at.clone(),
+                at: unit.at.clone(),
                 graph: graph.to_owned(),
-                session_key: payload.session_key.clone(),
-                observation_id: payload.observation_id.clone(),
+                session_key: unit.session_key.clone(),
+                observation_id: unit.observation_id.clone(),
                 stage: "persist".to_owned(),
-                role: Some(payload.role.clone()),
+                role: Some(unit.role.clone()),
                 batch_id: None,
                 verdict: Some("written".to_owned()),
                 reason: None,
-                payload: json!({ "written": plan.memories.len() }),
+                payload: json!({
+                    "mutated_ops": mutated_ops,
+                    "written": plan.memories.len(),
+                    "nodes": plan.nodes.len(),
+                    "edges": plan.edges.len(),
+                    "aliases": plan.aliases.len(),
+                }),
                 created_ms: now_ms,
             })
             .await;
@@ -438,23 +502,13 @@ enum ItemError {
     Transient(String),
 }
 
-fn classify_sdk_error(
-    store: &WorkerStore,
-    graph: &str,
-    payload: &TurnPayload,
-    now_ms: i64,
-    step: &str,
-    err: &bfm::Error,
-) -> ItemError {
+fn classify_sdk_error(step: &str, err: &bfm::Error) -> ItemError {
     let msg = format!("{step}: {err}");
     match err.kind() {
         ErrorKind::Forbidden
         | ErrorKind::Unauthenticated
         | ErrorKind::InvalidRequest
-        | ErrorKind::NotFound => {
-            let _ = (store, graph, payload, now_ms);
-            ItemError::Permanent(msg)
-        }
+        | ErrorKind::NotFound => ItemError::Permanent(msg),
         _ => ItemError::Transient(msg),
     }
 }

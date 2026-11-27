@@ -20,7 +20,7 @@ chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "process", "io-util"] }
 tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
 url = "2"
 uuid = { version = "1.28", features = ["v4"] }
