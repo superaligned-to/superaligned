@@ -529,6 +529,10 @@ fn screen_fact(
     if !v.store {
         return v;
     }
+    let v = check(&fact.category);
+    if !v.store {
+        return v;
+    }
     for opt in [
         fact.subject.as_deref(),
         fact.entity_ref.as_deref(),
@@ -537,6 +541,8 @@ fn screen_fact(
         fact.quote.as_deref(),
         request.agent.as_deref(),
         request.workspace.as_deref(),
+        Some(request.session_key.as_str()),
+        request.observed_at.as_deref(),
         request.document_ref.as_deref(),
         request.chunk_hash.as_deref(),
     ]
@@ -580,30 +586,39 @@ fn screen_fact(
     }
     for src in &request.provenance.sources {
         for s in [
-            src.session_key.as_str(),
-            src.quote.as_str(),
-            src.observed_at.as_str(),
-        ] {
+            Some(src.session_key.as_str()),
+            Some(src.quote.as_str()),
+            Some(src.observed_at.as_str()),
+            src.turn_id.as_deref(),
+            src.origin.kind.as_deref(),
+            src.origin.id.as_deref(),
+            src.origin.url.as_deref(),
+            src.origin.title.as_deref(),
+            src.origin.author.as_deref(),
+            src.origin.channel.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let v = check(s);
-            if !v.store {
-                return v;
-            }
-        }
-        if let Some(tid) = &src.turn_id {
-            let v = check(tid);
             if !v.store {
                 return v;
             }
         }
     }
     for link in &request.provenance.links {
-        let v = check(link.kind.as_str());
-        if !v.store {
-            return v;
-        }
-        let v = check(link.target_id.as_str());
-        if !v.store {
-            return v;
+        for s in [
+            Some(link.kind.as_str()),
+            Some(link.target_id.as_str()),
+            link.label.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let v = check(s);
+            if !v.store {
+                return v;
+            }
         }
     }
     ScrubVerdict {
@@ -767,4 +782,70 @@ async fn index_vector<S: StorageLike>(deps: &PersistDeps<'_, S>, file: &MemoryFi
     let _ = vectors
         .upsert(&[(id.to_owned(), file.content.clone(), vector.clone())])
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sanitize::never_store_rule;
+
+    fn clean_fact() -> ExtractedFact {
+        ExtractedFact {
+            content: "Deployments run on Tuesdays.".to_owned(),
+            category: "operational".to_owned(),
+            subject: None,
+            confidence: None,
+            entity_ref: None,
+            structured_attributes: None,
+            tags: None,
+            when: None,
+            valid_at: None,
+            quote: None,
+            relations: Vec::new(),
+            links: Vec::new(),
+        }
+    }
+
+    fn clean_source() -> ProvenanceSource {
+        ProvenanceSource {
+            session_key: "s1".to_owned(),
+            turn_id: None,
+            observed_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            quote: String::new(),
+            char_start: None,
+            char_end: None,
+            origin: SourceOrigin::default(),
+        }
+    }
+
+    #[test]
+    fn screen_fact_covers_category_and_full_sources_links() {
+        let rules = vec![never_store_rule("TOP_SECRET_ALPHA").unwrap_or_else(|e| panic!("{e}"))];
+
+        let mut fact = clean_fact();
+        fact.category = "TOP_SECRET_ALPHA".to_owned();
+        assert!(
+            !screen_fact(&fact, &PersistRequest::default(), &rules).store,
+            "fact.category must be screened"
+        );
+
+        let fact = clean_fact();
+        let mut req = PersistRequest::default();
+        let mut src = clean_source();
+        src.origin.title = Some("Spec TOP_SECRET_ALPHA".to_owned());
+        req.provenance.sources.push(src);
+        assert!(
+            !screen_fact(&fact, &req, &rules).store,
+            "ProvenanceSource.origin fields must be screened"
+        );
+
+        let mut req_link = PersistRequest::default();
+        let mut link = MemoryLink::new("relation", "mem-123");
+        link.label = Some("TOP_SECRET_ALPHA".to_owned());
+        req_link.provenance.links.push(link);
+        assert!(
+            !screen_fact(&fact, &req_link, &rules).store,
+            "MemoryLink.label must be screened"
+        );
+    }
 }
