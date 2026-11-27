@@ -160,15 +160,6 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
     }
 
     fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>> {
-        Box::pin(async move {
-            let call = McpCall {
-                principal: &(),
-                access: call.access,
-                graph: call.graph,
-                agent: call.agent,
-                rpc: call.rpc,
-            };
-            mcp::dispatch(self, &call).await
-        })
+        Box::pin(async move { mcp::dispatch(self, call).await })
     }
 }

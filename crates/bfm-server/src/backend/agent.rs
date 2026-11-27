@@ -52,7 +52,7 @@ fn need_text(body: &Value, k: &str) -> Result<String, Fail> {
 
 pub(super) fn recall_in(body: &Value) -> RecallIn {
     RecallIn {
-        workspace: None,
+        workspace: bstr(body, "workspace"),
         prompt: braw(body, "prompt"),
         session_key: braw(body, "sessionKey"),
         semantic_budget_ms: braw(body, "semanticBudgetMs"),
@@ -206,7 +206,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .and_then(|r| Role::parse(r.as_str()))
                     .ok_or_else(|| Fail::new(400, "role must be user or assistant"))?;
                 let req = ObserveRequest {
-                    workspace: None,
+                    workspace: bstr(body, "workspace"),
                     session_key: need_text(body, "sessionKey")?,
                     role,
                     content: need_text(body, "content")?,
@@ -396,5 +396,15 @@ mod tests {
     fn an_unknown_surface_name_is_ignored() {
         let r = recall_in(&body(r#"{"prompt":"a question","surface":"aclp"}"#));
         assert_eq!(r.surface, None);
+    }
+
+    #[test]
+    fn recall_in_forwards_workspace_when_present() {
+        let r = recall_in(&body(r#"{"prompt":"a question","workspace":"/repo"}"#));
+        assert_eq!(r.workspace.as_deref(), Some("/repo"));
+        assert_eq!(
+            recall_in(&body(r#"{"prompt":"a question"}"#)).workspace,
+            None
+        );
     }
 }

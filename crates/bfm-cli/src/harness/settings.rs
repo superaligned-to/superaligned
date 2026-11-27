@@ -12,6 +12,7 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessSettings {
     pub url: Option<String>,
+    pub token: Option<String>,
     pub aclp_url: Option<String>,
     pub timeout_ms: u64,
 }
@@ -74,6 +75,10 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     };
     HarnessSettings {
         url: env_value(env, "BFM_URL").or_else(|| str_of(&file, "url")),
+        token: env_value(env, "BFM_TOKEN")
+            .or_else(|| str_of(&file, "token"))
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty()),
         aclp_url: env_value(env, "BFM_ACLP_URL").or_else(|| str_of(&file, "aclp_url")),
         timeout_ms: if timeout.is_finite() && timeout.fract() == 0.0 && timeout > 0.0 {
             timeout as u64
@@ -142,5 +147,21 @@ mod tests {
             Some("/h/.bfm/harness.json")
         );
         assert_eq!(legacy_of("/custom/file.cfg"), None);
+    }
+
+    #[test]
+    fn token_comes_from_file_unless_bfm_token_overrides_it() {
+        let raw = Some("url = \"http://127.0.0.1:8787\"\ntoken = \"tok-file\"\n");
+        assert_eq!(
+            parse_settings(&Env::new(), raw).token.as_deref(),
+            Some("tok-file")
+        );
+
+        let mut env = Env::new();
+        env.insert("BFM_TOKEN".to_owned(), "  tok-env  ".to_owned());
+        assert_eq!(parse_settings(&env, raw).token.as_deref(), Some("tok-env"));
+
+        env.insert("BFM_TOKEN".to_owned(), "   ".to_owned());
+        assert_eq!(parse_settings(&env, raw).token, None);
     }
 }

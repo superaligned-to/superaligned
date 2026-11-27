@@ -1,49 +1,20 @@
-use crate::transport::ParsedUrl;
-use bfm_core::pagination::PageRequest;
-use bfm_memory::recall::Surface;
-use bfm_memory::service::{RecallIn, RecallOverrides, recall};
-use bfm_service::admin::changes::{ChangesInput, ChangesRequest, build_changes};
-use bfm_service::fault::{Fault, ServiceCode as FaultCode};
-use bfm_service::service::{CountRequest, ListRequest, WriteRequest};
+use bfm_core::access::GraphName;
 use bfm_store::port::StorageLike;
-use bfm_worker::service::ObserveRequest;
 use serde_json::Value;
 
-use super::agent::{memory_file_json, projected, written_json};
-use super::agent_conv::{fault_of_admin, form_escape, n, obj, s};
-use super::agent_search::{SearchPageReq, search_page};
-use super::{ServiceBackend, admin, agent, ops};
+use super::ServiceBackend;
+use super::agent_conv::form_escape;
 use crate::mcp::{
-    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend,
-    McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq,
-    ServiceCode, WriteReq, dispatch_mcp,
+    Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode, dispatch_mcp,
 };
-use crate::seam::{CURSOR_INVALID, Call, Fail, McpCall, Out};
+use crate::routes::match_route;
+use crate::seam::{Backend, CURSOR_INVALID, Call, Fail, Identity, McpCall, Out};
+use crate::transport::ParsedUrl;
 
-struct Adapter<'a, S: StorageLike + 'static> {
+struct Adapter<'a, S: StorageLike + 'static, P: Identity + Send + Sync + 'static> {
     b: &'a ServiceBackend<S>,
+    principal: &'a P,
     agent: Option<&'a bfm_service::agent_identity::AgentIdentity>,
-}
-
-fn fault_err(f: Fault) -> McpError {
-    match f {
-        Fault::Service(e) => McpError::new(
-            ErrKind::Service(match e.code {
-                FaultCode::Forbidden => ServiceCode::Forbidden,
-                FaultCode::NotFound => ServiceCode::NotFound,
-                FaultCode::BadRequest => ServiceCode::BadRequest,
-                FaultCode::Conflict => ServiceCode::Conflict,
-                FaultCode::RateLimited => ServiceCode::RateLimited,
-                FaultCode::TooLarge => ServiceCode::TooLarge,
-                FaultCode::CursorInvalid => ServiceCode::CursorInvalid,
-                FaultCode::Unavailable => ServiceCode::Unavailable,
-            }),
-            e.msg,
-        ),
-        Fault::Range(m) => McpError::range(m),
-        Fault::NotAllowed(m) => McpError::new(ErrKind::Service(ServiceCode::Forbidden), m),
-        Fault::Internal(m) => McpError::internal(m),
-    }
 }
 
 fn fail_err(f: Fail) -> McpError {
@@ -63,20 +34,6 @@ fn fail_err(f: Fail) -> McpError {
     McpError::new(kind, f.message)
 }
 
-fn opt_s(v: &Option<String>) -> Option<Value> {
-    v.as_deref().map(s)
-}
-
-fn opt_n(v: Option<f64>) -> Option<Value> {
-    v.map(n)
-}
-
-fn put(out: &mut Vec<(&'static str, Value)>, k: &'static str, v: Option<Value>) {
-    if let Some(v) = v {
-        out.push((k, v));
-    }
-}
-
 fn query(pairs: &[(&str, String)]) -> String {
     pairs
         .iter()
@@ -85,273 +42,102 @@ fn query(pairs: &[(&str, String)]) -> String {
         .join("&")
 }
 
-impl<S: StorageLike + 'static> Adapter<'_, S> {
+fn invalid_id_segment(id: &str) -> bool {
+    id.is_empty()
+        || id == "."
+        || id == ".."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('?')
+        || id.contains('#')
+        || id.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
+impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Adapter<'_, S, P> {
+    /// Routes one MCP call in-process through the public HTTP route table,
+    /// enforcing route matching, graph/catalog scope checks, and `worker_gate`.
     async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
-        self.b.worker_gate(rc.key).map_err(fail_err)?;
-        let path = rc.key.split_once(' ').map_or(rc.key, |(_, p)| p);
-        let path = match rc.id {
-            Some(id) => path.replace("{id}", id),
-            None => path.to_owned(),
+        let Some((method, pattern_path)) = rc.key.split_once(' ') else {
+            return Err(McpError::internal("bad route"));
         };
+        let effective_graph = match rc.graph {
+            Some(raw) => GraphName::parse(raw)
+                .ok_or_else(|| McpError::range(format!("invalid graph name: {raw}")))?,
+            None => ctx.graph.clone(),
+        };
+        if let Some(id) = rc.id
+            && invalid_id_segment(id)
+        {
+            return Err(McpError::bad_request(format!("invalid id: {id}")));
+        }
+        if pattern_path.contains("{id}") && rc.id.is_none() {
+            return Err(McpError::bad_request("id must be a non-empty string"));
+        }
+        let mut path = pattern_path.to_owned();
+        if pattern_path.contains("{graph}") {
+            path = path.replace("{graph}", effective_graph.as_str());
+        }
+        if let Some(id) = rc.id {
+            path = path.replace("{id}", id);
+        }
         let url = ParsedUrl::parse(&path, &query(&rc.query))
-            .ok_or_else(|| McpError::internal("bad route"))?;
+            .ok_or_else(|| McpError::bad_request("invalid route parameters"))?;
+        let concrete_key = format!("{method} {}", url.pathname);
+        let (route, params) = match_route(
+            <ServiceBackend<S> as Backend<P>>::routes(self.b),
+            &concrete_key,
+        )
+        .ok_or_else(|| {
+            McpError::new(
+                ErrKind::Service(ServiceCode::NotFound),
+                format!("no such route: {concrete_key}"),
+            )
+        })?;
+        if route.key != rc.key || params.id() != rc.id {
+            return Err(McpError::bad_request("invalid route parameters"));
+        }
+        if let Some(bound_graph) = params.graph()
+            && bound_graph != effective_graph.as_str()
+        {
+            return Err(McpError::bad_request("invalid graph parameter"));
+        }
+        route.need.check(ctx.access, &effective_graph)?;
+
         let call = Call {
-            key: rc.key,
-            id: rc.id,
-            principal: &(),
+            key: route.key,
+            id: params.id(),
+            principal: self.principal,
             access: ctx.access,
-            graph: ctx.graph,
+            graph: &effective_graph,
             agent: self.agent,
             body: &rc.body,
             url: &url,
         };
-        let out = if let Some(r) = agent::handle(self.b, &call).await {
-            r
-        } else if let Some(r) = admin::handle(self.b, &call).await {
-            r
-        } else if let Some(r) = ops::handle(self.b, &call).await {
-            r
-        } else {
-            Err(Fail::new(404, format!("no such route: {}", rc.key)))
-        };
-        match out.map_err(fail_err)? {
+        match <ServiceBackend<S> as Backend<P>>::call(self.b, &call)
+            .await
+            .map_err(fail_err)?
+        {
             Out::Json(v) | Out::Accepted(v) | Out::Coded(_, v) => Ok(v),
             Out::Text(_, _, text) => Ok(Value::String(text)),
         }
     }
 }
 
-impl<S: StorageLike + 'static> McpBackend for Adapter<'_, S> {
-    async fn diagnose_recall(&self, ctx: &Ctx<'_>, req: &DiagnoseRecallReq) -> McpResult {
-        let mut f: Vec<(&'static str, Value)> = Vec::new();
-        put(&mut f, "prompt", opt_s(&req.prompt));
-        self.call(
-            ctx,
-            &RouteCall {
-                key: "POST /v1/recalls/diagnoses",
-                id: None,
-                query: Vec::new(),
-                body: obj(f),
-            },
-        )
-        .await
-    }
-
-    async fn start_import(&self, ctx: &Ctx<'_>, req: &ImportReq) -> McpResult {
-        let mut f: Vec<(&'static str, Value)> = Vec::new();
-        put(&mut f, "slug", opt_s(&req.slug));
-        put(&mut f, "text", opt_s(&req.text));
-        put(&mut f, "title", opt_s(&req.title));
-        put(&mut f, "maxChunks", opt_n(req.max_chunks));
-        self.call(
-            ctx,
-            &RouteCall {
-                key: "POST /v1/imports",
-                id: None,
-                query: Vec::new(),
-                body: obj(f),
-            },
-        )
-        .await
-    }
-
-    async fn import_status(&self, ctx: &Ctx<'_>, job_id: Option<&str>) -> McpResult {
-        let id = job_id.ok_or_else(|| McpError::bad_request("jobId must be a string"))?;
-        self.call(
-            ctx,
-            &RouteCall {
-                key: "GET /v1/imports/{id}",
-                id: Some(id),
-                query: Vec::new(),
-                body: obj(vec![]),
-            },
-        )
-        .await
-    }
-
-    async fn observe(&self, ctx: &Ctx<'_>, req: &ObserveReq) -> McpResult {
-        self.b.worker_gate("POST /v1/turns").map_err(fail_err)?;
-        let svc = &*self.b.svc;
-        let r = ObserveRequest {
-            workspace: req.workspace.clone(),
-            session_key: req.session_key.clone(),
-            role: match req.role {
-                Role::User => bfm_worker::buffer::Role::User,
-                Role::Assistant => bfm_worker::buffer::Role::Assistant,
-            },
-            content: req.content.clone(),
-            flush: req.flush == Some(true),
-            agent: self.agent.cloned(),
-            observed_at: req.observed_at.clone(),
-            turn_id: req.turn_id.clone(),
-        };
-        let extracted = svc.observe(ctx.permit()?, &r).await.map_err(fault_err)?;
-        Ok(obj(vec![("extracted", n(extracted as f64))]))
-    }
-
-    async fn write(&self, ctx: &Ctx<'_>, req: &WriteReq) -> McpResult {
-        let svc = &*self.b.svc;
-        let r = WriteRequest {
-            content: req.content.clone(),
-            category: req.category.clone(),
-            subject: req.subject.clone(),
-            session_key: req.session_key.clone(),
-            entity_ref: req.entity_ref.clone(),
-            structured_attributes: req.structured_attributes.clone(),
-            sources: req.sources.clone(),
-            links: req.links.clone(),
-            idempotency_key: req.idempotency_key.clone(),
-            agent: self.agent.cloned(),
-        };
-        let w = svc.write(ctx.permit()?, &r).await.map_err(fault_err)?;
-        Ok(written_json(&w))
-    }
-
-    async fn recall(&self, ctx: &Ctx<'_>, req: &RecallReq) -> McpResult {
-        crate::mcp::dispatch::validate_semantic_budget(req.semantic_budget_ms.as_ref())?;
-        let overrides = RecallOverrides {
-            limit: req.limit,
-            include_source: req.include_source,
-            ..RecallOverrides::default()
-        };
-        let svc = &*self.b.svc;
-        let r = RecallIn {
-            workspace: req.workspace.clone(),
-            prompt: Some(s(&req.prompt)),
-            session_key: req.session_key.clone(),
-            semantic_budget_ms: req.semantic_budget_ms.clone(),
-            overrides,
-            as_of: req.as_of.clone(),
-            surface: Some(match req.harness_event.as_deref() {
-                Some("context.resolve") => Surface::Aclp,
-                _ => Surface::Mcp,
-            }),
-            with_memories: req.with_memories,
-        };
-        let out = recall(svc, ctx.permit()?, &r).await.map_err(fault_err)?;
-        Ok(out.to_json())
-    }
-
-    async fn recall_feedback(&self, ctx: &Ctx<'_>, req: &RecallFeedbackReq) -> McpResult {
-        let session = req.session_key.as_deref().map(s);
-        self.b
-            .svc
-            .recall_feedback(
-                ctx.permit()?,
-                req.memory_ids.as_ref().unwrap_or(&Value::Null),
-                req.verdict.as_ref().unwrap_or(&Value::Null),
-                session.as_ref(),
-            )
-            .await
-            .map_err(fault_err)
-    }
-
-    async fn search_page(&self, ctx: &Ctx<'_>, req: &SearchReq) -> McpResult {
-        let r = SearchPageReq {
-            cursor: opt_s(&req.cursor),
-            text: s(&req.text),
-            limit: opt_n(req.limit),
-            verbose: req.verbose.map(Value::Bool),
-            entity_ref: opt_s(&req.entity_ref),
-            category: opt_s(&req.category),
-            subject: opt_s(&req.subject),
-            thread_id: opt_s(&req.thread_id),
-            since: opt_s(&req.since),
-            until: opt_s(&req.until),
-            sort: opt_s(&req.sort),
-        };
-        search_page(&self.b.svc, ctx.permit()?, &r)
-            .await
-            .map(|p| p.into_json())
-            .map_err(fault_err)
-    }
-
-    async fn list_memories(&self, ctx: &Ctx<'_>, req: &ListReq) -> McpResult {
-        let r = ListRequest {
-            page: PageRequest {
-                limit: Some(n(req.limit)),
-                cursor: opt_s(&req.cursor),
-            },
-            search: opt_s(&req.search),
-            entity_ref: None,
-        };
-        self.b
-            .svc
-            .list_memories(ctx.permit()?, &r)
-            .await
-            .map_err(fault_err)
-    }
-
-    async fn get(&self, ctx: &Ctx<'_>, id: Option<&Value>) -> McpResult {
-        self.b
-            .svc
-            .read(ctx.permit()?, id.unwrap_or(&Value::Null))
-            .await
-            .map(|f| memory_file_json(&f))
-            .map_err(fault_err)
-    }
-
-    async fn get_projected(&self, ctx: &Ctx<'_>, id: &str) -> McpResult {
-        projected(&self.b.svc, ctx.permit()?, id)
-            .await
-            .map_err(fault_err)
-    }
-
-    async fn forget(&self, ctx: &Ctx<'_>, id: Option<&Value>) -> Result<(), McpError> {
-        self.b
-            .svc
-            .forget(ctx.permit()?, id.unwrap_or(&Value::Null))
-            .await
-            .map_err(fault_err)
-    }
-
+impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> McpBackend
+    for Adapter<'_, S, P>
+{
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
         self.call(ctx, call).await
     }
-
-    async fn count_memories(&self, ctx: &Ctx<'_>, req: &CountReq) -> McpResult {
-        let r = CountRequest {
-            group_by: s(&req.group_by),
-            category: opt_s(&req.category),
-            entity_ref: opt_s(&req.entity_ref),
-            since: opt_s(&req.since),
-            until: opt_s(&req.until),
-        };
-        self.b
-            .svc
-            .count_memories(ctx.permit()?, &r)
-            .await
-            .map_err(fault_err)
-    }
-
-    async fn changes(&self, ctx: &Ctx<'_>, req: &ChangesReq) -> McpResult {
-        let svc = &*self.b.svc;
-        let cs = svc.changes_scope(ctx.permit()?).await.map_err(fault_err)?;
-        let input = ChangesInput {
-            memories: &cs.memories,
-            corrections: &cs.corrections,
-            namespaces: &cs.read,
-            namespace: None,
-            token_id: &ctx.access.actor.token,
-            now: &cs.now,
-            vocab: svc.vocab(),
-        };
-        let r = ChangesRequest {
-            since: req.since.clone(),
-            until: req.until.clone(),
-            limit: opt_n(req.limit),
-            cursor: opt_s(&req.cursor),
-        };
-        build_changes(&input, &r).map_err(|e| fault_err(fault_of_admin(e)))
-    }
 }
 
-pub(super) async fn dispatch<S: StorageLike + 'static>(
+pub(super) async fn dispatch<S: StorageLike + 'static, P: Identity + Send + Sync + 'static>(
     b: &ServiceBackend<S>,
-    call: &McpCall<'_>,
+    call: &McpCall<'_, P>,
 ) -> Result<Value, Fail> {
     let adapter = Adapter {
         b,
+        principal: call.principal,
         agent: call.agent,
     };
     let rpc = call.rpc;
