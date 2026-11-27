@@ -1155,6 +1155,171 @@
     },
     "additionalProperties": false
   },
+  "TemporalConstraint": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["any"] }
+        },
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "required": ["kind", "at"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["as_of"] },
+          "at": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["within"] },
+          "from": { "type": ["string", "null"] },
+          "to": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    ]
+  },
+  "ProjectionDefinitionInput": {
+    "type": "object",
+    "required": ["node_types"],
+    "properties": {
+      "node_types": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string" }
+      },
+      "edge_types": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionDefinition": {
+    "type": "object",
+    "required": ["node_types", "edge_types", "temporal"],
+    "properties": {
+      "node_types": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string" }
+      },
+      "edge_types": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+    },
+    "additionalProperties": false
+  },
+  "PutProjectionRequest": {
+    "oneOf": [
+      {
+        "type": "object",
+        "required": ["definition"],
+        "properties": {
+          "definition": { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+        },
+        "additionalProperties": false
+      },
+      { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+    ]
+  },
+  "ProjectionRecord": {
+    "type": "object",
+    "required": ["name", "version", "definition", "created_at"],
+    "properties": {
+      "name": { "type": "string" },
+      "version": { "type": "integer" },
+      "definition": { "$ref": "#/components/schemas/ProjectionDefinition" },
+      "deleted": { "type": "boolean" },
+      "created_at": { "type": "string" },
+      "created_by": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionList": {
+    "type": "object",
+    "required": ["graph", "projections"],
+    "properties": {
+      "graph": { "type": "string" },
+      "projections": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionVersions": {
+    "type": "object",
+    "required": ["name", "versions"],
+    "properties": {
+      "name": { "type": "string" },
+      "versions": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionDeleted": {
+    "type": "object",
+    "required": ["name", "deleted"],
+    "properties": {
+      "name": { "type": "string" },
+      "deleted": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionSubgraphNode": {
+    "type": "object",
+    "required": ["id", "type"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "ProjectionSubgraphEdge": {
+    "type": "object",
+    "required": ["id", "type", "from", "to", "weight"],
+    "properties": {
+      "id": { "type": "string" },
+      "type": { "type": "string" },
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "weight": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "ResolvedProjection": {
+    "type": "object",
+    "required": ["graph", "projection", "version", "revision", "digest", "nodes", "edges"],
+    "properties": {
+      "graph": { "type": "string" },
+      "projection": { "type": "string" },
+      "version": { "type": "integer" },
+      "revision": { "type": "integer" },
+      "digest": { "type": "string" },
+      "nodes": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionSubgraphNode" }
+      },
+      "edges": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/ProjectionSubgraphEdge" }
+      }
+    },
+    "additionalProperties": false
+  },
   "AliasVerdict": { "type": "string", "enum": ["same", "distinct"] },
   "AliasEntry": {
     "type": "object",

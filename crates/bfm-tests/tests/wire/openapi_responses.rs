@@ -771,6 +771,66 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "PUT /v1/graphs/{graph}/projections/{id}",
+        call(
+            port,
+            "PUT",
+            "/v1/graphs/data_oapi/projections/people",
+            Some(&json!({
+                "definition": {
+                    "node_types": ["person"],
+                    "edge_types": { "knows": 1.5 },
+                    "temporal": { "kind": "any" }
+                }
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections",
+        call(port, "GET", "/v1/graphs/data_oapi/projections", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}",
+        call(port, "GET", "/v1/graphs/data_oapi/projections/people", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}/versions",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/projections/people/versions",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/projections/{id}/resolve",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/projections/people/resolve",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "DELETE /v1/graphs/{graph}/projections/{id}",
+        call(
+            port,
+            "DELETE",
+            "/v1/graphs/data_oapi/projections/people",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
         "DELETE /v1/graphs/{graph}/nodes/{id}",
         call(
             port,

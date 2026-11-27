@@ -103,7 +103,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 58] = [
+pub const ROUTES: [Route; 64] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -151,6 +151,13 @@ pub const ROUTES: [Route; 58] = [
     read("POST /v1/graphs/{graph}/query"),
     read("GET /v1/graphs/{graph}/ontology"),
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
+    // Graph projections (END-3496)
+    read("GET /v1/graphs/{graph}/projections"),
+    ontology_admin("PUT /v1/graphs/{graph}/projections/{id}"),
+    read("GET /v1/graphs/{graph}/projections/{id}"),
+    ontology_admin("DELETE /v1/graphs/{graph}/projections/{id}"),
+    read("GET /v1/graphs/{graph}/projections/{id}/versions"),
+    read("GET /v1/graphs/{graph}/projections/{id}/resolve"),
     // Worker and CLI graph-scoped routes (END-3493).
     read("GET /v1/graphs/{graph}/aliases"),
     write("POST /v1/graphs/{graph}/aliases"),
@@ -286,6 +293,13 @@ mod tests {
         assert_eq!(k, "POST /v1/graphs/{graph}/ontology/import");
         assert_eq!(p.graph(), Some("onto_team"));
         assert_eq!(p.id(), None);
+
+        let (k, p) = hit("GET /v1/graphs/alpha/projections/social/resolve")
+            .unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "GET /v1/graphs/{graph}/projections/{id}/resolve");
+        assert_eq!(p.graph(), Some("alpha"));
+        assert_eq!(p.id(), Some("social"));
+        assert_eq!(p.len(), 2);
     }
 
     #[test]

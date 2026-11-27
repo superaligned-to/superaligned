@@ -585,6 +585,75 @@
     "responses": { "200": { "ref": "OntologyImportOutcome" } },
     "errors": [400, 401, 403, 404, 413]
   },
+  "GET /v1/graphs/{graph}/projections": {
+    "operationId": "graphs.projections.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List live projection definitions of a graph",
+    "responses": { "200": { "ref": "ProjectionList" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "PUT /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.put",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Create or store a new version of a named projection definition",
+    "body": {
+      "ref": "PutProjectionRequest",
+      "required": true,
+      "example": {
+        "definition": {
+          "node_types": ["person", "project"],
+          "edge_types": { "works_on": 1.5 },
+          "temporal": { "kind": "any" }
+        }
+      }
+    },
+    "responses": {
+      "200": { "ref": "ProjectionRecord" },
+      "201": { "ref": "ProjectionRecord" }
+    },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the live version or a numbered version of a projection definition",
+    "query": [
+      { "name": "version", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "ProjectionRecord" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "DELETE /v1/graphs/{graph}/projections/{id}": {
+    "operationId": "graphs.projections.delete",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Retire a projection definition while keeping its numbered versions readable",
+    "responses": { "200": { "ref": "ProjectionDeleted" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}/versions": {
+    "operationId": "graphs.projections.versions",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List all stored versions of a projection definition, oldest first",
+    "responses": { "200": { "ref": "ProjectionVersions" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/projections/{id}/resolve": {
+    "operationId": "graphs.projections.resolve",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
+    "query": [
+      { "name": "version", "type": "integer" },
+      { "name": "revision", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "ResolvedProjection" } },
+    "errors": [400, 401, 403, 404]
+  },
   "GET /v1/graphs/{graph}/aliases": {
     "operationId": "graphs.aliases.list",
     "tag": "graphs",
