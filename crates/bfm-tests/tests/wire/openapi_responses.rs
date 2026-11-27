@@ -841,6 +841,100 @@ async fn real_responses_match_their_documented_schemas() {
         .await,
         &d,
     );
+    let cm_run1 = call(
+        port,
+        "POST",
+        "/v1/graphs/data_oapi/communities/runs",
+        Some(&json!({"seed": 1})),
+    )
+    .await;
+    let cm_id1 = cm_run1.body["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    run("POST /v1/graphs/{graph}/communities/runs", cm_run1, &d);
+    let cm_run2 = call(
+        port,
+        "POST",
+        "/v1/graphs/data_oapi/communities/runs",
+        Some(&json!({"seed": 2})),
+    )
+    .await;
+    let cm_id2 = cm_run2.body["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    run(
+        "GET /v1/graphs/{graph}/communities/runs",
+        call(port, "GET", "/v1/graphs/data_oapi/communities/runs", None).await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/communities/runs/{id}",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/communities/runs/{id}/levels",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/levels"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/communities/runs/{id}/members",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/members"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/communities/evolution",
+        call(
+            port,
+            "GET",
+            &format!("/v1/graphs/data_oapi/communities/evolution?from={cm_id1}&to={cm_id2}"),
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/communities/runs/{id}/cancel",
+        call(
+            port,
+            "POST",
+            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/cancel"),
+            Some(&empty),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "DELETE /v1/graphs/{graph}/communities/runs/{id}",
+        call(
+            port,
+            "DELETE",
+            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}"),
+            None,
+        )
+        .await,
+        &d,
+    );
     run(
         "DELETE /v1/graphs/{graph}",
         call(port, "DELETE", "/v1/graphs/data_oapi", None).await,

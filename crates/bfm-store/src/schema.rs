@@ -385,6 +385,7 @@ pub async fn migrate(
         crate::postgres_vectors::install(client).await?;
     }
     install_projections(client).await?;
+    install_communities(client).await?;
     Ok(identity)
 }
 
@@ -400,6 +401,32 @@ pub const PROJECTION_STATEMENTS: [&str; 1] = [
 /// run inside the migration transaction.
 pub async fn install_projections(client: &Client) -> Result<(), StoreError> {
     for statement in PROJECTION_STATEMENTS {
+        client
+            .execute(statement, &[])
+            .await
+            .map_err(|error| StoreError::message(error.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Derived community detection tables of a graph: runs pinned to a revision
+/// and parameter key, their hierarchy levels, and node-to-community
+/// memberships. Nothing here writes to `nodes` or `edges`. Every statement is
+/// idempotent, so a store of any recognized version gains the tables in place
+/// on its next open.
+pub const COMMUNITY_STATEMENTS: [&str; 6] = [
+    "create table if not exists community_runs (id text primary key, run_key text not null unique, revision bigint not null, projection_name text, projection_version bigint, parameters jsonb not null, seed bigint not null, node_count integer not null, edge_count integer not null, level_count integer not null, capped boolean not null default false, created_at timestamptz not null default now(), created_by text)",
+    "create index if not exists community_runs_revision on community_runs(revision, created_at desc)",
+    "create table if not exists community_levels (run_id text not null references community_runs(id) on delete cascade, level integer not null, community_count integer not null, modularity double precision not null, primary key (run_id, level))",
+    "create table if not exists community_memberships (run_id text not null references community_runs(id) on delete cascade, level integer not null, node_id text not null, community_id integer not null, primary key (run_id, level, node_id))",
+    "create index if not exists community_memberships_community on community_memberships(run_id, level, community_id)",
+    "create index if not exists community_memberships_node on community_memberships(node_id)",
+];
+
+/// Creates the derived community tables in the connection's schema.
+/// Idempotent, and run inside the migration transaction.
+pub async fn install_communities(client: &Client) -> Result<(), StoreError> {
+    for statement in COMMUNITY_STATEMENTS {
         client
             .execute(statement, &[])
             .await

@@ -12,6 +12,7 @@ use bfm_store::schema::DEFAULT_GRAPH;
 use serde_json::Value;
 
 use super::clock::Clock;
+use super::communities::CommunityRuntime;
 use super::{Eff, FeedbackWindows, IngestPolicy, PolicyReader, projection, recorder, sources};
 use crate::config::Config;
 use crate::embeddings::Embeddings;
@@ -87,6 +88,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
+    pub(crate) communities: Arc<CommunityRuntime>,
     pub(crate) warming: std::sync::atomic::AtomicBool,
 }
 
@@ -154,6 +156,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             profile,
             sources: sources::SourceStore::default(),
             recorder,
+            communities: Arc::new(CommunityRuntime::new()),
             warming: std::sync::atomic::AtomicBool::new(false),
         })
     }

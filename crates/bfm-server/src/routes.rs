@@ -103,7 +103,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 64] = [
+pub const ROUTES: [Route; 72] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -171,6 +171,15 @@ pub const ROUTES: [Route; 64] = [
     read("POST /v1/graphs/{graph}/traverse"),
     read("POST /v1/graphs/{graph}/paths"),
     read("POST /v1/graphs/{graph}/pagerank"),
+    // END-3500: derived community runs pinned to a graph revision
+    read("POST /v1/graphs/{graph}/communities/runs"),
+    read("GET /v1/graphs/{graph}/communities/runs"),
+    read("GET /v1/graphs/{graph}/communities/runs/{id}"),
+    write("DELETE /v1/graphs/{graph}/communities/runs/{id}"),
+    read("POST /v1/graphs/{graph}/communities/runs/{id}/cancel"),
+    read("GET /v1/graphs/{graph}/communities/runs/{id}/levels"),
+    read("GET /v1/graphs/{graph}/communities/runs/{id}/members"),
+    read("GET /v1/graphs/{graph}/communities/evolution"),
 ];
 
 /// Bound path parameters extracted from a matched route pattern.

@@ -3,6 +3,7 @@ mod admin_views;
 pub mod agent;
 pub mod agent_conv;
 pub mod agent_search;
+mod communities;
 mod graph_algo;
 mod graph_projections;
 mod graphs;
@@ -132,6 +133,9 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                 url: call.url,
             };
             if let Some(r) = graph_projections::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = communities::handle(self, call).await {
                 return r;
             }
             if let Some(r) = graphs_search::handle(self, call).await {

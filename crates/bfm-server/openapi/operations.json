@@ -846,5 +846,99 @@
       }
     },
     "errors": [400, 401, 403, 404, 503]
+  },
+  "POST /v1/graphs/{graph}/communities/runs": {
+    "operationId": "graphs.communities.runs.create",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Run or look up a derived community detection run pinned to a graph revision",
+    "description": "Keyed by (graph, revision, projection, parameters, seed). Returns 200 with cached=true if the run already exists, or 201 after computing Leiden communities without writing to canonical nodes or edges.",
+    "body": {
+      "ref": "CommunityRunRequest",
+      "required": false,
+      "example": {
+        "projection": "social",
+        "resolution": 1.0,
+        "seed": 42
+      }
+    },
+    "responses": {
+      "200": { "ref": "CommunityRunDetail" },
+      "201": { "ref": "CommunityRunDetail" }
+    },
+    "errors": [400, 401, 403, 404, 413, 429, 503]
+  },
+  "GET /v1/graphs/{graph}/communities/runs": {
+    "operationId": "graphs.communities.runs.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "List derived community runs of a graph",
+    "query": [
+      { "name": "limit", "type": "integer" },
+      { "name": "offset", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "CommunityRunList" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/communities/runs/{id}": {
+    "operationId": "graphs.communities.runs.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read a stored derived community run and its hierarchy level summaries",
+    "responses": { "200": { "ref": "CommunityRunDetail" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "DELETE /v1/graphs/{graph}/communities/runs/{id}": {
+    "operationId": "graphs.communities.runs.delete",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Delete a stored derived community run and its levels and memberships",
+    "responses": { "200": { "ref": "CommunityRunDeleted" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/communities/runs/{id}/cancel": {
+    "operationId": "graphs.communities.runs.cancel",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Signal cooperative cancellation for an in-flight community run",
+    "responses": { "200": { "ref": "CommunityRunCancelled" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/communities/runs/{id}/levels": {
+    "operationId": "graphs.communities.runs.levels",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Query hierarchy levels and parent-child community links of a stored run",
+    "responses": { "200": { "ref": "CommunityRunLevelsResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/communities/runs/{id}/members": {
+    "operationId": "graphs.communities.runs.members",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Query node memberships of a stored community run",
+    "query": [
+      { "name": "level", "type": "integer" },
+      { "name": "community", "type": "integer" },
+      { "name": "node_id", "type": "string" },
+      { "name": "limit", "type": "integer" },
+      { "name": "offset", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "CommunityRunMembersResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/communities/evolution": {
+    "operationId": "graphs.communities.evolution",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Compare community structure and evolution between two stored runs",
+    "query": [
+      { "name": "from", "type": "string", "required": true },
+      { "name": "to", "type": "string", "required": true },
+      { "name": "from_level", "type": "integer" },
+      { "name": "to_level", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "CommunityEvolutionResponse" } },
+    "errors": [400, 401, 403, 404]
   }
 }

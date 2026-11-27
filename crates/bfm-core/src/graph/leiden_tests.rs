@@ -497,3 +497,10 @@ fn the_iteration_cap_returns_the_best_partition_so_far_and_says_so() {
     assert!(reached.windows(2).all(|w| w[0] <= w[1]), "{reached:?}");
     assert!(reached[0] < reached[1]);
 }
+
+#[test]
+fn leiden_until_stops_when_cancelled() {
+    let g = karate();
+    let flag = AtomicBool::new(true);
+    assert_eq!(leiden_until(&g, &opts(), &flag), Err(LeidenError::Cancelled));
+}

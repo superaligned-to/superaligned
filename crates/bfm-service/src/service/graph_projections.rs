@@ -33,7 +33,7 @@ fn not_found(name: &str) -> Fault {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    fn check_graph<N: Need>(&self, permit: Permit<'_, N>) -> Result<(), Fault> {
+    pub(super) fn check_graph<N: Need>(&self, permit: Permit<'_, N>) -> Result<(), Fault> {
         if permit.graph() != self.graph() {
             return Err(Fault::service(
                 ServiceCode::Forbidden,

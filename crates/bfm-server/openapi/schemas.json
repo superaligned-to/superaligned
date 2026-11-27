@@ -1723,5 +1723,266 @@
       }
     },
     "additionalProperties": false
+  },
+  "CommunityRunRequest": {
+    "type": "object",
+    "properties": {
+      "revision": { "type": "integer" },
+      "projection": { "type": "string" },
+      "projection_version": { "type": "integer" },
+      "resolution": { "type": "number" },
+      "max_iterations": { "type": "integer" },
+      "max_nodes": { "type": "integer" },
+      "max_edges": { "type": "integer" },
+      "seed": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityLevelSummary": {
+    "type": "object",
+    "required": ["level", "community_count", "modularity"],
+    "properties": {
+      "level": { "type": "integer" },
+      "community_count": { "type": "integer" },
+      "modularity": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunRecord": {
+    "type": "object",
+    "required": [
+      "id",
+      "graph",
+      "run_key",
+      "revision",
+      "parameters",
+      "seed",
+      "node_count",
+      "edge_count",
+      "level_count",
+      "capped",
+      "created_at"
+    ],
+    "properties": {
+      "id": { "type": "string" },
+      "graph": { "type": "string" },
+      "run_key": { "type": "string" },
+      "revision": { "type": "integer" },
+      "projection": { "type": "string" },
+      "projection_version": { "type": "integer" },
+      "parameters": { "type": "object", "additionalProperties": true },
+      "seed": { "type": "integer" },
+      "node_count": { "type": "integer" },
+      "edge_count": { "type": "integer" },
+      "level_count": { "type": "integer" },
+      "capped": { "type": "boolean" },
+      "created_at": { "type": "string" },
+      "created_by": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunDetail": {
+    "type": "object",
+    "required": [
+      "id",
+      "graph",
+      "run_key",
+      "revision",
+      "parameters",
+      "seed",
+      "node_count",
+      "edge_count",
+      "level_count",
+      "capped",
+      "created_at",
+      "levels"
+    ],
+    "properties": {
+      "id": { "type": "string" },
+      "graph": { "type": "string" },
+      "run_key": { "type": "string" },
+      "revision": { "type": "integer" },
+      "projection": { "type": "string" },
+      "projection_version": { "type": "integer" },
+      "parameters": { "type": "object", "additionalProperties": true },
+      "seed": { "type": "integer" },
+      "node_count": { "type": "integer" },
+      "edge_count": { "type": "integer" },
+      "level_count": { "type": "integer" },
+      "capped": { "type": "boolean" },
+      "created_at": { "type": "string" },
+      "created_by": { "type": "string" },
+      "cached": { "type": "boolean" },
+      "levels": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityLevelSummary" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunList": {
+    "type": "object",
+    "required": ["graph", "runs"],
+    "properties": {
+      "graph": { "type": "string" },
+      "runs": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityRunRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunDeleted": {
+    "type": "object",
+    "required": ["graph", "id", "deleted"],
+    "properties": {
+      "graph": { "type": "string" },
+      "id": { "type": "string" },
+      "deleted": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunCancelled": {
+    "type": "object",
+    "required": ["graph", "id", "cancelled"],
+    "properties": {
+      "graph": { "type": "string" },
+      "id": { "type": "string" },
+      "cancelled": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "CommunitySummaryItem": {
+    "type": "object",
+    "required": ["community_id", "size"],
+    "properties": {
+      "community_id": { "type": "integer" },
+      "size": { "type": "integer" },
+      "parent_community_id": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityLevelDetail": {
+    "type": "object",
+    "required": ["level", "community_count", "modularity", "communities"],
+    "properties": {
+      "level": { "type": "integer" },
+      "community_count": { "type": "integer" },
+      "modularity": { "type": "number" },
+      "communities": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunitySummaryItem" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunLevelsResponse": {
+    "type": "object",
+    "required": ["graph", "run_id", "revision", "levels"],
+    "properties": {
+      "graph": { "type": "string" },
+      "run_id": { "type": "string" },
+      "revision": { "type": "integer" },
+      "levels": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityLevelDetail" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CommunityMemberRecord": {
+    "type": "object",
+    "required": ["level", "node_id", "community_id"],
+    "properties": {
+      "level": { "type": "integer" },
+      "node_id": { "type": "string" },
+      "community_id": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityRunMembersResponse": {
+    "type": "object",
+    "required": ["graph", "run_id", "revision", "members"],
+    "properties": {
+      "graph": { "type": "string" },
+      "run_id": { "type": "string" },
+      "revision": { "type": "integer" },
+      "level": { "type": "integer" },
+      "members": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityMemberRecord" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "CommunityEvolutionRunRef": {
+    "type": "object",
+    "required": ["run_id", "revision", "level", "community_count", "node_count"],
+    "properties": {
+      "run_id": { "type": "string" },
+      "revision": { "type": "integer" },
+      "level": { "type": "integer" },
+      "community_count": { "type": "integer" },
+      "node_count": { "type": "integer" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityOverlapRecord": {
+    "type": "object",
+    "required": ["from_community", "to_community", "shared_nodes", "from_size", "to_size", "jaccard"],
+    "properties": {
+      "from_community": { "type": "integer" },
+      "to_community": { "type": "integer" },
+      "shared_nodes": { "type": "integer" },
+      "from_size": { "type": "integer" },
+      "to_size": { "type": "integer" },
+      "jaccard": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityEventRecord": {
+    "type": "object",
+    "required": ["kind", "from_communities", "to_communities", "shared_nodes", "jaccard"],
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": ["continued", "split", "merged", "born", "dissolved"]
+      },
+      "from_communities": { "type": "array", "items": { "type": "integer" } },
+      "to_communities": { "type": "array", "items": { "type": "integer" } },
+      "shared_nodes": { "type": "integer" },
+      "jaccard": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "CommunityEvolutionResponse": {
+    "type": "object",
+    "required": [
+      "graph",
+      "from",
+      "to",
+      "shared_node_count",
+      "added_nodes",
+      "removed_nodes",
+      "overlaps",
+      "events"
+    ],
+    "properties": {
+      "graph": { "type": "string" },
+      "from": { "$ref": "#/components/schemas/CommunityEvolutionRunRef" },
+      "to": { "$ref": "#/components/schemas/CommunityEvolutionRunRef" },
+      "shared_node_count": { "type": "integer" },
+      "added_nodes": { "type": "array", "items": { "type": "string" } },
+      "removed_nodes": { "type": "array", "items": { "type": "string" } },
+      "overlaps": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityOverlapRecord" }
+      },
+      "events": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/CommunityEventRecord" }
+      }
+    },
+    "additionalProperties": false
   }
 }
