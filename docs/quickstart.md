@@ -1,23 +1,75 @@
 # Quickstart
 
-`install.sh` downloads a release binary, verifies its checksum and runs `bfm init`. It cannot download while the repository is private, so build from source with [rustup](https://rustup.rs/).
+`install.sh` downloads a release binary, verifies its checksum, and runs `bfm init`. While the repository is private, build from source with [rustup](https://rustup.rs/).
+
+Build both `bfm` (the CLI and graph engine) and `bfm-worker` (the ingestion worker that `bfm serve` spawns automatically):
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
 cd bfm
-cargo build --release --locked -p bfm-cli
+cargo build --release --locked -p bfm-cli -p bfm-worker
 export PATH="$PWD/target/release:$PATH"
 
 bfm init
-bfm install claude-code
 bfm doctor
 bfm serve
 ```
 
-The service answers at <http://127.0.0.1:8787> with no login, so keep it on loopback. To run BFM as a Docker image instead, see [self-hosting](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback, backed by an embedded PostgreSQL cluster managed by BFM under `~/.bfm/data/postgres` (binaries in `~/.bfm/postgres`, upgraded in place with `bfm postgres upgrade`). To run BFM in Docker against an external PostgreSQL instead, see [self-hosting.md](self-hosting.md).
 
-`bfm service install` keeps BFM running in the background: it starts at login and again after a crash, as a launchd agent on macOS or a systemd user unit on Linux. A login-time service does not start after a reboot until someone logs in, which matters on a machine you reach over SSH. To start BFM at boot, run `sudo bfm service install --boot` on macOS (a launchd daemon that runs as your account) or `bfm service install --boot` on Linux (`loginctl enable-linger`). `bfm service status` and `bfm doctor` show where it runs and whether agents can reach it.
+## Run without a worker or a model
 
-`bfm init` asks where inference comes from: a coding harness CLI it finds on `PATH` that you are already signed in to (`claude`, `codex`, `opencode`, `agy` or `pi`), or an OpenAI-compatible endpoint (OpenAI by default) with its API key and the fast and deep model names. A harness CLI needs no key and no model name. It then asks where embeddings come from (the same endpoint, another endpoint, or none for keyword search only; a harness CLI does not embed, so the choice is another endpoint or none) and where memories are stored (a PostgreSQL that BFM downloads and runs, or a database URL). It then writes `bfm.toml` and offers to wire up agents and to run BFM as a background service. Nothing is sent to the model during setup; `bfm doctor --verify` checks the models afterwards. Every other setting is a key in `bfm.toml`; see [configuration.md](configuration.md).
+You do not need an LLM or embedding API key to use the graph engine. Pass `--no-worker` to start the engine without `bfm-worker`, and set `embedding_driver = "none"` in `bfm.toml` for zero external model calls:
 
-> **Are you an AI agent?** Run `bfm install <your host>`, then `bfm doctor`. The MCP tool schemas are in `crates/bfm-server/src/mcp/tools.json`.
+```bash
+bfm serve --no-worker
+```
+
+Write nodes and edges atomically into the `default` graph (or create a named graph with `POST /v1/graphs`) and search them immediately:
+
+```bash
+curl -fsS http://127.0.0.1:8787/v1/graphs/default/mutate \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "idempotency_key": "quickstart-1",
+    "operations": [
+      {"op": "write", "content": "Orbit stores everything in PostgreSQL 18.", "category": "decision", "entity_ref": "project:orbit"},
+      {"op": "write", "content": "Orbit deploys go through Coolify.", "category": "fact", "entity_ref": "project:orbit"}
+    ]
+  }'
+
+curl -fsS http://127.0.0.1:8787/v1/graphs/default/search/lexical \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "Orbit Coolify"}'
+
+curl -fsS http://127.0.0.1:8787/v1/recalls \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "How do we ship Orbit?"}'
+```
+
+For named graphs, ontologies, projections, traversals, PageRank, and communities, see [api.md](api.md) and [sdks.md](sdks.md).
+
+## Connect an agent harness
+
+```bash
+bfm install claude-code
+bfm doctor --probe-hooks
+```
+
+Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/bfm-server/src/mcp/tools.json`.
+
+## Run in the background
+
+`bfm service install` keeps BFM running in the background: it starts at login and restarts after a crash, using a launchd agent on macOS or a systemd user unit on Linux. A login-time service does not start after a reboot until someone logs in; to start BFM at boot, run `sudo bfm service install --boot` on macOS or `bfm service install --boot` on Linux (`loginctl enable-linger`).
+
+Use `bfm service status`, `bfm status`, and `bfm doctor` to check where the server runs and whether agents can reach it.
+
+## What `bfm init` configures
+
+`bfm init` asks:
+
+1. **Inference provider** (used by `bfm-worker` for extraction) — a coding harness CLI on `PATH` (`claude`, `codex`, `opencode`, `agy`, or `pi`), or an OpenAI-compatible endpoint with its API key and fast/deep model names.
+2. **Embeddings** — the same endpoint, another OpenAI-compatible endpoint (such as local Ollama), or `none` for lexical/keyword-only search.
+3. **Storage** — embedded PostgreSQL (`postgres-embedded`, zero config) or an external `database_url` (`postgres`).
+
+`bfm init` writes `bfm.toml` and makes no model calls during setup. Run `bfm doctor --verify` afterwards to test configured model routes. Every config key is documented in [configuration.md](configuration.md).
