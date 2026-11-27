@@ -15,10 +15,11 @@ use bfm_store::registry::vector_store_at;
 use bfm_store::vectors::{AnyVectorStore, Owner, VectorError, VectorRow, check_vector};
 
 use super::MemoryService;
+use crate::config::EmbeddingDriver;
 use crate::embeddings::vector_store::{
     ScoredId, VectorStore, db_space, no_store, to_f32, vector_store_for,
 };
-use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
+use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings, space_id};
 use crate::fault::{Fault, ServiceCode};
 
 /// The node vectors of the configured embedding space.
@@ -45,6 +46,35 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// the space cannot rank, both before anything reaches the store;
     /// conflict when the space exists with another model, dimensionality or
     /// revision; not found when no node has `id`.
+    fn targets_configured_space(&self, space: &EmbeddingSpace) -> bool {
+        if let Some(emb) = &self.embeddings
+            && let Ok(configured) = emb.space()
+            && configured.id == space.id
+        {
+            return true;
+        }
+        if self.cfg.embedding_driver != EmbeddingDriver::None {
+            if let Some(dims) = self.cfg.embedding_dimensions {
+                if space_id(&self.cfg.embedding_model, f64::from(dims), None)
+                    .is_ok_and(|id| id == space.id)
+                {
+                    return true;
+                }
+            } else if space_id(&self.cfg.embedding_model, f64::from(space.dimensions), None)
+                .is_ok_and(|id| id == space.id)
+                || space_id(
+                    &self.cfg.embedding_model,
+                    f64::from(space.dimensions),
+                    space.revision.as_deref(),
+                )
+                .is_ok_and(|id| id == space.id)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub async fn put_vector(
         &self,
         _p: bfm_core::access::Permit<'_, bfm_core::access::Write>,
@@ -52,6 +82,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         space: &EmbeddingSpace,
         vector: &[f64],
     ) -> Result<(), Fault> {
+        if self.targets_configured_space(space) {
+            return Err(Fault::service(
+                ServiceCode::Conflict,
+                format!(
+                    "cannot write caller-supplied vectors into the configured embedding space {}",
+                    space.id
+                ),
+            ));
+        }
         let cap = self.cfg.vector_max_dimensions;
         if space.dimensions > cap {
             return Err(Fault::bad_request(format!(

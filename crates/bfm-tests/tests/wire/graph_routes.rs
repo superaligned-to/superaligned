@@ -13,7 +13,9 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
-    extra["embedding_driver"] = json!("none");
+    if extra.get("embedding_driver").is_none() {
+        extra["embedding_driver"] = json!("none");
+    }
     extra["listen_address"] = json!("127.0.0.1");
     let cfg = parse_config(&extra, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
@@ -869,6 +871,75 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
             .collect();
         assert_eq!(names, vec!["person"], "{target}: {doc}");
     }
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_vectors_rejects_configured_embedding_space_and_keeps_client_spaces_searchable() {
+    let (live, _dir) = start(json!({
+        "embedding_driver": "openai-compatible",
+        "embedding_model": "cfg-model",
+        "embedding_dimensions": 3,
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, created, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/mutate",
+        Some(&json!({
+            "operations": [{"op": "write", "content": "Vector target node", "category": "decision"}]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{created}");
+    let node_id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("id missing: {created}"))
+        .to_owned();
+
+    let (st, rejected, _) = req(
+        port,
+        "PUT",
+        &format!("/v1/graphs/default/nodes/{node_id}/vectors"),
+        Some(&json!({
+            "space": {"id": "cfg-model@3", "model": "cfg-model", "dimensions": 3},
+            "vector": [1.0, 0.0, 0.0]
+        })),
+        None,
+    )
+    .await;
+    assert!(
+        st == 400 || st == 409,
+        "expected 400 or 409 for configured space, got {st}: {rejected}"
+    );
+
+    let (st, ok_put, _) = req(
+        port,
+        "PUT",
+        &format!("/v1/graphs/default/nodes/{node_id}/vectors"),
+        Some(&json!({
+            "space": {"id": "client-space", "model": "client-model", "dimensions": 3},
+            "vector": [0.0, 1.0, 0.0]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{ok_put}");
+
+    let (st, hits, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/vectors/search",
+        Some(&json!({"space": "client-space", "vector": [0.0, 1.0, 0.0], "limit": 5})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{hits}");
+    assert_eq!(hits["hits"].as_array().map(Vec::len), Some(1), "{hits}");
 
     live.stop().await;
 }
