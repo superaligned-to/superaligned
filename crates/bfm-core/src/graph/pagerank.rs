@@ -48,6 +48,8 @@ pub enum PageRankError {
     NoSeeds,
     UnknownSeed(String),
     SeedWeight(String),
+    /// The caller stopped the run; no scores are returned.
+    Cancelled,
 }
 
 impl std::fmt::Display for PageRankError {
@@ -71,6 +73,7 @@ impl std::fmt::Display for PageRankError {
             PageRankError::SeedWeight(id) => {
                 write!(f, "the weight of seed {id} must be finite and above 0")
             }
+            PageRankError::Cancelled => f.write_str("the run was cancelled"),
         }
     }
 }
@@ -86,6 +89,23 @@ pub fn pagerank(
     view: &GraphView,
     seeds: &[Seed],
     opts: &PageRankOptions,
+) -> Result<PageRank, PageRankError> {
+    pagerank_until(view, seeds, opts, &|| false)
+}
+
+/// [`pagerank`], polling `cancel` before every pass. A request that timed out
+/// drops its future but not the thread doing the work; the flag `cancel` reads
+/// is how that thread learns to stop.
+///
+/// # Errors
+///
+/// As [`pagerank`], and [`PageRankError::Cancelled`] when `cancel` answered
+/// true.
+pub fn pagerank_until(
+    view: &GraphView,
+    seeds: &[Seed],
+    opts: &PageRankOptions,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<PageRank, PageRankError> {
     let n = view.nodes.len();
     if n > opts.max_nodes {
@@ -123,6 +143,9 @@ pub fn pagerank(
     let mut iterations: usize = 0;
     let mut converged = false;
     while !converged && iterations < opts.max_iters {
+        if cancel() {
+            return Err(PageRankError::Cancelled);
+        }
         let lost: f64 = sinks.iter().map(|&i| rank[i]).sum();
         let back = (1.0 - d) + d * lost;
         for (x, s) in next.iter_mut().zip(&seed) {

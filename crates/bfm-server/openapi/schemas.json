@@ -1355,5 +1355,208 @@
       "aliases": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
     },
     "additionalProperties": false
+  },
+  "GraphSeedInput": {
+    "oneOf": [
+      { "type": "string" },
+      {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "score": { "type": "number" }
+        },
+        "additionalProperties": false
+      }
+    ]
+  },
+  "GraphTraverseRequest": {
+    "type": "object",
+    "required": ["seeds"],
+    "properties": {
+      "seeds": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+      },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "max_hops": { "type": "integer", "minimum": 0 },
+      "beam_width": { "type": "integer", "minimum": 1 },
+      "min_score": { "type": "number", "minimum": 0 },
+      "hop_decay": { "type": "number" },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphTraversalHit": {
+    "type": "object",
+    "required": ["id", "score", "hops"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" },
+      "hops": { "type": "integer" },
+      "via": { "type": "string" },
+      "from": { "type": "string" }
+    },
+    "additionalProperties": false
+  },
+  "GraphTraversalTelemetry": {
+    "type": "object",
+    "required": [
+      "deepest_hop",
+      "exhausted",
+      "nodes_visited",
+      "edges_walked",
+      "skipped_by_max_nodes",
+      "capped_by_max_nodes",
+      "stopped_by_max_edges",
+      "culled_by_score",
+      "evicted_by_beam"
+    ],
+    "properties": {
+      "deepest_hop": { "type": "integer" },
+      "exhausted": { "type": "boolean" },
+      "nodes_visited": { "type": "integer" },
+      "edges_walked": { "type": "integer" },
+      "skipped_by_max_nodes": { "type": "integer" },
+      "capped_by_max_nodes": { "type": "integer" },
+      "stopped_by_max_edges": { "type": "boolean" },
+      "culled_by_score": { "type": "array", "items": { "type": "integer" } },
+      "evicted_by_beam": { "type": "array", "items": { "type": "integer" } }
+    },
+    "additionalProperties": false
+  },
+  "GraphTraverseResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "hits", "telemetry"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "hits": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphTraversalHit" }
+      },
+      "telemetry": { "$ref": "#/components/schemas/GraphTraversalTelemetry" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPathRequest": {
+    "type": "object",
+    "required": ["from", "to"],
+    "properties": {
+      "from": { "type": "string" },
+      "to": { "type": "string" },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "max_hops": { "type": "integer", "minimum": 0 },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphPath": {
+    "type": "object",
+    "required": ["nodes", "via", "hops", "score"],
+    "properties": {
+      "nodes": { "type": "array", "items": { "type": "string" } },
+      "via": { "type": "array", "items": { "type": "string" } },
+      "hops": { "type": "integer" },
+      "score": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPathResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "found"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "found": { "type": "boolean" },
+      "path": { "$ref": "#/components/schemas/GraphPath" },
+      "reason": { "type": "string", "enum": ["unreachable", "budget_spent"] }
+    },
+    "additionalProperties": false
+  },
+  "GraphPageRankRequest": {
+    "type": "object",
+    "required": ["seeds"],
+    "properties": {
+      "seeds": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+      },
+      "edge_types": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "edge_weights": {
+        "type": "object",
+        "additionalProperties": { "type": "number" }
+      },
+      "direction": {
+        "type": "string",
+        "enum": ["outgoing", "incoming", "both"]
+      },
+      "damping": { "type": "number" },
+      "tolerance": { "type": "number" },
+      "max_iters": { "type": "integer", "minimum": 0 },
+      "max_nodes": { "type": "integer", "minimum": 1 },
+      "max_edges": { "type": "integer", "minimum": 1 },
+      "limit": { "type": "integer", "minimum": 1 },
+      "revision": { "type": "integer", "minimum": 0 },
+      "as_of": { "type": "string" }
+    }
+  },
+  "GraphPageRankScore": {
+    "type": "object",
+    "required": ["id", "score"],
+    "properties": {
+      "id": { "type": "string" },
+      "score": { "type": "number" }
+    },
+    "additionalProperties": false
+  },
+  "GraphPageRankResponse": {
+    "type": "object",
+    "required": ["graph", "revision", "as_of", "iterations", "converged", "scores"],
+    "properties": {
+      "graph": { "type": "string" },
+      "revision": { "type": "integer" },
+      "as_of": { "type": "string" },
+      "iterations": { "type": "integer" },
+      "converged": { "type": "boolean" },
+      "scores": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/GraphPageRankScore" }
+      }
+    },
+    "additionalProperties": false
   }
 }

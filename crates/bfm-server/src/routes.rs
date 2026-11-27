@@ -103,7 +103,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 55] = [
+pub const ROUTES: [Route; 58] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -160,6 +160,10 @@ pub const ROUTES: [Route; 55] = [
     write("POST /v1/graphs/{graph}/nodes/{id}/recurrence"),
     read("POST /v1/graphs/{graph}/corrections/candidates"),
     read("GET /v1/graphs/{graph}/extraction/snapshot"),
+    // END-3492: traversal, path discovery, and PageRank
+    read("POST /v1/graphs/{graph}/traverse"),
+    read("POST /v1/graphs/{graph}/paths"),
+    read("POST /v1/graphs/{graph}/pagerank"),
 ];
 
 /// Bound path parameters extracted from a matched route pattern.

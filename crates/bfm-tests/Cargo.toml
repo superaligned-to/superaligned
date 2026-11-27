@@ -43,6 +43,10 @@ name = "wire_graph_routes"
 path = "tests/wire/graph_routes.rs"
 
 [[test]]
+name = "wire_graph_algo_routes"
+path = "tests/wire/graph_algo_routes.rs"
+
+[[test]]
 name = "wire_search_routes"
 path = "tests/wire/search_routes.rs"
 
