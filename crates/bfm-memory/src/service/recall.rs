@@ -187,6 +187,9 @@ pub async fn recall<S: StorageLike + 'static>(
                 with_turns: req.overrides.include_source.unwrap_or(true),
                 graph: graph_options,
                 weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
+                community_run_id: None,
+                community_level: None,
+                community_weight: None,
             },
         )
         .await?;

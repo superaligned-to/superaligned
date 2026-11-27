@@ -395,6 +395,7 @@ pub fn recall(
             now_ms: deps.now_ms,
             graph: deps.graph,
             aliases: deps.aliases,
+            communities: None,
         },
         &RankRequest {
             prompt: request.prompt.clone(),
@@ -406,6 +407,7 @@ pub fn recall(
             include_derived: request.include_derived,
             graph: deps.graph_options,
             weights: weights(deps.mmr_lambda, request.workspace.as_deref()),
+            community_weight: None,
         },
     )?;
     let deps = PackDeps {

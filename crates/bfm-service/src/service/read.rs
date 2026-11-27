@@ -1,6 +1,6 @@
 //! List and count requests.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use bfm_core::access::{Lifecycle, Permit, Read};
 use bfm_core::graph::types::Node;
@@ -9,6 +9,7 @@ use bfm_core::pagination::PageRequest;
 use bfm_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
 };
+use bfm_core::search::community::CommunityMode;
 use bfm_core::search::nodes::{
     Cmp, Condition, is_visible, matches as node_matches, order as node_order,
 };
@@ -25,6 +26,7 @@ use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::Fault;
 use crate::sanitize::{screen_content, screen_value};
 
+use super::vectors::CommunityRetrieval;
 use super::write::ensure_screened;
 use super::{MemoryService, assert_safe_id};
 
@@ -60,6 +62,34 @@ pub struct NodeQuery {
     /// A property path and whether it sorts descending; ids order the rest.
     pub order_by: Option<(String, bool)>,
     pub limit: usize,
+    /// Optional derived community filter or expansion at one `(run_id, level)`.
+    pub community: Option<CommunityRetrieval>,
+}
+
+/// Per-node community membership metadata returned alongside `/query`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommunityQueryMember {
+    pub node_id: String,
+    pub community_id: i32,
+    pub expanded: bool,
+}
+
+/// Summary of community filtering/expansion applied to a structured node query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommunityQuerySummary {
+    pub run_id: String,
+    pub level: i32,
+    pub mode: &'static str,
+    pub community_ids: Vec<i32>,
+    pub expanded_count: usize,
+    pub memberships: Vec<CommunityQueryMember>,
+}
+
+/// Result of a structured node query with optional community metadata.
+#[derive(Clone, Debug)]
+pub struct NodeQueryOutcome {
+    pub nodes: Vec<Node>,
+    pub community: Option<CommunityQuerySummary>,
 }
 
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -119,6 +149,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         query: &NodeQuery,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Vec<Node>, Fault> {
+        Ok(self
+            .query_nodes_detailed(p, view, query, deadline)
+            .await?
+            .nodes)
+    }
+
+    /// Nodes matching `query` along with optional community expansion/filter
+    /// metadata when `query.community` is set.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure, not found when the named community run or level
+    /// does not exist, or unavailable when `deadline` expires.
+    pub async fn query_nodes_detailed(
+        &self,
+        p: Permit<'_, Read>,
+        view: NodeView,
+        query: &NodeQuery,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<NodeQueryOutcome, Fault> {
         self.check_graph(p)?;
         let policy = self.ingest_policy()?;
         if let Some(kind) = &query.kind {
@@ -149,26 +199,105 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
             }
         }
-        if query.limit == 0 {
-            return Ok(Vec::new());
-        }
         let nodes = self.visible_nodes(view, deadline).await?;
+        let (nodes, map) = self
+            .prepare_community(query.community.as_ref(), nodes)
+            .await?;
+        if query.limit == 0 {
+            return Ok(NodeQueryOutcome {
+                nodes: Vec::new(),
+                community: None,
+            });
+        }
         let mut matched = Vec::new();
-        for (idx, node) in nodes.into_iter().enumerate() {
+        for (idx, node) in nodes.iter().enumerate() {
             if idx & 255 == 0 {
                 check_deadline(deadline)?;
             }
             if query.kind.as_deref().is_none_or(|k| node.kind == k)
                 && node_matches(&node.properties, &query.conditions)
             {
-                matched.push(node);
+                matched.push(node.clone());
             }
         }
         if let Some((by, descending)) = &query.order_by {
             matched.sort_by(|a, b| node_order(a, b, by, *descending));
         }
+
+        let Some((cr, map)) = query.community.as_ref().zip(map.as_ref()) else {
+            matched.truncate(query.limit);
+            return Ok(NodeQueryOutcome {
+                nodes: matched,
+                community: None,
+            });
+        };
+
+        let mut expanded_ids: HashSet<String> = HashSet::new();
+        let mode_str = match &cr.mode {
+            CommunityMode::Annotate => "annotate",
+            CommunityMode::Filter(_) => "filter",
+            CommunityMode::Expand => {
+                let mut seen: HashSet<String> =
+                    matched.iter().map(|n| n.id.clone()).collect();
+                let seed_cids: BTreeSet<i32> = matched
+                    .iter()
+                    .filter_map(|n| map.community_of(&n.id))
+                    .collect();
+                let visible_by_id: HashMap<&str, &Node> =
+                    nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+                for cid in &seed_cids {
+                    for member_id in map.members_of(*cid) {
+                        if let Some(node) = visible_by_id.get(member_id.as_str())
+                            && seen.insert(member_id.clone())
+                        {
+                            expanded_ids.insert(member_id.clone());
+                            matched.push((*node).clone());
+                        }
+                    }
+                }
+                if let Some((by, descending)) = &query.order_by {
+                    matched.sort_by(|a, b| node_order(a, b, by, *descending));
+                }
+                "expand"
+            }
+        };
         matched.truncate(query.limit);
-        Ok(matched)
+
+        let mut memberships = Vec::new();
+        let mut community_ids_set: BTreeSet<i32> = BTreeSet::new();
+        let mut expanded_count = 0usize;
+        for node in &matched {
+            if let Some(cid) = map.community_of(&node.id) {
+                let expanded = expanded_ids.contains(&node.id);
+                if expanded {
+                    expanded_count += 1;
+                }
+                community_ids_set.insert(cid);
+                memberships.push(CommunityQueryMember {
+                    node_id: node.id.clone(),
+                    community_id: cid,
+                    expanded,
+                });
+            }
+        }
+        let community_ids: Vec<i32> = match &cr.mode {
+            CommunityMode::Filter(allowed) => allowed.iter().copied().collect(),
+            CommunityMode::Annotate | CommunityMode::Expand => {
+                community_ids_set.into_iter().collect()
+            }
+        };
+
+        Ok(NodeQueryOutcome {
+            nodes: matched,
+            community: Some(CommunityQuerySummary {
+                run_id: cr.run_id.clone(),
+                level: cr.level,
+                mode: mode_str,
+                community_ids,
+                expanded_count,
+                memberships,
+            }),
+        })
     }
 
     /// Groups `items`, each an id and its content, by near-duplicate.

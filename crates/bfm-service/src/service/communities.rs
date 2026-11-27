@@ -17,6 +17,7 @@ use bfm_core::graph::community::{
 };
 use bfm_core::graph::leiden::{LeidenError, WeightedEdge, WeightedGraph, leiden_until};
 use bfm_core::graph_projection::ProjectionDefinition;
+use bfm_core::search::community::CommunityMap;
 use bfm_store::port::{
     CommunityMemberFilter, NewCommunityRun, StorageLike, StoredCommunityLevel,
     StoredCommunityMember, StoredCommunityRun,
@@ -788,6 +789,49 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             },
             evolution,
         })
+    }
+
+    /// Loads the stored `(node_id <-> community_id)` partition for `(run_id, level)`
+    /// in this graph, returning 404 when either the run or level does not exist.
+    pub(crate) async fn load_community_map(
+        &self,
+        run_id: &str,
+        level: i32,
+    ) -> Result<CommunityMap, Fault> {
+        let trimmed = run_id.trim();
+        if trimmed.is_empty() {
+            return Err(Fault::range("community.run_id must be a non-empty string"));
+        }
+        if level < 0 {
+            return Err(Fault::range(
+                "community.level must be a non-negative integer",
+            ));
+        }
+        let run = self
+            .storage
+            .get_community_run(trimmed)
+            .await?
+            .ok_or_else(|| run_not_found(trimmed))?;
+        let levels = self.storage.get_community_levels(&run.id).await?;
+        if !levels.iter().any(|l| l.level == level) {
+            return Err(Fault::not_found(format!(
+                "community run {} has no level {level}",
+                run.id
+            )));
+        }
+        let members = self
+            .storage
+            .get_community_members(
+                &run.id,
+                &CommunityMemberFilter {
+                    level: Some(level),
+                    ..CommunityMemberFilter::default()
+                },
+            )
+            .await?;
+        Ok(CommunityMap::from_members(
+            members.into_iter().map(|m| (m.node_id, m.community_id)),
+        ))
     }
 }
 

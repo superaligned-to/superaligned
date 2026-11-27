@@ -396,7 +396,7 @@ mod tests {
 
         assert_forbidden(
             "search_lexical",
-            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None)
+            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None, None)
                 .await
                 .map(|_| ()),
         );
@@ -407,6 +407,7 @@ mod tests {
                 NodeView::default(),
                 Probe::Text("q"),
                 5,
+                None,
                 tokio::time::Instant::now(),
             )
             .await
@@ -422,6 +423,7 @@ mod tests {
                     probe: Probe::Text("q"),
                     lexical_weight: 0.5,
                     vector_weight: 0.5,
+                    community: None,
                 },
                 5,
                 tokio::time::Instant::now(),
@@ -439,6 +441,7 @@ mod tests {
                     conditions: vec![],
                     order_by: None,
                     limit: 5,
+                    community: None,
                 },
                 None,
             )
