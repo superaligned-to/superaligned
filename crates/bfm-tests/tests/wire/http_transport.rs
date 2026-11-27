@@ -21,7 +21,7 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 
     let text_mutation = serde_json::json!({
         "method": "POST",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/mutate",
         "headers": [
             ["Host", "{host}"],
             ["Content-Type", "text/plain"]
@@ -36,7 +36,7 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 
     let malformed_json = serde_json::json!({
         "method": "POST",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/mutate",
         "headers": [
             ["Host", "{host}"],
             ["Content-Type", "application/json"]
@@ -90,7 +90,7 @@ async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
 
     let bodiless_delete = serde_json::json!({
         "method": "DELETE",
-        "target": "/v1/memories/mem-aaaaaaaaaaaaaaaaaaaaaaaa",
+        "target": "/v1/graphs/default/nodes/mem-aaaaaaaaaaaaaaaaaaaaaaaa",
         "headers": [["Host", "{host}"]]
     });
     let deleted = parse(
@@ -101,7 +101,7 @@ async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
 
     let bodiless_post = serde_json::json!({
         "method": "POST",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/mutate",
         "headers": [["Host", "{host}"]]
     });
     let posted = parse(
@@ -112,7 +112,7 @@ async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
 
     let untyped_body = serde_json::json!({
         "method": "POST",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/mutate",
         "headers": [["Host", "{host}"]],
         "body": "{\"content\":\"x\"}"
     });
@@ -167,7 +167,7 @@ async fn a_browser_origin_passes_only_when_it_is_the_server_itself() {
 
     let preflight = serde_json::json!({
         "method": "OPTIONS",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/mutate",
         "headers": [
             ["Host", "{host}"],
             ["Origin", "https://app.example"],

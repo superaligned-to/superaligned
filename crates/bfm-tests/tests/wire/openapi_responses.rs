@@ -218,48 +218,15 @@ async fn real_responses_match_their_documented_schemas() {
     let written = call(
         port,
         "POST",
-        "/v1/memories",
-        Some(&json!({"content": "Use PostgreSQL for the project datastore.", "category": "decision"})),
+        "/v1/graphs/default/mutate",
+        Some(&json!({"operations": [{"op": "write", "content": "Use PostgreSQL for the project datastore.", "category": "decision"}]})),
     )
     .await;
-    let id = written.body["id"].as_str().unwrap_or_default().to_owned();
-    run("POST /v1/memories", written, &d);
-    run(
-        "GET /v1/memories",
-        call(port, "GET", "/v1/memories", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories",
-        call(port, "GET", "/v1/memories?q=datastore&verbose=true", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories",
-        call(port, "GET", &format!("/v1/memories?ids={id}"), None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories",
-        call(port, "GET", "/v1/memories?limit=bad", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/memories/{id}",
-        call(port, "GET", &format!("/v1/memories/{id}"), None).await,
-        &d,
-    );
-    run(
-        "POST /v1/memories/confirm",
-        call(
-            port,
-            "POST",
-            "/v1/memories/confirm",
-            Some(&json!({"ids": [id]})),
-        )
-        .await,
-        &d,
-    );
+    let id = written.body["results"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    run("POST /v1/graphs/{graph}/mutate", written, &d);
     run(
         "POST /v1/recalls",
         call(
@@ -427,40 +394,6 @@ async fn real_responses_match_their_documented_schemas() {
     run(
         "POST /v1/corrections/{id}/undo",
         call(port, "POST", "/v1/corrections/nope/undo", Some(&empty)).await,
-        &d,
-    );
-    run(
-        "PATCH /v1/memories/{id}",
-        call(
-            port,
-            "PATCH",
-            &format!("/v1/memories/{id}"),
-            Some(&json!({"structuredAttributes": {"owner": "platform"}})),
-        )
-        .await,
-        &d,
-    );
-    let other = call(
-        port,
-        "POST",
-        "/v1/memories",
-        Some(&json!({"content": "Backups run nightly.", "category": "decision"})),
-    )
-    .await;
-    run(
-        "POST /v1/memories/{id}/links",
-        call(
-            port,
-            "POST",
-            &format!("/v1/memories/{id}/links"),
-            Some(&json!({"links": [{"kind": "supports", "targetId": other.body["id"]}]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "DELETE /v1/memories/{id}",
-        call(port, "DELETE", &format!("/v1/memories/{id}"), Some(&empty)).await,
         &d,
     );
 
@@ -1015,7 +948,6 @@ fn every_example_matches_its_schema() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     for key in [
         "POST /v1/recalls",
-        "POST /v1/memories",
         "POST /v1/turns",
         "POST /v1/ingest",
     ] {

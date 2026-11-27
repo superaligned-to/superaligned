@@ -64,7 +64,7 @@ async fn every_request_logs_one_access_line_with_its_id() {
 
     take();
     let res = send(get(
-        "/v1/memories/m_1?q=secret",
+        "/v1/graphs/default/nodes/m_1?q=secret",
         vec![
             ("Authorization", "Bearer tok_secret"),
             ("x-request-id", "abc-123"),
@@ -79,7 +79,7 @@ async fn every_request_logs_one_access_line_with_its_id() {
     let lines = take();
     let acc = reqs(&lines);
     assert_eq!(acc.len(), 1);
-    assert_eq!(acc[0]["route"], "GET /v1/memories/{id}");
+    assert_eq!(acc[0]["route"], "GET /v1/graphs/{graph}/nodes/{id}");
     assert_eq!(acc[0]["method"], "GET");
     assert_eq!(acc[0]["status"], 200);
     assert!(acc[0]["latency_ms"].is_number());
@@ -117,7 +117,7 @@ async fn every_request_logs_one_access_line_with_its_id() {
     assert_eq!(acc[0]["status"], 404);
     assert!(lines.iter().all(|l| !l.to_string().contains("/nope/x")));
 
-    let res = send(get("/v1/memories/boom", vec![])).await;
+    let res = send(get("/v1/graphs/default/nodes/boom", vec![])).await;
     assert_eq!(res.status, 500);
     let id = res.headers.get("x-request-id").cloned().unwrap_or_default();
     assert_eq!(

@@ -9,8 +9,9 @@ use bfm_service::admin::error::AdminError;
 use bfm_service::service::OBSERVE_EVENTS;
 use serde_json::{Map, Value};
 
-use super::dispatch::{Args, consume_list_budget, now_ms};
-use super::tools::{COUNT_GROUPINGS, GET_MANY_MAX, LIST_PAGE_MAX};
+use super::dispatch::Args;
+use super::memory_tools;
+use super::tools::COUNT_GROUPINGS;
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 
 const COUNT_GROUPS_MAX: usize = 100;
@@ -27,22 +28,6 @@ fn body_from(a: &Args<'_>, keys: &[&str]) -> Value {
         }
     }
     Value::Object(map)
-}
-
-fn query_from(a: &Args<'_>, keys: &[&'static str]) -> Vec<(&'static str, String)> {
-    let mut out = Vec::new();
-    for &k in keys {
-        if let Some(v) = a.raw(k)
-            && !v.is_null()
-        {
-            let formatted = match v {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            out.push((k, formatted));
-        }
-    }
-    out
 }
 
 pub(super) fn validate_semantic_budget(value: Option<&Value>) -> Result<(), McpError> {
@@ -68,12 +53,6 @@ fn harness_event(a: &Args<'_>) -> Result<Option<String>, McpError> {
             OBSERVE_EVENTS.join(", ")
         ))),
     }
-}
-
-fn require_memory_id(a: &Args<'_>) -> Result<String, McpError> {
-    a.s("id")
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| McpError::bad_request("memory id must match mem-<hex>"))
 }
 
 fn opt_non_empty_text(a: &Args<'_>, field: &str) -> Result<Option<String>, McpError> {
@@ -380,43 +359,6 @@ async fn changes<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) 
     build_changes(&input, &req).map_err(admin_err)
 }
 
-async fn get_many<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    raw: Option<&Value>,
-) -> McpResult {
-    let ids = match raw.and_then(Value::as_array) {
-        Some(ids) if !ids.is_empty() && ids.len() <= GET_MANY_MAX => ids,
-        _ => {
-            return Err(McpError::bad_request(format!(
-                "ids must hold 1 to {GET_MANY_MAX} memory ids"
-            )));
-        }
-    };
-    let mut joined = Vec::with_capacity(ids.len());
-    for id in ids {
-        let Some(id) = id.as_str() else {
-            return Err(McpError::bad_request("ids must be strings"));
-        };
-        if id.is_empty() || id.contains(',') {
-            return Err(McpError::bad_request("memory id must match mem-<hex>"));
-        }
-        joined.push(id);
-    }
-    backend
-        .route(
-            principal,
-            &RouteCall {
-                key: "GET /v1/memories",
-                graph: None,
-                id: None,
-                query: vec![("ids", joined.join(","))],
-                body: obj(vec![]),
-            },
-        )
-        .await
-}
-
 pub(super) async fn run_legacy<B: McpBackend>(
     backend: &B,
     principal: &Ctx<'_>,
@@ -505,33 +447,8 @@ pub(super) async fn run_legacy<B: McpBackend>(
                 "role must be \"user\" or \"assistant\"",
             )),
         },
-        "memory_write" => {
-            backend
-                .route(
-                    principal,
-                    &RouteCall {
-                        key: "POST /v1/memories",
-                        graph: None,
-                        id: None,
-                        query: Vec::new(),
-                        body: body_from(
-                            a,
-                            &[
-                                "content",
-                                "category",
-                                "subject",
-                                "sessionKey",
-                                "entityRef",
-                                "structuredAttributes",
-                                "sources",
-                                "links",
-                                "idempotencyKey",
-                            ],
-                        ),
-                    },
-                )
-                .await
-        }
+        "memory_write" => memory_tools::memory_write(backend, principal, a).await,
+        "memory_update" => memory_tools::memory_update(backend, principal, a).await,
         "recall_run" => {
             if let Err(err) = validate_semantic_budget(a.raw("semanticBudgetMs")) {
                 return Some(Err(err));
@@ -585,118 +502,14 @@ pub(super) async fn run_legacy<B: McpBackend>(
                 )
                 .await
         }
-        "memory_search" => {
-            let mut query = vec![("q", a.s("text").unwrap_or_default())];
-            query.extend(query_from(
-                a,
-                &[
-                    "cursor",
-                    "limit",
-                    "verbose",
-                    "entityRef",
-                    "category",
-                    "subject",
-                    "threadId",
-                    "since",
-                    "until",
-                    "sort",
-                ],
-            ));
-            backend
-                .route(
-                    principal,
-                    &RouteCall {
-                        key: "GET /v1/memories",
-                        graph: None,
-                        id: None,
-                        query,
-                        body: obj(vec![]),
-                    },
-                )
-                .await
-        }
+        "memory_search" => memory_tools::memory_search(backend, principal, a).await,
         "memory_list" if a.raw("groupBy").is_some() => count(backend, principal, a).await,
         "memory_list" if a.raw("since").is_some() || a.raw("until").is_some() => {
             changes(backend, principal, a).await
         }
-        "memory_list" => {
-            let limit = a
-                .n("limit")
-                .map_or(LIST_PAGE_MAX as f64, |raw| raw.min(LIST_PAGE_MAX as f64));
-            let mut query = vec![("limit", limit.to_string())];
-            query.extend(query_from(a, &["search", "cursor"]));
-            let listing = backend
-                .route(
-                    principal,
-                    &RouteCall {
-                        key: "GET /v1/memories",
-                        graph: None,
-                        id: None,
-                        query,
-                        body: obj(vec![]),
-                    },
-                )
-                .await;
-            match listing {
-                Ok(listing) => {
-                    let rows = listing.get("items").and_then(Value::as_array).map_or_else(
-                        || {
-                            Err(McpError::internal(
-                                "Cannot read properties of undefined (reading 'length')",
-                            ))
-                        },
-                        |items| Ok(items.len()),
-                    );
-                    match rows.and_then(|n| {
-                        consume_list_budget(&principal.access.actor.origin().token, n, now_ms())?;
-                        Ok(listing)
-                    }) {
-                        Ok(out) => Ok(out),
-                        Err(e) => Err(e),
-                    }
-                }
-                Err(e) => Err(e),
-            }
-        }
-        "memory_get" => match (a.raw("id"), a.raw("ids")) {
-            (Some(_), Some(_)) => Err(McpError::bad_request("pass id or ids, not both")),
-            (_, Some(ids)) => get_many(backend, principal, Some(ids)).await,
-            (Some(_), None) => match require_memory_id(a) {
-                Ok(id) => {
-                    backend
-                        .route(
-                            principal,
-                            &RouteCall {
-                                key: "GET /v1/memories/{id}",
-                                graph: None,
-                                id: Some(&id),
-                                query: Vec::new(),
-                                body: obj(vec![]),
-                            },
-                        )
-                        .await
-                }
-                Err(e) => Err(e),
-            },
-            (None, None) => Err(McpError::bad_request("memory id must match mem-<hex>")),
-        },
-        "memory_forget" => match require_memory_id(a) {
-            Ok(id) => {
-                backend
-                    .route(
-                        principal,
-                        &RouteCall {
-                            key: "DELETE /v1/memories/{id}",
-                            graph: None,
-                            id: Some(&id),
-                            query: Vec::new(),
-                            body: obj(vec![]),
-                        },
-                    )
-                    .await
-            }
-            Err(e) => Err(e),
-        },
+        "memory_list" => memory_tools::memory_list(backend, principal, a).await,
+        "memory_get" => memory_tools::memory_get(backend, principal, a).await,
+        "memory_forget" => memory_tools::memory_forget(backend, principal, a).await,
         _ => return None,
     };
     Some(res)

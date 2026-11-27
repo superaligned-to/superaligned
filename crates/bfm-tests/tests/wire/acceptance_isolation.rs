@@ -1487,19 +1487,22 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
     .await;
     assert_eq!(st, 400, "mutate add_node with credential must be refused: {resp}");
 
-    // 3. Credential in POST /v1/memories -> refused.
+    // 3. Credential in POST /v1/graphs/default/mutate write -> refused.
     let (st, resp, _) = req(
         port,
         "POST",
-        "/v1/memories",
+        "/v1/graphs/default/mutate",
         Some(&json!({
-            "category": "fact",
-            "content": format!("aws access key {aws_key} for staging")
+            "operations": [{
+                "op": "write",
+                "category": "fact",
+                "content": format!("aws access key {aws_key} for staging")
+            }]
         })),
         Some(ADMIN_TOK),
     )
     .await;
-    assert_eq!(st, 400, "POST /v1/memories with credential must be refused: {resp}");
+    assert_eq!(st, 400, "POST /v1/graphs/default/mutate write with credential must be refused: {resp}");
 
     // Mock embedding endpoint must have received ZERO requests for all refused writes.
     assert_eq!(
@@ -1512,10 +1515,13 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
     let (st, ok_resp, _) = req(
         port,
         "POST",
-        "/v1/memories",
+        "/v1/graphs/default/mutate",
         Some(&json!({
-            "category": "fact",
-            "content": "clean deployment note without any secrets"
+            "operations": [{
+                "op": "write",
+                "category": "fact",
+                "content": "clean deployment note without any secrets"
+            }]
         })),
         Some(ADMIN_TOK),
     )

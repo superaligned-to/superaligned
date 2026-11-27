@@ -9120,13 +9120,19 @@ function createRuntime(deps) {
 		label: `memory:${id}`,
 		reference: ref(id)
 	});
-	const call = async (path, ctx) => {
+	const call = async (path, ctx, init) => {
 		if (!deps.apiUrl) throw new Error("bfm: no REST endpoint is configured for search");
 		const timeout = AbortSignal.timeout(deps.timeoutMs);
 		const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+		const headers = { accept: "application/json" };
+		if (init?.body !== void 0) headers["content-type"] = "application/json";
 		return doFetch(`${deps.apiUrl}${path}`, {
+			...init,
 			signal,
-			headers: { accept: "application/json" }
+			headers: {
+				...headers,
+				...init?.headers
+			}
 		});
 	};
 	return { async open({ agentId, context }) {
@@ -9159,14 +9165,21 @@ function createRuntime(deps) {
 					coverage: "complete"
 				};
 				const n = Math.min(MAX_RESULTS, Math.max(1, Math.floor(req.maxResults ?? DEFAULT_RESULTS)));
-				const res = await call(`/v1/memories?q=${encodeURIComponent(q)}&limit=${n}`, context);
+				const res = await call("/v1/graphs/default/search/lexical", context, {
+					method: "POST",
+					body: JSON.stringify({
+						text: q,
+						limit: n
+					})
+				});
 				if (!res.ok) throw new Error(`bfm: search answered ${res.status}`);
 				const body = await res.json();
 				live();
-				const hits = (body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : []).flatMap((it) => {
+				const hits = (body && typeof body === "object" && "hits" in body && Array.isArray(body.hits) ? body.hits : []).flatMap((it) => {
 					if (!it || typeof it !== "object") return [];
-					const hid = "id" in it ? it.id : void 0;
-					const content = "content" in it ? it.content : void 0;
+					const node = "node" in it && it.node && typeof it.node === "object" ? it.node : it;
+					const hid = "id" in node ? node.id : void 0;
+					const content = "content" in node ? node.content : void 0;
 					if (typeof hid !== "string" || typeof content !== "string") return [];
 					return [{
 						reference: ref(hid),
@@ -9186,7 +9199,7 @@ function createRuntime(deps) {
 				allowed();
 				const { id: rid, revision, providerId } = req.reference;
 				if (providerId !== "memory" || revision !== void 0 || !MEMORY_ID.test(rid)) return { status: "not_found" };
-				const res = await call(`/v1/memories/${rid}`, context);
+				const res = await call(`/v1/graphs/default/nodes/${rid}`, context);
 				if (res.status === 404) return { status: "not_found" };
 				if (!res.ok) throw new Error(`bfm: get answered ${res.status}`);
 				const body = await res.json();

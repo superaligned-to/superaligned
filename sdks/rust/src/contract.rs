@@ -10,7 +10,6 @@ const NOT_YET: &[&str] = &[
     "me",
     "diagnostics",
     "settings.get",
-    "memories.confirm",
     "recalls.diagnose",
     "ingest.stream",
     "ingestLog.list",
@@ -147,29 +146,6 @@ fn response_example(id: &str, status: &str) -> Value {
 
 #[test]
 fn request_examples_are_what_the_builders_produce() {
-    let write = crate::Write::new("Use PostgreSQL for the project datastore.", "decision");
-    assert_eq!(
-        serde_json::to_value(write).ok(),
-        Some(request_example("memories.write"))
-    );
-
-    let patch = crate::AttributesPatch::new()
-        .set("owner", "platform")
-        .remove("draft");
-    assert_eq!(
-        serde_json::to_value(patch).ok(),
-        Some(request_example("memories.update"))
-    );
-
-    let links = [crate::Link::new(
-        crate::LinkKind::Supports,
-        "mem-c54d686ee84cb4196aa70fc8",
-    )];
-    assert_eq!(
-        serde_json::to_value(crate::memories::LinksAdd { links: &links }).ok(),
-        Some(request_example("memories.link"))
-    );
-
     let recall = crate::Recall::new("Which datastore do we use?").with_memories(true);
     assert_eq!(
         serde_json::to_value(recall).ok(),
@@ -243,10 +219,6 @@ fn request_examples_are_what_the_builders_produce() {
 
 #[test]
 fn response_examples_decode_into_the_result_types() {
-    let written: crate::Written =
-        serde_json::from_value(response_example("memories.write", "200")).unwrap();
-    assert_eq!(written.id.as_deref(), Some("mem-c54d686ee84cb4196aa70fc8"));
-
     let recall: crate::RecallResult =
         serde_json::from_value(response_example("recalls.run", "200")).unwrap();
     assert_eq!(recall.included_memories.len(), 1);

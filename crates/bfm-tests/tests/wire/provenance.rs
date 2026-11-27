@@ -79,11 +79,12 @@ async fn tool(port: u16, name: &str, args: &Value) -> Result<Value, Value> {
 }
 
 async fn write(port: u16, body: &Value) -> String {
-    let res = post(port, "/v1/memories", body).await;
-    assert_eq!(res.status, 200, "{}", res.body);
-    res.body["id"]
+    let out = tool(port, "memory_write", body)
+        .await
+        .unwrap_or_else(|e| panic!("memory_write failed: {e}"));
+    out["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("no id in {}", res.body))
+        .unwrap_or_else(|| panic!("no id in {out}"))
         .to_owned()
 }
 
@@ -114,22 +115,36 @@ fn source() -> Value {
 }
 
 #[test]
-fn an_http_write_stores_its_sources_and_links_on_the_memory() {
+fn a_graph_mutate_write_stores_its_sources_and_links_on_the_memory() {
     run(|port| async move {
         let base = write(port, &fact("The importer ships on Friday.")).await;
-        let body = with(
-            fact("Ada confirmed the Friday ship date in the launch thread."),
-            json!({
-                "sessionKey": "thread-9",
-                "sources": [source()],
-                "links": [
-                    {"kind": "supports", "targetId": base},
-                    {"kind": "relation", "label": "rests_on", "targetId": base, "weight": 0.4}
-                ]
+        let res = post(
+            port,
+            "/v1/graphs/default/mutate",
+            &json!({
+                "session_key": "thread-9",
+                "operations": [{
+                    "op": "write",
+                    "content": "Ada confirmed the Friday ship date in the launch thread.",
+                    "category": "decision",
+                    "session_key": "thread-9",
+                    "sources": [source()],
+                    "links": [
+                        {"kind": "supports", "targetId": base},
+                        {"kind": "relation", "label": "rests_on", "targetId": base, "weight": 0.4}
+                    ]
+                }]
             }),
-        );
-        let id = write(port, &body).await;
-        let fm = get(port, &format!("/v1/memories/{id}")).await.body["frontmatter"].clone();
+        )
+        .await;
+        assert_eq!(res.status, 200, "{}", res.body);
+        let id = res.body["results"][0]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", res.body));
+        let got = tool(port, "memory_get", &json!({"id": id}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let fm = &got["frontmatter"];
         assert_eq!(
             fm["sources"],
             json!([with(json!({"sessionKey": "thread-9"}), source())]),
@@ -204,9 +219,6 @@ fn a_write_with_invalid_provenance_is_refused_whole() {
         ];
         for (extra, message) in cases {
             let body = with(fact("A claim that must not be stored."), extra);
-            let res = post(port, "/v1/memories", &body).await;
-            assert_eq!(res.status, 400, "{}", res.body);
-            assert_eq!(res.body["error"]["message"], message, "{}", res.body);
             let err = tool(port, "memory_write", &body)
                 .await
                 .err()
@@ -214,8 +226,10 @@ fn a_write_with_invalid_provenance_is_refused_whole() {
             assert_eq!(err["code"], -32602, "{err}");
             assert_eq!(err["message"], message);
         }
-        let listed = get(port, "/v1/memories").await;
-        assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
+        let listed = tool(port, "memory_list", &json!({}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(listed["items"].as_array().map(Vec::len), Some(1));
     });
 }
 
@@ -232,76 +246,20 @@ fn a_replayed_idempotency_key_stores_the_provenance_once() {
             }),
         );
         let id = write(port, &body).await;
-        let again = post(port, "/v1/memories", &body).await;
-        assert_eq!(again.status, 200, "{}", again.body);
-        assert_eq!(again.body["duplicate"], true);
         let mcp = tool(port, "memory_write", &body)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(mcp["duplicate"], true, "{mcp}");
-        let listed = get(port, "/v1/memories").await;
-        assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(2));
-        let fm = get(port, &format!("/v1/memories/{id}")).await.body["frontmatter"].clone();
+        let listed = tool(port, "memory_list", &json!({}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(listed["items"].as_array().map(Vec::len), Some(2));
+        let got = tool(port, "memory_get", &json!({"id": id}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let fm = &got["frontmatter"];
         assert_eq!(fm["links"].as_array().map(Vec::len), Some(1));
         assert_eq!(fm["sources"].as_array().map(Vec::len), Some(1));
-    });
-}
-
-#[test]
-fn an_http_patch_merges_attributes_in_place_and_keeps_a_trail() {
-    run(|port| async move {
-        let body = with(
-            fact("We chose SQLite for the desktop store."),
-            json!({"structuredAttributes": {"owner": "ada", "draft": "yes"}}),
-        );
-        let id = write(port, &body).await;
-        let path = format!("/v1/memories/{id}");
-        let patch = json!({"structuredAttributes": {"owner": "grace", "rationale": "one file", "draft": null}});
-        let res = call(port, "PATCH", &path, Some(&patch)).await;
-        assert_eq!(res.status, 200, "{}", res.body);
-        let fm = get(port, &path).await.body["frontmatter"].clone();
-        assert_eq!(fm, res.body["frontmatter"]);
-        assert_eq!(fm["id"], id.as_str());
-        assert_eq!(fm["status"], "active");
-        assert_eq!(
-            fm["structuredAttributes"],
-            json!({"owner": "grace", "rationale": "one file"})
-        );
-        let edits = fm["attributeEdits"].as_array().cloned().unwrap_or_default();
-        assert_eq!(edits.len(), 1, "{fm}");
-        assert_eq!(edits[0]["at"], fm["updated"]);
-        assert_eq!(
-            edits[0]["set"],
-            json!({"owner": "grace", "rationale": "one file"})
-        );
-        assert_eq!(edits[0]["removed"], json!(["draft"]));
-        assert_eq!(
-            edits[0]["previous"],
-            json!({"owner": "ada", "draft": "yes"})
-        );
-        let listed = get(port, "/v1/memories").await;
-        assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
-
-        let same = call(port, "PATCH", &path, Some(&patch)).await;
-        assert_eq!(same.status, 200, "{}", same.body);
-        assert_eq!(same.body["frontmatter"], fm, "a patch that changes nothing");
-
-        for (bad, status) in [
-            (json!({"structuredAttributes": {"owner": 3}}), 400),
-            (json!({"structuredAttributes": {}}), 400),
-            (json!({}), 400),
-        ] {
-            let res = call(port, "PATCH", &path, Some(&bad)).await;
-            assert_eq!(res.status, status, "{}", res.body);
-        }
-        let missing = call(
-            port,
-            "PATCH",
-            "/v1/memories/mem-00000000deadbeef",
-            Some(&patch),
-        )
-        .await;
-        assert_eq!(missing.status, 404, "{}", missing.body);
     });
 }
 
@@ -390,9 +348,13 @@ fn the_graph_returns_edge_labels_and_weights_and_attributes_on_request() {
             ),
         )
         .await;
-        let patch = json!({"structuredAttributes": {"chosen": "friday"}});
-        let res = call(port, "PATCH", &format!("/v1/memories/{base}"), Some(&patch)).await;
-        assert_eq!(res.status, 200, "{}", res.body);
+        let res = tool(
+            port,
+            "memory_update",
+            &json!({"id": base, "structuredAttributes": {"chosen": "friday"}}),
+        )
+        .await;
+        assert!(res.is_ok(), "{res:?}");
 
         let plain = get(port, "/v1/graph").await.body;
         assert!(node(&plain, &base).get("structuredAttributes").is_none());
@@ -428,15 +390,21 @@ fn links_added_to_a_stored_memory_close_a_cycle_and_repeat_as_a_no_op() {
             ),
         )
         .await;
-        let path = format!("/v1/memories/{a}/links");
         let back = json!({"kind": "relation", "label": "rests_on", "targetId": b, "weight": 0.4});
-        let body = json!({"links": [back, {"kind": "elaborates", "targetId": b}]});
-        let res = post(port, &path, &body).await;
+        let links = json!([back, {"kind": "elaborates", "targetId": b}]);
+        let res = post(
+            port,
+            "/v1/graphs/default/mutate",
+            &json!({"operations": [{"op": "add_links", "target_id": a, "links": links}]}),
+        )
+        .await;
         assert_eq!(res.status, 200, "{}", res.body);
-        let fm = get(port, &format!("/v1/memories/{a}")).await.body["frontmatter"].clone();
-        assert_eq!(fm, res.body["frontmatter"]);
+        let got = tool(port, "memory_get", &json!({"id": a}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let fm = got["frontmatter"].clone();
         assert_eq!(fm["id"], a.as_str());
-        assert_eq!(fm["links"], body["links"], "{fm}");
+        assert_eq!(fm["links"], links, "{fm}");
 
         let graph = get(port, "/v1/graph").await.body;
         assert_eq!(edge(&graph, &b, "supports")["to"], a.as_str());
@@ -446,34 +414,22 @@ fn links_added_to_a_stored_memory_close_a_cycle_and_repeat_as_a_no_op() {
         assert_eq!(relation["weight"], 0.4);
         assert_eq!(edge(&graph, &a, "elaborates")["to"], b.as_str());
 
-        let again = json!({"links": [
+        let again = json!([
             {"kind": "relation", "label": "other", "targetId": b, "weight": 0.9},
             {"kind": "elaborates", "targetId": b}
-        ]});
-        let same = post(port, &path, &again).await;
+        ]);
+        let same = post(
+            port,
+            "/v1/graphs/default/mutate",
+            &json!({"operations": [{"op": "add_links", "target_id": a, "links": again}]}),
+        )
+        .await;
         assert_eq!(same.status, 200, "{}", same.body);
-        assert_eq!(same.body["frontmatter"], fm, "a link already held");
-        let listed = get(port, "/v1/memories").await;
-        assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(2));
-
-        for bad in [
-            json!({}),
-            json!({"links": {}}),
-            json!({"links": [{"kind": "blocks", "targetId": b}]}),
-            json!({"links": [{"kind": "relation", "targetId": b}]}),
-            json!({"links": [{"kind": "supports", "targetId": a}]}),
-            json!({"links": [{"kind": "corrects", "targetId": b}, {"kind": "supports", "targetId": "mem-00000000deadbeef"}]}),
-        ] {
-            let res = post(port, &path, &bad).await;
-            assert_eq!(res.status, 400, "{bad} {}", res.body);
-            assert_eq!(res.body["error"]["code"], "invalid_request");
-        }
-        let kept = get(port, &format!("/v1/memories/{a}")).await.body["frontmatter"].clone();
-        assert_eq!(kept, fm, "a refused request adds nothing");
-
-        let missing = post(port, "/v1/memories/mem-00000000deadbeef/links", &body).await;
-        assert_eq!(missing.status, 404, "{}", missing.body);
-        assert_eq!(missing.body["error"]["code"], "not_found");
+        assert_eq!(same.body["results"][0]["changed"], false, "a link already held");
+        let listed = tool(port, "memory_list", &json!({}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(listed["items"].as_array().map(Vec::len), Some(2));
     });
 }
 
@@ -496,34 +452,6 @@ fn ids(page: &Value) -> Vec<&str> {
         .flatten()
         .filter_map(|i| i["id"].as_str())
         .collect()
-}
-
-#[test]
-fn a_replaced_memory_is_readable_over_http_and_stays_out_of_lists_and_search() {
-    run(|port| async move {
-        let (old, new) = replaced_pair(port).await;
-        let res = get(port, &format!("/v1/memories/{old}")).await;
-        assert_eq!(res.status, 200, "{}", res.body);
-        assert_eq!(res.body["content"], "The importer ships on Friday.");
-        assert_eq!(res.body["frontmatter"]["status"], "superseded");
-        assert_eq!(res.body["frontmatter"]["supersededBy"], new.as_str());
-
-        let many = get(port, &format!("/v1/memories?ids={old},{new}")).await;
-        assert_eq!(ids(&many.body), [old.as_str(), new.as_str()]);
-        assert_eq!(many.body["items"][0]["supersededBy"], new.as_str());
-        assert_eq!(many.body["items"][0]["status"], "superseded");
-        assert!(many.body["items"][1].get("status").is_none());
-
-        assert_eq!(ids(&get(port, "/v1/memories").await.body), [new.as_str()]);
-        let found = get(port, "/v1/memories?q=importer%20ships").await;
-        assert_eq!(found.status, 200, "{}", found.body);
-        assert_eq!(ids(&found.body), [new.as_str()]);
-
-        let gone = call(port, "DELETE", &format!("/v1/memories/{new}"), None).await;
-        assert_eq!(gone.status, 200, "{}", gone.body);
-        let res = get(port, &format!("/v1/memories/{new}")).await;
-        assert_eq!(res.status, 404, "a forgotten memory stays missing");
-    });
 }
 
 #[test]

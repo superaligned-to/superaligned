@@ -151,11 +151,13 @@ export function createRuntime(deps: Deps): ProviderRuntime {
   const ref = (id: string): Ref => ({ providerId: PROVIDER_ID, id });
   const cite = (id: string): Cite => ({ label: `memory:${id}`, reference: ref(id) });
 
-  const call = async (path: string, ctx: Caller): Promise<Response> => {
+  const call = async (path: string, ctx: Caller, init?: RequestInit): Promise<Response> => {
     if (!deps.apiUrl) throw new Error("bfm: no REST endpoint is configured for search");
     const timeout = AbortSignal.timeout(deps.timeoutMs);
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-    return doFetch(`${deps.apiUrl}${path}`, { signal, headers: { accept: "application/json" } });
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (init?.body !== undefined) headers["content-type"] = "application/json";
+    return doFetch(`${deps.apiUrl}${path}`, { ...init, signal, headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) } });
   };
 
   return {
@@ -180,16 +182,20 @@ export function createRuntime(deps: Deps): ProviderRuntime {
           const q = req.query.trim();
           if (!q) return { hits: [], coverage: "complete" };
           const n = Math.min(MAX_RESULTS, Math.max(1, Math.floor(req.maxResults ?? DEFAULT_RESULTS)));
-          const res = await call(`/v1/memories?q=${encodeURIComponent(q)}&limit=${n}`, context);
+          const res = await call("/v1/graphs/default/search/lexical", context, {
+            method: "POST",
+            body: JSON.stringify({ text: q, limit: n }),
+          });
           if (!res.ok) throw new Error(`bfm: search answered ${res.status}`);
           const body: unknown = await res.json();
           live();
-          const items =
-            body && typeof body === "object" && "items" in body && Array.isArray(body.items) ? body.items : [];
-          const hits = items.flatMap((it: unknown): Hit[] => {
+          const rawHits =
+            body && typeof body === "object" && "hits" in body && Array.isArray(body.hits) ? body.hits : [];
+          const hits = rawHits.flatMap((it: unknown): Hit[] => {
             if (!it || typeof it !== "object") return [];
-            const hid = "id" in it ? it.id : undefined;
-            const content = "content" in it ? it.content : undefined;
+            const node = "node" in it && it.node && typeof it.node === "object" ? it.node : it;
+            const hid = "id" in node ? node.id : undefined;
+            const content = "content" in node ? node.content : undefined;
             if (typeof hid !== "string" || typeof content !== "string") return [];
             return [{ reference: ref(hid), excerpt: cut(content), source: "memory", citations: [cite(hid)] }];
           });
@@ -203,7 +209,7 @@ export function createRuntime(deps: Deps): ProviderRuntime {
           if (providerId !== PROVIDER_ID || revision !== undefined || !MEMORY_ID.test(rid)) {
             return { status: "not_found" };
           }
-          const res = await call(`/v1/memories/${rid}`, context);
+          const res = await call(`/v1/graphs/default/nodes/${rid}`, context);
           if (res.status === 404) return { status: "not_found" };
           if (!res.ok) throw new Error(`bfm: get answered ${res.status}`);
           const body: unknown = await res.json();

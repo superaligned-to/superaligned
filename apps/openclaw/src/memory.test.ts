@@ -80,7 +80,9 @@ test("only operators and the owner-private audience of the same agent may read",
 
 test("search maps ranked memories to hits with provider-scoped references and citations", async () => {
   const d = await daemon({
-    "/v1/memories": { body: { items: [{ id: ID, content: "deploy with make ship" }, { id: 5 }] } },
+    "/v1/graphs/default/search/lexical": {
+      body: { hits: [{ score: 1, node: { id: ID, content: "deploy with make ship" } }, { node: { id: 5 } }] },
+    },
   });
   const p = await open(d.url);
   const out = await p.search({ query: " how to deploy ", maxResults: 3 });
@@ -94,13 +96,15 @@ test("search maps ranked memories to hits with provider-scoped references and ci
   ]);
   assert.equal(out.coverage, "complete");
   assert.equal(out.warning, undefined);
-  assert.deepEqual(d.seen, ["/v1/memories?q=how%20to%20deploy&limit=3"]);
+  assert.deepEqual(d.seen, ["/v1/graphs/default/search/lexical"]);
   assert.match((await p.search({ query: "x", minScore: 0.5 })).warning ?? "", /minScore/u);
   assert.deepEqual(await p.search({ query: "  " }), { hits: [], coverage: "complete" });
 });
 
 test("a caller without read authority gets no hits, a warning and no request", async () => {
-  const d = await daemon({ "/v1/memories": { body: { items: [{ id: ID, content: "secret" }] } } });
+  const d = await daemon({
+    "/v1/graphs/default/search/lexical": { body: { hits: [{ score: 1, node: { id: ID, content: "secret" } }] } },
+  });
   for (const a of [{ kind: "host" } as const, { kind: "session" } as const]) {
     const p = await open(d.url, a);
     const out = await p.search({ query: "q" });
@@ -113,8 +117,8 @@ test("a caller without read authority gets no hits, a warning and no request", a
 
 test("get returns bounded lines, not_found for foreign, revisioned or malformed references", async () => {
   const d = await daemon({
-    [`/v1/memories/${ID}`]: { body: { content: "l1\nl2\nl3", frontmatter: {} } },
-    "/v1/memories/mem-ffff": { status: 404, body: { error: {} } },
+    [`/v1/graphs/default/nodes/${ID}`]: { body: { id: ID, content: "l1\nl2\nl3", properties: {} } },
+    "/v1/graphs/default/nodes/mem-ffff": { status: 404, body: { error: {} } },
   });
   const p = await open(d.url);
   const ref = { providerId: "memory", id: ID };
@@ -132,7 +136,7 @@ test("get returns bounded lines, not_found for foreign, revisioned or malformed 
   assert.deepEqual(await p.get({ reference: { providerId: "other", id: ID } }), { status: "not_found" });
   assert.deepEqual(await p.get({ reference: { providerId: "memory", id: "../x" } }), { status: "not_found" });
   assert.deepEqual(await p.get({ reference: { providerId: "memory", id: "mem-ffff" } }), { status: "not_found" });
-  assert.deepEqual(d.seen, [`/v1/memories/${ID}`, "/v1/memories/mem-ffff"]);
+  assert.deepEqual(d.seen, [`/v1/graphs/default/nodes/${ID}`, "/v1/graphs/default/nodes/mem-ffff"]);
 });
 
 test("health reports ready, then unavailable when the daemon is down or unconfigured", async () => {
@@ -148,7 +152,7 @@ test("health reports ready, then unavailable when the daemon is down or unconfig
 });
 
 test("a slow daemon is cut off at the timeout and search rejects instead of hanging", async () => {
-  const d = await daemon({ "/v1/memories": { body: { items: [] }, delayMs: 800 } });
+  const d = await daemon({ "/v1/graphs/default/search/lexical": { body: { hits: [] }, delayMs: 800 } });
   const p = await open(d.url, owner, {}, 100);
   const start = Date.now();
   await assert.rejects(p.search({ query: "q" }));
@@ -156,7 +160,7 @@ test("a slow daemon is cut off at the timeout and search rejects instead of hang
 });
 
 test("a lapsed grant aborts before any request is made", async () => {
-  const d = await daemon({ "/v1/memories": { body: { items: [] } } });
+  const d = await daemon({ "/v1/graphs/default/search/lexical": { body: { hits: [] } } });
   const p = await open(d.url, owner, {
     assertCurrent: () => {
       throw new Error("stale");

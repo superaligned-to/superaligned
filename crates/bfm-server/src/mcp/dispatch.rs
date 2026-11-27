@@ -97,7 +97,7 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 38] = [
+const ROUTE_TOOLS: [RouteTool; 37] = [
     legacy_route("system_health", "GET /v1/health", None, &[], &[]),
     legacy_route("system_diagnostics", "GET /v1/diagnostics", None, &[], &[]),
     legacy_route("settings_get", "GET /v1/settings", None, &[], &[]),
@@ -147,13 +147,6 @@ const ROUTE_TOOLS: [RouteTool; 38] = [
         None,
         &["cursor", "limit"],
         &[],
-    ),
-    legacy_route(
-        "memory_update",
-        "PATCH /v1/memories/{id}",
-        Some("id"),
-        &[],
-        &["structuredAttributes"],
     ),
     legacy_route(
         "correction_undo",
@@ -804,6 +797,7 @@ mod tests {
             "document_import",
             "turn_observe",
             "memory_write",
+            "memory_update",
             "recall_run",
             "recall_feedback",
             "memory_search",

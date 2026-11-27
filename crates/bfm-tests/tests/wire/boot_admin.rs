@@ -228,12 +228,11 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, memory) = call(
             port,
             "GET",
-            &format!("/v1/memories/{id}"),
+            &format!("/v1/graphs/default/nodes/{id}"),
             None,
         )
         .await;
         assert_eq!(status, 200, "{memory}");
-        assert_eq!(memory["frontmatter"]["namespace"], "default");
         assert_eq!(
             memory["content"],
             "The beta renderer uses an amber deployment marker."
@@ -241,7 +240,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, refused) = call(
             port,
             "GET",
-            &format!("/v1/memories/{id}?namespace=default"),
+            &format!("/v1/graphs/default/nodes/{id}?namespace=default"),
             None,
         )
         .await;
@@ -357,29 +356,29 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, _) = call(
             port,
             "POST",
-            "/v1/memories?namespace=missing",
-            Some(json!({"content": "Must not reach another project.", "category": "fact"})),
+            "/v1/graphs/default/mutate?namespace=missing",
+            Some(json!({"operations": [{"op": "write", "content": "Must not reach another project.", "category": "fact"}]})),
         )
         .await;
         assert_eq!(status, 400);
         let (status, refused) = call(
             port,
             "POST",
-            "/v1/memories",
-            Some(json!({"namespace": "beta", "content": "x", "category": "fact"})),
+            "/v1/graphs/default/mutate",
+            Some(json!({"namespace": "beta", "operations": [{"op": "write", "content": "x", "category": "fact"}]})),
         )
         .await;
         assert_eq!(status, 400);
         assert_eq!(refused["error"]["code"], "invalid_request");
 
-        let (status, page) = call(port, "GET", "/v1/memories?limit=1", None).await;
+        let (status, page) = call(port, "GET", "/v1/graphs/default/nodes?limit=1", None).await;
         assert_eq!(status, 200, "{page}");
         let mut keys: Vec<&str> = page
             .as_object()
             .map(|o| o.keys().map(String::as_str).collect())
             .unwrap_or_default();
         keys.sort_unstable();
-        assert_eq!(keys, ["items", "nextCursor", "total"], "{page}");
+        assert_eq!(keys, ["graph", "nodes", "revision"], "{page}");
 
         let (status, refused) = call(
             port,

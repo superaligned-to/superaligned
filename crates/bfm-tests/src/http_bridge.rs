@@ -39,11 +39,13 @@ impl Backend for Stub {
         Box::pin(async move {
             match call.key {
                 "GET /v1/health" => Ok(Out::Json(obj(vec![("status", s("ok"))]))),
-                "POST /v1/memories" => Ok(Out::Json(obj(vec![("echo", call.body.clone())]))),
-                "DELETE /v1/memories/{id}" => {
-                    Ok(Out::Json(obj(vec![("forgotten", Value::Bool(true))])))
+                "POST /v1/graphs/{graph}/mutate" => {
+                    Ok(Out::Json(obj(vec![("echo", call.body.clone())])))
                 }
-                "GET /v1/memories/{id}" => {
+                "DELETE /v1/graphs/{graph}/nodes/{id}" => {
+                    Ok(Out::Json(obj(vec![("erased", Value::Bool(true))])))
+                }
+                "GET /v1/graphs/{graph}/nodes/{id}" => {
                     let id = call.id;
                     if let Some(fail) = id.and_then(failure_for) {
                         return Err(fail);
@@ -57,7 +59,7 @@ impl Backend for Stub {
                         .collect();
                     Ok(Out::Json(obj(vec![("opts", Value::Object(opts))])))
                 }
-                "GET /v1/memories" => {
+                "GET /v1/graphs/{graph}/nodes" => {
                     let items: Vec<String> = ["alpha", "beta", "gamma"]
                         .iter()
                         .map(|n| (*n).to_owned())

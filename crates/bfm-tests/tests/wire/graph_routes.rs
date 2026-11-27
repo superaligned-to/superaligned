@@ -1037,8 +1037,8 @@ async fn search_cursor_does_not_leak_across_restarted_services() {
         let (st, body, _) = req(
             port1,
             "POST",
-            "/v1/memories",
-            Some(&json!({"content": text, "category": "fact"})),
+            "/v1/graphs/default/mutate",
+            Some(&json!({"operations": [{"op": "write", "content": text, "category": "fact"}]})),
             None,
         )
         .await;

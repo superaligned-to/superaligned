@@ -5,6 +5,7 @@ use serde_json::Value;
 
 pub mod dispatch;
 pub mod legacy;
+mod memory_tools;
 pub mod tools;
 
 pub use dispatch::{
@@ -131,4 +132,10 @@ pub struct RouteCall<'a> {
 pub trait McpBackend: Send + Sync {
     /// Runs one public HTTP route in `ROUTES`.
     fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> impl Future<Output = McpResult> + Send;
+
+    /// Stable per-instance identifier for scoping process-local MCP caches
+    /// across restarted services in the same process.
+    fn instance_id(&self) -> u64 {
+        0
+    }
 }

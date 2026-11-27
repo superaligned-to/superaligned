@@ -310,6 +310,21 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             w.subject = opt_str(obj, "subject")?;
             w.session_key = opt_str(obj, "session_key")?;
             w.entity_ref = opt_str(obj, "entity_ref")?;
+            if let Some(raw_attrs) = obj.get("structured_attributes").filter(|v| !v.is_null()) {
+                let map = raw_attrs.as_object().ok_or_else(|| {
+                    Fail::range(format!("{ctx}: structured_attributes must be an object"))
+                })?;
+                let mut pairs = Vec::with_capacity(map.len());
+                for (k, v) in map {
+                    let s = v.as_str().ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: structured_attributes.{k} must be a string"
+                        ))
+                    })?;
+                    pairs.push((k.clone(), s.to_owned()));
+                }
+                w.structured_attributes = Some(pairs);
+            }
             w.tags = opt_string_vec(obj, "tags")?;
             w.valid_at = opt_str(obj, "valid_at")?;
             w.observed_at = opt_str(obj, "observed_at")?;

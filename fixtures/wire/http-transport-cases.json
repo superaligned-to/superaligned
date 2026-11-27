@@ -1519,7 +1519,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/memories?limit=2",
+        "target": "/v1/graphs/default/nodes?limit=2",
         "headers": [
           [
             "Host",
@@ -1545,7 +1545,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/memories?limit=2&cursor=eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
+        "target": "/v1/graphs/default/nodes?limit=2&cursor=eyJrZXkiOiJiZXRhIiwic2NvcGUiOiI2MmE2ZGMzODRmMzVlMTY0ODFhY2ZkMjUifQ",
         "headers": [
           [
             "Host",
@@ -1571,7 +1571,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/memories?cursor=zzzz",
+        "target": "/v1/graphs/default/nodes?cursor=zzzz",
         "headers": [
           [
             "Host",
@@ -1593,7 +1593,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/memories?limit=0",
+        "target": "/v1/graphs/default/nodes?limit=0",
         "headers": [
           [
             "Host",
@@ -1615,7 +1615,7 @@
       "server": "transport",
       "request": {
         "method": "GET",
-        "target": "/v1/memories",
+        "target": "/v1/graphs/default/nodes",
         "headers": [
           [
             "Host",

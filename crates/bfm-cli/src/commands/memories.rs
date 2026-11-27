@@ -8,14 +8,12 @@ use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
 struct Opts {
-    cursor: Option<String>,
     limit: Option<String>,
     search: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
-        cursor: None,
         limit: None,
         search: None,
     };
@@ -23,7 +21,6 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     while i < args.len() {
         let flag = args[i].as_str();
         let slot = match flag {
-            "--cursor" => &mut o.cursor,
             "--limit" => &mut o.limit,
             "--search" => &mut o.search,
             _ => return Err(format!("unknown option: {flag}")),
@@ -53,45 +50,61 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
             "{configured} carries no url; run `bfm install <harness>` first"
         )]);
     };
-    let target = match Url::parse(&base).and_then(|u| u.join("/v1/memories")) {
-        Ok(t) => t,
-        Err(_) => {
-            return fail(vec![format!(
-                "{configured} carries url {}, which is not a URL",
-                Value::String(base).to_string()
-            )]);
-        }
-    };
-    let mut target = target;
-    {
-        let mut q = target.query_pairs_mut();
-        for (k, v) in [
-            ("cursor", &parsed.cursor),
-            ("limit", &parsed.limit),
-            ("search", &parsed.search),
-        ] {
-            if let Some(v) = v {
-                q.append_pair(k, v);
+    let (target, req) = if let Some(search) = &parsed.search {
+        let target = match Url::parse(&base)
+            .and_then(|u| u.join("/v1/graphs/default/search/lexical"))
+        {
+            Ok(t) => t,
+            Err(_) => {
+                return fail(vec![format!(
+                    "{configured} carries url {}, which is not a URL",
+                    Value::String(base).to_string()
+                )]);
             }
+        };
+        let mut body = serde_json::Map::new();
+        body.insert("text".to_owned(), Value::String(search.clone()));
+        if let Some(lim) = &parsed.limit
+            && let Ok(n) = lim.parse::<u64>()
+        {
+            body.insert("limit".to_owned(), Value::from(n));
         }
-    }
+        (
+            target,
+            ProbeRequest {
+                method: Some("POST".to_owned()),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: Some(Value::Object(body).to_string()),
+            },
+        )
+    } else {
+        let mut target = match Url::parse(&base).and_then(|u| u.join("/v1/graphs/default/nodes")) {
+            Ok(t) => t,
+            Err(_) => {
+                return fail(vec![format!(
+                    "{configured} carries url {}, which is not a URL",
+                    Value::String(base).to_string()
+                )]);
+            }
+        };
+        if let Some(lim) = &parsed.limit {
+            target.query_pairs_mut().append_pair("limit", lim);
+        }
+        (
+            target,
+            ProbeRequest {
+                method: None,
+                headers: Vec::new(),
+                body: None,
+            },
+        )
+    };
     bfm_service::tls::install_crypto_provider();
     let fetch = match ReqwestProbeFetch::new() {
         Ok(f) => f,
         Err(e) => return fail(vec![e.message]),
     };
-    let res = match probe_once(
-        &fetch,
-        target.as_str(),
-        &ProbeRequest {
-            method: None,
-            headers: Vec::new(),
-            body: None,
-        },
-        5000,
-    )
-    .await
-    {
+    let res = match probe_once(&fetch, target.as_str(), &req, 5000).await {
         ProbeOutcome::Unreachable(m) => return fail(vec![m]),
         ProbeOutcome::Answered(r) => r,
     };
@@ -111,24 +124,31 @@ pub async fn run_with(argv: &[String], home: &str, env: &Env) -> CommandResult {
         Some(v) => v.to_string(),
         None => String::new(),
     };
-    let rows: Vec<String> = match listing.get("items") {
-        Some(Value::Array(a)) => a
-            .iter()
-            .map(|m| format!("{}  {}", field(m, "id"), field(m, "title")))
-            .collect(),
-        _ => Vec::new(),
+    let node_label = |n: &Value| {
+        let id = field(n, "id");
+        let title = n
+            .get("properties")
+            .and_then(|p| p.get("title"))
+            .and_then(Value::as_str)
+            .or_else(|| n.get("content").and_then(Value::as_str))
+            .unwrap_or_default();
+        format!("{id}  {title}")
     };
-    let mut out = if rows.is_empty() {
+    let rows: Vec<String> = if let Some(Value::Array(nodes)) = listing.get("nodes") {
+        nodes.iter().map(node_label).collect()
+    } else if let Some(Value::Array(hits)) = listing.get("hits") {
+        hits.iter()
+            .filter_map(|h| h.get("node"))
+            .map(node_label)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let out = if rows.is_empty() {
         vec!["no memories".to_owned()]
     } else {
         rows
     };
-    if let Some(Value::String(c)) = listing.get("nextCursor")
-        && !c.is_empty()
-    {
-        out.push(format!("next cursor: {c}"));
-        out.push("Pass --cursor with the same search to load the next page.".to_owned());
-    }
     ok(out)
 }
 
@@ -167,27 +187,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_a_page_and_its_cursor() {
+    async fn lists_nodes_and_searches_lexically() {
         let stub = serve(|_| {
             (
                 200,
-                r#"{"items":[{"id":"m1","title":"One"}],"total":1,"nextCursor":"c2"}"#.to_owned(),
+                r#"{"graph":"default","revision":1,"hits":[{"score":1.0,"node":{"id":"m1","type":"fact","properties":{"title":"One"},"content":"One"}}],"degraded":false}"#.to_owned(),
             )
         })
         .await;
         let h = home_with(Some(&stub.url)).to_string_lossy().into_owned();
         let r = run_with(&strs(&["--search", "a b"]), &h, &env_of([])).await;
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(
-            r.out,
-            vec![
-                "m1  One".to_owned(),
-                "next cursor: c2".to_owned(),
-                "Pass --cursor with the same search to load the next page.".to_owned(),
-            ]
-        );
+        assert_eq!(r.out, vec!["m1  One".to_owned()]);
         let req = stub.requests().remove(0);
-        assert!(req.starts_with("GET /v1/memories?search=a+b "));
+        assert!(
+            req.starts_with("POST /v1/graphs/default/search/lexical "),
+            "{req}"
+        );
     }
 
     #[tokio::test]
@@ -205,7 +221,7 @@ mod tests {
         let empty = serve(|_| {
             (
                 200,
-                r#"{"items":[],"total":0,"nextCursor":null}"#.to_owned(),
+                r#"{"graph":"default","revision":0,"nodes":[]}"#.to_owned(),
             )
         })
         .await;
