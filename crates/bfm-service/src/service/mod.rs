@@ -35,10 +35,12 @@ pub use policy::IngestPolicy;
 pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
 pub use queue_admin::IngestQueueIn;
 pub use rank::{Laps, RankIn, RankOut, Stages, TurnHits};
-pub use read::{CountRequest, ListRequest};
+pub use read::{CountRequest, ListRequest, NodeQuery, NodeView};
 pub(crate) use settings::Eff;
 pub use sources::TurnIndex;
-pub use vectors::{ArmedSearch, VectorHalf, arm_one, node_vectors, snapshot};
+pub use vectors::{
+    ArmedSearch, HybridQuery, Probe, Ranked, Ranking, VectorHalf, arm_one, node_vectors, snapshot,
+};
 pub use write::{WriteRequest, Written, tag_of};
 pub use batch::{
     BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,

@@ -2239,7 +2239,7 @@
         "tags": [
           "graphs"
         ],
-        "summary": "Search nearest nodes in a vector space",
+        "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
         "parameters": [
           {
             "name": "graph",
@@ -2282,6 +2282,192 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/search/lexical": {
+      "post": {
+        "operationId": "graphs.search.lexical",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "BM25 search over visible nodes in a graph, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LexicalSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/search/hybrid": {
+      "post": {
+        "operationId": "graphs.search.hybrid",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HybridSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/query": {
+      "post": {
+        "operationId": "graphs.query",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Structured query over visible nodes by type and property filters, optionally as of a revision or instant",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/TimedOut"
           }
         },
         "x-coverage": "full"
@@ -2506,6 +2692,16 @@
       },
       "Unavailable": {
         "description": "A dependency is not ready, such as the embedding provider. Code unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TimedOut": {
+        "description": "The call exceeded its time limit. Code unavailable.",
         "content": {
           "application/json": {
             "schema": {
@@ -4816,11 +5012,145 @@
       },
       "VectorSearchRequest": {
         "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
+          },
+          "space": {
+            "type": "string",
+            "description": "Vector space id when supplying an embedding."
+          },
+          "vector": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Caller-supplied query embedding."
+          },
+          "as_of": {
+            "type": "string",
+            "description": "ISO-8601 instant; defaults to now."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
+      },
+      "GraphSearchHit": {
+        "type": "object",
         "required": [
-          "space",
-          "vector"
+          "id",
+          "type",
+          "score",
+          "node"
         ],
         "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "lexical_rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "vector_rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "node": {
+            "$ref": "#/components/schemas/GraphNodeRecord"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VectorSearchResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "space",
+          "hits",
+          "degraded"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "space": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphSearchHit"
+            }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degraded_reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LexicalSearchRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
+      },
+      "HybridSearchRequest": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
           "space": {
             "type": "string"
           },
@@ -4830,45 +5160,110 @@
               "type": "number"
             }
           },
+          "weights": {
+            "type": "object",
+            "properties": {
+              "lexical": {
+                "type": "number",
+                "minimum": 0
+              },
+              "vector": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
           "limit": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
           }
         }
       },
-      "VectorSearchHit": {
+      "GraphSearchResponse": {
         "type": "object",
         "required": [
-          "id",
-          "score"
+          "graph",
+          "revision",
+          "hits",
+          "degraded"
         ],
         "properties": {
-          "id": {
+          "graph": {
             "type": "string"
           },
-          "score": {
-            "type": "number"
-          }
-        },
-        "additionalProperties": false
-      },
-      "VectorSearchResponse": {
-        "type": "object",
-        "required": [
-          "space",
-          "hits"
-        ],
-        "properties": {
+          "revision": {
+            "type": "integer"
+          },
           "space": {
             "type": "string"
           },
           "hits": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/VectorSearchHit"
+              "$ref": "#/components/schemas/GraphSearchHit"
             }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "degraded_reason": {
+            "type": "string"
           }
         },
         "additionalProperties": false
+      },
+      "NodeQueryRequest": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "where": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "order_by": {
+            "type": "string"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30000
+          }
+        }
       },
       "OntologyDocument": {
         "type": "object",
