@@ -11,7 +11,8 @@ use std::sync::Arc;
 use bfm_core::access::{Access, Actor, CatalogScopes, Grants, GraphName, Scopes, Write};
 use bfm_core::compat::Env;
 use bfm_core::ontology::{
-    CreateGraphOntology, GraphOntology, META_EXTENDS, META_NODE_TYPE, OntologyDocument, OntologyRef,
+    CreateGraphOntology, GraphOntology, MAX_EDGE_TYPES, MAX_INHERITANCE_DEPTH, MAX_NODE_TYPES,
+    MAX_PROPERTIES, META_EXTENDS, META_NODE_TYPE, OntologyDocument, OntologyRef,
 };
 use bfm_service::config::parse_config;
 use bfm_service::profile::OntologyFormat;
@@ -559,7 +560,6 @@ desc = "Contains TOP_SECRET_MARKER in description"
 #[tokio::test]
 async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
     use bfm_core::access::Erase;
-    use bfm_store::port::StorageLike;
 
     let dir = temp_dir("bfm-ontology-erase-cache-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
@@ -636,4 +636,138 @@ async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
         after.node_types.iter().all(|t| t.name != "secret_type"),
         "stale ontology cache returned erased node type: {after:?}"
     );
+}
+
+#[tokio::test]
+async fn import_ontology_rejects_limit_violations_before_mutating() {
+    let dir = temp_dir("bfm-ontology-limits-");
+    let graphs = Arc::new(Graphs::new(dir.store().clone()));
+    let cfg = parse_config(
+        &json!({ "data_dir": dir.path() }),
+        &Env::new(),
+        "/nonexistent-home",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    deps.never_store =
+        vec![never_store_rule("TOP_SECRET_MARKER").unwrap_or_else(|e| panic!("{e}"))];
+    let services = GraphServices::new(Arc::clone(&graphs), deps);
+    services
+        .create_ontology_graph("onto_limits")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (acc, gn) = access_for("onto_limits");
+    let initial = services
+        .import_ontology(
+            "onto_limits",
+            OntologyFormat::Json,
+            &json!({
+                "node_types": [{ "name": "existing_type", "properties": [] }],
+                "edge_types": []
+            })
+            .to_string(),
+            acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let svc = services
+        .get("onto_limits")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let rev1 = initial.revision;
+
+    let too_many_nodes: Vec<Value> = (0..=MAX_NODE_TYPES)
+        .map(|i| {
+            json!({
+                "name": format!("nt_{i}"),
+                "description": if i == 0 { "TOP_SECRET_MARKER" } else { "ok" },
+                "properties": []
+            })
+        })
+        .collect();
+    let err = services
+        .import_ontology(
+            "onto_limits",
+            OntologyFormat::Json,
+            &json!({ "node_types": too_many_nodes, "edge_types": [] }).to_string(),
+            acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected node type limit error"));
+    assert!(err.message().contains("max node types"), "{err}");
+
+    let too_many_edges: Vec<Value> = (0..=MAX_EDGE_TYPES)
+        .map(|i| json!({ "name": format!("et_{i}"), "properties": [] }))
+        .collect();
+    let err = services
+        .import_ontology(
+            "onto_limits",
+            OntologyFormat::Json,
+            &json!({ "node_types": [], "edge_types": too_many_edges }).to_string(),
+            acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected edge type limit error"));
+    assert!(err.message().contains("max edge types"), "{err}");
+
+    let too_many_props: Vec<Value> = (0..=MAX_PROPERTIES)
+        .map(|i| json!({ "name": format!("p_{i}"), "value_type": "string" }))
+        .collect();
+    let err = services
+        .import_ontology(
+            "onto_limits",
+            OntologyFormat::Json,
+            &json!({
+                "node_types": [{ "name": "wide", "properties": too_many_props }],
+                "edge_types": []
+            })
+            .to_string(),
+            acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected properties limit error"));
+    assert!(err.message().contains("max properties"), "{err}");
+
+    let deep_chain: Vec<Value> = (0..=(MAX_INHERITANCE_DEPTH + 1))
+        .map(|i| {
+            let extends = if i == 0 {
+                vec![]
+            } else {
+                vec![format!("chain_{}", i - 1)]
+            };
+            json!({ "name": format!("chain_{i}"), "extends": extends, "properties": [] })
+        })
+        .collect();
+    let err = services
+        .import_ontology(
+            "onto_limits",
+            OntologyFormat::Json,
+            &json!({ "node_types": deep_chain, "edge_types": [] }).to_string(),
+            acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected inheritance depth limit error"));
+    assert!(err.message().contains("inheritance depth"), "{err}");
+
+    assert_eq!(
+        svc.storage()
+            .revision()
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        rev1
+    );
+    let exported = services
+        .export_ontology_document("onto_limits", None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<&str> = exported
+        .node_types
+        .iter()
+        .map(|n| n.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["existing_type"]);
 }

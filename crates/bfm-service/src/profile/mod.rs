@@ -15,6 +15,7 @@ pub use compile::compile;
 pub use ontology::{
     OntologyFormat, document_to_batch_ops, document_to_profile_toml, parse_ontology_payload,
     parse_profile_toml_to_document, profile_to_document, render_ontology_payload,
+    validate_ontology_document,
 };
 pub(crate) use parse::parse_profile;
 use resolve::resolve;

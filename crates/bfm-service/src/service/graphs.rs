@@ -28,7 +28,7 @@ use crate::config::Config;
 use crate::fault::{Fault, ServiceCode};
 use crate::profile::{
     OntologyFormat, document_to_batch_ops, document_to_profile_toml, parse_ontology_payload,
-    profile_to_document, render_ontology_payload,
+    profile_to_document, render_ontology_payload, validate_ontology_document,
 };
 
 /// Result of importing an ontology document into an ontology graph.
@@ -292,6 +292,7 @@ impl GraphServices {
         }
 
         let doc = parse_ontology_payload(format, payload).map_err(Fault::bad_request)?;
+        validate_ontology_document(&doc).map_err(Fault::bad_request)?;
         let svc = self.get(ontology_graph).await?;
         let existing_nodes = svc.storage().nodes_at(None).await?;
         let existing_edges = svc.storage().edges_at(None).await?;

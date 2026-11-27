@@ -1,12 +1,13 @@
 //! Conversion between BFM profile TOML / `OntologyDocument` and atomic
 //! mutation batch operations for ontology graphs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bfm_core::graph::types::{Edge, Node};
 use bfm_core::ontology::{
-    EdgeTypeSpec, META_DOMAIN, META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE,
-    META_PROPERTY_DEF, META_RANGE, NodeTypeSpec, OntologyDocument, edge_role_str,
+    EdgeTypeSpec, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES, META_DOMAIN, META_EDGE_TYPE,
+    META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE, META_PROPERTY_DEF, META_RANGE, NodeTypeSpec,
+    OntologyDocument, compile_ontology, edge_role_str,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -44,9 +45,8 @@ pub fn parse_ontology_payload(
     payload: &str,
 ) -> Result<OntologyDocument, String> {
     match format {
-        OntologyFormat::Json => {
-            serde_json::from_str::<OntologyDocument>(payload).map_err(|e| format!("invalid ontology JSON: {e}"))
-        }
+        OntologyFormat::Json => serde_json::from_str::<OntologyDocument>(payload)
+            .map_err(|e| format!("invalid ontology JSON: {e}")),
         OntologyFormat::ProfileToml => parse_profile_toml_to_document(payload),
     }
 }
@@ -433,4 +433,161 @@ pub fn document_to_batch_ops(
     }
 
     ops
+}
+
+/// Validates an [`OntologyDocument`] in memory (type/property caps, metamodel
+/// schemas, cycles, inheritance depth, and dangling type references) before
+/// translating it into batch mutations against storage.
+pub fn validate_ontology_document(doc: &OntologyDocument) -> Result<(), String> {
+    if doc.node_types.len() > MAX_NODE_TYPES {
+        return Err(format!(
+            "ontology exceeds max node types ({MAX_NODE_TYPES})"
+        ));
+    }
+    if doc.edge_types.len() > MAX_EDGE_TYPES {
+        return Err(format!(
+            "ontology exceeds max edge types ({MAX_EDGE_TYPES})"
+        ));
+    }
+    let prop_count: usize = doc
+        .node_types
+        .iter()
+        .map(|nt| nt.properties.len())
+        .chain(doc.edge_types.iter().map(|et| et.properties.len()))
+        .sum();
+    if prop_count > MAX_PROPERTIES {
+        return Err(format!(
+            "ontology exceeds max properties ({MAX_PROPERTIES})"
+        ));
+    }
+
+    let ops = document_to_batch_ops(doc, &[], &[]);
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut edges: Vec<Edge> = Vec::new();
+    let mut ref_to_id: HashMap<String, String> = HashMap::new();
+    for (idx, op) in ops.into_iter().enumerate() {
+        match op {
+            BatchMutation::AddNode(node_op) => {
+                let id = format!("syn:{idx}");
+                if let Some(ref_id) = node_op.ref_id
+                    && ref_to_id.insert(ref_id.clone(), id.clone()).is_some()
+                {
+                    let name = node_op
+                        .properties
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&ref_id);
+                    return Err(format!("{} {name:?} is defined twice", node_op.kind));
+                }
+                nodes.push(Node {
+                    id,
+                    kind: node_op.kind,
+                    properties: node_op.properties,
+                    content: None,
+                    valid_at: node_op.valid_at,
+                    invalid_at: node_op.invalid_at,
+                    provenance: node_op.provenance,
+                });
+            }
+            BatchMutation::AddEdge(edge_op) => {
+                let from = ref_to_id
+                    .get(&edge_op.from)
+                    .cloned()
+                    .unwrap_or(edge_op.from);
+                let to = ref_to_id.get(&edge_op.to).cloned().unwrap_or(edge_op.to);
+                edges.push(Edge {
+                    id: format!("syn-edge:{idx}"),
+                    kind: edge_op.kind,
+                    from,
+                    to,
+                    properties: edge_op.properties,
+                    valid_at: edge_op.valid_at,
+                    invalid_at: edge_op.invalid_at,
+                    provenance: edge_op.provenance,
+                });
+            }
+            _ => {}
+        }
+    }
+    compile_ontology(&nodes, &edges, None, None).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use bfm_core::ontology::{MAX_INHERITANCE_DEPTH, PropertyDef, PropertyType};
+
+    use super::*;
+
+    #[test]
+    fn validate_ontology_document_checks_limits_in_memory() {
+        let mut doc = OntologyDocument {
+            name: None,
+            node_types: (0..=MAX_NODE_TYPES)
+                .map(|i| NodeTypeSpec {
+                    name: format!("nt_{i}"),
+                    description: None,
+                    extends: Vec::new(),
+                    properties: Vec::new(),
+                    kind: None,
+                    base_importance: None,
+                    actor: None,
+                    dashed: None,
+                    extract: None,
+                    fallback: false,
+                })
+                .collect(),
+            edge_types: Vec::new(),
+        };
+        let err = validate_ontology_document(&doc)
+            .err()
+            .unwrap_or_else(|| panic!("expected max node types error"));
+        assert!(err.contains("max node types"), "{err}");
+
+        doc.node_types = (0..=(MAX_INHERITANCE_DEPTH + 1))
+            .map(|i| NodeTypeSpec {
+                name: format!("c_{i}"),
+                description: None,
+                extends: if i == 0 {
+                    Vec::new()
+                } else {
+                    vec![format!("c_{}", i - 1)]
+                },
+                properties: Vec::new(),
+                kind: None,
+                base_importance: None,
+                actor: None,
+                dashed: None,
+                extract: None,
+                fallback: false,
+            })
+            .collect();
+        let err = validate_ontology_document(&doc)
+            .err()
+            .unwrap_or_else(|| panic!("expected inheritance depth error"));
+        assert!(err.contains("inheritance depth"), "{err}");
+
+        doc.node_types = vec![NodeTypeSpec {
+            name: "wide".to_owned(),
+            description: None,
+            extends: Vec::new(),
+            properties: (0..=MAX_PROPERTIES)
+                .map(|i| PropertyDef {
+                    name: format!("p_{i}"),
+                    value_type: PropertyType::String,
+                    required: false,
+                    description: None,
+                })
+                .collect(),
+            kind: None,
+            base_importance: None,
+            actor: None,
+            dashed: None,
+            extract: None,
+            fallback: false,
+        }];
+        let err = validate_ontology_document(&doc)
+            .err()
+            .unwrap_or_else(|| panic!("expected max properties error"));
+        assert!(err.contains("max properties"), "{err}");
+    }
 }
