@@ -10,11 +10,10 @@ use super::tools::{
     find_tool, known_args, need_of, tools,
 };
 use super::{
-    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend, McpError,
-    McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq, ServiceCode,
-    WriteReq,
+    ChangesReq, CountReq, Ctx, DiagnoseRecallReq, ErrKind, ImportReq, ListReq, McpBackend,
+    McpError, McpResult, ObserveReq, RecallFeedbackReq, RecallReq, Role, RouteCall, SearchReq,
+    ServiceCode, WriteReq,
 };
-use crate::routes::Need;
 use bfm_core::json::obj;
 
 const INVALID_PARAMS: i64 = -32602;
@@ -319,14 +318,11 @@ pub async fn dispatch_mcp<B: McpBackend>(
         );
     }
     if method == "tools/list" {
-        let access = principal.access;
         let listed: Vec<Value> = tools()
             .iter()
-            .filter(|tool| match need_of(tool) {
-                Some(Need::Open) => true,
-                Some(Need::Graph(scope)) => access.grants.any().has(scope),
-                Some(Need::Catalog(scope)) => access.catalog.has(scope),
-                None => false,
+            .filter(|tool| {
+                need_of(tool)
+                    .is_some_and(|need| need.check(principal.access, principal.graph).is_ok())
             })
             .cloned()
             .collect();
@@ -600,11 +596,7 @@ async fn run_tool<B: McpBackend>(
     }
 }
 
-async fn count<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    a: &Args<'_>,
-) -> McpResult {
+async fn count<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
     let group_by = a.s("groupBy").unwrap_or_default();
     if !COUNT_GROUPINGS.contains(&group_by.as_str()) {
         return Err(McpError::bad_request(format!(

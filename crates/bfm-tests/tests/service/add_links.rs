@@ -1,6 +1,13 @@
 #![recursion_limit = "256"]
 
-use bfm_service::service::{Clock, Fault, ServiceCode, WriteRequest};
+use std::sync::Arc;
+
+use bfm_core::access::{Access, GraphName, LOCAL};
+use bfm_core::compat::Env;
+use bfm_service::agent_identity::AgentIdentity;
+use bfm_service::config::parse_config;
+use bfm_service::sanitize::never_store_rule;
+use bfm_service::service::{Clock, Fault, MemoryService, ServiceCode, ServiceDeps, WriteRequest};
 use bfm_store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
@@ -92,4 +99,82 @@ async fn added_links_close_a_cycle_in_the_stored_graph_and_repeat_as_a_no_op() {
         assert_eq!(got, Some(want), "{raw_id} {links}");
     }
     assert_eq!(links_of(&bench, &a).await, back);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn add_links_and_update_attributes_screen_never_store_values() {
+    let dir = temp_dir("add-links-ns-");
+    let storage = dir.storage();
+    storage
+        .ensure_directories()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let cfg = parse_config(
+        &json!({
+            "data_dir": dir.path().display().to_string(),
+            "storage_driver": "postgres",
+            "database_url": dir.database_url(),
+            "embedding_driver": "none",
+        }),
+        &Env::new(),
+        "/home/test",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
+    deps.never_store = vec![never_store_rule("TOP_SECRET_ALPHA").unwrap_or_else(|e| panic!("{e}"))];
+    deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", NOW_MS);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full(LOCAL);
+    let graph = GraphName::parse(NS).unwrap_or_else(|| panic!("graph"));
+    let write_id = |content: String| {
+        let svc = &svc;
+        let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+        async move {
+            svc.write(p, &WriteRequest::new(&content, "decision"))
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .id
+        }
+    };
+    let a = write_id("Source decision A.".to_owned()).await;
+    let b = write_id("Target decision B.".to_owned()).await;
+
+    let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let bad_link = json!([{"kind": "relation", "targetId": b, "label": "TOP_SECRET_ALPHA"}]);
+    let Err(err) = svc.add_links(p, &json!(a), &bad_link).await else {
+        panic!("add_links must screen link payload");
+    };
+    assert!(
+        matches!(err, Fault::Service(ref s) if s.code == ServiceCode::BadRequest),
+        "{err}"
+    );
+
+    let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let Err(err) = svc
+        .update_attributes(p, &json!(a), &json!({"note": "TOP_SECRET_ALPHA"}), None)
+        .await
+    else {
+        panic!("update_attributes must screen patch");
+    };
+    assert!(
+        matches!(err, Fault::Service(ref s) if s.code == ServiceCode::BadRequest),
+        "{err}"
+    );
+
+    let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let bad_agent = AgentIdentity {
+        kind: "harness".to_owned(),
+        id: "cli".to_owned(),
+        display_label: Some("TOP_SECRET_ALPHA".to_owned()),
+    };
+    let Err(err) = svc
+        .update_attributes(p, &json!(a), &json!({"env": "prod"}), Some(&bad_agent))
+        .await
+    else {
+        panic!("update_attributes must screen agent");
+    };
+    assert!(
+        matches!(err, Fault::Service(ref s) if s.code == ServiceCode::BadRequest),
+        "{err}"
+    );
 }

@@ -17,8 +17,9 @@ use bfm_store::port::StoreError;
 use bfm_store::port::StorageLike;
 
 use super::MemoryService;
+use super::write::ensure_screened;
 use crate::fault::Fault;
-use crate::sanitize::NeverStoreRule;
+use crate::sanitize::{NeverStoreRule, screen_content};
 use crate::sources;
 
 /// Request payload for storing a single source turn in a graph.
@@ -286,9 +287,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn drop_orphan_turns(&self, namespace: &str, candidates: &HashSet<String>) {
+    pub(crate) async fn drop_orphan_turns(
+        &self,
+        namespace: &str,
+        candidates: &HashSet<String>,
+    ) -> (HashSet<String>, sources::RemovedTurns) {
         if candidates.is_empty() {
-            return;
+            return (HashSet::new(), sources::RemovedTurns::default());
         }
         let corpus = match self.storage.read_all_memories(Some(namespace)).await {
             Ok(corpus) => corpus,
@@ -301,7 +306,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         ("reason", Value::String(e.to_string())),
                     ],
                 );
-                return;
+                return (HashSet::new(), sources::RemovedTurns::default());
             }
         };
         let now_ms = (self.clock.wall_ms)();
@@ -312,27 +317,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .collect();
         let orphans: HashSet<String> = candidates.difference(&live).cloned().collect();
         if orphans.is_empty() {
-            return;
+            return (HashSet::new(), sources::RemovedTurns::default());
         }
-        let removed = sources::remove(
+        let removed = sources::remove_collecting_texts(
             &self.data_dir,
             self.embeddings.as_deref(),
             namespace,
             &orphans,
         )
         .await;
-        if let Err(e) = removed {
-            log::warn(
-                "service",
-                "source turns not removed",
-                &[
-                    ("namespace", Value::String(namespace.to_string())),
-                    ("reason", Value::String(e.to_string())),
-                ],
-            );
-            return;
+        match removed {
+            Err(e) => {
+                log::warn(
+                    "service",
+                    "source turns not removed",
+                    &[
+                        ("namespace", Value::String(namespace.to_string())),
+                        ("reason", Value::String(e.to_string())),
+                    ],
+                );
+                (HashSet::new(), sources::RemovedTurns::default())
+            }
+            Ok((_, details)) => {
+                self.sources.remove(namespace, &orphans);
+                (orphans, details)
+            }
         }
-        self.sources.remove(namespace, &orphans);
     }
 
     pub(crate) async fn turn_index(&self, set: &[String]) -> Option<Arc<TurnIndex>> {
@@ -358,12 +368,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         p: Permit<'_, Write>,
         input: RecordTurnInput,
     ) -> Result<RecordTurnOutcome, Fault> {
+        self.check_graph(p)?;
         let id = check_turn_id(&input.id)?;
         let session_key = check_non_empty("session_key", &input.session_key)?;
         let role = check_non_empty("role", &input.role)?;
         let raw_text = check_non_empty("text", &input.text)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(id, &policy.never_store))?;
+        ensure_screened(screen_content(session_key, &policy.never_store))?;
+        ensure_screened(screen_content(role, &policy.never_store))?;
         let at = match input.at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
+                ensure_screened(screen_content(raw, &policy.never_store))?;
                 if parse_instant(raw).is_none() {
                     return Err(Fault::bad_request(format!(
                         "invalid ISO-8601 timestamp: {raw}"
@@ -372,6 +388,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 raw.to_owned()
             }
             None => self.now(),
+        };
+        let Some(clean_text) = sources::clean(raw_text, &policy.never_store) else {
+            return Ok(RecordTurnOutcome {
+                stored: false,
+                duplicate: false,
+                filtered: true,
+                turn: None,
+            });
         };
         let ns = p.graph().as_str();
         self.sources.load(&self.data_dir, ns).await?;
@@ -383,15 +407,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 turn: Some(existing),
             });
         }
-        let policy = self.ingest_policy()?;
-        let Some(clean_text) = sources::clean(raw_text, &policy.never_store) else {
-            return Ok(RecordTurnOutcome {
-                stored: false,
-                duplicate: false,
-                filtered: true,
-                turn: None,
-            });
-        };
         let stored = self.sources.add(SourceTurn {
             id: id.to_owned(),
             namespace: ns.to_owned(),
@@ -432,7 +447,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         p: Permit<'_, Read>,
         id: &str,
     ) -> Result<Option<SourceTurn>, Fault> {
+        self.check_graph(p)?;
         let id = check_turn_id(id)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(id, &policy.never_store))?;
         let ns = p.graph().as_str();
         self.sources.load(&self.data_dir, ns).await?;
         Ok(self.sources.get(ns, id))
@@ -446,15 +464,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         session_key: Option<&str>,
         limit: Option<usize>,
     ) -> Result<SourceTurnLookup, Fault> {
+        self.check_graph(p)?;
         if limit == Some(0) {
             return Err(Fault::bad_request("limit must be greater than 0"));
         }
+        let policy = self.ingest_policy()?;
         if let Some(requested) = ids {
             for id in requested {
-                check_turn_id(id)?;
+                let checked = check_turn_id(id)?;
+                ensure_screened(screen_content(checked, &policy.never_store))?;
             }
         }
         let session_filter = session_key.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(session) = session_filter {
+            ensure_screened(screen_content(session, &policy.never_store))?;
+        }
         let ns = p.graph().as_str();
         self.sources.load(&self.data_dir, ns).await?;
         let turns = self.sources.list(ns, ids, session_filter, limit);

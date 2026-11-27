@@ -513,6 +513,102 @@ pub async fn sweep_recall_logs(
     swept
 }
 
+/// Scrubs erased memory ids and content needles out of `recall-log.jsonl` for
+/// `namespace` (`seeds`, `selectedIds`, `walk`, `scores`, `context`, `prompt`).
+pub async fn scrub_recall_log(
+    data_dir: &Path,
+    namespace: &str,
+    ids: &[String],
+    needles: &[String],
+) {
+    if ids.is_empty() && needles.is_empty() {
+        return;
+    }
+    let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let target = recall_log_path_for(data_dir, namespace);
+    let _ = crate::stream_sweep::scrub_stream(&target, &|chunk| {
+        let mut lines: Vec<String> = Vec::new();
+        let mut stripped = 0i64;
+        for line in chunk.split('\n') {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(mut entry) = serde_json::from_str::<RecallLogEntry>(trimmed) else {
+                lines.push(trimmed.to_owned());
+                continue;
+            };
+            let mut changed = false;
+            let orig_seeds = entry.seeds.len();
+            entry.seeds.retain(|h| !id_set.contains(h.id.as_str()));
+            let mut hit_id = entry.seeds.len() != orig_seeds;
+
+            let orig_sel = entry.selected_ids.len();
+            entry
+                .selected_ids
+                .retain(|id| !id_set.contains(id.as_str()));
+            hit_id |= entry.selected_ids.len() != orig_sel;
+
+            if let Some(walk) = &mut entry.walk {
+                let orig_walk = walk.len();
+                walk.retain(|w| !id_set.contains(w.id.as_str()));
+                hit_id |= walk.len() != orig_walk;
+                for w in walk {
+                    if w.from.as_deref().is_some_and(|f| id_set.contains(f)) {
+                        w.from = None;
+                        hit_id = true;
+                    }
+                }
+            }
+            if let Value::Object(map) = &mut entry.scores {
+                for id in ids {
+                    if map.remove(id).is_some() {
+                        hit_id = true;
+                    }
+                }
+            }
+            changed |= hit_id;
+            if (hit_id
+                || entry
+                    .context
+                    .as_deref()
+                    .is_some_and(|c| crate::sanitize::text_matches_erased(c, ids, needles)))
+                && entry.context.is_some()
+            {
+                entry.context = None;
+                changed = true;
+            }
+            if (hit_id
+                || entry
+                    .prompt
+                    .as_deref()
+                    .is_some_and(|p| crate::sanitize::text_matches_erased(p, ids, needles)))
+                && entry.prompt.is_some()
+            {
+                entry.prompt = None;
+                changed = true;
+            }
+            if changed && let Ok(out) = serde_json::to_string(&entry) {
+                stripped += 1;
+                lines.push(out);
+            } else {
+                lines.push(trimmed.to_owned());
+            }
+        }
+        let body = if lines.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", lines.join("\n"))
+        };
+        Verdict {
+            body,
+            stripped,
+            removed: 0,
+        }
+    })
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

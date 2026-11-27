@@ -64,7 +64,7 @@ struct Snap {
     expires: u128,
 }
 
-static SNAPS: LazyLock<Mutex<HashMap<usize, Vec<Snap>>>> =
+static SNAPS: LazyLock<Mutex<HashMap<u64, Vec<Snap>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn now_ms() -> u128 {
@@ -217,7 +217,7 @@ pub async fn search_page<S: StorageLike + 'static>(
         s(if recent { "recent" } else { "relevance" }),
     ])
     .to_string();
-    let key = std::ptr::from_ref(svc) as usize;
+    let key = svc.instance_id();
     {
         let mut all = SNAPS.lock().unwrap_or_else(PoisonError::into_inner);
         let cache = all.entry(key).or_default();
@@ -344,4 +344,28 @@ pub async fn search_page<S: StorageLike + 'static>(
         limit,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snaps_keyed_by_u64_instance_id_do_not_collide() {
+        let snap = Snap {
+            id: "snap-1".to_owned(),
+            scope: "scope".to_owned(),
+            ids: vec!["mem-1".to_owned()],
+            dups: BTreeMap::new(),
+            expires: now_ms() + TTL_MS,
+        };
+        let (k1, k2) = (900_001_u64, 900_002_u64);
+        {
+            let mut all = SNAPS.lock().unwrap_or_else(PoisonError::into_inner);
+            all.insert(k1, vec![snap]);
+        }
+        let all = SNAPS.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(all.get(&k1).is_some_and(|v| v.len() == 1));
+        assert!(all.get(&k2).is_none());
+    }
 }

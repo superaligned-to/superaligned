@@ -233,6 +233,14 @@ impl<S: StorageLike> StorageLike for FaultyRemove<'_, S> {
         self.inner.remove_memory_file(locator).await
     }
 
+    async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
+        self.inner.erase_node(id).await
+    }
+
+    async fn node_versions(&self, id: &str) -> Result<Vec<MemoryFile>, StoreError> {
+        self.inner.node_versions(id).await
+    }
+
     async fn invalidate_memory(&self, id: &str) -> Result<(), StoreError> {
         self.inner.invalidate_memory(id).await
     }

@@ -8,7 +8,7 @@ use bfm_core::search::bm25::tokenize;
 use bfm_core::source_turn::{SourceTurn, TURN_PREFIX};
 use bfm_store::ledger::{append_line, read_jsonl};
 use bfm_store::port::StoreError;
-use bfm_store::registry::{with_state_lock_result, write_state_file};
+use bfm_store::registry::{vector_store_at, with_state_lock_result, write_state_file};
 use bfm_store::vectors::Owner;
 
 use crate::embeddings::vector_store::vector_store_for;
@@ -58,16 +58,48 @@ pub async fn append(
     append_line(&path_for(data_dir, namespace), &body).await
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct RemovedTurns {
+    pub texts: Vec<String>,
+    pub sessions: Vec<String>,
+}
+
 pub async fn remove(
     data_dir: &Path,
     embeddings: Option<&dyn Embeddings>,
     namespace: &str,
     ids: &HashSet<String>,
 ) -> Result<usize, StoreError> {
+    let (removed, _) = remove_collecting_texts(data_dir, embeddings, namespace, ids).await?;
+    Ok(removed)
+}
+
+pub async fn remove_collecting_texts(
+    data_dir: &Path,
+    embeddings: Option<&dyn Embeddings>,
+    namespace: &str,
+    ids: &HashSet<String>,
+) -> Result<(usize, RemovedTurns), StoreError> {
+    let _ = embeddings;
     let path = path_for(data_dir, namespace);
-    let removed = with_state_lock_result(&path, || async {
+    let (removed, details) = with_state_lock_result(&path, || async {
         let turns: Vec<SourceTurn> = read_jsonl(&path).await?;
-        let kept: Vec<&SourceTurn> = turns.iter().filter(|t| !ids.contains(&t.id)).collect();
+        let mut kept: Vec<&SourceTurn> = Vec::with_capacity(turns.len());
+        let mut details = RemovedTurns::default();
+        for t in &turns {
+            if ids.contains(&t.id) {
+                details.texts.push(t.text.clone());
+                let sess = t.session_key.trim();
+                if !sess.is_empty()
+                    && sess != "direct"
+                    && !details.sessions.iter().any(|s| s == sess)
+                {
+                    details.sessions.push(sess.to_owned());
+                }
+            } else {
+                kept.push(t);
+            }
+        }
         let removed = turns.len() - kept.len();
         if removed > 0 {
             let mut body = String::new();
@@ -79,18 +111,15 @@ pub async fn remove(
             }
             write_state_file(&path, &body).await?;
         }
-        Ok(removed)
+        Ok((removed, details))
     })
     .await?;
-    if let Some(emb) = embeddings
-        && let Ok(space) = emb.space()
-    {
-        let vectors = vector_store_for(data_dir, Owner::Turn, &space);
+    if let Some(db) = vector_store_at(data_dir) {
         for id in ids {
-            vectors.forget(id).await;
+            let _ = db.forget(Owner::Turn, id).await;
         }
     }
-    Ok(removed)
+    Ok((removed, details))
 }
 
 pub async fn embed(

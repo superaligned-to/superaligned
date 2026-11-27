@@ -542,3 +542,151 @@ async fn projection_routes_enforce_read_and_ontology_admin_scopes_per_graph() {
     }
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projection_routes_screen_never_store_and_erase_omits_nodes() {
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_proj"]})).await;
+    let port = live.port();
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "proj_sec", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    // 1. Never-store rejects projection name or definition before persisting.
+    for (name, def) in [
+        (
+            "top_secret_proj",
+            json!({"node_types": ["person"], "edge_types": {}, "temporal": {"kind": "any"}}),
+        ),
+        (
+            "valid_name",
+            json!({"node_types": [secret], "edge_types": {}, "temporal": {"kind": "any"}}),
+        ),
+        (
+            "valid_name_2",
+            json!({"node_types": ["person"], "edge_types": {"top_secret_proj": 1.0}, "temporal": {"kind": "any"}}),
+        ),
+    ] {
+        let (st, resp, _) = req(
+            port,
+            "PUT",
+            &format!("/v1/graphs/proj_sec/projections/{name}"),
+            Some(&def),
+            None,
+        )
+        .await;
+        assert_eq!(
+            st, 400,
+            "projection {name} {def} must refuse never-store: {resp}"
+        );
+    }
+    let (st, list_p, _) = req(port, "GET", "/v1/graphs/proj_sec/projections", None, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(list_p["projections"], json!([]));
+
+    // 2. Seed person nodes, edge, and memory node, save projection, then erase node and memory.
+    let (st, mut_res, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/proj_sec/mutate",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "p1", "type": "person", "properties": {"name": "Ada"}},
+                {"op": "add_node", "ref_id": "p2", "type": "person", "properties": {"name": "Bob"}},
+                {"op": "add_edge", "type": "knows", "from": "p1", "to": "p2", "properties": {}},
+                {"op": "write", "content": "Stored fact node", "category": "fact"}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{mut_res}");
+    let rev1 = mut_res["revision"].as_i64().unwrap_or(0);
+    let p1 = mut_res["results"][0]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let p2 = mut_res["results"][1]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let mem_id = mut_res["results"][3]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+
+    let (st, _, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/proj_sec/projections/full_sub",
+        Some(&json!({
+            "node_types": ["person", "fact"],
+            "edge_types": {"knows": 1.0},
+            "temporal": {"kind": "any"}
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    let (st, before, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/proj_sec/projections/full_sub/resolve?revision={rev1}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{before}");
+    assert_eq!(
+        before["nodes"].as_array().map(Vec::len),
+        Some(3),
+        "{before}"
+    );
+    assert_eq!(
+        before["edges"].as_array().map(Vec::len),
+        Some(1),
+        "{before}"
+    );
+
+    for id in [&p2, &mem_id] {
+        let (st, er, _) = req(
+            port,
+            "DELETE",
+            &format!("/v1/graphs/proj_sec/nodes/{id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{er}");
+    }
+
+    for suffix in [format!("?revision={rev1}"), String::new()] {
+        let (st, after, _) = req(
+            port,
+            "GET",
+            &format!("/v1/graphs/proj_sec/projections/full_sub/resolve{suffix}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{after}");
+        let node_ids: Vec<&str> = after["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["id"].as_str())
+            .collect();
+        assert_eq!(node_ids, vec![p1.as_str()], "{after}");
+        assert_eq!(after["edges"], json!([]), "{after}");
+    }
+
+    live.stop().await;
+}

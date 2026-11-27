@@ -15,7 +15,8 @@ use bfm_store::port::{StorageLike, StoreError};
 use bfm_store::registry::{AnyStateStore, state_store_at};
 
 use crate::fault::Fault;
-use crate::service::MemoryService;
+use crate::sanitize::screen_content;
+use crate::service::{MemoryService, ensure_screened};
 
 const MAX_ALIAS_COMMIT: usize = 1000;
 
@@ -81,6 +82,7 @@ fn has_forbidden_control(text: &str) -> bool {
 impl<S: StorageLike + 'static> MemoryService<S> {
     /// Reads the alias log entries for the permitted graph.
     pub async fn alias_log(&self, p: Permit<'_, Read>) -> Result<Vec<AliasEntry>, Fault> {
+        self.check_graph(p)?;
         read_alias_log(&self.data_dir, p.graph().as_str())
             .await
             .map_err(Fault::from)
@@ -93,6 +95,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         p: Permit<'_, Write>,
         entries: &[AliasEntry],
     ) -> Result<Vec<AliasEntry>, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
         if entries.len() > MAX_ALIAS_COMMIT {
             return Err(Fault::bad_request(format!(
                 "cannot commit more than {MAX_ALIAS_COMMIT} alias entries at once"
@@ -101,6 +105,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let default_at = self.now();
         let mut validated = Vec::with_capacity(entries.len());
         for (i, entry) in entries.iter().enumerate() {
+            ensure_screened(screen_content(&entry.from, &policy.never_store))?;
+            ensure_screened(screen_content(&entry.to, &policy.never_store))?;
+            if let Some(reason) = &entry.reason {
+                ensure_screened(screen_content(reason, &policy.never_store))?;
+            }
             let from = entry.from.trim();
             let to = entry.to.trim();
             if from.is_empty() || to.is_empty() {

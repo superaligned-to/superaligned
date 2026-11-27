@@ -254,6 +254,41 @@ pub fn bind_state_store(
     }
 }
 
+fn is_graph_subpath(root: &Path, resolved: &Path) -> bool {
+    let Ok(rel) = resolved.strip_prefix(root) else {
+        return false;
+    };
+    let mut comps = rel.components();
+    matches!(
+        (comps.next(), comps.next()),
+        (
+            Some(std::path::Component::Normal(first)),
+            Some(std::path::Component::Normal(_))
+        ) if first == "graphs"
+    )
+}
+
+fn longest_prefix<'a, T>(
+    entries: &'a [(PathBuf, Arc<T>)],
+    resolved: &Path,
+    allow_equal: bool,
+) -> Option<(&'a Path, &'a Arc<T>)> {
+    let mut best: Option<(&Path, &Arc<T>)> = None;
+    for (root, item) in entries {
+        if (!allow_equal && resolved == *root) || !resolved.starts_with(root) {
+            continue;
+        }
+        if best.is_none_or(|(best_root, _)| root.as_os_str().len() > best_root.as_os_str().len()) {
+            best = Some((root.as_path(), item));
+        }
+    }
+    let (root, item) = best?;
+    if is_graph_subpath(root, resolved) {
+        return None;
+    }
+    Some((root, item))
+}
+
 /// The state store bound at the most specific root holding `path`.
 ///
 /// # Errors
@@ -262,25 +297,11 @@ pub fn bind_state_store(
 pub fn state_store_at(path: &Path) -> Result<Arc<AnyStateStore>, StoreError> {
     let resolved = resolve_path(path);
     let registry = registry();
-    let mut best: Option<(PathBuf, Arc<AnyStateStore>)> = None;
-    for (root, store) in &registry.bindings {
-        if !resolved.starts_with(root) {
-            continue;
-        }
-        let better = best
-            .as_ref()
-            .is_none_or(|(best_root, _)| root.as_os_str().len() > best_root.as_os_str().len());
-        if better {
-            best = Some((root.clone(), Arc::clone(store)));
-        }
-    }
-    match best {
-        Some((_, store)) => Ok(store),
-        None => Err(StoreError::message(format!(
-            "no state store is bound for {}",
-            path.display()
-        ))),
-    }
+    longest_prefix(&registry.bindings, &resolved, true)
+        .map(|(_, store)| Arc::clone(store))
+        .ok_or_else(|| {
+            StoreError::message(format!("no state store is bound for {}", path.display()))
+        })
 }
 
 /// The vector store bound at the most specific root holding `path`; `None`
@@ -289,12 +310,7 @@ pub fn state_store_at(path: &Path) -> Result<Arc<AnyStateStore>, StoreError> {
 pub fn vector_store_at(path: &Path) -> Option<Arc<AnyVectorStore>> {
     let resolved = resolve_path(path);
     let registry = registry();
-    registry
-        .vectors
-        .iter()
-        .filter(|(root, _)| resolved.starts_with(root))
-        .max_by_key(|(root, _)| root.as_os_str().len())
-        .map(|(_, v)| Arc::clone(v))
+    longest_prefix(&registry.vectors, &resolved, true).map(|(_, v)| Arc::clone(v))
 }
 
 /// Resolves a target path to the store that holds it and the resource key
@@ -306,25 +322,11 @@ pub fn vector_store_at(path: &Path) -> Option<Arc<AnyVectorStore>> {
 pub fn state_resource(target: &Path) -> Result<(Arc<AnyStateStore>, String), StoreError> {
     let resolved = resolve_path(target);
     let registry = registry();
-    let mut best: Option<(PathBuf, Arc<AnyStateStore>)> = None;
-    for (root, store) in &registry.bindings {
-        if resolved == *root || !resolved.starts_with(root) {
-            continue;
-        }
-        let better = best
-            .as_ref()
-            .is_none_or(|(best_root, _)| root.as_os_str().len() > best_root.as_os_str().len());
-        if better {
-            best = Some((root.clone(), Arc::clone(store)));
-        }
-    }
-    match best {
-        Some((root, store)) => Ok((store, path_to_locator(&root, &resolved))),
-        None => Err(StoreError::message(format!(
-            "no state store is bound for {}",
-            target.display()
-        ))),
-    }
+    longest_prefix(&registry.bindings, &resolved, false)
+        .map(|(root, store)| (Arc::clone(store), path_to_locator(root, &resolved)))
+        .ok_or_else(|| {
+            StoreError::message(format!("no state store is bound for {}", target.display()))
+        })
 }
 
 pub async fn read_state(target: &Path) -> Result<Option<String>, StoreError> {
@@ -539,5 +541,55 @@ mod tests {
             StoreError::Persistence(Box::new(StoreError::message("inner"))),
         );
         assert!(already.is_persistence());
+    }
+
+    #[tokio::test]
+    async fn dropped_graph_subpath_never_falls_back_to_parent_default_binding() {
+        let dir = crate::tests_support::temp_dir("memory-registry-drop-fallback-");
+        let root = dir.path().join("data");
+        let default_store = bound(&root);
+        let default_probe = default_store.store().state();
+        let graph_dir = root.join("graphs").join("alpha");
+        let graph_store = bound(&graph_dir);
+
+        let target = graph_dir.join("recall-log.jsonl");
+        write_state_file(&target, "{\"id\":\"m1\"}\n")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(vector_store_at(&graph_dir).is_some());
+        assert!(state_store_at(&graph_dir).is_ok());
+
+        // Drop the graph's binding while default stays bound at the parent root.
+        drop(graph_store);
+
+        assert!(
+            state_store_at(&graph_dir).is_err(),
+            "dropped graph root must not fall back to default"
+        );
+        assert!(
+            state_store_at(&target).is_err(),
+            "dropped graph subpath must not fall back to default"
+        );
+        assert!(
+            state_resource(&target).is_err(),
+            "dropped graph state resource must not fall back to default"
+        );
+        assert!(
+            write_state_file(&graph_dir.join("leak.txt"), "leaked")
+                .await
+                .is_err(),
+            "writing into dropped graph must error instead of touching default"
+        );
+        assert!(
+            vector_store_at(&graph_dir).is_none(),
+            "dropped graph vector root must not fall back to default"
+        );
+        assert_eq!(
+            default_probe
+                .read("graphs/alpha/leak.txt")
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            None
+        );
     }
 }

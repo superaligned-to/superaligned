@@ -340,6 +340,9 @@ fn prepare(
             pairs_of(c.body)?;
             text_of(c.body, "content").ok_or(Reject::ContentMissing)?;
             text_of(c.body, "category").ok_or(Reject::CategoryMissing)?;
+            if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+                return Err(Reject::NeverStore);
+            }
             Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
         }
         KIND_DOCUMENT => {
@@ -350,6 +353,9 @@ fn prepare(
                 return Err(Reject::DocumentSourceUnsupported);
             }
             text_of(c.body, "text").ok_or(Reject::TextMissing)?;
+            if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+                return Err(Reject::NeverStore);
+            }
             Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
         }
         KIND_EVENT => prepare_event(ctx, agent, c, base, never_store),
@@ -439,6 +445,9 @@ fn prepare_event(
     base: NewItem,
     never_store: &[bfm_service::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
+    if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+        return Err(Reject::NeverStore);
+    }
     let id = c
         .external
         .clone()
@@ -670,5 +679,124 @@ impl<S: StorageLike + 'static> Worker<S> {
             }
             other => Err(Fault::internal(format!("no worker for kind {other}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bfm_core::access::{Access, GraphName, LOCAL};
+    use bfm_service::config::parse_config;
+    use bfm_service::sanitize::never_store_rule;
+    use bfm_service::service::{Clock, MemoryService, ServiceDeps};
+    use bfm_store::queue_any::queue_store;
+    use bfm_store::testing::temp_dir;
+    use serde_json::json;
+
+    use super::*;
+    use crate::agent::Session;
+    use crate::llm::{
+        CompletionResult, LlmError, LlmOptions, SessionRequest, Transport, TransportFuture,
+        TransportRequest, create_llm_client,
+    };
+
+    struct NoopTransport;
+
+    impl Transport for NoopTransport {
+        fn complete<'a>(
+            &'a self,
+            _request: TransportRequest,
+        ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
+            Box::pin(async { Err(LlmError::message("unused")) })
+        }
+
+        fn session<'a>(
+            &'a self,
+            _request: SessionRequest,
+        ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
+            Box::pin(async { Err(LlmError::message("unused")) })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn prepare_screens_nested_bodies_for_fact_document_and_event() {
+        let dir = temp_dir("bfm-ingest-ns-");
+        let storage = dir.storage();
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &json!({"data_dir": dir.path().display().to_string()}),
+            &bfm_core::compat::Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
+        deps.never_store =
+            vec![never_store_rule("TOP_SECRET_ALPHA").unwrap_or_else(|e| panic!("{e}"))];
+        deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
+        let client = create_llm_client(LlmOptions {
+            transport: Arc::new(NoopTransport),
+            max_in_flight: 1,
+            max_queue: 4,
+            models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
+        });
+        let origins: crate::service::Origins =
+            Arc::new(|_| Box::pin(async { Ok(Some(Access::full(LOCAL))) }));
+        let worker = Worker::new(
+            Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
+            crate::service::WorkerDeps::new(Arc::new(client), origins),
+        );
+        let access = Access::full(LOCAL);
+        let graph = GraphName::default();
+        let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+
+        let items = vec![
+            json!({
+                "source": "ci",
+                "kind": "fact",
+                "payload": {
+                    "content": "Clean fact body.",
+                    "category": "operational",
+                    "structuredAttributes": {"token": "sk-proj-0123456789abcdefghij"}
+                }
+            }),
+            json!({
+                "source": "ci",
+                "kind": "document",
+                "payload": {
+                    "text": "Clean document body.",
+                    "title": "TOP_SECRET_ALPHA title"
+                }
+            }),
+            json!({
+                "source": "ci",
+                "kind": "event",
+                "externalId": "ev-secret-1",
+                "payload": {
+                    "text": "Clean event summary.",
+                    "detail": {"secret": "TOP_SECRET_ALPHA"}
+                }
+            }),
+        ];
+
+        let out = worker
+            .ingest(p, None, &items)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(out.results.len(), 3);
+        for res in &out.results {
+            assert_eq!(res.status, Verdict::Rejected, "{res:?}");
+            assert_eq!(res.reason, Some(Reject::NeverStore), "{res:?}");
+            assert!(
+                res.id.is_none(),
+                "rejected item must not be persisted: {res:?}"
+            );
+        }
+        let q = queue_store(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        let st = q.stats().await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(st.queued + st.claimed + st.done + st.failed, 0);
     }
 }

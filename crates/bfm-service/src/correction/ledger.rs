@@ -566,6 +566,9 @@ pub fn without_text(record: &CorrectionRecord) -> CorrectionRecord {
     CorrectionRecord {
         target_hint: None,
         proposal: None,
+        reason: None,
+        previous: None,
+        target_key: None,
         ..record.clone()
     }
 }
@@ -639,39 +642,129 @@ pub async fn sweep_corrections(
     .await
 }
 
-/// `eraseCorrectionsFor`: a purged record is gone; the line survives and only
-/// the hint and the model's proposal go.
+/// `eraseCorrectionsFor`: a purged record is gone; matching entries keep their
+/// non-sensitive metadata and lose hints, proposals, reasons, keys, and prior
+/// snapshots.
 pub async fn erase_corrections_for(data_dir: &Path, ids: &[String]) -> u64 {
-    if ids.is_empty() {
+    erase_corrections(data_dir, ids, &[], &[]).await
+}
+
+/// Scrubs corrections ledger records referencing erased node ids, content
+/// needles, or erased session keys (including `detected` / `unresolved`
+/// events, `reason`, `previous`, and `targetKey`).
+pub async fn erase_corrections(
+    data_dir: &Path,
+    ids: &[String],
+    needles: &[String],
+    sessions: &[String],
+) -> u64 {
+    if ids.is_empty() && needles.is_empty() && sessions.is_empty() {
         return 0;
     }
     let target = corrections_path(data_dir);
     let purged: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let session_set: std::collections::HashSet<&str> =
+        sessions.iter().map(String::as_str).collect();
     one_per_file(&target, || async {
         let Ok(Some(raw)) = read_state(&target).await else {
             return 0;
         };
-        let mut kept: Vec<String> = Vec::new();
-        let mut erased = 0u64;
-        for line in raw.split('\n') {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let record = parse_correction_line(trimmed);
-            let named = record.as_ref().is_some_and(|record| {
-                record
-                    .superseded_id
+        let parsed: Vec<(&str, Option<CorrectionRecord>)> = raw
+            .split('\n')
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                (!trimmed.is_empty()).then(|| (trimmed, parse_correction_line(trimmed)))
+            })
+            .collect();
+
+        let matches_direct = |record: &CorrectionRecord| -> bool {
+            let named = record
+                .superseded_id
+                .as_deref()
+                .is_some_and(|id| purged.contains(&id))
+                || record
+                    .successor_id
                     .as_deref()
                     .is_some_and(|id| purged.contains(&id))
-                    || record
-                        .successor_id
-                        .as_deref()
-                        .is_some_and(|id| purged.contains(&id))
-            });
-            match record {
+                || record
+                    .previous
+                    .as_ref()
+                    .and_then(|p| p.superseded_by.as_deref())
+                    .is_some_and(|id| purged.contains(&id));
+            if named {
+                return true;
+            }
+            let field_hit = [
+                record.target_hint.as_deref(),
+                record.proposal.as_deref(),
+                record.reason.as_deref(),
+                record.target_key.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|text| crate::sanitize::text_matches_erased(text, ids, needles));
+            if field_hit {
+                return true;
+            }
+            matches!(record.kind.as_str(), "detected" | "unresolved")
+                && record
+                    .session_key
+                    .as_deref()
+                    .is_some_and(|s| session_set.contains(s))
+        };
+
+        let mut related_texts: Vec<String> = Vec::new();
+        let mut related_sessions: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for (_, rec) in &parsed {
+            let Some(record) = rec else {
+                continue;
+            };
+            if matches_direct(record) {
+                for opt in [
+                    record.target_hint.as_deref(),
+                    record.proposal.as_deref(),
+                    record.target_key.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if !opt.is_empty() {
+                        related_texts.push(opt.to_owned());
+                    }
+                }
+                if let Some(s) = &record.session_key {
+                    related_sessions.insert(s.clone());
+                }
+            }
+        }
+
+        let mut kept: Vec<String> = Vec::with_capacity(parsed.len());
+        let mut erased = 0u64;
+        for (trimmed, rec) in parsed {
+            match rec {
                 Some(record)
-                    if named && (record.target_hint.is_some() || record.proposal.is_some()) =>
+                    if (matches_direct(&record)
+                        || (matches!(record.kind.as_str(), "detected" | "unresolved")
+                            && (record
+                                .session_key
+                                .as_deref()
+                                .is_some_and(|s| related_sessions.contains(s))
+                                || [
+                                    record.target_hint.as_deref(),
+                                    record.proposal.as_deref(),
+                                    record.target_key.as_deref(),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .any(|t| {
+                                    crate::sanitize::text_matches_erased(t, &[], &related_texts)
+                                }))))
+                        && (record.target_hint.is_some()
+                            || record.proposal.is_some()
+                            || record.reason.is_some()
+                            || record.previous.is_some()
+                            || record.target_key.is_some()) =>
                 {
                     kept.push(without_text(&record).to_line());
                     erased += 1;

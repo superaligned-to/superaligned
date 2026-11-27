@@ -59,4 +59,5 @@ pub use worker_ops::{
     ExtractionSnapshot, ProvenanceSearchRequest, ProvenanceSearchResult, SnapshotEntity,
     SnapshotMemory,
 };
+pub(crate) use write::ensure_screened;
 pub use write::{WriteRequest, Written, tag_of};

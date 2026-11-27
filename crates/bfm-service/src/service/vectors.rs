@@ -19,12 +19,15 @@ use bfm_store::registry::vector_store_at;
 use bfm_store::vectors::{AnyVectorStore, Owner, VectorError, VectorRow, check_vector};
 
 use super::read::check_deadline;
+use super::write::ensure_screened;
 use super::{MemoryService, NodeView};
+use crate::config::EmbeddingDriver;
 use crate::embeddings::vector_store::{
     ScoredId, VectorStore, db_space, no_store, to_f32, vector_store_for,
 };
-use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings};
+use crate::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings, space_id};
 use crate::fault::{Fault, ServiceCode};
+use crate::sanitize::{NeverStoreRule, screen_content};
 
 /// The node vectors of the configured embedding space.
 pub fn node_vectors(
@@ -50,6 +53,35 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// the space cannot rank, both before anything reaches the store;
     /// conflict when the space exists with another model, dimensionality or
     /// revision; not found when no node has `id`.
+    fn targets_configured_space(&self, space: &EmbeddingSpace) -> bool {
+        if let Some(emb) = &self.embeddings
+            && let Ok(configured) = emb.space()
+            && configured.id == space.id
+        {
+            return true;
+        }
+        if self.cfg.embedding_driver != EmbeddingDriver::None {
+            if let Some(dims) = self.cfg.embedding_dimensions {
+                if space_id(&self.cfg.embedding_model, f64::from(dims), None)
+                    .is_ok_and(|id| id == space.id)
+                {
+                    return true;
+                }
+            } else if space_id(&self.cfg.embedding_model, f64::from(space.dimensions), None)
+                .is_ok_and(|id| id == space.id)
+                || space_id(
+                    &self.cfg.embedding_model,
+                    f64::from(space.dimensions),
+                    space.revision.as_deref(),
+                )
+                .is_ok_and(|id| id == space.id)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub async fn put_vector(
         &self,
         _p: bfm_core::access::Permit<'_, bfm_core::access::Write>,
@@ -57,6 +89,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         space: &EmbeddingSpace,
         vector: &[f64],
     ) -> Result<(), Fault> {
+        if self.targets_configured_space(space) {
+            return Err(Fault::service(
+                ServiceCode::Conflict,
+                format!(
+                    "cannot write caller-supplied vectors into the configured embedding space {}",
+                    space.id
+                ),
+            ));
+        }
         let cap = self.cfg.vector_max_dimensions;
         if space.dimensions > cap {
             return Err(Fault::bad_request(format!(
@@ -178,12 +219,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// when `deadline` expires.
     pub async fn search_lexical(
         &self,
-        _p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
+        p: bfm_core::access::Permit<'_, bfm_core::access::Read>,
         view: NodeView,
         text: &str,
         limit: usize,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(text, &policy.never_store))?;
         check_deadline(deadline)?;
         if limit == 0 {
             return Ok(Ranking::default());
@@ -218,6 +262,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         limit: usize,
         deadline: tokio::time::Instant,
     ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        screen_probe(probe, &policy.never_store)?;
         if let Probe::Text(_) = probe
             && self.embeddings.is_none()
         {
@@ -266,6 +313,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         limit: usize,
         deadline: tokio::time::Instant,
     ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(query.text, &policy.never_store))?;
+        screen_probe(query.probe, &policy.never_store)?;
         if let Probe::Text(_) = query.probe
             && self.embeddings.is_none()
         {
@@ -443,8 +494,13 @@ async fn embed_query(
                 if remaining.is_zero() {
                     return Err(EXCEEDED.to_owned());
                 }
+                let ceil_ms =
+                    u64::try_from(remaining.as_nanos().saturating_add(999_999) / 1_000_000)
+                        .unwrap_or(u64::MAX)
+                        .max(1);
                 EmbedOpts {
-                    timeout_ms: Some((remaining.as_millis() as u64).max(1)),
+                    // Let timeout_at(deadline, ...) win cleanly instead of a sub-ms HTTP race.
+                    timeout_ms: Some(ceil_ms.saturating_add(1)),
                     max_retries: Some(0),
                     ..EmbedOpts::default()
                 }
@@ -671,6 +727,13 @@ pub(super) async fn arm_with_turns(
     let facts = search_half(data_dir, embeddings, Owner::Node, &query, limit).await;
     let turns = search_half(data_dir, embeddings, Owner::Turn, &query, limit).await;
     (HashMap::from([(text.to_owned(), facts)]), turns)
+}
+
+fn screen_probe(probe: Probe<'_>, rules: &[NeverStoreRule]) -> Result<(), Fault> {
+    match probe {
+        Probe::Text(text) => ensure_screened(screen_content(text, rules)),
+        Probe::Embedding { space, .. } => ensure_screened(screen_content(space, rules)),
+    }
 }
 
 #[cfg(test)]

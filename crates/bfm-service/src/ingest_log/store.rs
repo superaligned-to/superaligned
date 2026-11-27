@@ -618,6 +618,94 @@ pub fn select_log_entries(entries: &[LogEntry], filter: &LogMatch) -> Vec<LogEnt
         .collect()
 }
 
+/// Scrubs erased memory ids, orphaned turn observation ids, and erased content
+/// needles from `ingest-log.jsonl` for `namespace`.
+pub async fn scrub_ingest_log(
+    data_dir: &Path,
+    namespace: &str,
+    ids: &[String],
+    orphan_turn_ids: &std::collections::HashSet<String>,
+    needles: &[String],
+) {
+    if ids.is_empty() && orphan_turn_ids.is_empty() && needles.is_empty() {
+        return;
+    }
+    let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut obs_ids: Vec<String> = Vec::new();
+    for tid in orphan_turn_ids {
+        if let Some(stripped) = tid.strip_prefix(bfm_core::source_turn::TURN_PREFIX) {
+            obs_ids.push(stripped.to_owned());
+        }
+        obs_ids.push(tid.clone());
+    }
+    let target = log_path_for(data_dir, namespace);
+    one_per_file_lock(&target, || async {
+        let _ = crate::stream_sweep::scrub_stream(&target, &|chunk| {
+            let mut lines: Vec<String> = Vec::new();
+            let mut stripped = 0i64;
+            for line in chunk.split('\n') {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(mut entry) = serde_json::from_str::<LogEntry>(trimmed) else {
+                    lines.push(trimmed.to_owned());
+                    continue;
+                };
+                let mem_match = entry
+                    .memory_id
+                    .as_deref()
+                    .is_some_and(|m| id_set.contains(m));
+                let kept_match = entry.kept_id.as_deref().is_some_and(|k| id_set.contains(k));
+                let turn_match = !obs_ids.is_empty() && touches(&entry, &obs_ids);
+                let text_match = [
+                    entry.text.as_deref(),
+                    entry.detail.as_deref(),
+                    entry.error.as_deref(),
+                    entry.refused.as_ref().and_then(|r| r.text.as_deref()),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|t| crate::sanitize::text_matches_erased(t, ids, needles));
+
+                if mem_match || kept_match || turn_match || text_match {
+                    let mut changed = false;
+                    if mem_match {
+                        entry.memory_id = None;
+                        changed = true;
+                    }
+                    if kept_match {
+                        entry.kept_id = None;
+                        changed = true;
+                    }
+                    changed |= entry.text.take().is_some();
+                    changed |= entry.detail.take().is_some();
+                    changed |= entry.error.take().is_some();
+                    changed |= entry.refused.take().is_some();
+                    if changed && let Ok(out) = serde_json::to_string(&entry) {
+                        stripped += 1;
+                        lines.push(out);
+                        continue;
+                    }
+                }
+                lines.push(trimmed.to_owned());
+            }
+            let body = if lines.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", lines.join("\n"))
+            };
+            crate::stream_sweep::Verdict {
+                body,
+                stripped,
+                removed: 0,
+            }
+        })
+        .await;
+    })
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

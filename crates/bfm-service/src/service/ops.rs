@@ -2,32 +2,36 @@
 
 use bfm_core::log;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Mutex;
 
 use bfm_core::access::{Erase, Lifecycle, Permit, Write};
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::is_administratively_removed;
+use bfm_core::types::MemoryFile;
 use bfm_store::port::{MemoryPatch, StorageLike};
-use bfm_store::vectors::Owner;
 use serde_json::Value;
 
 use super::agent::clamp;
 use super::{MemoryService, assert_safe_id, memory_id_shape, require_text};
-use crate::audit::{AuditEntry, append_audit_strict};
+use crate::audit::{AuditEntry, append_audit_strict, scrub_audit};
 use crate::correction::apply::{
     CorrectionUndoDeps, CorrectionUndoOutcome, CorrectionUndoRequest, UndoAudit, UndoError,
     undo_correction,
 };
-use crate::correction::ledger::erase_corrections_for;
-use crate::embeddings::vector_store::vector_store_for;
+use crate::correction::ledger::erase_corrections;
 use crate::fault::{Fault, ServiceCode};
 use crate::http::TransportFuture;
-use crate::purge::{PurgeDeps, PurgeOptions, PurgeReport, run_purge};
+use crate::ingest_log::scrub_ingest_log;
+use crate::purge::{
+    PurgeDeps, PurgeOptions, PurgeReport, collect_erase_metadata, forget_node_vectors, run_purge,
+};
 use crate::recall::feedback::{
     RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,
     RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
     erase_recall_feedback_for, is_recall_feedback_verdict,
 };
+use crate::recall::log::scrub_recall_log;
 
 pub(crate) const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
 
@@ -159,6 +163,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(confirmed)
     }
 
+    /// Executes or previews an age-based purge across `p.graph()`.
+    ///
+    /// Note that backups and snapshots taken before a purge runs are immutable
+    /// point-in-time copies and still retain purged content until they expire
+    /// or are deleted.
     pub async fn purge(
         &self,
         p: Permit<'_, Erase>,
@@ -167,6 +176,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let namespace = p.graph().as_str().to_owned();
         let window_days = clamp(req.window_days, MIN_PURGE_WINDOW_DAYS, 36500.0, 365.0);
         let now = || self.now();
+        let mut versions_by_id: HashMap<String, Vec<MemoryFile>> = HashMap::new();
         if req.apply {
             let Some(expect) = req.expect else {
                 return Err(Fault::bad_request(
@@ -193,22 +203,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "expect does not match what a dry run reports now; nothing was purged. Run the dry run again",
                 ));
             }
+            for cand in &dry.purged {
+                versions_by_id.insert(cand.id.clone(), self.storage.node_versions(&cand.id).await?);
+            }
         }
-        let linked: HashMap<String, Vec<String>> = if req.apply {
-            self.storage
-                .read_all_memories(Some(&namespace))
-                .await?
-                .iter()
-                .filter_map(|f| {
-                    Some((
-                        f.frontmatter.id()?.to_owned(),
-                        linked_turn_ids(&f.frontmatter),
-                    ))
-                })
-                .collect()
-        } else {
-            HashMap::new()
-        };
         let report = run_purge(
             &PurgeDeps {
                 storage: &*self.storage,
@@ -224,7 +222,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await?;
         if req.apply {
-            let purged_ids: Vec<&str> = report.purged.iter().map(|c| c.id.as_str()).collect();
+            let purged_ids: Vec<String> = report.purged.iter().map(|c| c.id.clone()).collect();
+            let mut artifacts = EraseArtifacts::default();
+            for id in &purged_ids {
+                if let Some(versions) = versions_by_id.get(id) {
+                    artifacts.extend(versions);
+                }
+            }
+            if !purged_ids.is_empty() {
+                self.finish_erase_cleanup(&namespace, &purged_ids, artifacts)
+                    .await?;
+            }
             append_audit_strict(
                 &self.cfg.data_dir,
                 &AuditEntry {
@@ -233,21 +241,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     graph: namespace.clone(),
                     key: "memory.purge".to_owned(),
                     from: serde_json::json!({ "windowDays": window_days }),
-                    to: serde_json::json!({ "purged": purged_ids.len(), "ids": purged_ids }),
+                    to: serde_json::json!({ "purged": purged_ids.len() }),
                 },
             )
             .await?;
-        }
-        if req.apply && !report.purged.is_empty() {
-            let turns: HashSet<String> = report
-                .purged
-                .iter()
-                .filter_map(|c| linked.get(&c.id))
-                .flatten()
-                .cloned()
-                .collect();
-            self.drop_orphan_turns(&namespace, &turns).await;
-            self.reindex(&namespace);
         }
         if !report.failed.is_empty() {
             log::warn(
@@ -262,38 +259,55 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(report)
     }
 
-    /// Erases every version of node `id`, its vectors in every space, its
-    /// derived rows, and its correction/feedback ledger entries, leaving a
-    /// content-free tombstone and writing an audit entry.
+    /// Erases every version of node `id`, its node and turn vectors across all
+    /// spaces, its derived ledger and log entries, and invalidates any cached
+    /// compiled ontology for this graph, leaving a content-free tombstone and
+    /// writing a redacted audit entry.
+    ///
+    /// Point-in-time backups taken before erase runs are not modified
+    /// retroactively and retain the erased content until those backup
+    /// snapshots expire or are deleted.
     pub async fn erase_node(&self, p: Permit<'_, Erase>, id: &str) -> Result<bool, Fault> {
         let namespace = p.graph().as_str().to_owned();
         if id.trim().is_empty() {
             return Err(Fault::bad_request("id must be a non-empty string"));
         }
-        let record = self.storage.get_memory_by_id(id, None).await?;
-        if let Some(file) = &record
-            && file.frontmatter.get("namespace").and_then(Value::as_str)
-                != Some(namespace.as_str())
+        let versions = self.storage.node_versions(id).await?;
+        let has_declared_ns = versions.iter().any(|file| {
+            file.frontmatter
+                .get("namespace")
+                .and_then(Value::as_str)
+                .is_some()
+        });
+        if has_declared_ns
+            && !versions.iter().any(|file| {
+                file.frontmatter.get("namespace").and_then(Value::as_str)
+                    == Some(namespace.as_str())
+            })
         {
             return Ok(false);
         }
-        let turns: HashSet<String> = record
-            .as_ref()
-            .map(|f| linked_turn_ids(&f.frontmatter).into_iter().collect())
-            .unwrap_or_default();
+        let mut artifacts = EraseArtifacts::default();
+        artifacts.extend(&versions);
         let erased = self.storage.erase_node(id).await?;
         if !erased {
             return Ok(false);
         }
-        if let Some(embeddings) = self.embeddings.as_deref()
-            && let Ok(space) = embeddings.space()
-        {
-            let vectors = vector_store_for(&self.data_dir, Owner::Node, &space);
-            vectors.forget(id).await;
-        }
         let ids = vec![id.to_owned()];
-        erase_corrections_for(&self.data_dir, &ids).await;
-        erase_recall_feedback_for(&self.data_dir, &ids).await;
+        if let Err(reason) =
+            forget_node_vectors(&self.data_dir, self.embeddings.as_deref(), &ids).await
+        {
+            log::warn(
+                "service",
+                "erase_node could not forget node vectors",
+                &[
+                    ("namespace", Value::String(namespace.clone())),
+                    ("reason", Value::String(reason)),
+                ],
+            );
+        }
+        self.finish_erase_cleanup(&namespace, &ids, artifacts)
+            .await?;
         append_audit_strict(
             &self.cfg.data_dir,
             &AuditEntry {
@@ -301,14 +315,45 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 actor: p.actor().clone(),
                 graph: namespace.clone(),
                 key: "node.erase".to_owned(),
-                from: serde_json::json!({ "id": id }),
+                from: serde_json::json!({ "id": "[erased]" }),
                 to: serde_json::json!({ "erased": true }),
             },
         )
         .await?;
-        self.drop_orphan_turns(&namespace, &turns).await;
-        self.reindex(&namespace);
         Ok(true)
+    }
+
+    async fn finish_erase_cleanup(
+        &self,
+        namespace: &str,
+        ids: &[String],
+        mut artifacts: EraseArtifacts,
+    ) -> Result<(), Fault> {
+        let (orphans, orphan_details) = self.drop_orphan_turns(namespace, &artifacts.turns).await;
+        for text in orphan_details.texts {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && !artifacts.needles.iter().any(|n| n == trimmed) {
+                artifacts.needles.push(trimmed.to_owned());
+            }
+        }
+        for session in orphan_details.sessions {
+            if !artifacts.sessions.iter().any(|s| s == &session) {
+                artifacts.sessions.push(session);
+            }
+        }
+        erase_corrections(&self.data_dir, ids, &artifacts.needles, &artifacts.sessions).await;
+        erase_recall_feedback_for(&self.data_dir, ids).await;
+        scrub_recall_log(&self.data_dir, namespace, ids, &artifacts.needles).await;
+        scrub_ingest_log(&self.data_dir, namespace, ids, &orphans, &artifacts.needles).await;
+        scrub_audit(&self.cfg.data_dir, ids, &artifacts.needles).await?;
+        let scoped_dir = self.data_dir.to_string_lossy();
+        if Path::new(scoped_dir.as_ref()) != Path::new(&self.cfg.data_dir) {
+            scrub_audit(scoped_dir.as_ref(), ids, &artifacts.needles).await?;
+        }
+        self.invalidate_ontology_cache();
+        self.projections.evict_namespace(namespace).await;
+        self.reindex(namespace);
+        Ok(())
     }
 
     pub async fn undo_correction(
@@ -458,5 +503,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .into_iter()
             .collect(),
         ))
+    }
+}
+
+#[derive(Default)]
+struct EraseArtifacts {
+    turns: HashSet<String>,
+    needles: Vec<String>,
+    sessions: Vec<String>,
+}
+
+impl EraseArtifacts {
+    fn extend(&mut self, versions: &[MemoryFile]) {
+        for file in versions {
+            self.turns.extend(linked_turn_ids(&file.frontmatter));
+        }
+        collect_erase_metadata(versions, &mut self.needles, &mut self.sessions);
     }
 }

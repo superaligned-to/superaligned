@@ -159,3 +159,13 @@ curl -fsS localhost:8787/v1/recalls -H 'Content-Type: application/json' \
 
 `context` is Markdown packed under a token budget, ready for a prompt. `trace`
 returns the ranking behind it.
+
+## Erase, purge, and backups
+
+`POST /v1/memories/erase` and `POST /v1/purge` remove the target memory, its
+node and source-turn vectors across configured and legacy embedding spaces, and
+scrub matching records in derived ledgers and logs (`corrections.jsonl`,
+`recall-feedback.jsonl`, `recall-log.jsonl`, `ingest-log.jsonl`, `audit.jsonl`).
+Point-in-time backups taken before an erase or purge are immutable snapshots
+and continue to retain the prior content until those backup snapshots expire or
+are deleted.

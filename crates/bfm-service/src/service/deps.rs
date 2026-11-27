@@ -1,9 +1,10 @@
 //! The service's dependencies and the `MemoryService` they open.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
-use bfm_core::access::GraphName;
+use bfm_core::access::{GraphName, Need, Permit};
 use bfm_core::log;
 use bfm_core::ontology::{CompiledOntology, GraphOntology};
 use bfm_core::vocab::Vocabulary;
@@ -15,7 +16,7 @@ use super::clock::Clock;
 use super::{Eff, FeedbackWindows, IngestPolicy, PolicyReader, projection, recorder, sources};
 use crate::config::Config;
 use crate::embeddings::Embeddings;
-use crate::fault::Fault;
+use crate::fault::{Fault, ServiceCode};
 use crate::http::TransportFuture;
 use crate::ingest_log::{LogEntry, append_log_entry};
 use crate::profile::{self, Vocabulary as ProfileVocabulary};
@@ -23,6 +24,8 @@ use crate::sanitize::NeverStoreRule;
 
 pub type LogSink =
     Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
+
+pub(crate) type SharedOntologyCache = Arc<RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>>;
 
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
@@ -33,6 +36,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub log: Option<LogSink>,
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
+    pub(crate) ontology_cache: Option<SharedOntologyCache>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -47,6 +51,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             log: None,
             clock: Clock::system(),
             ontology: None,
+            ontology_cache: None,
         }
     }
 }
@@ -65,6 +70,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
                 .ontology
                 .as_ref()
                 .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
+            ontology_cache: self.ontology_cache.as_ref().map(Arc::clone),
         }
     }
 }
@@ -83,12 +89,16 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
     pub(crate) ontology_binding: GraphOntology,
+    pub(crate) ontology_cache: Option<SharedOntologyCache>,
     profile: ProfileVocabulary,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) warming: std::sync::atomic::AtomicBool,
+    instance_id: u64,
 }
+
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
@@ -151,11 +161,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             vocab,
             ontology,
             ontology_binding,
+            ontology_cache: deps.ontology_cache,
             profile,
             sources: sources::SourceStore::default(),
             recorder,
             warming: std::sync::atomic::AtomicBool::new(false),
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
+    }
+
+    /// Unique identifier for this service instance across its lifetime.
+    #[must_use]
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
     }
 
     /// Waits for recall records queued so far to land, up to `deadline`.
@@ -167,6 +185,30 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn graph(&self) -> &GraphName {
         &self.graph
+    }
+
+    pub(crate) fn check_graph<N: Need>(&self, permit: Permit<'_, N>) -> Result<(), Fault> {
+        if permit.graph() != self.graph() {
+            return Err(Fault::service(
+                ServiceCode::Forbidden,
+                format!(
+                    "permit is for graph {}, not {}",
+                    permit.graph(),
+                    self.graph()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn invalidate_ontology_cache(&self) {
+        if let Some(cache) = &self.ontology_cache {
+            let graph = self.graph.as_str();
+            cache
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(g, _), _| g != graph);
+        }
     }
 
     #[must_use]
@@ -261,6 +303,219 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.storage.clone(),
             self.data_dir.clone(),
             namespace.to_owned(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse_config;
+    use crate::test_support::temp_dir;
+    use bfm_core::compat::Env;
+    use bfm_store::port::StorageLike;
+
+    #[tokio::test]
+    async fn instance_ids_are_strictly_unique_even_across_drops() {
+        let dir = temp_dir("memory-instance-id-");
+        let storage = Arc::new(dir.storage());
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &serde_json::json!({
+                "data_dir": dir.path(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+                "embedding_driver": "none",
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let id1 = {
+            let svc = MemoryService::open(ServiceDeps::new(cfg.clone(), Arc::clone(&storage)))
+                .unwrap_or_else(|e| panic!("{e}"));
+            svc.instance_id()
+        };
+        let id2 = MemoryService::open(ServiceDeps::new(cfg, storage))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .instance_id();
+        assert_ne!(id1, id2);
+        assert!(id2 > id1);
+    }
+
+    #[tokio::test]
+    async fn new_service_methods_refuse_wrong_graph_permit() {
+        use super::super::{
+            GraphPageRankRequest, GraphPathRequest, GraphTraverseRequest, HybridQuery, NodeQuery,
+            NodeView, Probe, ProvenanceSearchRequest, RecordTurnInput,
+        };
+        use bfm_core::access::{Access, Read, Write};
+
+        let dir = temp_dir("memory-wrong-graph-");
+        let storage = Arc::new(dir.storage());
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &serde_json::json!({
+                "data_dir": dir.path(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+                "embedding_driver": "none",
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let svc =
+            MemoryService::open(ServiceDeps::new(cfg, storage)).unwrap_or_else(|e| panic!("{e}"));
+
+        let access = Access::full("embedded");
+        let other = GraphName::parse("other").unwrap_or_else(|| panic!("valid graph name"));
+        let wrong_read =
+            || -> Permit<'_, Read> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
+        let wrong_write =
+            || -> Permit<'_, Write> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
+        let assert_forbidden = |label: &str, res: Result<(), Fault>| {
+            let Err(err) = res else {
+                panic!("{label}: expected forbidden error");
+            };
+            assert!(
+                matches!(err, Fault::Service(ref e) if e.code == ServiceCode::Forbidden),
+                "{label}: {err}"
+            );
+        };
+
+        assert_forbidden(
+            "search_lexical",
+            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_vector",
+            svc.search_vector(
+                wrong_read(),
+                NodeView::default(),
+                Probe::Text("q"),
+                5,
+                tokio::time::Instant::now(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_hybrid",
+            svc.search_hybrid(
+                wrong_read(),
+                NodeView::default(),
+                HybridQuery {
+                    text: "q",
+                    probe: Probe::Text("q"),
+                    lexical_weight: 0.5,
+                    vector_weight: 0.5,
+                },
+                5,
+                tokio::time::Instant::now(),
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "query_nodes",
+            svc.query_nodes(
+                wrong_read(),
+                NodeView::default(),
+                &NodeQuery {
+                    kind: None,
+                    conditions: vec![],
+                    order_by: None,
+                    limit: 5,
+                },
+                None,
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "traverse_graph",
+            svc.traverse_graph(wrong_read(), &GraphTraverseRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "shortest_path_graph",
+            svc.shortest_path_graph(wrong_read(), &GraphPathRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "pagerank_graph",
+            svc.pagerank_graph(wrong_read(), &GraphPageRankRequest::default(), None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "bump_recurrence",
+            svc.bump_recurrence(wrong_write(), "n1", None)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden(
+            "search_provenance_candidates",
+            svc.search_provenance_candidates(
+                wrong_read(),
+                ProvenanceSearchRequest {
+                    query: "q".to_owned(),
+                    sessions: None,
+                    exclude_ids: vec![],
+                    limit: Some(1),
+                    as_of: None,
+                },
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "extraction_snapshot",
+            svc.extraction_snapshot(wrong_read(), false)
+                .await
+                .map(|_| ()),
+        );
+        assert_forbidden("alias_log", svc.alias_log(wrong_read()).await.map(|_| ()));
+        assert_forbidden(
+            "commit_aliases",
+            svc.commit_aliases(wrong_write(), &[]).await.map(|_| ()),
+        );
+        assert_forbidden(
+            "record_source_turn",
+            svc.record_source_turn(
+                wrong_write(),
+                RecordTurnInput {
+                    id: "t-1".to_owned(),
+                    session_key: "s-1".to_owned(),
+                    role: "user".to_owned(),
+                    text: "hi".to_owned(),
+                    at: None,
+                },
+            )
+            .await
+            .map(|_| ()),
+        );
+        assert_forbidden(
+            "get_source_turn",
+            svc.get_source_turn(wrong_read(), "t-1").await.map(|_| ()),
+        );
+        assert_forbidden(
+            "list_source_turns",
+            svc.list_source_turns(wrong_read(), None, None, None)
+                .await
+                .map(|_| ()),
         );
     }
 }

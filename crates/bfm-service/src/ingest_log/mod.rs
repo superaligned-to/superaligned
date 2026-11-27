@@ -9,6 +9,6 @@ pub use store::{
     ObservedInput, PersistInput, REJECT_REASONS, RefusedFields, TextRetention, append_log_entry,
     buffer_entry, dropped_append_path_for, extraction_entry, log_matches, log_path_for,
     observed_entry, persist_entry, read_dropped_appends, read_log, read_log_since, read_log_tail,
-    record_dropped, retain_text, select_log_entries, set_clock, stage_error_entry, stamp,
-    swept_path_for,
+    record_dropped, retain_text, scrub_ingest_log, select_log_entries, set_clock,
+    stage_error_entry, stamp, swept_path_for,
 };

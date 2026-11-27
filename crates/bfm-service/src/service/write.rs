@@ -15,6 +15,7 @@ use crate::persist::{ExtractedFact, PersistDeps, PersistRequest, Provenance, per
 use crate::provenance::{
     ATTRIBUTES_MAX, AttributePatch, LINKS_MAX, parse_attribute_patch, parse_links, parse_sources,
 };
+use crate::sanitize::{ScrubVerdict, screen_content, screen_value};
 
 use super::MemoryService;
 
@@ -86,8 +87,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let actor = p.actor();
         let namespaces = [namespace.to_owned()];
         let lock = write_lock_path(&self.data_dir, namespace);
-        let (id, duplicate) =
-            with_state_lock(&lock, || self.write_inner(req, namespace, &namespaces, actor)).await?;
+        let (id, duplicate) = with_state_lock(&lock, || {
+            self.write_inner(req, namespace, &namespaces, actor)
+        })
+        .await?;
         if !duplicate {
             self.reindex(namespace);
         }
@@ -242,6 +245,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         raw_id: &Value,
         raw_links: &Value,
     ) -> Result<MemoryFile, Fault> {
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_value(raw_links, &policy.never_store))?;
         let links = parse_links(raw_links, &self.vocab)?;
         let namespace = p.graph().as_str();
         let file = self.stored(namespace, raw_id).await?;
@@ -314,6 +319,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         raw_patch: &Value,
         agent: Option<&AgentIdentity>,
     ) -> Result<MemoryFile, Fault> {
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_value(raw_patch, &policy.never_store))?;
+        if let Some(a) = agent {
+            for field in Some(a.kind.as_str())
+                .into_iter()
+                .chain(Some(a.id.as_str()))
+                .chain(a.display_label.as_deref())
+            {
+                ensure_screened(screen_content(field, &policy.never_store))?;
+            }
+        }
         let patch = parse_attribute_patch(raw_patch)?;
         let namespace = p.graph().as_str();
         let file = self.stored(namespace, raw_id).await?;
@@ -399,4 +415,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .ok_or_else(missing)?;
         Ok((file, true))
     }
+}
+
+pub(crate) fn ensure_screened(verdict: ScrubVerdict) -> Result<(), Fault> {
+    if verdict.store {
+        return Ok(());
+    }
+    let reason = verdict.reason.unwrap_or_else(|| "refused".to_owned());
+    Err(Fault::bad_request(format!("write refused: {reason}")))
 }

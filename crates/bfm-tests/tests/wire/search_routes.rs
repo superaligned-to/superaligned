@@ -553,7 +553,7 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
     };
 
     // Deliberately omit embedding_dimensions to test observed space resolution on first embed
-    let (live, _dir) = start(json!({
+    let (live, dir) = start(json!({
         "embedding_driver": "openai-compatible",
         "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
         "embedding_api_key": "test-only",
@@ -642,25 +642,48 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
     assert_eq!(vec_empty["space"], "m-embed@3");
     assert!(hit_ids(&vec_empty).is_empty());
 
-    // Store vectors in space m-embed@3
-    for (id, vec3) in [
-        (&id1, [0.9, 0.1, 0.0]),
-        (&id2, [0.8, 0.2, 0.0]),
-        (&id3, [1.0, 0.0, 0.0]),
-    ] {
-        let (st, pv) = req(
-            port,
-            "PUT",
-            &format!("/v1/graphs/g_embed/nodes/{id}/vectors"),
-            Some(&json!({
-                "space": {"id": "m-embed@3", "model": "m-embed", "dimensions": 3},
-                "vector": vec3
-            })),
-            None,
-        )
-        .await;
-        assert_eq!(st, 200, "{pv}");
-    }
+    // Client PUT into the configured embedding space is rejected with 409; server/worker vectors
+    // for m-embed@3 are written via VectorStore with content hashes.
+    let (st, pv) = req(
+        port,
+        "PUT",
+        &format!("/v1/graphs/g_embed/nodes/{id1}/vectors"),
+        Some(&json!({
+            "space": {"id": "m-embed@3", "model": "m-embed", "dimensions": 3},
+            "vector": [0.9, 0.1, 0.0]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 409, "configured embedding space must reject PUT: {pv}");
+
+    let emb_space =
+        bfm_service::embeddings::make_space("m-embed", 3.0, None).unwrap_or_else(|e| panic!("{e}"));
+    let graph_vectors = bfm_service::embeddings::vector_store::vector_store_for(
+        &dir.path().join("graphs").join("g_embed"),
+        bfm_store::vectors::Owner::Node,
+        &emb_space,
+    );
+    graph_vectors
+        .upsert(&[
+            (
+                id1.clone(),
+                "cobalt deployment handbook on staging".to_owned(),
+                vec![0.9, 0.1, 0.0],
+            ),
+            (
+                id2.clone(),
+                "unrelated cafeteria lunch menu".to_owned(),
+                vec![0.8, 0.2, 0.0],
+            ),
+            (
+                id3.clone(),
+                "retracted cobalt deployment draft".to_owned(),
+                vec![1.0, 0.0, 0.0],
+            ),
+        ])
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
 
     // Vector search by text returns visible nodes only (id3 retracted!)
     let (st, vec_res) = req(
@@ -869,6 +892,61 @@ async fn search_and_query_enforce_per_graph_read_scopes() {
         )
         .await;
         assert_eq!(st, 403, "x_writer on graph_x/{suffix}: {resp}");
+    }
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_routes_reject_never_store_queries() {
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_query"]})).await;
+    let port = live.port();
+
+    let (st, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_ns", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    for (suffix, body) in [
+        ("search/lexical", json!({"text": secret, "limit": 5})),
+        (
+            "search/lexical",
+            json!({"text": "top_secret_query", "limit": 5}),
+        ),
+        (
+            "search/hybrid",
+            json!({"text": secret, "space": "s1", "vector": [1.0, 0.0], "limit": 5}),
+        ),
+        (
+            "search/hybrid",
+            json!({"text": "ok", "space": "top_secret_query", "vector": [1.0, 0.0], "limit": 5}),
+        ),
+        (
+            "vectors/search",
+            json!({"space": "top_secret_query", "vector": [1.0, 0.0], "limit": 5}),
+        ),
+        (
+            "query",
+            json!({"where": {"secret_field": secret}, "limit": 5}),
+        ),
+        ("query", json!({"type": "top_secret_query", "limit": 5})),
+        ("query", json!({"order_by": "top_secret_query", "limit": 5})),
+    ] {
+        let (st, resp) = req(
+            port,
+            "POST",
+            &format!("/v1/graphs/g_ns/{suffix}"),
+            Some(&body),
+            None,
+        )
+        .await;
+        assert_eq!(st, 400, "{suffix} {body} should refuse never-store: {resp}");
     }
 
     live.stop().await;

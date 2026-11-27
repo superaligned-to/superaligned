@@ -19,7 +19,9 @@ use serde_json::{Map, Value, json};
 use crate::correction::provenance_matches;
 use crate::entity_alias::read_alias_log;
 use crate::fault::Fault;
+use crate::sanitize::screen_content;
 
+use super::write::ensure_screened;
 use super::{ArmedSearch, MemoryService, arm_one};
 
 const MAX_PROVENANCE_LIMIT: usize = 100;
@@ -112,6 +114,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         id: &str,
         at: Option<&str>,
     ) -> Result<Value, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(id, &policy.never_store))?;
+        if let Some(raw_at) = at {
+            ensure_screened(screen_content(raw_at, &policy.never_store))?;
+        }
         let id = validate_node_id(id)?;
         let at_iso = match at.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
@@ -160,6 +168,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         p: Permit<'_, Read>,
         req: ProvenanceSearchRequest,
     ) -> Result<ProvenanceSearchResult, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(&req.query, &policy.never_store))?;
+        if let Some(sessions) = &req.sessions {
+            for session in sessions {
+                ensure_screened(screen_content(session, &policy.never_store))?;
+            }
+        }
+        for id in &req.exclude_ids {
+            ensure_screened(screen_content(id, &policy.never_store))?;
+        }
+        if let Some(as_of) = &req.as_of {
+            ensure_screened(screen_content(as_of, &policy.never_store))?;
+        }
         let query = req.query.trim();
         if query.is_empty() {
             return Err(Fault::bad_request("query must be a non-empty string"));
@@ -249,6 +271,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         p: Permit<'_, Read>,
         include_superseded: bool,
     ) -> Result<ExtractionSnapshot, Fault> {
+        self.check_graph(p)?;
         let ns = p.graph().as_str();
         let proj = self
             .projections

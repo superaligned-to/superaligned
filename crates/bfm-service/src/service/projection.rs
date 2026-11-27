@@ -327,6 +327,14 @@ impl Projections {
         }
         Ok(())
     }
+
+    pub(crate) async fn evict_namespace(&self, namespace: &str) {
+        self.held
+            .lock()
+            .await
+            .sets
+            .retain(|_, (_, p)| !p.read.iter().any(|ns| ns == namespace));
+    }
 }
 
 fn weigh(p: &Projection) -> u64 {

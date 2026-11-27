@@ -2,13 +2,15 @@
 //! runs on. Changing one needs `ontology-admin`; reading one, or resolving it
 //! to a subgraph, needs `read`.
 
-use bfm_core::access::{Need, OntologyAdmin, Permit, Read};
+use bfm_core::access::{OntologyAdmin, Permit, Read};
 use bfm_core::graph_projection::{ProjectionDefinition, Subgraph, name_is_valid};
 use bfm_store::port::{StorageLike, StoredProjection};
 use serde_json::Value;
 
 use super::MemoryService;
-use crate::fault::{Fault, ServiceCode};
+use super::write::ensure_screened;
+use crate::fault::Fault;
+use crate::sanitize::{screen_content, screen_value};
 
 /// A projection resolved at one graph revision.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,28 +35,14 @@ fn not_found(name: &str) -> Fault {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    fn check_graph<N: Need>(&self, permit: Permit<'_, N>) -> Result<(), Fault> {
-        if permit.graph() != self.graph() {
-            return Err(Fault::service(
-                ServiceCode::Forbidden,
-                format!(
-                    "permit is for graph {}, not {}",
-                    permit.graph(),
-                    self.graph()
-                ),
-            ));
-        }
-        Ok(())
-    }
-
     /// Stores `definition` as the next version of projection `name`. Sending
     /// the live definition again changes nothing. Answers the live version and
     /// whether a version was written.
     ///
     /// # Errors
     ///
-    /// A 400 for a bad name or a definition that does not parse; a 403 when the
-    /// permit is for another graph.
+    /// A 400 for a bad name, a never-store match, or a definition that does not
+    /// parse; a 403 when the permit is for another graph.
     pub async fn put_projection(
         &self,
         admin: Permit<'_, OntologyAdmin>,
@@ -62,8 +50,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         definition: &Value,
     ) -> Result<(StoredProjection, bool), Fault> {
         self.check_graph(admin)?;
+        let policy = self.ingest_policy()?;
+        ensure_screened(screen_content(name, &policy.never_store))?;
+        ensure_screened(screen_value(definition, &policy.never_store))?;
         let name = checked_name(name)?;
         let parsed = ProjectionDefinition::parse(definition).map_err(Fault::bad_request)?;
+        ensure_screened(screen_value(&parsed.to_value(), &policy.never_store))?;
         let actor = admin.actor().origin().principal;
         Ok(self
             .storage()

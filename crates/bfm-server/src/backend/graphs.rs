@@ -1,4 +1,4 @@
-use bfm_core::access::{Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
+use bfm_core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
 use bfm_core::graph::types::{Edge, Node};
 use bfm_core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
 use bfm_core::temporal::{is_interval_valid_as_of, parse_instant};
@@ -167,7 +167,11 @@ fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
     }
 }
 
-pub(super) fn req_str<'a>(obj: &'a Map<String, Value>, field: &str, ctx: &str) -> Result<&'a str, Fail> {
+pub(super) fn req_str<'a>(
+    obj: &'a Map<String, Value>,
+    field: &str,
+    ctx: &str,
+) -> Result<&'a str, Fail> {
     obj.get(field)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -217,9 +221,7 @@ fn parse_cause(raw: Option<&str>) -> Result<Option<SupersessionCause>, Fail> {
         "correction" => SupersessionCause::Correction,
         "dependency" => SupersessionCause::Dependency,
         other => {
-            return Err(Fail::range(format!(
-                "unknown supersession cause: {other}"
-            )));
+            return Err(Fail::range(format!("unknown supersession cause: {other}")));
         }
     };
     Ok(Some(parsed))
@@ -311,13 +313,13 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             w.tags = opt_string_vec(obj, "tags")?;
             w.valid_at = opt_str(obj, "valid_at")?;
             w.observed_at = opt_str(obj, "observed_at")?;
-            w.confidence = match obj.get("confidence") {
-                None | Some(Value::Null) => None,
-                Some(v) => Some(
-                    v.as_f64()
-                        .ok_or_else(|| Fail::range(format!("{ctx}: confidence must be a number")))?,
-                ),
-            };
+            w.confidence =
+                match obj.get("confidence") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(v.as_f64().ok_or_else(|| {
+                        Fail::range(format!("{ctx}: confidence must be a number"))
+                    })?),
+                };
             w.workspace = opt_str(obj, "workspace")?;
             w.document_ref = opt_str(obj, "document_ref")?;
             w.chunk_hash = opt_str(obj, "chunk_hash")?;
@@ -344,7 +346,10 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 .filter(|v| v.is_array())
                 .cloned()
                 .ok_or_else(|| Fail::range(format!("{ctx}: links must be an array")))?;
-            Ok(BatchMutation::AddLinks(BatchAddLinksOp { target_id, links }))
+            Ok(BatchMutation::AddLinks(BatchAddLinksOp {
+                target_id,
+                links,
+            }))
         }
         "update_attributes" => {
             let target_id = req_str(obj, "target_id", &ctx)?.to_owned();
@@ -413,8 +418,9 @@ fn parse_embedding_space(val: Option<&Value>, vec_len: usize) -> Result<Embeddin
         .filter(|s| !s.is_empty())
         .map_or_else(|| id.clone(), str::to_owned);
     let dimensions = match obj.get("dimensions") {
-        None | Some(Value::Null) => u32::try_from(vec_len)
-            .map_err(|_| Fail::range("vector dimensions out of range"))?,
+        None | Some(Value::Null) => {
+            u32::try_from(vec_len).map_err(|_| Fail::range("vector dimensions out of range"))?
+        }
         Some(v) => {
             let n = v
                 .as_u64()
@@ -473,315 +479,357 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
-        "GET /v1/graphs" => async {
-            let _admin = c
-                .admin()
-                .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
-            let list = b
-                .graphs
-                .graphs()
-                .list()
-                .await
-                .map_err(|e| fault(Fault::from(e)))?;
-            let items: Vec<Value> = list.iter().map(|g| graph_json(g, None)).collect();
-            Ok(Out::Json(json!({ "graphs": items })))
-        }
-        .await,
-        "POST /v1/graphs" => async {
-            let _admin = c
-                .admin()
-                .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
-            let name = c
-                .body
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| Fail::range("name must be a non-empty string"))?;
-            if GraphName::parse(name).is_none() {
-                return Err(Fail::range(format!("invalid graph name: {name}")));
-            }
-            let ontology = parse_create_ontology(c.body)?;
-            let created = b.graphs.create_graph(name, ontology).await.map_err(fault)?;
-            Ok(Out::Coded(201, graph_json(&created, Some(0))))
-        }
-        .await,
-        "GET /v1/graphs/{graph}" => async {
-            let _read = c.permit::<Read>()?;
-            let meta = b
-                .graphs
-                .graphs()
-                .get(graph_name)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let rev = svc
-                .storage()
-                .graph_revision()
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .unwrap_or(0);
-            Ok(Out::Json(graph_json(&meta, Some(rev))))
-        }
-        .await,
-        "DELETE /v1/graphs/{graph}" => async {
-            let _admin = c
-                .admin()
-                .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
-            let deleted = b.graphs.drop_graph(graph_name).await.map_err(fault)?;
-            if !deleted {
-                return Err(Fail::new(404, format!("graph {graph_name} does not exist")));
-            }
-            Ok(Out::Json(json!({
-                "name": graph_name,
-                "deleted": true,
-            })))
-        }
-        .await,
-        "GET /v1/graphs/{graph}/nodes" => async {
-            let _read = c.permit::<Read>()?;
-            let revision = parse_revision_param(c.url.get("revision"))?;
-            let as_of = parse_as_of_param(c.url.get("as_of"))?;
-            let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
-            let limit = parse_limit_param(c.url.get("limit"))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let current_rev = svc
-                .storage()
-                .graph_revision()
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .unwrap_or(0);
-            let mut nodes = svc
-                .storage()
-                .nodes_at(revision)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?;
-            if let Some(kind) = kind_filter {
-                nodes.retain(|n| n.kind == kind);
-            }
-            if let Some(ms) = as_of {
-                nodes.retain(|n| {
-                    is_interval_valid_as_of(n.valid_at.as_deref(), n.invalid_at.as_deref(), ms)
-                });
-            }
-            if let Some(cap) = limit {
-                nodes.truncate(cap);
-            }
-            let items: Vec<Value> = nodes.iter().map(node_json).collect();
-            Ok(Out::Json(json!({
-                "graph": graph_name,
-                "revision": revision.unwrap_or(current_rev),
-                "nodes": items,
-            })))
-        }
-        .await,
-        "GET /v1/graphs/{graph}/nodes/{id}" => async {
-            let _read = c.permit::<Read>()?;
-            let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
-            let revision = parse_revision_param(c.url.get("revision"))?;
-            let as_of = parse_as_of_param(c.url.get("as_of"))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let nodes = svc
-                .storage()
-                .nodes_at(revision)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?;
-            let found = nodes.into_iter().find(|n| {
-                n.id == id
-                    && as_of.is_none_or(|ms| {
-                        is_interval_valid_as_of(
-                            n.valid_at.as_deref(),
-                            n.invalid_at.as_deref(),
-                            ms,
-                        )
-                    })
-            });
-            let node = found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
-            Ok(Out::Json(node_json(&node)))
-        }
-        .await,
-        "DELETE /v1/graphs/{graph}/nodes/{id}" => async {
-            let erase = c.permit::<Erase>()?;
-            let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let erased = svc.erase_node(erase, id).await.map_err(fault)?;
-            if !erased {
-                return Err(Fail::new(404, format!("node {id} not found")));
-            }
-            Ok(Out::Json(json!({
-                "id": id,
-                "erased": true,
-            })))
-        }
-        .await,
-        "GET /v1/graphs/{graph}/edges" => async {
-            let _read = c.permit::<Read>()?;
-            let revision = parse_revision_param(c.url.get("revision"))?;
-            let as_of = parse_as_of_param(c.url.get("as_of"))?;
-            let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
-            let from_filter = c.url.get("from").map(str::trim).filter(|s| !s.is_empty());
-            let to_filter = c.url.get("to").map(str::trim).filter(|s| !s.is_empty());
-            let limit = parse_limit_param(c.url.get("limit"))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let current_rev = svc
-                .storage()
-                .graph_revision()
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .unwrap_or(0);
-            let mut edges = svc
-                .storage()
-                .edges_at(revision)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?;
-            if let Some(kind) = kind_filter {
-                edges.retain(|e| e.kind == kind);
-            }
-            if let Some(from) = from_filter {
-                edges.retain(|e| e.from == from);
-            }
-            if let Some(to) = to_filter {
-                edges.retain(|e| e.to == to);
-            }
-            if let Some(ms) = as_of {
-                edges.retain(|e| {
-                    is_interval_valid_as_of(e.valid_at.as_deref(), e.invalid_at.as_deref(), ms)
-                });
-            }
-            if let Some(cap) = limit {
-                edges.truncate(cap);
-            }
-            let items: Vec<Value> = edges.iter().map(edge_json).collect();
-            Ok(Out::Json(json!({
-                "graph": graph_name,
-                "revision": revision.unwrap_or(current_rev),
-                "edges": items,
-            })))
-        }
-        .await,
-        "GET /v1/graphs/{graph}/edges/{id}" => async {
-            let _read = c.permit::<Read>()?;
-            let id = c.id.ok_or_else(|| Fail::range("edge id is required"))?;
-            let revision = parse_revision_param(c.url.get("revision"))?;
-            let as_of = parse_as_of_param(c.url.get("as_of"))?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let edges = svc
-                .storage()
-                .edges_at(revision)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?;
-            let found = edges.into_iter().find(|e| {
-                e.id == id
-                    && as_of.is_none_or(|ms| {
-                        is_interval_valid_as_of(
-                            e.valid_at.as_deref(),
-                            e.invalid_at.as_deref(),
-                            ms,
-                        )
-                    })
-            });
-            let edge = found.ok_or_else(|| Fail::new(404, format!("edge {id} not found")))?;
-            Ok(Out::Json(edge_json(&edge)))
-        }
-        .await,
-        "POST /v1/graphs/{graph}/mutate" => async {
-            let write = c.permit::<Write>()?;
-            let lifecycle = c.permit::<Lifecycle>().ok();
-            let req = parse_mutate_request(c)?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            let outcome = svc
-                .mutate_batch(Some(write), lifecycle, &req)
-                .await
-                .map_err(fault)?;
-            let rev = svc
-                .storage()
-                .graph_revision()
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .unwrap_or(0);
-            Ok(Out::Json(json!({
-                "revision": rev,
-                "idempotent_replay": outcome.idempotent_replay,
-                "results": outcome.results,
-            })))
-        }
-        .await,
-        "PUT /v1/graphs/{graph}/nodes/{id}/vectors" => async {
-            let write = c.permit::<Write>()?;
-            let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
-            let vector = parse_vector(c.body.get("vector"), "vector")?;
-            let space = parse_embedding_space(c.body.get("space"), vector.len())?;
-            let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-            svc.put_vector(write, id, &space, &vector)
-                .await
-                .map_err(fault)?;
-            Ok(Out::Json(json!({
-                "id": id,
-                "space": space.id,
-                "dimensions": space.dimensions,
-            })))
-        }
-        .await,
-        "GET /v1/graphs/{graph}/ontology" => async {
-            let _read = c.permit::<Read>()?;
-            let format = match c.url.get("format") {
-                None => OntologyFormat::Json,
-                Some(raw) => OntologyFormat::parse(raw)
-                    .ok_or_else(|| Fail::range(format!("unsupported ontology format: {raw}")))?,
-            };
-            let revision = parse_revision_param(c.url.get("revision"))?;
-            let meta = b
-                .graphs
-                .graphs()
-                .get(graph_name)
-                .await
-                .map_err(|e| fault(Fault::from(e)))?
-                .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
-            let doc = match &meta.ontology_ref {
-                GraphOntology::Metamodel => b
+        "GET /v1/graphs" => {
+            async {
+                let _admin = c
+                    .admin()
+                    .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
+                let list = b
                     .graphs
-                    .export_ontology_document(graph_name, revision)
+                    .graphs()
+                    .list()
                     .await
-                    .map_err(fault)?,
-                GraphOntology::Pinned(r) => b
-                    .graphs
-                    .export_ontology_document(&r.graph, revision.or(Some(r.revision)))
-                    .await
-                    .map_err(fault)?,
-                GraphOntology::None | GraphOntology::Unset => OntologyDocument {
-                    name: Some(graph_name.to_owned()),
-                    node_types: Vec::new(),
-                    edge_types: Vec::new(),
-                },
-            };
-            match format {
-                OntologyFormat::Json => {
-                    let val = serde_json::to_value(&doc)
-                        .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
-                    Ok(Out::Json(val))
+                    .map_err(|e| fault(Fault::from(e)))?;
+                let items: Vec<Value> = list.iter().map(|g| graph_json(g, None)).collect();
+                Ok(Out::Json(json!({ "graphs": items })))
+            }
+            .await
+        }
+        "POST /v1/graphs" => {
+            async {
+                if !c.access.catalog.has(CatalogScope::GraphCreate)
+                    && !c.access.catalog.has(CatalogScope::Admin)
+                {
+                    return Err(Fail::new(403, "missing catalog scope: graph-create"));
                 }
-                OntologyFormat::ProfileToml => {
-                    let text = render_ontology_payload(OntologyFormat::ProfileToml, &doc)
-                        .map_err(Fail::other)?;
-                    Ok(Out::Text(200, "application/toml", text))
+                let name = c
+                    .body
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Fail::range("name must be a non-empty string"))?;
+                if GraphName::parse(name).is_none() {
+                    return Err(Fail::range(format!("invalid graph name: {name}")));
+                }
+                let ontology = parse_create_ontology(c.body)?;
+                let created = b.graphs.create_graph(name, ontology).await.map_err(fault)?;
+                Ok(Out::Coded(201, graph_json(&created, Some(0))))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let meta = b
+                    .graphs
+                    .graphs()
+                    .get(graph_name)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                Ok(Out::Json(graph_json(&meta, Some(rev))))
+            }
+            .await
+        }
+        "DELETE /v1/graphs/{graph}" => {
+            async {
+                let _admin = c
+                    .admin()
+                    .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
+                let deleted = b.graphs.drop_graph(graph_name).await.map_err(fault)?;
+                if !deleted {
+                    return Err(Fail::new(404, format!("graph {graph_name} does not exist")));
+                }
+                Ok(Out::Json(json!({
+                    "name": graph_name,
+                    "deleted": true,
+                })))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}/nodes" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let as_of = parse_as_of_param(c.url.get("as_of"))?;
+                let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
+                let limit = parse_limit_param(c.url.get("limit"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let current_rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                let mut nodes = svc
+                    .storage()
+                    .nodes_at(revision)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?;
+                if let Some(kind) = kind_filter {
+                    nodes.retain(|n| n.kind == kind);
+                }
+                if let Some(ms) = as_of {
+                    nodes.retain(|n| {
+                        is_interval_valid_as_of(n.valid_at.as_deref(), n.invalid_at.as_deref(), ms)
+                    });
+                }
+                if let Some(cap) = limit {
+                    nodes.truncate(cap);
+                }
+                let items: Vec<Value> = nodes.iter().map(node_json).collect();
+                Ok(Out::Json(json!({
+                    "graph": graph_name,
+                    "revision": revision.unwrap_or(current_rev),
+                    "nodes": items,
+                })))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}/nodes/{id}" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let as_of = parse_as_of_param(c.url.get("as_of"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let nodes = svc
+                    .storage()
+                    .nodes_at(revision)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?;
+                let found = nodes.into_iter().find(|n| {
+                    n.id == id
+                        && as_of.is_none_or(|ms| {
+                            is_interval_valid_as_of(
+                                n.valid_at.as_deref(),
+                                n.invalid_at.as_deref(),
+                                ms,
+                            )
+                        })
+                });
+                let node = found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
+                Ok(Out::Json(node_json(&node)))
+            }
+            .await
+        }
+        "DELETE /v1/graphs/{graph}/nodes/{id}" => {
+            async {
+                let erase = c.permit::<Erase>()?;
+                let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let erased = svc.erase_node(erase, id).await.map_err(fault)?;
+                if !erased {
+                    return Err(Fail::new(404, format!("node {id} not found")));
+                }
+                Ok(Out::Json(json!({
+                    "id": id,
+                    "erased": true,
+                })))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}/edges" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let as_of = parse_as_of_param(c.url.get("as_of"))?;
+                let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
+                let from_filter = c.url.get("from").map(str::trim).filter(|s| !s.is_empty());
+                let to_filter = c.url.get("to").map(str::trim).filter(|s| !s.is_empty());
+                let limit = parse_limit_param(c.url.get("limit"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let current_rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                let mut edges = svc
+                    .storage()
+                    .edges_at(revision)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?;
+                if let Some(kind) = kind_filter {
+                    edges.retain(|e| e.kind == kind);
+                }
+                if let Some(from) = from_filter {
+                    edges.retain(|e| e.from == from);
+                }
+                if let Some(to) = to_filter {
+                    edges.retain(|e| e.to == to);
+                }
+                if let Some(ms) = as_of {
+                    edges.retain(|e| {
+                        is_interval_valid_as_of(e.valid_at.as_deref(), e.invalid_at.as_deref(), ms)
+                    });
+                }
+                if let Some(cap) = limit {
+                    edges.truncate(cap);
+                }
+                let items: Vec<Value> = edges.iter().map(edge_json).collect();
+                Ok(Out::Json(json!({
+                    "graph": graph_name,
+                    "revision": revision.unwrap_or(current_rev),
+                    "edges": items,
+                })))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}/edges/{id}" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let id = c.id.ok_or_else(|| Fail::range("edge id is required"))?;
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let as_of = parse_as_of_param(c.url.get("as_of"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let edges = svc
+                    .storage()
+                    .edges_at(revision)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?;
+                let found = edges.into_iter().find(|e| {
+                    e.id == id
+                        && as_of.is_none_or(|ms| {
+                            is_interval_valid_as_of(
+                                e.valid_at.as_deref(),
+                                e.invalid_at.as_deref(),
+                                ms,
+                            )
+                        })
+                });
+                let edge = found.ok_or_else(|| Fail::new(404, format!("edge {id} not found")))?;
+                Ok(Out::Json(edge_json(&edge)))
+            }
+            .await
+        }
+        "POST /v1/graphs/{graph}/mutate" => {
+            async {
+                let write = c.permit::<Write>()?;
+                let lifecycle = c.permit::<Lifecycle>().ok();
+                let req = parse_mutate_request(c)?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let outcome = svc
+                    .mutate_batch(Some(write), lifecycle, &req)
+                    .await
+                    .map_err(fault)?;
+                let rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                Ok(Out::Json(json!({
+                    "revision": rev,
+                    "idempotent_replay": outcome.idempotent_replay,
+                    "results": outcome.results,
+                })))
+            }
+            .await
+        }
+        "PUT /v1/graphs/{graph}/nodes/{id}/vectors" => {
+            async {
+                let write = c.permit::<Write>()?;
+                let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
+                let vector = parse_vector(c.body.get("vector"), "vector")?;
+                let space = parse_embedding_space(c.body.get("space"), vector.len())?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                svc.put_vector(write, id, &space, &vector)
+                    .await
+                    .map_err(fault)?;
+                Ok(Out::Json(json!({
+                    "id": id,
+                    "space": space.id,
+                    "dimensions": space.dimensions,
+                })))
+            }
+            .await
+        }
+        "GET /v1/graphs/{graph}/ontology" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let format = match c.url.get("format") {
+                    None => OntologyFormat::Json,
+                    Some(raw) => OntologyFormat::parse(raw).ok_or_else(|| {
+                        Fail::range(format!("unsupported ontology format: {raw}"))
+                    })?,
+                };
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let meta = b
+                    .graphs
+                    .graphs()
+                    .get(graph_name)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
+                let doc = match &meta.ontology_ref {
+                    GraphOntology::Metamodel => b
+                        .graphs
+                        .export_ontology_document(graph_name, revision)
+                        .await
+                        .map_err(fault)?,
+                    GraphOntology::Pinned(r) => {
+                        let ont_graph = GraphName::parse(&r.graph).ok_or_else(|| {
+                            Fail::new(500, format!("invalid ontology graph name: {}", r.graph))
+                        })?;
+                        let _ont_read = c.access.permit::<Read>(&ont_graph)?;
+                        if let Some(req_rev) = revision
+                            && req_rev != r.revision
+                        {
+                            return Err(Fail::range(format!(
+                                "graph {graph_name} is pinned to ontology revision {}, cannot export revision {req_rev}",
+                                r.revision
+                            )));
+                        }
+                        b.graphs
+                            .export_ontology_document(&r.graph, Some(r.revision))
+                            .await
+                            .map_err(fault)?
+                    }
+                    GraphOntology::None | GraphOntology::Unset => OntologyDocument {
+                        name: Some(graph_name.to_owned()),
+                        node_types: Vec::new(),
+                        edge_types: Vec::new(),
+                    },
+                };
+                match format {
+                    OntologyFormat::Json => {
+                        let val = serde_json::to_value(&doc)
+                            .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
+                        Ok(Out::Json(val))
+                    }
+                    OntologyFormat::ProfileToml => {
+                        let text = render_ontology_payload(OntologyFormat::ProfileToml, &doc)
+                            .map_err(Fail::other)?;
+                        Ok(Out::Text(200, "application/toml", text))
+                    }
                 }
             }
+            .await
         }
-        .await,
-        "POST /v1/graphs/{graph}/ontology/import" => async {
-            let admin = c.permit::<OntologyAdmin>()?;
-            let (format, payload) = parse_ontology_import(c)?;
-            let outcome = b
-                .graphs
-                .import_ontology_as_admin(graph_name, format, &payload, admin)
-                .await
-                .map_err(fault)?;
-            let val = serde_json::to_value(&outcome)
-                .map_err(|e| Fail::other(format!("serialize ontology import outcome: {e}")))?;
-            Ok(Out::Json(val))
+        "POST /v1/graphs/{graph}/ontology/import" => {
+            async {
+                let admin = c.permit::<OntologyAdmin>()?;
+                let (format, payload) = parse_ontology_import(c)?;
+                let outcome = b
+                    .graphs
+                    .import_ontology_as_admin(graph_name, format, &payload, admin)
+                    .await
+                    .map_err(fault)?;
+                let val = serde_json::to_value(&outcome)
+                    .map_err(|e| Fail::other(format!("serialize ontology import outcome: {e}")))?;
+                Ok(Out::Json(val))
+            }
+            .await
         }
-        .await,
         _ => return None,
     };
     Some(out)

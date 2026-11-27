@@ -10,7 +10,7 @@ use bfm_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
 };
 use bfm_core::search::nodes::{
-    Condition, is_visible, matches as node_matches, order as node_order,
+    Cmp, Condition, is_visible, matches as node_matches, order as node_order,
 };
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::{is_current, is_indexable};
@@ -23,7 +23,9 @@ use bfm_store::vectors::Owner;
 use crate::audit::{AuditEntry, append_audit_strict};
 use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::Fault;
+use crate::sanitize::{screen_content, screen_value};
 
+use super::write::ensure_screened;
 use super::{MemoryService, assert_safe_id};
 
 #[derive(Clone, Debug)]
@@ -112,11 +114,41 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// when `deadline` expires.
     pub async fn query_nodes(
         &self,
-        _p: Permit<'_, Read>,
+        p: Permit<'_, Read>,
         view: NodeView,
         query: &NodeQuery,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Vec<Node>, Fault> {
+        self.check_graph(p)?;
+        let policy = self.ingest_policy()?;
+        if let Some(kind) = &query.kind {
+            ensure_screened(screen_content(kind, &policy.never_store))?;
+        }
+        if let Some((by, _)) = &query.order_by {
+            ensure_screened(screen_content(by, &policy.never_store))?;
+        }
+        for cond in &query.conditions {
+            ensure_screened(screen_content(&cond.path, &policy.never_store))?;
+            for cmp in &cond.cmps {
+                match cmp {
+                    Cmp::Eq(v)
+                    | Cmp::Ne(v)
+                    | Cmp::Gt(v)
+                    | Cmp::Gte(v)
+                    | Cmp::Lt(v)
+                    | Cmp::Lte(v) => ensure_screened(screen_value(v, &policy.never_store))?,
+                    Cmp::In(items) => {
+                        for item in items {
+                            ensure_screened(screen_value(item, &policy.never_store))?;
+                        }
+                    }
+                    Cmp::Prefix(prefix) => {
+                        ensure_screened(screen_content(prefix, &policy.never_store))?;
+                    }
+                    Cmp::Exists(_) => {}
+                }
+            }
+        }
         if query.limit == 0 {
             return Ok(Vec::new());
         }
@@ -235,7 +267,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         )
         .await?;
         let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
-        self.drop_orphan_turns(ns, &turns).await;
+        let _ = self.drop_orphan_turns(ns, &turns).await;
+        self.projections.evict_namespace(ns).await;
         self.reindex(ns);
         Ok(())
     }

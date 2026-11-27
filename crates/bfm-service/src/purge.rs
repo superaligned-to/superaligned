@@ -1,18 +1,21 @@
 //! Purging memories by age and filter.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use bfm_core::temporal::{is_administratively_removed, is_current, parse_instant};
 use bfm_core::types::{MemoryFile, MemoryFrontmatter};
 use bfm_store::port::{StorageLike, StoreError};
+use bfm_store::registry::vector_store_at;
 use bfm_store::vectors::Owner;
 use serde::Serialize;
 
-use crate::correction::ledger::erase_corrections_for;
+use crate::correction::ledger::erase_corrections;
 use crate::embeddings::Embeddings;
 use crate::embeddings::vector_store::vector_store_for;
+use crate::ingest_log::scrub_ingest_log;
 use crate::recall::feedback::erase_recall_feedback_for;
+use crate::recall::log::scrub_recall_log;
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
@@ -125,6 +128,94 @@ pub fn purge_candidates(
     out
 }
 
+fn push_unique(dest: &mut Vec<String>, val: &str) {
+    let trimmed = val.trim();
+    if !trimmed.is_empty() && !dest.iter().any(|existing| existing == trimmed) {
+        dest.push(trimmed.to_owned());
+    }
+}
+
+pub(crate) fn collect_erase_metadata(
+    versions: &[MemoryFile],
+    needles: &mut Vec<String>,
+    sessions: &mut Vec<String>,
+) {
+    for file in versions {
+        push_unique(needles, &file.content);
+        for key in ["title", "summary", "slug"] {
+            if let Some(val) = file
+                .frontmatter
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+            {
+                push_unique(needles, val);
+            }
+        }
+        for key in ["sessionKey", "session_key"] {
+            if let Some(val) = file
+                .frontmatter
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                && val.trim() != "direct"
+            {
+                push_unique(sessions, val);
+            }
+        }
+        if let Some(sources) = file
+            .frontmatter
+            .get("sources")
+            .and_then(serde_json::Value::as_array)
+        {
+            for src in sources {
+                if let Some(obj) = src.as_object() {
+                    if let Some(quote) = obj.get("quote").and_then(serde_json::Value::as_str) {
+                        push_unique(needles, quote);
+                    }
+                    for key in ["sessionKey", "session_key"] {
+                        if let Some(s) = obj.get(key).and_then(serde_json::Value::as_str)
+                            && s.trim() != "direct"
+                        {
+                            push_unique(sessions, s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) async fn forget_node_vectors(
+    data_dir: &Path,
+    embeddings: Option<&dyn Embeddings>,
+    ids: &[String],
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    if let Some(db) = vector_store_at(data_dir) {
+        for id in ids {
+            db.forget(Owner::Node, id)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+        return Ok(());
+    }
+    if let Some(embeddings) = embeddings {
+        let space = embeddings.space().map_err(|err| err.to_string())?;
+        let vectors = vector_store_for(data_dir, Owner::Node, &space);
+        for id in ids {
+            vectors.forget(id).await;
+        }
+    }
+    Ok(())
+}
+
+/// Applies or previews an age-based purge over `namespace`, removing eligible
+/// records, deleting their node vectors across all spaces, and scrubbing
+/// derived ledgers and logs.
+///
+/// Backups and snapshots taken before a purge runs are immutable point-in-time
+/// copies and still retain the purged content until they expire or are deleted.
 pub async fn run_purge<S: StorageLike>(
     deps: &PurgeDeps<'_, S>,
     namespace: &str,
@@ -138,6 +229,11 @@ pub async fn run_purge<S: StorageLike>(
     let mut failed: Vec<PurgeFailure> = Vec::new();
     let mut feedback_erased = 0;
     if opts.apply {
+        let mut versions_by_id: HashMap<String, Vec<MemoryFile>> = HashMap::new();
+        for cand in &purged {
+            let versions = deps.storage.node_versions(&cand.id).await?;
+            versions_by_id.insert(cand.id.clone(), versions);
+        }
         for cand in &purged {
             match deps
                 .storage
@@ -151,26 +247,25 @@ pub async fn run_purge<S: StorageLike>(
                 }),
             }
         }
-        if let Some(embeddings) = deps.embeddings
-            && !removed.is_empty()
-        {
-            match embeddings.space() {
-                Ok(space) => {
-                    let vectors = vector_store_for(deps.data_dir, Owner::Node, &space);
-                    for cand in &removed {
-                        vectors.forget(&cand.id).await;
-                    }
-                }
-                Err(err) => failed.push(PurgeFailure {
-                    id: "vector-sidecar".to_owned(),
-                    reason: err.to_string(),
-                }),
-            }
-        }
         if !removed.is_empty() {
             let ids: Vec<String> = removed.iter().map(|cand| cand.id.clone()).collect();
-            erase_corrections_for(deps.data_dir, &ids).await;
+            if let Err(reason) = forget_node_vectors(deps.data_dir, deps.embeddings, &ids).await {
+                failed.push(PurgeFailure {
+                    id: "vector-sidecar".to_owned(),
+                    reason,
+                });
+            }
+            let mut needles: Vec<String> = Vec::new();
+            let mut sessions: Vec<String> = Vec::new();
+            for id in &ids {
+                if let Some(versions) = versions_by_id.get(id) {
+                    collect_erase_metadata(versions, &mut needles, &mut sessions);
+                }
+            }
+            erase_corrections(deps.data_dir, &ids, &needles, &sessions).await;
             feedback_erased = erase_recall_feedback_for(deps.data_dir, &ids).await;
+            scrub_recall_log(deps.data_dir, namespace, &ids, &needles).await;
+            scrub_ingest_log(deps.data_dir, namespace, &ids, &HashSet::new(), &needles).await;
         }
     }
 

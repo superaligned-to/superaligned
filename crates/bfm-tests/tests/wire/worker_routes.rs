@@ -773,3 +773,181 @@ async fn local_auth_mode_accepts_on_behalf_of_header() {
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn worker_routes_screen_never_store_and_erase_cleans_source_turns_and_snapshot() {
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_worker"]})).await;
+    let port = live.port();
+
+    let (st, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_wrk_sec", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    // 1. Aliases reject never-store in from/to/reason without committing.
+    for body in [
+        json!({"entries": [{"from": secret, "to": "ent:a", "verdict": "same"}]}),
+        json!({"entries": [{"from": "ent:a", "to": "top_secret_worker", "verdict": "same"}]}),
+        json!({"entries": [{"from": "ent:a", "to": "ent:b", "verdict": "same", "reason": secret}]}),
+    ] {
+        let (st, resp) = req(
+            port,
+            "POST",
+            "/v1/graphs/g_wrk_sec/aliases",
+            Some(&body),
+            None,
+        )
+        .await;
+        assert_eq!(st, 400, "aliases must reject never-store: {resp}");
+    }
+    let (st, alias_list) = req(port, "GET", "/v1/graphs/g_wrk_sec/aliases", None, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(alias_list["entries"], json!([]));
+
+    // 2. Source-turns reject never-store in id / session_key / role.
+    for body in [
+        json!({"id": "top_secret_worker", "session_key": "s1", "role": "user", "text": "ok"}),
+        json!({"id": "turn-a", "session_key": secret, "role": "user", "text": "ok"}),
+        json!({"id": "turn-b", "session_key": "s1", "role": "top_secret_worker", "text": "ok"}),
+    ] {
+        let (st, resp) = req(
+            port,
+            "POST",
+            "/v1/graphs/g_wrk_sec/source-turns",
+            Some(&body),
+            None,
+        )
+        .await;
+        assert_eq!(
+            st, 400,
+            "source-turns metadata must reject never-store: {resp}"
+        );
+    }
+
+    // 3. Provenance search & recurrence reject never-store query / id.
+    let (st, resp) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_wrk_sec/corrections/candidates",
+        Some(&json!({"query": secret})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "provenance search must reject never-store: {resp}");
+    let (st, resp) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_wrk_sec/nodes/top_secret_worker/recurrence",
+        Some(&json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "recurrence must reject never-store id: {resp}");
+
+    // 4. Record turn -> write memory citing turn via sources[].turnId -> warm snapshot -> erase memory.
+    let (st, turn_ok) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_wrk_sec/source-turns",
+        Some(&json!({
+            "observation_id": "obs-erase-1",
+            "session_key": "sess-erase",
+            "role": "user",
+            "text": "ephemeral source turn text"
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{turn_ok}");
+    assert_eq!(turn_ok["turn"]["id"], "turn-obs-erase-1");
+
+    let (st, m_written) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_wrk_sec/mutate",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Memory linked to ephemeral turn",
+                "category": "fact",
+                "session_key": "sess-erase",
+                "sources": [{"id": "obs-erase-1", "turnId": "turn-obs-erase-1", "observedAt": "2026-06-02T00:00:00.000Z"}]
+            }]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{m_written}");
+    let mem_id = m_written["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing id: {m_written}"))
+        .to_owned();
+
+    // Warm extraction/snapshot before erase.
+    let (st, snap_before) = req(
+        port,
+        "GET",
+        "/v1/graphs/g_wrk_sec/extraction/snapshot",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(
+        snap_before["corpus"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|m| m["id"] == mem_id)),
+        "{snap_before}"
+    );
+
+    let (st, erased) = req(
+        port,
+        "DELETE",
+        &format!("/v1/graphs/g_wrk_sec/nodes/{mem_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{erased}");
+
+    let (st, turn_after) = req(
+        port,
+        "GET",
+        "/v1/graphs/g_wrk_sec/source-turns/turn-obs-erase-1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        st, 404,
+        "erased node's orphaned turn must return 404: {turn_after}"
+    );
+
+    let (st, list_after) = req(port, "GET", "/v1/graphs/g_wrk_sec/source-turns", None, None).await;
+    assert_eq!(st, 200);
+    assert_eq!(list_after["turns"], json!([]), "{list_after}");
+
+    let (st, snap_after) = req(
+        port,
+        "GET",
+        "/v1/graphs/g_wrk_sec/extraction/snapshot",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(
+        snap_after["corpus"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(|m| m["id"] != mem_id)),
+        "erased node leaked in extraction snapshot: {snap_after}"
+    );
+
+    live.stop().await;
+}

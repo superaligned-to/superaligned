@@ -344,6 +344,13 @@ pub trait StorageLike: Send + Sync {
         let _ = id;
         std::future::ready(Ok(false))
     }
+
+    fn node_versions(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
+        async move { Ok(self.get_memory_by_id(id, None).await?.into_iter().collect()) }
+    }
     fn invalidate_memory(&self, id: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     fn invalidate_cache(&self);

@@ -1,6 +1,6 @@
 use bfm_core::graph::types::Node;
 
-use super::record::{NODE_COLUMNS, json, node_of};
+use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of};
 use super::{Backend, PostgresStorage, store_error};
 use crate::port::StoreError;
 use crate::schema::METADATA_MISSING;
@@ -242,6 +242,32 @@ impl PostgresStorage {
                 Ok(erased)
             })
             .await
+    }
+
+    /// Returns all stored versions (open and historical/closed) of `id` in
+    /// ascending revision order so erasures can collect every referenced
+    /// turn, session key, and text across all versions.
+    pub async fn node_versions(
+        &self,
+        id: &str,
+    ) -> Result<Vec<bfm_core::types::MemoryFile>, StoreError> {
+        let sql =
+            format!("select {NODE_COLUMNS} from nodes where id = $1 order by revision_from asc");
+        let rows = self
+            .backend
+            .work_client()
+            .await?
+            .client()
+            .query(&sql, &[&id])
+            .await
+            .map_err(store_error)?;
+        rows.iter()
+            .map(|row| {
+                let node = node_of(row)?;
+                let locator = self.backend.locator_for(&node.id);
+                Ok(file_of(locator, node, &Counters::default()))
+            })
+            .collect()
     }
 
     /// Returns the revision at which `id` was erased, if a content-free

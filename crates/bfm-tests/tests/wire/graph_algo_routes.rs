@@ -651,3 +651,50 @@ async fn read_scopes_gate_traversal_paths_and_pagerank_per_graph() {
     }
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_algo_routes_reject_never_store_inputs() {
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
+    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_algo"]})).await;
+    let port = live.port();
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_algo_ns", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    for (suffix, body) in [
+        ("traverse", json!({"seeds": [secret]})),
+        (
+            "traverse",
+            json!({"seeds": ["n1"], "edge_types": ["top_secret_algo"]}),
+        ),
+        (
+            "traverse",
+            json!({"seeds": ["n1"], "edge_weights": {"top_secret_algo": 1.0}}),
+        ),
+        ("paths", json!({"from": secret, "to": "n2"})),
+        (
+            "paths",
+            json!({"from": "n1", "to": "n2", "edge_types": ["top_secret_algo"]}),
+        ),
+        ("pagerank", json!({"seeds": ["top_secret_algo"]})),
+    ] {
+        let (st, resp, _) = req(
+            port,
+            "POST",
+            &format!("/v1/graphs/g_algo_ns/{suffix}"),
+            Some(&body),
+            None,
+        )
+        .await;
+        assert_eq!(st, 400, "{suffix} {body} should refuse never-store: {resp}");
+    }
+
+    live.stop().await;
+}

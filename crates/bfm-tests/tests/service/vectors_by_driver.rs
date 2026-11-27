@@ -12,7 +12,8 @@ use bfm_service::config::parse_config;
 use bfm_service::embeddings::vector_store::{
     ScoredId, VectorStore, import_pg_sidecars, vector_store_for,
 };
-use bfm_service::embeddings::{EmbeddingSpace, make_space};
+use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
+use bfm_service::http::TransportFuture;
 use bfm_service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
 use bfm_store::port::{StateStore as _, StorageLike as _};
 use bfm_store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
@@ -112,7 +113,10 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
         "turns: {}",
         hits(turns.search(&[1.0, 0.0, 0.0], 10).await)
     ));
-    out.push(format!("dims: {}", hits(nodes.search(&[1.0, 0.0], 3).await)));
+    out.push(format!(
+        "dims: {}",
+        hits(nodes.search(&[1.0, 0.0], 3).await)
+    ));
     out.push(format!(
         "zero limit: {}",
         hits(nodes.search(&[1.0, 0.0, 0.0], 0).await)
@@ -221,8 +225,16 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         .id;
     let access = bfm_core::access::Access::full("test");
     let graph = bfm_core::access::GraphName::default();
-    let wp = || access.permit::<bfm_core::access::Write>(&graph).unwrap_or_else(|e| panic!("{e}"));
-    let rp = || access.permit::<bfm_core::access::Read>(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let wp = || {
+        access
+            .permit::<bfm_core::access::Write>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let rp = || {
+        access
+            .permit::<bfm_core::access::Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
     let space = supplied("app-space", "app-model", 3);
     svc.put_vector(wp(), "record", &space, &[1.0, 0.0, 0.0])
         .await
@@ -272,7 +284,10 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         "a space over vector_max_dimensions"
     );
     assert_eq!(
-        code(svc.put_vector(wp(), "absent", &space, &[1.0, 0.0, 0.0]).await),
+        code(
+            svc.put_vector(wp(), "absent", &space, &[1.0, 0.0, 0.0])
+                .await
+        ),
         Some(ServiceCode::NotFound)
     );
     for other in [
@@ -396,4 +411,106 @@ async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
         (n, counts, left, again),
         (2, vec![2, 2], vec![false, false, true], 0)
     );
+}
+
+struct FixedSpaceEmbeddings {
+    space: Option<EmbeddingSpace>,
+}
+
+impl Embeddings for FixedSpaceEmbeddings {
+    fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
+        self.space
+            .clone()
+            .ok_or_else(|| EmbeddingError::dimension_mismatch("unknown width"))
+    }
+
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        _opts: EmbedOpts,
+    ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
+        let vecs = texts.iter().map(|_| vec![1.0, 0.0, 0.0]).collect();
+        Box::pin(async move { Ok(vecs) })
+    }
+}
+
+#[tokio::test]
+async fn put_vector_rejects_configured_embedding_space_id_but_allows_other_spaces() {
+    let access = bfm_core::access::Access::full("test");
+    let graph = bfm_core::access::GraphName::default();
+    let wp = || {
+        access
+            .permit::<bfm_core::access::Write>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let rp = || {
+        access
+            .permit::<bfm_core::access::Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+
+    // (a) Configured embeddings with known space id.
+    let dir = temp_dir("memory-vec-reject-known-");
+    let storage = dir.storage();
+    seed_nodes(&storage, &["record"]).await;
+    let raw = serde_json::json!({
+        "data_dir": dir.path(),
+        "embedding_driver": "openai-compatible",
+        "embedding_model": "cfg-model",
+        "embedding_dimensions": 3,
+        "vector_max_dimensions": 8,
+    });
+    let cfg =
+        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
+    deps.embeddings = Some(Arc::new(FixedSpaceEmbeddings {
+        space: Some(make_space("cfg-model", 3.0, None).unwrap_or_else(|e| panic!("{e}"))),
+    }));
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+
+    let cfg_space = supplied("cfg-model@3", "cfg-model", 3);
+    assert!(
+        svc.put_vector(wp(), "record", &cfg_space, &[1.0, 0.0, 0.0])
+            .await
+            .is_err(),
+        "put_vector must reject configured embedding space id"
+    );
+
+    let custom = supplied("client-space", "client-model", 3);
+    svc.put_vector(wp(), "record", &custom, &[0.0, 1.0, 0.0])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hits = svc
+        .nearest(rp(), "client-space", &[0.0, 1.0, 0.0], 5)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "record");
+
+    // (b) Configured non-none driver with unknown/unobserved width (dimensions unset, space() Err).
+    let dir_u = temp_dir("memory-vec-reject-unobserved-");
+    let storage_u = dir_u.storage();
+    seed_nodes(&storage_u, &["record"]).await;
+    let raw_u = serde_json::json!({
+        "data_dir": dir_u.path(),
+        "embedding_driver": "openai-compatible",
+        "embedding_model": "cfg-model",
+        "vector_max_dimensions": 8,
+    });
+    let cfg_u =
+        parse_config(&raw_u, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let mut deps_u = ServiceDeps::new(cfg_u, Arc::new(storage_u));
+    deps_u.embeddings = Some(Arc::new(FixedSpaceEmbeddings { space: None }));
+    let svc_u = MemoryService::open(deps_u).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        svc_u
+            .put_vector(wp(), "record", &cfg_space, &[1.0, 0.0, 0.0])
+            .await
+            .is_err(),
+        "put_vector must reject configured model@width even before first embed"
+    );
+    svc_u
+        .put_vector(wp(), "record", &custom, &[0.0, 1.0, 0.0])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 }

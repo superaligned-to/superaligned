@@ -18,9 +18,7 @@ use bfm_store::port::{StateStore as _, StoreError};
 use bfm_store::postgres::PostgresStateStore;
 use bfm_store::postgres_vectors::PgVectors;
 use bfm_store::registry::vector_store_at;
-use bfm_store::vectors::{
-    AnyVectorStore, Owner, SpaceHeader as DbSpace, VectorError, VectorRow,
-};
+use bfm_store::vectors::{AnyVectorStore, Owner, SpaceHeader as DbSpace, VectorError, VectorRow};
 use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{EmbeddingSpace, EmbeddingSpaceError};
@@ -204,13 +202,17 @@ pub(crate) fn no_store(at: &Path) -> String {
 }
 
 /// The store for one owner kind and space, shared for the life of the process.
+type StoreKey = (PathBuf, Owner, String);
+
+fn shared_stores() -> &'static Mutex<HashMap<StoreKey, Arc<VectorStore>>> {
+    static STORES: OnceLock<Mutex<HashMap<StoreKey, Arc<VectorStore>>>> = OnceLock::new();
+    STORES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[must_use]
 pub fn vector_store_for(data_dir: &Path, owner: Owner, space: &EmbeddingSpace) -> Arc<VectorStore> {
-    type StoreKey = (PathBuf, Owner, String);
-    static STORES: OnceLock<Mutex<HashMap<StoreKey, Arc<VectorStore>>>> = OnceLock::new();
     let key = (data_dir.to_path_buf(), owner, space.id.clone());
-    let stores = STORES.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut held = match stores.lock() {
+    let mut held = match shared_stores().lock() {
         Ok(held) => held,
         Err(poisoned) => poisoned.into_inner(),
     };
@@ -218,6 +220,15 @@ pub fn vector_store_for(data_dir: &Path, owner: Owner, space: &EmbeddingSpace) -
         held.entry(key)
             .or_insert_with(|| Arc::new(VectorStore::open(data_dir, owner, space))),
     )
+}
+
+/// Evicts cached [`VectorStore`] handles rooted at or beneath `data_dir`.
+pub fn evict_vector_stores(data_dir: &Path) {
+    let mut held = match shared_stores().lock() {
+        Ok(held) => held,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    held.retain(|(path, _, _), _| path != data_dir && !path.starts_with(data_dir));
 }
 
 #[derive(Debug)]
@@ -260,6 +271,8 @@ impl VectorStore {
     pub async fn needs_reembedding(&self) -> bool {
         if let Some(db) = self.db() {
             let _ = self.db_status(&db).await;
+        } else if let Ok(mut slot) = self.stale.lock() {
+            *slot = None;
         }
         self.superseded_space().is_some()
     }
@@ -325,9 +338,10 @@ impl VectorStore {
             .collect()
     }
 
-    /// Content whose vector is absent or was made from other content, so a
-    /// caller embeds only what it must. A vector the caller supplied carries
-    /// no hash and is never reported.
+    /// Content whose vector is absent, unhashed, or was made from other
+    /// content, so a caller embeds only what it must. A caller-supplied vector
+    /// carries `hash: None` and is treated as unverified here so it cannot
+    /// satisfy or poison embedder/dedup recall.
     pub async fn missing(&self, items: &[(String, String)]) -> Vec<(String, String, String)> {
         let known = match self.db() {
             Some(db) => self.db_rows(&db, items).await,
@@ -338,7 +352,7 @@ impl VectorStore {
             .filter_map(|(id, content)| {
                 let hash = compute_hash(content);
                 match known.get(id) {
-                    Some(r) if r.hash.as_ref().is_none_or(|held| *held == hash) => None,
+                    Some(r) if r.hash.as_deref() == Some(hash.as_str()) => None,
                     _ => Some((id.clone(), content.clone(), hash)),
                 }
             })
@@ -346,7 +360,8 @@ impl VectorStore {
     }
 
     /// Vectors for content the caller holds, keyed by id; a miss means it was
-    /// never embedded, or was embedded from other content.
+    /// never embedded, has no hash (caller-supplied), or was embedded from
+    /// other content.
     pub async fn vectors_for(&self, items: &[(String, String)]) -> HashMap<String, Vec<f64>> {
         let Some(db) = self.db() else {
             return HashMap::new();
@@ -356,10 +371,7 @@ impl VectorStore {
             .iter()
             .filter_map(|(id, content)| {
                 let r = known.get(id)?;
-                if r.hash
-                    .as_ref()
-                    .is_some_and(|held| *held != compute_hash(content))
-                {
+                if r.hash.as_deref() != Some(compute_hash(content).as_str()) {
                     return None;
                 }
                 Some((id.clone(), r.v.iter().map(|x| f64::from(*x)).collect()))
@@ -574,5 +586,68 @@ mod tests {
         assert_eq!(sidecar_owner("default"), Some(Owner::Node));
         assert_eq!(sidecar_owner("sources:default"), Some(Owner::Turn));
         assert_eq!(sidecar_owner("team"), None);
+    }
+
+    #[test]
+    fn evict_vector_stores_drops_only_target_graph_root() {
+        let dir = temp_dir("memory-vectors-evict-");
+        let graph_dir = dir.path().join("graphs").join("alpha");
+        let default_vs = vector_store_for(dir.path(), Owner::Node, &space());
+        let graph_vs = vector_store_for(&graph_dir, Owner::Node, &space());
+
+        evict_vector_stores(&graph_dir);
+
+        assert!(Arc::ptr_eq(
+            &default_vs,
+            &vector_store_for(dir.path(), Owner::Node, &space())
+        ));
+        assert!(!Arc::ptr_eq(
+            &graph_vs,
+            &vector_store_for(&graph_dir, Owner::Node, &space())
+        ));
+    }
+
+    #[tokio::test]
+    async fn unhashed_rows_are_treated_as_unverified_by_missing_and_vectors_for() {
+        let dir = temp_dir("memory-vectors-unhashed-");
+        seed_nodes(&dir.storage(), &["m1"]).await;
+        let sp = space();
+        let db = vector_store_at(dir.path()).unwrap_or_else(|| panic!("bound"));
+        db.upsert(
+            &DbSpace {
+                id: sp.id.clone(),
+                model: sp.model.clone(),
+                dimensions: sp.dimensions,
+                revision: sp.revision.clone(),
+            },
+            vec![VectorRow {
+                owner: Owner::Node,
+                space_id: sp.id.clone(),
+                hash: None,
+                memory_id: "m1".to_owned(),
+                v: vec![1.0, 0.0, 0.0],
+            }],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let store = vector_store_for(dir.path(), Owner::Node, &sp);
+        let items = [("m1".to_owned(), "a memory".to_owned())];
+        let missing = store.missing(&items).await;
+        assert_eq!(
+            missing.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(),
+            vec!["m1"],
+            "hash: None row must be treated as missing/unverified"
+        );
+        let vecs = store.vectors_for(&items).await;
+        assert!(
+            !vecs.contains_key("m1"),
+            "hash: None row must not be returned by vectors_for"
+        );
+        let hits = store
+            .search(&[1.0, 0.0, 0.0], 5)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ids(&hits), ["m1"]);
     }
 }

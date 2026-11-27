@@ -42,6 +42,15 @@ impl Need {
         match self {
             Self::Open => Ok(()),
             Self::Graph(scope) => access.require(scope, graph),
+            Self::Catalog(CatalogScope::GraphCreate) => {
+                if access.catalog.has(CatalogScope::GraphCreate)
+                    || access.catalog.has(CatalogScope::Admin)
+                {
+                    Ok(())
+                } else {
+                    access.require_catalog(CatalogScope::GraphCreate)
+                }
+            }
             Self::Catalog(scope) => access.require_catalog(scope),
         }
     }
@@ -65,6 +74,13 @@ const fn admin(key: &'static str) -> Route {
     Route {
         key,
         need: Need::Catalog(CatalogScope::Admin),
+    }
+}
+
+const fn graph_create(key: &'static str) -> Route {
+    Route {
+        key,
+        need: Need::Catalog(CatalogScope::GraphCreate),
     }
 }
 
@@ -135,7 +151,7 @@ pub const ROUTES: [Route; 64] = [
     lifecycle("POST /v1/corrections/{id}/undo"),
     erase("POST /v1/purges"),
     admin("GET /v1/graphs"),
-    admin("POST /v1/graphs"),
+    graph_create("POST /v1/graphs"),
     read("GET /v1/graphs/{graph}"),
     admin("DELETE /v1/graphs/{graph}"),
     read("GET /v1/graphs/{graph}/nodes"),
@@ -336,6 +352,25 @@ mod tests {
                 route.key
             );
         }
+        let creator = Access {
+            catalog: bfm_core::access::CatalogScopes::default().with(CatalogScope::GraphCreate),
+            ..reader.clone()
+        };
+        assert!(
+            Need::Catalog(CatalogScope::GraphCreate)
+                .check(&creator, &graph)
+                .is_ok()
+        );
+        assert!(
+            Need::Catalog(CatalogScope::GraphCreate)
+                .check(&full, &graph)
+                .is_ok()
+        );
+        assert!(
+            Need::Catalog(CatalogScope::Admin)
+                .check(&creator, &graph)
+                .is_err()
+        );
         assert_eq!(Need::parse("root"), None);
     }
 }
