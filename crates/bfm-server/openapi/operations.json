@@ -557,5 +557,81 @@
     "body": { "ref": "OntologyImportRequest", "required": true },
     "responses": { "200": { "ref": "OntologyImportOutcome" } },
     "errors": [400, 401, 403, 404, 413]
+  },
+  "GET /v1/graphs/{graph}/aliases": {
+    "operationId": "graphs.aliases.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the entity alias decision log for a graph",
+    "responses": { "200": { "ref": "AliasLogResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/aliases": {
+    "operationId": "graphs.aliases.commit",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Append entity alias decisions to a graph's alias log",
+    "body": { "ref": "CommitAliasesRequest", "required": true },
+    "responses": { "200": { "ref": "CommitAliasesResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/source-turns": {
+    "operationId": "graphs.sourceTurns.record",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Record a conversation source turn in a graph",
+    "body": { "ref": "RecordSourceTurnRequest", "required": true },
+    "responses": { "200": { "ref": "RecordSourceTurnResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/source-turns": {
+    "operationId": "graphs.sourceTurns.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Look up source turns in a graph by id or session",
+    "query": [
+      { "name": "ids", "type": "string", "description": "Comma separated turn ids (or repeated ids parameter)." },
+      { "name": "session_key", "type": "string" },
+      { "name": "limit", "type": "integer" }
+    ],
+    "responses": { "200": { "ref": "SourceTurnListResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "GET /v1/graphs/{graph}/source-turns/{id}": {
+    "operationId": "graphs.sourceTurns.get",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read a single source turn from a graph",
+    "responses": { "200": { "ref": "SourceTurn" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/nodes/{id}/recurrence": {
+    "operationId": "graphs.nodes.bumpRecurrence",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Increment the recurrence counter of a current memory node",
+    "body": { "ref": "BumpRecurrenceRequest", "required": false },
+    "responses": { "200": { "ref": "RecurrenceBumpResponse" } },
+    "errors": [400, 401, 403, 404]
+  },
+  "POST /v1/graphs/{graph}/corrections/candidates": {
+    "operationId": "graphs.corrections.candidates",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Scored lexical and vector candidate search filtered by provenance session",
+    "body": { "ref": "ProvenanceSearchRequest", "required": true },
+    "responses": { "200": { "ref": "ProvenanceSearchResponse" } },
+    "errors": [400, 401, 403, 404, 503]
+  },
+  "GET /v1/graphs/{graph}/extraction/snapshot": {
+    "operationId": "graphs.extraction.snapshot",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read the stored memory corpus, canonical entities, and alias log for extraction lookup",
+    "query": [
+      { "name": "include_superseded", "type": "boolean" }
+    ],
+    "responses": { "200": { "ref": "ExtractionSnapshotResponse" } },
+    "errors": [400, 401, 403, 404]
   }
 }

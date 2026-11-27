@@ -177,8 +177,7 @@ async fn read_raw_body(body: Incoming, limit: usize) -> Result<String, Fail> {
         }
         Err(_) => return Err(Fail::range("failed to read request body")),
     };
-    String::from_utf8(bytes.to_vec())
-        .map_err(|_| Fail::range("request body must be valid UTF-8"))
+    String::from_utf8(bytes.to_vec()).map_err(|_| Fail::range("request body must be valid UTF-8"))
 }
 
 async fn read_body(
@@ -323,7 +322,7 @@ impl<G: Auth> Server<G> {
         head: &Head,
         url: &ParsedUrl,
     ) -> Result<Admitted<G::Principal>, Reply> {
-        let admitted = self.auth.authenticate(head, url).await?;
+        let mut admitted = self.auth.authenticate(head, url).await?;
         if !admitted.bearer {
             let input = BrowserGuardInput {
                 method: head.method.clone(),
@@ -334,6 +333,36 @@ impl<G: Auth> Server<G> {
             if let Some(msg) = browser_guard_refusal(&input) {
                 return Err(err_reply(403, &msg));
             }
+        }
+        let mut on_behalf = head
+            .headers
+            .iter()
+            .filter(|(k, _)| k == "bfm-on-behalf-of")
+            .map(|(_, v)| v.as_str());
+        if let Some(raw) = on_behalf.next() {
+            if on_behalf.next().is_some() {
+                return Err(err_reply(
+                    400,
+                    "BFM-On-Behalf-Of must not appear more than once",
+                ));
+            }
+            let token_id = raw.trim();
+            if token_id.is_empty() || token_id.bytes().any(|b| !b.is_ascii_graphic()) {
+                return Err(err_reply(
+                    400,
+                    "BFM-On-Behalf-Of must name a valid token id",
+                ));
+            }
+            let Some(origin) = self.auth.resolve(token_id).await? else {
+                return Err(fail_reply(&Fail::new(
+                    403,
+                    format!("token {token_id} cannot be acted on behalf of"),
+                )));
+            };
+            admitted.access = admitted
+                .access
+                .on_behalf(&origin)
+                .map_err(|d| fail_reply(&d.into()))?;
         }
         Ok(admitted)
     }

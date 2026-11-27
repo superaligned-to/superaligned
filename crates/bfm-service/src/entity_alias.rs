@@ -6,11 +6,18 @@
 
 use std::path::Path;
 
+use bfm_core::access::{Permit, Read, Write};
 use bfm_core::entity_alias::{
     AliasBook, AliasEntry, AliasTable, build_alias_table, namespace_order,
 };
-use bfm_store::port::StoreError;
+use bfm_core::temporal::parse_instant;
+use bfm_store::port::{StorageLike, StoreError};
 use bfm_store::registry::{AnyStateStore, state_store_at};
+
+use crate::fault::Fault;
+use crate::service::MemoryService;
+
+const MAX_ALIAS_COMMIT: usize = 1000;
 
 /// `readAliasTable`: an empty alias log is the empty table.
 pub async fn read_alias_table(data_dir: &Path, namespace: &str) -> Result<AliasTable, StoreError> {
@@ -65,6 +72,78 @@ pub async fn commit_alias_book(
     book: &AliasBook,
 ) -> Result<(), StoreError> {
     append_alias_entries(data_dir, namespace, book.staged()).await
+}
+
+fn has_forbidden_control(text: &str) -> bool {
+    text.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    /// Reads the alias log entries for the permitted graph.
+    pub async fn alias_log(&self, p: Permit<'_, Read>) -> Result<Vec<AliasEntry>, Fault> {
+        read_alias_log(&self.data_dir, p.graph().as_str())
+            .await
+            .map_err(Fault::from)
+    }
+
+    /// Validates and appends alias log entries for the permitted graph, then
+    /// schedules a projection refresh.
+    pub async fn commit_aliases(
+        &self,
+        p: Permit<'_, Write>,
+        entries: &[AliasEntry],
+    ) -> Result<Vec<AliasEntry>, Fault> {
+        if entries.len() > MAX_ALIAS_COMMIT {
+            return Err(Fault::bad_request(format!(
+                "cannot commit more than {MAX_ALIAS_COMMIT} alias entries at once"
+            )));
+        }
+        let default_at = self.now();
+        let mut validated = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let from = entry.from.trim();
+            let to = entry.to.trim();
+            if from.is_empty() || to.is_empty() {
+                return Err(Fault::bad_request(format!(
+                    "entries[{i}]: from and to must be non-empty strings"
+                )));
+            }
+            if has_forbidden_control(&entry.from)
+                || has_forbidden_control(&entry.to)
+                || has_forbidden_control(&entry.at)
+                || entry.reason.as_deref().is_some_and(has_forbidden_control)
+            {
+                return Err(Fault::bad_request(format!(
+                    "entries[{i}]: alias entry contains a forbidden control character"
+                )));
+            }
+            let at = if entry.at.trim().is_empty() {
+                default_at.clone()
+            } else {
+                if parse_instant(entry.at.trim()).is_none() {
+                    return Err(Fault::bad_request(format!(
+                        "entries[{i}]: invalid ISO-8601 timestamp: {}",
+                        entry.at
+                    )));
+                }
+                entry.at.trim().to_owned()
+            };
+            validated.push(AliasEntry {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                verdict: entry.verdict,
+                at,
+                reason: entry.reason.clone(),
+            });
+        }
+        if validated.is_empty() {
+            return Ok(validated);
+        }
+        let ns = p.graph().as_str();
+        append_alias_entries(&self.data_dir, ns, &validated).await?;
+        self.reindex(ns);
+        Ok(validated)
+    }
 }
 
 #[cfg(test)]

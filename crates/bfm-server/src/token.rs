@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use bfm_core::access::{Caller, token_hash};
+use bfm_core::access::{Access, Caller, token_hash};
 use bfm_core::log;
 use bfm_service::fault::Fault;
+use bfm_store::port::StoreError;
 use bfm_store::postgres::Accounts;
 use bfm_worker::service::Origins;
 use serde_json::Value;
@@ -54,6 +55,15 @@ fn refusal() -> Reply {
     err_reply(401, "a valid bearer token is required").with_header("www-authenticate", "Bearer")
 }
 
+fn lookup_unavailable(err: &StoreError) -> Reply {
+    log::error(
+        "server",
+        "token lookup failed",
+        &[("error", Value::String(err.to_string()))],
+    );
+    err_reply(503, "authentication is unavailable")
+}
+
 impl Identity for Caller {
     fn me(&self) -> Me<'_> {
         Me {
@@ -84,15 +94,18 @@ impl Auth for TokenAuth {
                     bearer: true,
                 }),
                 Ok(None) => Err(refusal()),
-                Err(err) => {
-                    log::error(
-                        "server",
-                        "token lookup failed",
-                        &[("error", Value::String(err.to_string()))],
-                    );
-                    Err(err_reply(503, "authentication is unavailable"))
-                }
+                Err(err) => Err(lookup_unavailable(&err)),
             }
+        })
+    }
+
+    fn resolve<'a>(&'a self, token_id: &'a str) -> Fut<'a, Result<Option<Access>, Reply>> {
+        Box::pin(async move {
+            self.accounts
+                .resolve(token_id)
+                .await
+                .map(|caller| caller.map(|c| c.access()))
+                .map_err(|err| lookup_unavailable(&err))
         })
     }
 }

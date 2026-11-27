@@ -103,7 +103,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 44] = [
+pub const ROUTES: [Route; 52] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -148,6 +148,15 @@ pub const ROUTES: [Route; 44] = [
     read("POST /v1/graphs/{graph}/vectors/search"),
     read("GET /v1/graphs/{graph}/ontology"),
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
+    // Worker and CLI graph-scoped routes (END-3493).
+    read("GET /v1/graphs/{graph}/aliases"),
+    write("POST /v1/graphs/{graph}/aliases"),
+    write("POST /v1/graphs/{graph}/source-turns"),
+    read("GET /v1/graphs/{graph}/source-turns"),
+    read("GET /v1/graphs/{graph}/source-turns/{id}"),
+    write("POST /v1/graphs/{graph}/nodes/{id}/recurrence"),
+    read("POST /v1/graphs/{graph}/corrections/candidates"),
+    read("GET /v1/graphs/{graph}/extraction/snapshot"),
 ];
 
 /// Bound path parameters extracted from a matched route pattern.
@@ -159,10 +168,7 @@ pub struct PathParams<'k> {
 impl<'k> PathParams<'k> {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&'k str> {
-        self.pairs
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map(|(_, v)| *v)
+        self.pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
     }
 
     #[must_use]
@@ -217,7 +223,10 @@ fn bind<'k>(pattern: &'static str, key: &'k str) -> Option<PathParams<'k>> {
 /// The route `key` (`METHOD /path`) hits and the path parameters it carries.
 /// Literal segments always win over parameter segments.
 #[must_use]
-pub fn match_route<'r, 'k>(routes: &'r [Route], key: &'k str) -> Option<(&'r Route, PathParams<'k>)> {
+pub fn match_route<'r, 'k>(
+    routes: &'r [Route],
+    key: &'k str,
+) -> Option<(&'r Route, PathParams<'k>)> {
     if let Some(exact) = routes.iter().find(|r| r.key == key) {
         return Some((exact, PathParams::default()));
     }

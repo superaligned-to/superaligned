@@ -464,7 +464,11 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
 
-    run("GET /v1/graphs", call(port, "GET", "/v1/graphs", None).await, &d);
+    run(
+        "GET /v1/graphs",
+        call(port, "GET", "/v1/graphs", None).await,
+        &d,
+    );
     let onto_created = call(
         port,
         "POST",
@@ -584,6 +588,114 @@ async fn real_responses_match_their_documented_schemas() {
             "POST",
             "/v1/graphs/data_oapi/vectors/search",
             Some(&json!({"space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
+        )
+        .await,
+        &d,
+    );
+    let mem_written = call(
+        port,
+        "POST",
+        "/v1/graphs/data_oapi/mutate",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Amber cache runs on sqlite.",
+                "category": "fact",
+                "entity_ref": "amber",
+                "session_key": "sess-oapi",
+                "sources": [{"id": "obs-oapi-1", "observedAt": "2026-06-01T00:00:00.000Z"}]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(mem_written.status, 200, "{:?}", mem_written.body);
+    let mem_id = mem_written.body["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("mem id: {:?}", mem_written.body))
+        .to_owned();
+    run(
+        "POST /v1/graphs/{graph}/aliases",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/aliases",
+            Some(&json!({"entries": [{"from": "amber_cache", "to": "amber", "verdict": "same"}]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/aliases",
+        call(port, "GET", "/v1/graphs/data_oapi/aliases", None).await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/source-turns",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/source-turns",
+            Some(&json!({
+                "observation_id": "obs-oapi-1",
+                "session_key": "sess-oapi",
+                "role": "user",
+                "text": "Amber cache runs on sqlite."
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/source-turns",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/source-turns?ids=turn-obs-oapi-1",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/source-turns/{id}",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/source-turns/turn-obs-oapi-1",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/nodes/{id}/recurrence",
+        call(
+            port,
+            "POST",
+            &format!("/v1/graphs/data_oapi/nodes/{mem_id}/recurrence"),
+            Some(&json!({})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "POST /v1/graphs/{graph}/corrections/candidates",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/corrections/candidates",
+            Some(&json!({"query": "amber sqlite", "sessions": ["sess-oapi"]})),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/extraction/snapshot",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/extraction/snapshot",
+            None,
         )
         .await,
         &d,

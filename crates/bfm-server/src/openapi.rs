@@ -46,7 +46,7 @@ const ERRORS: [(u16, &str, &str); 8] = [
     ),
 ];
 
-const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none.";
+const INFO: &str = "The HTTP API of a BFM server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. A caller whose token sets delegate may also send BFM-On-Behalf-Of: <token-id> to act within the intersection of the caller's and origin token's grants, attributing writes to the origin token.";
 
 fn status_text(status: &str) -> &'static str {
     match status {
