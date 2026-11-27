@@ -114,7 +114,9 @@ impl GraphServices {
             .graphs
             .open_graph(ontology_graph)
             .await?
-            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+            .ok_or_else(|| {
+                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+            })?;
         let current_rev = store.storage().revision().await?;
         if revision < 0 || revision > current_rev {
             return Err(Fault::bad_request(format!(
@@ -174,6 +176,12 @@ impl GraphServices {
     /// compiled ontologies for it. Returns `false` when the catalog did not
     /// list `name`.
     pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
+        if name == bfm_store::schema::DEFAULT_GRAPH {
+            return Err(Fault::bad_request("default graph cannot be dropped"));
+        }
+        if bfm_core::access::GraphName::parse(name).is_none() {
+            return Err(Fault::bad_request(format!("Invalid graph name: {name}")));
+        }
         let _one = self.opening.lock().await;
         self.open
             .lock()
@@ -183,6 +191,8 @@ impl GraphServices {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(g, _), _| g != name);
+        let graph_dir = Path::new(&self.deps.cfg.data_dir).join("graphs").join(name);
+        crate::embeddings::vector_store::evict_vector_stores(&graph_dir);
         self.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
@@ -229,11 +239,9 @@ impl GraphServices {
         ontology_graph: &str,
         revision: Option<i64>,
     ) -> Result<GraphOntology, Fault> {
-        let meta = self
-            .graphs
-            .get(ontology_graph)
-            .await?
-            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        let meta = self.graphs.get(ontology_graph).await?.ok_or_else(|| {
+            Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+        })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
                 "graph {ontology_graph} is not an ontology graph"
@@ -243,7 +251,9 @@ impl GraphServices {
             .graphs
             .open_graph(ontology_graph)
             .await?
-            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+            .ok_or_else(|| {
+                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+            })?;
         let rev = match revision {
             Some(r) => r,
             None => store.storage().revision().await?,
@@ -271,11 +281,9 @@ impl GraphServices {
                 write.graph()
             )));
         }
-        let meta = self
-            .graphs
-            .get(ontology_graph)
-            .await?
-            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+        let meta = self.graphs.get(ontology_graph).await?.ok_or_else(|| {
+            Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+        })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
                 "graph {ontology_graph} is not an ontology graph"
@@ -330,10 +338,7 @@ impl GraphServices {
             actor: admin.actor().clone(),
             grants: Grants::new(
                 Scopes::default(),
-                vec![(
-                    admin.graph().clone(),
-                    Scopes::default().with(Scope::Write),
-                )],
+                vec![(admin.graph().clone(), Scopes::default().with(Scope::Write))],
             ),
             catalog: CatalogScopes::default(),
             delegate: false,
@@ -356,7 +361,9 @@ impl GraphServices {
             .graphs
             .open_graph(ontology_graph)
             .await?
-            .ok_or_else(|| Fault::not_found(format!("ontology graph {ontology_graph} does not exist")))?;
+            .ok_or_else(|| {
+                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+            })?;
         let rev = match revision {
             Some(r) => r,
             None => store.storage().revision().await?,
@@ -376,7 +383,9 @@ impl GraphServices {
         format: OntologyFormat,
         revision: Option<i64>,
     ) -> Result<String, Fault> {
-        let doc = self.export_ontology_document(ontology_graph, revision).await?;
+        let doc = self
+            .export_ontology_document(ontology_graph, revision)
+            .await?;
         render_ontology_payload(format, &doc).map_err(Fault::internal)
     }
 
@@ -639,5 +648,63 @@ mod tests {
             .drop_graph(&name)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn drop_graph_prevents_held_handles_from_falling_back_to_default() {
+        let dir = temp_dir("memory-graph-drop-fallback-");
+        let (graphs, name, services) = open(&dir, 64).await;
+        let default = service(&services, DEFAULT_GRAPH).await;
+        let named = service(&services, &name).await;
+        let named_dir = named.data_dir().to_path_buf();
+        let space =
+            crate::embeddings::make_space("stub", 3.0, None).unwrap_or_else(|e| panic!("{e}"));
+        let vs = crate::embeddings::vector_store::vector_store_for(
+            &named_dir,
+            bfm_store::vectors::Owner::Node,
+            &space,
+        );
+
+        assert!(
+            services.drop_graph(DEFAULT_GRAPH).await.is_err(),
+            "default graph cannot be dropped"
+        );
+        assert!(
+            services.get(DEFAULT_GRAPH).await.is_ok(),
+            "default graph must remain open after refused drop"
+        );
+
+        assert!(
+            services
+                .drop_graph(&name)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+
+        assert!(
+            bfm_store::registry::state_store_at(&named_dir).is_err(),
+            "dropped graph root must not resolve to default"
+        );
+        assert!(
+            bfm_store::registry::write_state_file(&named_dir.join("leak.txt"), "oops")
+                .await
+                .is_err(),
+            "in-flight write against held named.data_dir() must error instead of writing to default"
+        );
+        assert!(
+            vs.search(&[1.0, 0.0, 0.0], 5).await.is_err(),
+            "held VectorStore for dropped graph must error instead of touching default"
+        );
+        assert!(
+            bfm_store::registry::read_state(
+                &default
+                    .data_dir()
+                    .join("graphs")
+                    .join(&name)
+                    .join("leak.txt")
+            )
+            .await
+            .is_err()
+        );
     }
 }
