@@ -1,7 +1,8 @@
 //! The in-memory turn store and turn index behind memory sources.
 
-use bfm_core::access::{Permit, Write};
+use bfm_core::access::{Permit, Read, Write};
 use bfm_core::log;
+use bfm_core::temporal::parse_instant;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -16,8 +17,35 @@ use bfm_store::port::StoreError;
 use bfm_store::port::StorageLike;
 
 use super::MemoryService;
+use crate::fault::Fault;
 use crate::sanitize::NeverStoreRule;
 use crate::sources;
+
+/// Request payload for storing a single source turn in a graph.
+#[derive(Clone, Debug)]
+pub struct RecordTurnInput {
+    pub id: String,
+    pub session_key: String,
+    pub role: String,
+    pub text: String,
+    pub at: Option<String>,
+}
+
+/// Outcome of recording a source turn.
+#[derive(Clone, Debug)]
+pub struct RecordTurnOutcome {
+    pub stored: bool,
+    pub duplicate: bool,
+    pub filtered: bool,
+    pub turn: Option<SourceTurn>,
+}
+
+/// Response payload for querying source turns in a graph.
+#[derive(Clone, Debug)]
+pub struct SourceTurnLookup {
+    pub turns: Vec<SourceTurn>,
+    pub missing: Vec<String>,
+}
 
 /// The source turns of one read set and the lexical index over their text.
 pub struct TurnIndex {
@@ -77,6 +105,37 @@ impl SourceStore {
             .loaded
             .get(namespace)
             .is_some_and(|l| l.ids.contains(id))
+    }
+
+    pub(crate) fn get(&self, namespace: &str, id: &str) -> Option<SourceTurn> {
+        self.lock()
+            .loaded
+            .get(namespace)
+            .and_then(|l| l.turns.iter().find(|t| t.id == id).cloned())
+    }
+
+    pub(crate) fn list(
+        &self,
+        namespace: &str,
+        ids: Option<&[String]>,
+        session_key: Option<&str>,
+        limit: Option<usize>,
+    ) -> Vec<SourceTurn> {
+        let inner = self.lock();
+        let Some(loaded) = inner.loaded.get(namespace) else {
+            return Vec::new();
+        };
+        let mut out: Vec<SourceTurn> = loaded
+            .turns
+            .iter()
+            .filter(|t| session_key.is_none_or(|sk| t.session_key == sk))
+            .filter(|t| ids.is_none_or(|wanted| wanted.iter().any(|id| id == &t.id)))
+            .cloned()
+            .collect();
+        if let Some(cap) = limit {
+            out.truncate(cap);
+        }
+        out
     }
 
     pub(crate) fn add(&self, turn: SourceTurn) -> SourceTurn {
@@ -292,4 +351,147 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         self.sources.index(set)
     }
+
+    /// Validates, screens, and durably appends a source turn to the permitted graph.
+    pub async fn record_source_turn(
+        &self,
+        p: Permit<'_, Write>,
+        input: RecordTurnInput,
+    ) -> Result<RecordTurnOutcome, Fault> {
+        let id = check_turn_id(&input.id)?;
+        let session_key = check_non_empty("session_key", &input.session_key)?;
+        let role = check_non_empty("role", &input.role)?;
+        let raw_text = check_non_empty("text", &input.text)?;
+        let at = match input.at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                if parse_instant(raw).is_none() {
+                    return Err(Fault::bad_request(format!(
+                        "invalid ISO-8601 timestamp: {raw}"
+                    )));
+                }
+                raw.to_owned()
+            }
+            None => self.now(),
+        };
+        let ns = p.graph().as_str();
+        self.sources.load(&self.data_dir, ns).await?;
+        if let Some(existing) = self.sources.get(ns, id) {
+            return Ok(RecordTurnOutcome {
+                stored: false,
+                duplicate: true,
+                filtered: false,
+                turn: Some(existing),
+            });
+        }
+        let policy = self.ingest_policy()?;
+        let Some(clean_text) = sources::clean(raw_text, &policy.never_store) else {
+            return Ok(RecordTurnOutcome {
+                stored: false,
+                duplicate: false,
+                filtered: true,
+                turn: None,
+            });
+        };
+        let stored = self.sources.add(SourceTurn {
+            id: id.to_owned(),
+            namespace: ns.to_owned(),
+            session_key: session_key.to_owned(),
+            pos: 0,
+            role: role.to_owned(),
+            at,
+            text: clean_text,
+        });
+        if let Err(err) = sources::append(&self.data_dir, ns, std::slice::from_ref(&stored)).await {
+            self.sources.remove(ns, &HashSet::from([stored.id.clone()]));
+            return Err(Fault::from(err));
+        }
+        if let Some(emb) = self.embeddings.as_deref() {
+            let item = [(stored.id.clone(), stored.text.clone())];
+            if let Err(err) = sources::embed(&self.data_dir, emb, &item).await {
+                log::warn(
+                    "service",
+                    "source turn not embedded",
+                    &[
+                        ("namespace", Value::String(ns.to_owned())),
+                        ("reason", Value::String(err)),
+                    ],
+                );
+            }
+        }
+        Ok(RecordTurnOutcome {
+            stored: true,
+            duplicate: false,
+            filtered: false,
+            turn: Some(stored),
+        })
+    }
+
+    /// Reads one source turn from the permitted graph by id.
+    pub async fn get_source_turn(
+        &self,
+        p: Permit<'_, Read>,
+        id: &str,
+    ) -> Result<Option<SourceTurn>, Fault> {
+        let id = check_turn_id(id)?;
+        let ns = p.graph().as_str();
+        self.sources.load(&self.data_dir, ns).await?;
+        Ok(self.sources.get(ns, id))
+    }
+
+    /// Lists source turns in the permitted graph filtered by ids and/or session key.
+    pub async fn list_source_turns(
+        &self,
+        p: Permit<'_, Read>,
+        ids: Option<&[String]>,
+        session_key: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<SourceTurnLookup, Fault> {
+        if limit == Some(0) {
+            return Err(Fault::bad_request("limit must be greater than 0"));
+        }
+        if let Some(requested) = ids {
+            for id in requested {
+                check_turn_id(id)?;
+            }
+        }
+        let session_filter = session_key.map(str::trim).filter(|s| !s.is_empty());
+        let ns = p.graph().as_str();
+        self.sources.load(&self.data_dir, ns).await?;
+        let turns = self.sources.list(ns, ids, session_filter, limit);
+        let mut missing = Vec::new();
+        if let Some(requested) = ids {
+            let present: HashSet<&str> = turns.iter().map(|t| t.id.as_str()).collect();
+            for id in requested {
+                if !present.contains(id.as_str()) && !missing.iter().any(|m| m == id) {
+                    missing.push(id.clone());
+                }
+            }
+        }
+        Ok(SourceTurnLookup { turns, missing })
+    }
+}
+
+fn check_turn_id(raw: &str) -> Result<&str, Fault> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 256
+        || trimmed
+            .bytes()
+            .any(|b| b == 0 || b == b'/' || b == b'\n' || b == b'\r')
+    {
+        return Err(Fault::bad_request(
+            "turn id must be a safe non-empty string",
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn check_non_empty<'a>(field: &str, raw: &'a str) -> Result<&'a str, Fault> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Fault::bad_request(format!(
+            "{field} must be a non-empty string"
+        )));
+    }
+    Ok(trimmed)
 }

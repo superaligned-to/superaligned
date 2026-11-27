@@ -63,4 +63,15 @@ impl Auth for LocalAuth {
             })
         })
     }
+
+    fn resolve<'a>(&'a self, token_id: &'a str) -> Fut<'a, Result<Option<Access>, Reply>> {
+        Box::pin(async move {
+            if token_id.is_empty() {
+                return Ok(None);
+            }
+            let mut access = Access::full(LOCAL);
+            access.actor.token = token_id.to_owned();
+            Ok(Some(access))
+        })
+    }
 }

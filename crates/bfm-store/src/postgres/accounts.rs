@@ -7,12 +7,12 @@ use super::{PostgresStore, store_error};
 use crate::port::StoreError;
 
 const UPSERT_USER: &str = "insert into users(id, kind, name, email, disabled_at) values ($1, $2, $3, $4, case when $5 then now() end) on conflict (id) do update set kind = excluded.kind, name = excluded.name, email = excluded.email, disabled_at = case when $5 then coalesce(users.disabled_at, now()) end";
-const UPSERT_TOKEN: &str = "insert into tokens(id, hash, user_id, catalog, revoked_at) values ($1, $2, $3, $4, case when $5 then now() end) on conflict (id) do update set hash = excluded.hash, user_id = excluded.user_id, catalog = excluded.catalog, revoked_at = case when $5 then coalesce(tokens.revoked_at, now()) end";
+const UPSERT_TOKEN: &str = "insert into tokens(id, hash, user_id, catalog, delegate, revoked_at) values ($1, $2, $3, $4, $5, case when $6 then now() end) on conflict (id) do update set hash = excluded.hash, user_id = excluded.user_id, catalog = excluded.catalog, delegate = excluded.delegate, revoked_at = case when $6 then coalesce(tokens.revoked_at, now()) end";
 const DELETE_TOKENS: &str = "delete from tokens t where not exists (select 1 from unnest($1::text[], $2::text[]) as d(id, hash) where d.id = t.id and d.hash = t.hash)";
 const DELETE_USERS: &str = "delete from users where not (id = any($1))";
 const DELETE_GRANTS: &str = "delete from token_grants";
 const INSERT_GRANT: &str = "insert into token_grants(token_id, graph, scopes) values ($1, $2, $3)";
-const SELECT_CALLER: &str = "select u.id, u.kind, u.name, t.id, t.catalog, array(select g.graph from token_grants g where g.token_id = t.id order by g.graph), array(select g.scopes from token_grants g where g.token_id = t.id order by g.graph) from tokens t join users u on u.id = t.user_id where t.revoked_at is null and u.disabled_at is null and ";
+const SELECT_CALLER: &str = "select u.id, u.kind, u.name, t.id, t.catalog, t.delegate, array(select g.graph from token_grants g where g.token_id = t.id order by g.graph), array(select g.scopes from token_grants g where g.token_id = t.id order by g.graph) from tokens t join users u on u.id = t.user_id where t.revoked_at is null and u.disabled_at is null and ";
 
 fn bits(val: i16, what: &str) -> Result<u8, StoreError> {
     u8::try_from(val).map_err(|_| StoreError::message(format!("{what} are out of range")))
@@ -20,8 +20,9 @@ fn bits(val: i16, what: &str) -> Result<u8, StoreError> {
 
 fn caller_of(row: &Row) -> Result<Caller, StoreError> {
     let kind: String = row.get(1);
-    let graphs: Vec<String> = row.get(5);
-    let held: Vec<i16> = row.get(6);
+    let delegate: bool = row.get(5);
+    let graphs: Vec<String> = row.get(6);
+    let held: Vec<i16> = row.get(7);
     let mut all = Scopes::default();
     let mut named = Vec::new();
     for (graph, val) in graphs.iter().zip(held) {
@@ -42,6 +43,7 @@ fn caller_of(row: &Row) -> Result<Caller, StoreError> {
         token: row.get(3),
         catalog: CatalogScopes::from_bits(bits(row.get(4), "token catalog scopes")?),
         grants: Grants::new(all, named),
+        delegate,
     })
 }
 
@@ -100,6 +102,7 @@ impl Accounts {
                                 &t.hash,
                                 &t.user,
                                 &i16::from(t.catalog.bits()),
+                                &t.delegate,
                                 &t.revoked,
                             ],
                         )

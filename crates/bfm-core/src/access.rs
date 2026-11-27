@@ -601,6 +601,7 @@ pub struct Token {
     pub catalog: CatalogScopes,
     pub grants: Grants,
     pub revoked: bool,
+    pub delegate: bool,
 }
 
 /// The account a presented token resolved to.
@@ -612,11 +613,12 @@ pub struct Caller {
     pub token: String,
     pub catalog: CatalogScopes,
     pub grants: Grants,
+    pub delegate: bool,
 }
 
 impl Caller {
-    /// The access the caller's token resolves to. A stored token never
-    /// delegates.
+    /// Returns the access the caller's token resolves to, carrying
+    /// `delegate` when the token allows acting on behalf of another.
     #[must_use]
     pub fn access(&self) -> Access {
         Access {
@@ -627,7 +629,7 @@ impl Caller {
             },
             grants: self.grants.clone(),
             catalog: self.catalog,
-            delegate: false,
+            delegate: self.delegate,
         }
     }
 }
