@@ -85,32 +85,48 @@ class Call(Generic[T]):
     body: bytes | None
     parse: Callable[[bytes], T]
     ok: frozenset[int]
+    on_behalf_of: str | None = None
+    accept: str = "application/json"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Settings:
     base_url: str
     bearer: str | None
+    on_behalf_of: str | None
     timeout: float
 
     def __repr__(self) -> str:
         token = "'***'" if self.bearer else "None"
-        return f"Settings(base_url={self.base_url!r}, bearer={token}, timeout={self.timeout})"
+        return (
+            f"Settings(base_url={self.base_url!r}, bearer={token},"
+            f" on_behalf_of={self.on_behalf_of!r}, timeout={self.timeout})"
+        )
+
+
+def _valid_token_id(value: str) -> bool:
+    return bool(value) and all(33 <= ord(ch) <= 126 for ch in value)
 
 
 def settings(
     base_url: str,
     bearer: str | None,
     timeout: float,
+    *,
+    on_behalf_of: str | None = None,
 ) -> Settings:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ConfigError("base_url must be an http or https URL")
     if bearer is not None and not bearer:
         raise ConfigError("bearer must not be empty")
+    if on_behalf_of is not None and not _valid_token_id(on_behalf_of):
+        raise ConfigError(
+            "on_behalf_of must be a non-empty token id without spaces or control characters"
+        )
     if timeout <= 0:
         raise ConfigError("timeout must be positive")
-    return Settings(base_url.rstrip("/"), bearer, timeout)
+    return Settings(base_url.rstrip("/"), bearer, on_behalf_of, timeout)
 
 
 @cache
@@ -140,7 +156,16 @@ def build_call(
     query: tuple[tuple[str, str], ...] = (),
     body: BaseModel | None = None,
     ok: frozenset[int] = _OK,
+    on_behalf_of: str | None = None,
+    accept: str = "application/json",
 ) -> Call[T]:
+    if on_behalf_of is not None and not _valid_token_id(on_behalf_of):
+        raise InvalidRequestError(
+            "on_behalf_of must be a non-empty token id without spaces or control characters",
+            request_sent=False,
+            method=method,
+            path=path,
+        )
     payload = (
         None if body is None else body.model_dump_json(by_alias=True, exclude_none=True).encode()
     )
@@ -151,15 +176,18 @@ def build_call(
             method=method,
             path=path,
         )
-    return Call(method, path, query, payload, parse, ok)
+    return Call(method, path, query, payload, parse, ok, on_behalf_of=on_behalf_of, accept=accept)
 
 
 def make_request(cfg: Settings, call: Call[T]) -> Request:
-    headers = [("accept", "application/json"), ("user-agent", USER_AGENT)]
+    headers = [("accept", call.accept), ("user-agent", USER_AGENT)]
     if call.body is not None or call.method != "GET":
         headers.append(("content-type", "application/json"))
     if cfg.bearer:
         headers.append(("authorization", f"Bearer {cfg.bearer}"))
+    effective_on_behalf = call.on_behalf_of if call.on_behalf_of is not None else cfg.on_behalf_of
+    if effective_on_behalf:
+        headers.append(("bfm-on-behalf-of", effective_on_behalf))
     return Request(
         call.method, cfg.base_url + call.path, call.path, call.query, tuple(headers), call.body
     )
@@ -169,7 +197,7 @@ def decode(call: Call[T], response: Response) -> T:
     if response.status in call.ok:
         try:
             return call.parse(response.body)
-        except ValidationError as err:
+        except (ValidationError, UnicodeDecodeError) as err:
             raise DecodeError(
                 "the response does not match its model",
                 status=response.status,

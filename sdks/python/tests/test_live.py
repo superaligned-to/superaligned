@@ -170,3 +170,173 @@ def test_the_documented_examples_run_against_a_real_server(server, monkeypatch):
             monkeypatch.setattr(bfm, cls_name, rebased)
         runpy.run_path(str(Path(ROOT / "examples" / name)), run_name="__main__")
         monkeypatch.undo()
+
+
+def test_graph_api_routes_round_trip(server):
+    with bfm.Client(server) as client:
+        onto = client.graphs.create("onto_py", ontology="metamodel")
+        assert onto.ontology.mode == "metamodel"
+
+        imp = client.graphs.import_ontology(
+            "onto_py",
+            {
+                "name": "onto_py",
+                "node_types": [
+                    {
+                        "name": "person",
+                        "properties": [{"name": "name", "value_type": "string", "required": True}],
+                    }
+                ],
+                "edge_types": [{"name": "knows", "domain": ["person"], "range": ["person"]}],
+            },
+        )
+        assert imp.node_types == 1
+        assert client.graphs.export_ontology("onto_py").node_types
+        assert "person" in client.graphs.export_ontology("onto_py", format="toml")
+
+        data = client.graphs.create("data_py", ontology=bfm.GraphOntologyRef(graph="onto_py"))
+        assert data.ontology.mode == "pinned"
+        assert "data_py" in [g.name for g in client.graphs.list().graphs]
+        assert client.graphs.get("data_py").name == "data_py"
+
+        mutated = client.graphs.mutate(
+            "data_py",
+            [
+                {
+                    "op": "add_node",
+                    "ref_id": "a",
+                    "type": "person",
+                    "properties": {"name": "Ada"},
+                    "valid_at": "2026-01-01T00:00:00Z",
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "b",
+                    "type": "person",
+                    "properties": {"name": "Grace"},
+                    "valid_at": "2026-01-01T00:00:00Z",
+                },
+                {"op": "add_edge", "type": "knows", "from": "a", "to": "b"},
+            ],
+            on_behalf_of="tok-origin-py",
+        )
+        rev1 = mutated.revision
+        node_a = str(mutated.results[0]["id"])
+        node_b = str(mutated.results[1]["id"])
+        edge_ab = str(mutated.results[2]["id"])
+
+        fetched_a = client.graphs.get_node("data_py", node_a, revision=rev1)
+        actor = fetched_a.provenance.get("actor")
+        assert isinstance(actor, dict)
+        on_behalf = actor["onBehalfOf"]
+        assert isinstance(on_behalf, dict)
+        assert on_behalf["token"] == "tok-origin-py"
+        assert (
+            len(client.graphs.list_nodes("data_py", node_type="person", revision=rev1).nodes) == 2
+        )
+        assert (
+            len(
+                client.graphs.list_edges(
+                    "data_py", edge_type="knows", from_node=node_a, to_node=node_b
+                ).edges
+            )
+            == 1
+        )
+        assert client.graphs.get_edge("data_py", edge_ab).id == edge_ab
+
+        client.graphs.put_vector(
+            "data_py", node_a, bfm.VectorSpace(id="v1", dimensions=3), [1.0, 0.0, 0.0]
+        )
+        assert (
+            client.graphs.search_vectors("data_py", space="v1", vector=[1.0, 0.0, 0.0]).hits[0].id
+            == node_a
+        )
+        assert client.graphs.search_lexical("data_py", "Ada").hits[0].id == node_a
+        assert (
+            client.graphs.search_hybrid("data_py", "Ada", space="v1", vector=[1.0, 0.0, 0.0])
+            .hits[0]
+            .id
+            == node_a
+        )
+        assert (
+            client.graphs.query("data_py", node_type="person", where={"name": "Ada"}).nodes[0].id
+            == node_a
+        )
+
+        proj = client.graphs.put_projection(
+            "data_py",
+            "people",
+            bfm.ProjectionDefinitionInput(
+                node_types=["person"],
+                edge_types={"knows": 1.5},
+                temporal=bfm.ProjectionAnyTemporal(),
+            ),
+        )
+        assert proj.version == 1
+        assert len(client.graphs.list_projections("data_py").projections) == 1
+        assert client.graphs.get_projection("data_py", "people").name == "people"
+        assert len(client.graphs.projection_versions("data_py", "people").versions) == 1
+        assert len(client.graphs.resolve_projection("data_py", "people", revision=rev1).nodes) == 2
+        assert client.graphs.delete_projection("data_py", "people").deleted is True
+
+        mem_mut = client.graphs.mutate(
+            "data_py",
+            [
+                {
+                    "op": "write",
+                    "content": "Ada designed the analytical engine.",
+                    "category": "fact",
+                    "session_key": "sess-py",
+                    "entity_ref": "ada",
+                    "sources": [{"id": "obs-py-1", "observedAt": "2026-06-01T00:00:00.000Z"}],
+                }
+            ],
+        )
+        mem_id = str(mem_mut.results[0]["id"])
+
+        committed = client.graphs.commit_aliases(
+            "data_py", [bfm.AliasEntryInput(from_ref="lovelace", to="ada", verdict="same")]
+        )
+        assert committed.committed == 1
+        assert len(client.graphs.list_aliases("data_py").entries) == 1
+
+        turn_res = client.graphs.record_source_turn(
+            "data_py",
+            "sess-py",
+            "user",
+            "Ada designed the analytical engine.",
+            observation_id="obs-py-1",
+        )
+        assert turn_res.turn is not None
+        turn_id = turn_res.turn.id
+        assert len(client.graphs.list_source_turns("data_py", ids=[turn_id]).turns) == 1
+        assert client.graphs.get_source_turn("data_py", turn_id).id == turn_id
+
+        assert client.graphs.bump_recurrence("data_py", mem_id).recurrence.count == 1
+        assert (
+            len(
+                client.graphs.correction_candidates(
+                    "data_py", "analytical engine", sessions=["sess-py"]
+                ).candidates
+            )
+            > 0
+        )
+        assert len(client.graphs.extraction_snapshot("data_py").corpus) > 0
+
+        assert (
+            len(
+                client.graphs.traverse(
+                    "data_py",
+                    [node_a],
+                    edge_types=["knows"],
+                    as_of="2026-06-01T00:00:00Z",
+                ).hits
+            )
+            == 2
+        )
+        assert client.graphs.paths("data_py", node_a, node_b, revision=rev1).found is True
+        assert len(client.graphs.pagerank("data_py", [node_a], revision=rev1).scores) > 0
+
+        assert client.graphs.erase_node("data_py", node_a).erased is True
+        assert client.graphs.delete("data_py").deleted is True
+        assert client.graphs.delete("onto_py").deleted is True

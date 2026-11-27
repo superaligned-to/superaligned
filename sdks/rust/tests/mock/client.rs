@@ -64,6 +64,14 @@ async fn the_builder_refuses_bad_settings_before_sending() {
         (Client::builder("http://user:pw@host"), "credentials"),
         (Client::builder("http://host").bearer(""), "empty token"),
         (
+            Client::builder("http://host").on_behalf_of(""),
+            "empty on_behalf_of",
+        ),
+        (
+            Client::builder("http://host").on_behalf_of("bad token"),
+            "whitespace in on_behalf_of",
+        ),
+        (
             Client::builder("http://host").timeout(Duration::ZERO),
             "zero timeout",
         ),
@@ -73,6 +81,42 @@ async fn the_builder_refuses_bad_settings_before_sending() {
         assert!(!err.request_sent(), "{why}");
         assert!(!err.to_string().contains("pw"), "{why}");
     }
+}
+
+#[tokio::test]
+async fn on_behalf_of_header_is_sent_only_when_configured() {
+    let mock = Mock::start(vec![ok(), ok(), ok(), ok()]).await;
+    let base = Client::builder(&mock.url)
+        .bearer("tok-worker")
+        .build()
+        .unwrap();
+    base.health().await.unwrap();
+
+    let delegated = base.with_on_behalf_of("tok-alice").unwrap();
+    delegated.health().await.unwrap();
+
+    // Base client remains untouched and without_on_behalf_of clears the header.
+    base.health().await.unwrap();
+    delegated.without_on_behalf_of().health().await.unwrap();
+
+    let seen = mock.seen();
+    assert_eq!(seen.len(), 4);
+    assert_eq!(seen[0].header("bfm-on-behalf-of"), None);
+    assert_eq!(seen[1].header("bfm-on-behalf-of"), Some("tok-alice"));
+    assert_eq!(seen[2].header("bfm-on-behalf-of"), None);
+    assert_eq!(seen[3].header("bfm-on-behalf-of"), None);
+
+    let builder_set = Client::builder(&mock.url)
+        .on_behalf_of("tok-bob")
+        .build()
+        .unwrap();
+    builder_set.health().await.unwrap();
+    assert_eq!(mock.seen()[4].header("bfm-on-behalf-of"), Some("tok-bob"));
+
+    assert_eq!(
+        base.with_on_behalf_of("has space").unwrap_err().kind(),
+        ErrorKind::Config
+    );
 }
 
 #[tokio::test]

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Literal, TypeVar
 
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from ._base import WireModel
 from ._errors import InvalidRequestError
 from ._models import IngestItem, MemoryLink, MemorySource
 
-M = TypeVar("M", bound=WireModel)
+M = TypeVar("M", bound=BaseModel)
 
 
 class MemoryWrite(WireModel):

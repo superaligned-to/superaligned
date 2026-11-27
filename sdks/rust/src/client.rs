@@ -11,7 +11,17 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) struct Config {
     pub(crate) base: Url,
     pub(crate) bearer: Option<String>,
+    pub(crate) on_behalf_of: Option<String>,
     pub(crate) timeout: Duration,
+}
+
+fn validate_on_behalf_of(token_id: &str) -> Result<(), Error> {
+    if token_id.is_empty() || token_id.bytes().any(|b| !b.is_ascii_graphic()) {
+        return Err(Error::config(
+            "on_behalf_of must be a non-empty token id of printable ASCII characters",
+        ));
+    }
+    Ok(())
 }
 
 /// A handle to one BFM server.
@@ -31,6 +41,7 @@ impl Client {
         ClientBuilder {
             base_url: base_url.into(),
             bearer: None,
+            on_behalf_of: None,
             timeout: DEFAULT_TIMEOUT,
         }
     }
@@ -43,7 +54,50 @@ impl Client {
         let cfg = Config {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
+            on_behalf_of: self.cfg.on_behalf_of.clone(),
             timeout,
+        };
+        Self {
+            http: self.http.clone(),
+            cfg: Arc::new(cfg),
+        }
+    }
+
+    /// A client for the same server that sends `BFM-On-Behalf-Of: <token_id>` on every call.
+    ///
+    /// Used by a service token with `delegate` to act within the intersection of its
+    /// own grants and the origin token's grants, attributing writes to the origin token.
+    /// Shares the connection pool with this client.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when `token_id` is empty
+    /// or contains whitespace or non-ASCII characters.
+    pub fn with_on_behalf_of(&self, token_id: impl Into<String>) -> Result<Self, Error> {
+        let token_id = token_id.into();
+        validate_on_behalf_of(&token_id)?;
+        let cfg = Config {
+            base: self.cfg.base.clone(),
+            bearer: self.cfg.bearer.clone(),
+            on_behalf_of: Some(token_id),
+            timeout: self.cfg.timeout,
+        };
+        Ok(Self {
+            http: self.http.clone(),
+            cfg: Arc::new(cfg),
+        })
+    }
+
+    /// A client for the same server without a `BFM-On-Behalf-Of` header.
+    ///
+    /// Shares the connection pool with this client.
+    #[must_use]
+    pub fn without_on_behalf_of(&self) -> Self {
+        let cfg = Config {
+            base: self.cfg.base.clone(),
+            bearer: self.cfg.bearer.clone(),
+            on_behalf_of: None,
+            timeout: self.cfg.timeout,
         };
         Self {
             http: self.http.clone(),
@@ -58,6 +112,7 @@ impl fmt::Debug for Client {
             .field("base", &self.cfg.base.as_str())
             .field("timeout", &self.cfg.timeout)
             .field("bearer", &self.cfg.bearer.as_ref().map(|_| "<redacted>"))
+            .field("on_behalf_of", &self.cfg.on_behalf_of)
             .finish()
     }
 }
@@ -67,6 +122,7 @@ impl fmt::Debug for Client {
 pub struct ClientBuilder {
     base_url: String,
     bearer: Option<String>,
+    on_behalf_of: Option<String>,
     timeout: Duration,
 }
 
@@ -75,6 +131,13 @@ impl ClientBuilder {
     #[must_use]
     pub fn bearer(mut self, token: impl Into<String>) -> Self {
         self.bearer = Some(token.into());
+        self
+    }
+
+    /// Send `BFM-On-Behalf-Of: <token_id>` with every call for a delegating token.
+    #[must_use]
+    pub fn on_behalf_of(mut self, token_id: impl Into<String>) -> Self {
+        self.on_behalf_of = Some(token_id.into());
         self
     }
 
@@ -90,8 +153,8 @@ impl ClientBuilder {
     /// # Errors
     ///
     /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when the base URL is
-    /// not an `http` or `https` URL without credentials, the token is empty, or
-    /// the timeout is zero.
+    /// not an `http` or `https` URL without credentials, the token is empty,
+    /// `on_behalf_of` is not a valid token id, or the timeout is zero.
     pub fn build(self) -> Result<Client, Error> {
         let mut base = Url::parse(&self.base_url)
             .map_err(|_| Error::config("the base url is not a valid url"))?;
@@ -108,6 +171,9 @@ impl ClientBuilder {
         if self.bearer.as_deref().is_some_and(str::is_empty) {
             return Err(Error::config("the bearer token is empty"));
         }
+        if let Some(token_id) = &self.on_behalf_of {
+            validate_on_behalf_of(token_id)?;
+        }
         if self.timeout.is_zero() {
             return Err(Error::config("the timeout is zero"));
         }
@@ -121,6 +187,7 @@ impl ClientBuilder {
             cfg: Arc::new(Config {
                 base,
                 bearer: self.bearer,
+                on_behalf_of: self.on_behalf_of,
                 timeout: self.timeout,
             }),
         })
@@ -132,6 +199,7 @@ impl fmt::Debug for ClientBuilder {
         f.debug_struct("ClientBuilder")
             .field("timeout", &self.timeout)
             .field("bearer", &self.bearer.as_ref().map(|_| "<redacted>"))
+            .field("on_behalf_of", &self.on_behalf_of)
             .finish_non_exhaustive()
     }
 }

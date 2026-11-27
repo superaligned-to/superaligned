@@ -2,6 +2,7 @@
 
 mod client;
 mod graph;
+mod graphs;
 mod ingest;
 mod memories;
 mod recalls;

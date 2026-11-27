@@ -33,6 +33,7 @@ def run(
     call: Callable[[Any], Any],
     *,
     bearer: str | None = None,
+    on_behalf_of: str | None = None,
     timeout: float = 5.0,
 ) -> tuple[Any, Seen]:
     seen = Seen()
@@ -46,6 +47,7 @@ def run(
         with bfm.Client(
             "http://bfm.test",
             bearer=bearer,
+            on_behalf_of=on_behalf_of,
             timeout=timeout,
             httpx_transport=mock,
         ) as client:
@@ -57,6 +59,7 @@ def run(
         async with bfm.AsyncClient(
             "http://bfm.test",
             bearer=bearer,
+            on_behalf_of=on_behalf_of,
             timeout=timeout,
             httpx_transport=mock,
         ) as client:

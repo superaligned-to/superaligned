@@ -85,15 +85,18 @@ impl Client {
         Ok(url)
     }
 
-    pub(crate) async fn send<T: DeserializeOwned>(&self, call: Call) -> Result<T, Error> {
+    async fn send_raw(&self, call: Call, accept_header: &str) -> Result<(u16, Vec<u8>), Error> {
         let url = self.url(&call)?;
         let mut req = self
             .http
             .request(call.op.verb.method(), url)
             .timeout(self.cfg.timeout)
-            .header(ACCEPT, "application/json");
+            .header(ACCEPT, accept_header);
         if let Some(token) = &self.cfg.bearer {
             req = req.bearer_auth(token);
+        }
+        if let Some(origin) = &self.cfg.on_behalf_of {
+            req = req.header("BFM-On-Behalf-Of", origin);
         }
         req = match call.body {
             Some(bytes) => req.header(CONTENT_TYPE, "application/json").body(bytes),
@@ -116,11 +119,21 @@ impl Client {
             buf.extend_from_slice(&chunk);
         }
         if call.accept.contains(&status) {
-            return serde_json::from_slice(&buf).map_err(|e| Error::decode(status, &e));
+            return Ok((status, buf));
         }
         if (200..400).contains(&status) {
             return Err(Error::unexpected_status(status));
         }
         Err(Error::from_response(status, retry_after, &buf))
+    }
+
+    pub(crate) async fn send<T: DeserializeOwned>(&self, call: Call) -> Result<T, Error> {
+        let (status, buf) = self.send_raw(call, "application/json").await?;
+        serde_json::from_slice(&buf).map_err(|e| Error::decode(status, &e))
+    }
+
+    pub(crate) async fn send_text(&self, call: Call, accept_header: &str) -> Result<String, Error> {
+        let (status, buf) = self.send_raw(call, accept_header).await?;
+        String::from_utf8(buf).map_err(|_| Error::decode_text(status))
     }
 }

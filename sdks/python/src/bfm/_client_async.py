@@ -15,6 +15,7 @@ from ._core import (
     make_request,
     settings,
 )
+from ._graphs_async import AsyncGraphs
 from ._models import Health
 from ._resources_async import (
     AsyncIngest,
@@ -34,9 +35,10 @@ class AsyncClient:
     when you are done. It is safe to share between tasks. It never retries,
     follows redirects, logs or reads the environment.
 
-    ``bearer`` is sent only when set and is hidden from ``repr``. ``timeout`` is
-    the overall limit of one call in seconds. ``httpx_transport`` is for tests
-    and custom networking.
+    ``bearer`` is sent only when set and is hidden from ``repr``. ``on_behalf_of``
+    sends ``BFM-On-Behalf-Of`` for delegating service tokens. ``timeout`` is the
+    overall limit of one call in seconds. ``httpx_transport`` is for tests and
+    custom networking.
     """
 
     def __init__(
@@ -44,19 +46,28 @@ class AsyncClient:
         base_url: str,
         *,
         bearer: str | None = None,
+        on_behalf_of: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
         httpx_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._cfg = settings(base_url, bearer, timeout)
+        self._cfg = settings(base_url, bearer, timeout, on_behalf_of=on_behalf_of)
         self._transport: AsyncTransport = HttpxAsyncTransport(httpx_transport)
         self.memories = AsyncMemories(self)
         self.recalls = AsyncRecalls(self)
         self.turns = AsyncTurns(self)
         self.ingest = AsyncIngest(self)
+        self.graphs = AsyncGraphs(self)
 
-    async def health(self, *, timeout: float | None = None) -> Health:
+    async def health(
+        self,
+        *,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> Health:
         """Check that the server is up."""
-        call = build_call("GET", "/v1/health", Health.model_validate_json)
+        call = build_call(
+            "GET", "/v1/health", Health.model_validate_json, on_behalf_of=on_behalf_of
+        )
         return await self.call(call, timeout=timeout)
 
     async def call(self, call: Call[T], *, timeout: float | None) -> T:
