@@ -13,53 +13,35 @@ use crate::server_guard::{locked, serve_lock_path};
 use crate::sys::Sys;
 
 pub fn usage() -> Vec<String> {
-    let mut v: Vec<String> = [
+    [
         "usage: bfm <command> [options]",
         "",
-        "  --version                 print the bfm version",
-        "  init                      interactive setup, writes bfm.toml",
-        "  serve [--no-worker]       start the local HTTP and MCP server in the foreground; --no-worker serves writes, reads and recall with no model and answers ingestion with 503",
-        "  start|stop|restart        run that server as a background daemon",
-        "  status                    is the background server up, and is it answering",
-        "  service install|uninstall|restart|status",
-        "                            run that server as a macOS launchd agent that survives reboots",
-        "  doctor [--verify [--rate]] [--probe-hooks [--with-prompt]]",
-        "                            check local service and model configuration; --verify sends one synthetic call per model route after disclosing it; --probe-hooks sends a synthetic event through each installed aclp hook",
-        "  memories",
-        "                            list memories available to the local access context",
-        "  install <harness>         install the aclp hook and register BFM with it",
+        "  init                 interactive setup, writes bfm.toml",
+        "  serve [--no-worker]  run HTTP/MCP server in foreground",
+        "  start|stop|restart   manage background daemon",
+        "  status               check background server health",
+        "  service <action>     manage launchd agent (install|uninstall|restart|status)",
+        "  doctor               check config, models (--verify), hooks (--probe-hooks)",
+        "  install <harness>    register BFM and aclp hook with a harness",
+        "  memories             list memories visible to local access",
+        "  alias <action>       list or remove entity aliases",
+        "  ingest               enqueue JSON/NDJSON items (--file, --stream)",
+        "  ingest-log           print ingest log as JSONL",
+        "  ingest-queue         inspect, retry, or purge extraction queue",
+        "  embeddings rebuild   re-embed records in current model space",
+        "  sources backfill     rebuild source turns from ingest log",
+        "  export               stream memories and ledgers as JSONL",
+        "  purge                remove expired invisible records",
+        "  backup <action>      snapshot, list, verify, or restore store",
+        "  postgres <action>    manage embedded Postgres (install|status|upgrade)",
+        "  openapi              print or write OpenAPI spec (--write <path>)",
+        "",
+        "  --config <path>      config file (default ./bfm.toml, ~/.bfm/bfm.toml)",
+        "  --version            print bfm version",
     ]
     .iter()
     .map(|s| (*s).to_owned())
-    .collect();
-    v.extend(
-        [
-            "  purge                     remove confirmed, long-invisible records from disk",
-            "  alias list|remove <name>",
-            "                            list entity aliases, or remove one and restore the previous target",
-            "  embeddings rebuild [--batch <n>] [--dry-run] [--prune-old]",
-            "                            embed every memory in the configured embedding model's space",
-            "  sources backfill [--batch <n>] [--dry-run]",
-            "                            rebuild source turns from the ingest log and link memories to them",
-            "  ingest [--file <path>] [--stream]",
-            "                            send JSON or NDJSON items to the ingest queue of the running daemon",
-            "  ingest-log              print ingest log entries, newest first, as JSONL",
-            "  openapi [--write <path>]",
-            "                            print the OpenAPI document generated from the route table",
-            "  ingest-queue [list|stats|retry|purge]",
-            "                            show the work queue that feeds extraction, retry the failed items or purge done ones",
-            "  export                    stream memories and ledgers as JSONL",
-            "  backup now|list|verify <id>|restore <id> [--into <config>] [--dry-run]",
-            "                            snapshot the store, list or check snapshots, or restore one",
-            "  postgres install|status|upgrade",
-            "                            manage the pinned embedded PostgreSQL",
-            "",
-            "  --config <path>           config file (default ./bfm.toml, then ~/.bfm/bfm.toml)",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned()),
-    );
-    v
+    .collect()
 }
 
 const STORE_BOUND: [&str; 6] = [
