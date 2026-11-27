@@ -165,10 +165,20 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     assert_eq!(doc_json["node_types"].as_array().map(Vec::len), Some(2));
     assert_eq!(doc_json["edge_types"].as_array().map(Vec::len), Some(1));
 
-    let (st, _, raw_toml) =
-        req(port, "GET", "/v1/graphs/onto_app/ontology?format=toml", None, None).await;
+    let (st, _, raw_toml) = req(
+        port,
+        "GET",
+        "/v1/graphs/onto_app/ontology?format=toml",
+        None,
+        None,
+    )
+    .await;
     assert_eq!(st, 200, "{}", raw_toml.body);
-    assert!(raw_toml.body.contains("[[entity_types]]"), "{}", raw_toml.body);
+    assert!(
+        raw_toml.body.contains("[[entity_types]]"),
+        "{}",
+        raw_toml.body
+    );
     assert!(raw_toml.body.contains("works_on"), "{}", raw_toml.body);
 
     // Re-import via raw application/toml body
@@ -270,7 +280,14 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
             }
         ]
     });
-    let (st, m1, _) = req(port, "POST", "/v1/graphs/team_graph/mutate", Some(&batch), None).await;
+    let (st, m1, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/team_graph/mutate",
+        Some(&batch),
+        None,
+    )
+    .await;
     assert_eq!(st, 200, "{m1}");
     assert_eq!(m1["idempotent_replay"], false);
     let rev1 = m1["revision"].as_i64().unwrap_or(0);
@@ -283,8 +300,14 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     assert!(!e1_id.is_empty());
 
     // Idempotent replay returns same results without advancing revision
-    let (st, m1_replay, _) =
-        req(port, "POST", "/v1/graphs/team_graph/mutate", Some(&batch), None).await;
+    let (st, m1_replay, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/team_graph/mutate",
+        Some(&batch),
+        None,
+    )
+    .await;
     assert_eq!(st, 200, "{m1_replay}");
     assert_eq!(m1_replay["idempotent_replay"], true);
     assert_eq!(m1_replay["revision"], rev1);
@@ -716,6 +739,135 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
             Some(admin_tok),
         )
         .await;
+    }
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mismatching_revision() {
+    let admin_tok = "tok-pinned-admin-111111111111111111111111";
+    let pin_only_tok = "tok-pinned-only-2222222222222222222222222";
+    let both_tok = "tok-pinned-both-3333333333333333333333333";
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [{"id": "u1", "kind": "user", "name": "U1"}],
+        "tokens": [
+            {
+                "id": "adm",
+                "user": "u1",
+                "hash": token_hash(admin_tok),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+            },
+            {
+                "id": "pin-only",
+                "user": "u1",
+                "hash": token_hash(pin_only_tok),
+                "grants": {"pinned_g": ["read"]}
+            },
+            {
+                "id": "both",
+                "user": "u1",
+                "hash": token_hash(both_tok),
+                "grants": {"pinned_g": ["read"], "onto_g": ["read"]}
+            }
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "onto_g", "ontology": "metamodel"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    let rev1 = json!({
+        "node_types": [{"name": "person", "properties": [{"name": "name", "value_type": "string", "required": true}]}],
+        "edge_types": []
+    });
+    let (st, rev1_out, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/onto_g/ontology/import",
+        Some(&rev1),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{rev1_out}");
+    let rev1_num = rev1_out["revision"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("revision missing in {rev1_out}"));
+
+    let rev2 = json!({
+        "node_types": [{"name": "robot", "properties": [{"name": "serial", "value_type": "string", "required": true}]}],
+        "edge_types": []
+    });
+    let (st, rev2_out, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/onto_g/ontology/import",
+        Some(&rev2),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{rev2_out}");
+    let rev2_num = rev2_out["revision"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("revision missing in {rev2_out}"));
+    assert_ne!(rev1_num, rev2_num);
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "pinned_g", "ontology": {"graph": "onto_g", "revision": rev1_num}})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+
+    // Caller with Read on pinned_g only (missing Read on onto_g) must get 403.
+    let (st, v, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pinned_g/ontology",
+        None,
+        Some(pin_only_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "expected 403 without Read on r.graph: {v}");
+
+    // Mismatching ?revision= must be rejected with 400.
+    let (st, v, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/pinned_g/ontology?revision={rev2_num}"),
+        None,
+        Some(both_tok),
+    )
+    .await;
+    assert_eq!(st, 400, "expected 400 on mismatching ?revision=: {v}");
+
+    // Matching ?revision= or omitted revision uses the pinned revision cleanly.
+    for target in [
+        "/v1/graphs/pinned_g/ontology".to_owned(),
+        format!("/v1/graphs/pinned_g/ontology?revision={rev1_num}"),
+    ] {
+        let (st, doc, _) = req(port, "GET", &target, None, Some(both_tok)).await;
+        assert_eq!(st, 200, "{target}: {doc}");
+        let names: Vec<&str> = doc["node_types"]
+            .as_array()
+            .unwrap_or_else(|| panic!("node_types"))
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["person"], "{target}: {doc}");
     }
 
     live.stop().await;
