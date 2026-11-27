@@ -3,10 +3,13 @@ mod admin_views;
 pub mod agent;
 pub mod agent_conv;
 pub mod agent_search;
+mod graph_algo;
 mod graph_projections;
 mod graphs;
+mod graphs_search;
 mod mcp;
 mod ops;
+mod worker_routes;
 
 use std::sync::Arc;
 
@@ -131,7 +134,16 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
             if let Some(r) = graph_projections::handle(self, call).await {
                 return r;
             }
+            if let Some(r) = graphs_search::handle(self, call).await {
+                return r;
+            }
             if let Some(r) = graphs::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = graph_algo::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = worker_routes::handle(self, call).await {
                 return r;
             }
             if let Some(r) = agent::handle(self, call).await {

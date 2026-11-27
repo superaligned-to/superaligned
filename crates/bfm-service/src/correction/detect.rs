@@ -102,7 +102,7 @@ pub enum CorrectionMatch {
     Unavailable(String),
 }
 
-fn provenance_matches(file: &MemoryFile, sessions: &[String]) -> bool {
+pub fn provenance_matches(file: &MemoryFile, sessions: &[String]) -> bool {
     file.frontmatter
         .get("sources")
         .and_then(Value::as_array)

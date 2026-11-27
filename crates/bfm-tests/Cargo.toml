@@ -46,6 +46,14 @@ path = "tests/wire/graph_routes.rs"
 name = "wire_graph_projections"
 path = "tests/wire/graph_projections.rs"
 
+[[test]]
+name = "wire_graph_algo_routes"
+path = "tests/wire/graph_algo_routes.rs"
+
+[[test]]
+name = "wire_search_routes"
+path = "tests/wire/search_routes.rs"
+
 
 [[test]]
 name = "wire_search_golden"
@@ -252,3 +260,7 @@ path = "tests/wire/openapi_responses.rs"
 [[test]]
 name = "wire_token_auth"
 path = "tests/wire/token_auth.rs"
+
+[[test]]
+name = "wire_worker_routes"
+path = "tests/wire/worker_routes.rs"

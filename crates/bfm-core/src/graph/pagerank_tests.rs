@@ -485,3 +485,28 @@ fn a_negative_or_non_finite_edge_type_weight_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_cancelled_run_returns_no_scores() {
+    let v = view(&["a", "b"], &[arc("a", "b", "x"), arc("b", "a", "x")]);
+    let opts = PageRankOptions {
+        damping: 0.85,
+        tolerance: 0.0,
+        max_iters: 100,
+        max_nodes: 10,
+        max_edges: 10,
+        edge_weights: BTreeMap::new(),
+    };
+    let seeds = [seed("a", 1.0)];
+    let polls = std::cell::Cell::new(0);
+    let cancel = || {
+        polls.set(polls.get() + 1);
+        polls.get() > 3
+    };
+    assert_eq!(
+        pagerank_until(&v, &seeds, &opts, &cancel),
+        Err(PageRankError::Cancelled)
+    );
+    assert_eq!(polls.get(), 4, "stopped on the first poll that said so");
+    assert!(pagerank_until(&v, &seeds, &opts, &|| false).is_ok());
+}

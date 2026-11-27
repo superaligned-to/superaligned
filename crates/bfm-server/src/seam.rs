@@ -185,4 +185,11 @@ pub trait Auth: Send + Sync + 'static {
         head: &'a Head,
         url: &'a ParsedUrl,
     ) -> Fut<'a, Result<Admitted<Self::Principal>, Reply>>;
+
+    /// Resolves a stored token id (e.g. from `BFM-On-Behalf-Of`) to its live
+    /// access, or `None` when the token does not exist, is revoked, or belongs
+    /// to a disabled user.
+    fn resolve<'a>(&'a self, _token_id: &'a str) -> Fut<'a, Result<Option<Access>, Reply>> {
+        Box::pin(async { Ok(None) })
+    }
 }

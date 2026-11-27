@@ -3,10 +3,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use bfm_core::access::{Lifecycle, Permit, Read};
+use bfm_core::graph::types::Node;
 use bfm_core::json::num;
 use bfm_core::pagination::PageRequest;
 use bfm_core::search::collapse::{
     COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
+};
+use bfm_core::search::nodes::{
+    Condition, is_visible, matches as node_matches, order as node_order,
 };
 use bfm_core::source_turn::linked_turn_ids;
 use bfm_core::temporal::{is_current, is_indexable};
@@ -38,6 +42,24 @@ pub struct CountRequest {
     pub until: Option<Value>,
 }
 
+/// The moment a node read looks at: a graph revision, an instant, or both.
+/// With neither it is the open versions as of now.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NodeView {
+    pub revision: Option<i64>,
+    pub as_of_ms: Option<f64>,
+}
+
+/// A structured query over the nodes of a graph.
+#[derive(Clone, Debug)]
+pub struct NodeQuery {
+    pub kind: Option<String>,
+    pub conditions: Vec<Condition>,
+    /// A property path and whether it sorts descending; ids order the rest.
+    pub order_by: Option<(String, bool)>,
+    pub limit: usize,
+}
+
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn locator_contained(locator: &str) -> bool {
@@ -46,7 +68,77 @@ fn locator_contained(locator: &str) -> bool {
     !(absolute || bad)
 }
 
+pub(crate) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<(), Fault> {
+    if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
+        return Err(Fault::unavailable("query exceeded timeout_ms"));
+    }
+    Ok(())
+}
+
 impl<S: StorageLike + 'static> MemoryService<S> {
+    /// The nodes a result may name at `view`: not retracted, and valid at the
+    /// instant asked about (now, when none was).
+    ///
+    /// # Errors
+    ///
+    /// The store's failure, when it cannot read the revision, or unavailable
+    /// when `deadline` expires.
+    pub(crate) async fn visible_nodes(
+        &self,
+        view: NodeView,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Vec<Node>, Fault> {
+        check_deadline(deadline)?;
+        let at = view.as_of_ms.unwrap_or_else(|| (self.clock.wall_ms)());
+        let nodes = self.storage.nodes_at(view.revision).await?;
+        let mut visible = Vec::with_capacity(nodes.len());
+        for (idx, node) in nodes.into_iter().enumerate() {
+            if idx & 255 == 0 {
+                check_deadline(deadline)?;
+            }
+            if is_visible(&node, at) {
+                visible.push(node);
+            }
+        }
+        Ok(visible)
+    }
+
+    /// Nodes of one type whose properties satisfy a filter, in the order asked
+    /// for, at most `limit` of them.
+    ///
+    /// # Errors
+    ///
+    /// The store's failure, when it cannot read the revision, or unavailable
+    /// when `deadline` expires.
+    pub async fn query_nodes(
+        &self,
+        _p: Permit<'_, Read>,
+        view: NodeView,
+        query: &NodeQuery,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Vec<Node>, Fault> {
+        if query.limit == 0 {
+            return Ok(Vec::new());
+        }
+        let nodes = self.visible_nodes(view, deadline).await?;
+        let mut matched = Vec::new();
+        for (idx, node) in nodes.into_iter().enumerate() {
+            if idx & 255 == 0 {
+                check_deadline(deadline)?;
+            }
+            if query.kind.as_deref().is_none_or(|k| node.kind == k)
+                && node_matches(&node.properties, &query.conditions)
+            {
+                matched.push(node);
+            }
+        }
+        if let Some((by, descending)) = &query.order_by {
+            matched.sort_by(|a, b| node_order(a, b, by, *descending));
+        }
+        matched.truncate(query.limit);
+        Ok(matched)
+    }
+
     /// Groups `items`, each an id and its content, by near-duplicate.
     pub async fn duplicate_groups(
         &self,
