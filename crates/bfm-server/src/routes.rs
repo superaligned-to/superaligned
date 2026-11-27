@@ -42,6 +42,15 @@ impl Need {
         match self {
             Self::Open => Ok(()),
             Self::Graph(scope) => access.require(scope, graph),
+            Self::Catalog(CatalogScope::GraphCreate) => {
+                if access.catalog.has(CatalogScope::GraphCreate)
+                    || access.catalog.has(CatalogScope::Admin)
+                {
+                    Ok(())
+                } else {
+                    access.require_catalog(CatalogScope::GraphCreate)
+                }
+            }
             Self::Catalog(scope) => access.require_catalog(scope),
         }
     }
@@ -65,6 +74,13 @@ const fn admin(key: &'static str) -> Route {
     Route {
         key,
         need: Need::Catalog(CatalogScope::Admin),
+    }
+}
+
+const fn graph_create(key: &'static str) -> Route {
+    Route {
+        key,
+        need: Need::Catalog(CatalogScope::GraphCreate),
     }
 }
 
@@ -135,7 +151,7 @@ pub const ROUTES: [Route; 44] = [
     lifecycle("POST /v1/corrections/{id}/undo"),
     erase("POST /v1/purges"),
     admin("GET /v1/graphs"),
-    admin("POST /v1/graphs"),
+    graph_create("POST /v1/graphs"),
     read("GET /v1/graphs/{graph}"),
     admin("DELETE /v1/graphs/{graph}"),
     read("GET /v1/graphs/{graph}/nodes"),
@@ -159,10 +175,7 @@ pub struct PathParams<'k> {
 impl<'k> PathParams<'k> {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&'k str> {
-        self.pairs
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map(|(_, v)| *v)
+        self.pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
     }
 
     #[must_use]
@@ -217,7 +230,10 @@ fn bind<'k>(pattern: &'static str, key: &'k str) -> Option<PathParams<'k>> {
 /// The route `key` (`METHOD /path`) hits and the path parameters it carries.
 /// Literal segments always win over parameter segments.
 #[must_use]
-pub fn match_route<'r, 'k>(routes: &'r [Route], key: &'k str) -> Option<(&'r Route, PathParams<'k>)> {
+pub fn match_route<'r, 'k>(
+    routes: &'r [Route],
+    key: &'k str,
+) -> Option<(&'r Route, PathParams<'k>)> {
     if let Some(exact) = routes.iter().find(|r| r.key == key) {
         return Some((exact, PathParams::default()));
     }
@@ -306,6 +322,25 @@ mod tests {
                 route.key
             );
         }
+        let creator = Access {
+            catalog: bfm_core::access::CatalogScopes::default().with(CatalogScope::GraphCreate),
+            ..reader.clone()
+        };
+        assert!(
+            Need::Catalog(CatalogScope::GraphCreate)
+                .check(&creator, &graph)
+                .is_ok()
+        );
+        assert!(
+            Need::Catalog(CatalogScope::GraphCreate)
+                .check(&full, &graph)
+                .is_ok()
+        );
+        assert!(
+            Need::Catalog(CatalogScope::Admin)
+                .check(&creator, &graph)
+                .is_err()
+        );
         assert_eq!(Need::parse("root"), None);
     }
 }

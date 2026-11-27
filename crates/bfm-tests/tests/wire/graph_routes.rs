@@ -943,3 +943,134 @@ async fn put_vectors_rejects_configured_embedding_space_and_keeps_client_spaces_
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_graphs_accepts_graph_create_or_admin_scope() {
+    let admin_tok = "adm-create-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    let creator_tok = "crt-create-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    let reader_tok = "rdr-create-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [
+            {"id": "adm", "kind": "user", "name": "Admin"},
+            {"id": "crt", "kind": "user", "name": "Creator"},
+            {"id": "rdr", "kind": "user", "name": "Reader"}
+        ],
+        "tokens": [
+            {"id": "t-adm", "user": "adm", "hash": token_hash(admin_tok), "catalog": ["admin"], "grants": {}},
+            {"id": "t-crt", "user": "crt", "hash": token_hash(creator_tok), "catalog": ["graph-create"], "grants": {}},
+            {"id": "t-rdr", "user": "rdr", "hash": token_hash(reader_tok), "catalog": [], "grants": {"*": ["read"]}}
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, body, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_by_creator", "ontology": "none"})),
+        Some(creator_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "graph-create should create graph: {body}");
+
+    let (st, list_denied, _) = req(port, "GET", "/v1/graphs", None, Some(creator_tok)).await;
+    assert_eq!(st, 403, "graph-create must not list graphs: {list_denied}");
+
+    let (st, del_denied, _) = req(
+        port,
+        "DELETE",
+        "/v1/graphs/g_by_creator",
+        None,
+        Some(creator_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "graph-create must not drop graphs: {del_denied}");
+
+    let (st, rdr_denied, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_by_reader", "ontology": "none"})),
+        Some(reader_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "reader must not create graphs: {rdr_denied}");
+
+    let (st, adm_ok, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_by_admin", "ontology": "none"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "admin should still create graphs: {adm_ok}");
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_cursor_does_not_leak_across_restarted_services() {
+    let (live1, _dir1) = start(json!({})).await;
+    let port1 = live1.port();
+    for text in ["cursor probe one", "cursor probe two"] {
+        let (st, body, _) = req(
+            port1,
+            "POST",
+            "/v1/memories",
+            Some(&json!({"content": text, "category": "fact"})),
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{body}");
+    }
+    let (st, page1, _) = req(
+        port1,
+        "POST",
+        "/mcp",
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "memory_search", "arguments": {"text": "cursor probe", "limit": 1}}
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{page1}");
+    let text_payload = page1["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing text payload: {page1}"));
+    let parsed_page: Value =
+        serde_json::from_str(text_payload).unwrap_or_else(|e| panic!("{e}: {text_payload}"));
+    let cursor = parsed_page["nextCursor"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing nextCursor: {parsed_page}"))
+        .to_owned();
+    live1.stop().await;
+
+    let (live2, _dir2) = start(json!({})).await;
+    let port2 = live2.port();
+    let (st, page2, _) = req(
+        port2,
+        "POST",
+        "/mcp",
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "memory_search", "arguments": {"text": "cursor probe", "limit": 1, "cursor": cursor}}
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{page2}");
+    assert!(
+        page2.get("error").is_some(),
+        "cursor from previous instance must be rejected on new instance: {page2}"
+    );
+    live2.stop().await;
+}

@@ -632,7 +632,6 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
     live.stop().await;
 }
 
-
 #[tokio::test(flavor = "multi_thread")]
 async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surfaces() {
     let other_secret = "oth-3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d";
@@ -719,8 +718,18 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     assert_eq!(mcp_body["error"]["data"]["code"], "forbidden", "{mcp_body}");
 
     // 2. Read-only token on `default` can read, gets 403 on write/lifecycle/erase/admin.
-    assert_eq!(send(port, &get("/v1/memories"), &bearer(read_only_secret)).await.status, 200);
-    assert_eq!(send(port, &get("/v1/settings"), &bearer(read_only_secret)).await.status, 403);
+    assert_eq!(
+        send(port, &get("/v1/memories"), &bearer(read_only_secret))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        send(port, &get("/v1/settings"), &bearer(read_only_secret))
+            .await
+            .status,
+        403
+    );
     assert_eq!(
         send(
             port,
@@ -758,7 +767,9 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     .await;
     assert_eq!(write_res.status, 200, "{}", write_res.body);
     let written: Value = serde_json::from_str(&write_res.body).unwrap_or(Value::Null);
-    let id = written["id"].as_str().unwrap_or_else(|| panic!("{written}"));
+    let id = written["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{written}"));
     let read_back = send(
         port,
         &Req {
@@ -837,6 +848,77 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         assert_eq!(entry["actor"]["token"], "bob-full-default", "{entry}");
         assert_eq!(entry["graph"], "default", "{entry}");
     }
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_tools_list_filters_by_principal_graph_grants() {
+    let secret = "mcp-scope-4f1c9a7e2b6d4c0f8a3e5b7d9c1f2a4e6b8d0c2f";
+    let dir = temp_dir("bfm-mcp-tools-list-");
+    let raw = json!({
+        "data_dir": dir.path(),
+        "storage_driver": "postgres",
+        "database_url": dir.database_url(),
+        "embedding_driver": "none",
+        "listen_address": "127.0.0.1",
+        "auth_mode": "tokens",
+        "users": [
+            {"id": "ada", "kind": "user", "name": "Ada"},
+            {"id": "bob", "kind": "user", "name": "Bob"}
+        ],
+        "tokens": [
+            {"id": "ada-adm", "user": "ada", "hash": token_hash(ADMIN), "catalog": ["admin"], "grants": {}},
+            {
+                "id": "bob-scoped",
+                "user": "bob",
+                "hash": token_hash(secret),
+                "catalog": [],
+                "grants": {
+                    "default": ["read"],
+                    "other": ["read", "write"]
+                }
+            }
+        ]
+    });
+    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e}"));
+    let live = boot(
+        cfg,
+        BootOpts {
+            port: Some(0),
+            quiet: true,
+            ..BootOpts::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let port = live.port();
+
+    let res = send(
+        port,
+        &rpc("tools/list", "tools/list", json!({})),
+        &bearer(secret),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let body: Value = serde_json::from_str(&res.body).unwrap_or_else(|e| panic!("{e}"));
+    let tools = body["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tools array missing: {body}"));
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(names.contains(&"recall_run"), "{names:?}");
+    assert!(
+        !names.contains(&"memory_write"),
+        "write tool from another graph leaked on default graph: {names:?}"
+    );
+    assert!(
+        !names.contains(&"turn_observe"),
+        "observe tool from another graph leaked on default graph: {names:?}"
+    );
+    assert!(
+        !names.contains(&"memory_forget"),
+        "lifecycle tool leaked on read-only default graph: {names:?}"
+    );
 
     live.stop().await;
 }

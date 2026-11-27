@@ -1,4 +1,4 @@
-use bfm_core::access::{Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
+use bfm_core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
 use bfm_core::graph::types::{Edge, Node};
 use bfm_core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
 use bfm_core::temporal::{is_interval_valid_as_of, parse_instant};
@@ -493,9 +493,11 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         }
         "POST /v1/graphs" => {
             async {
-                let _admin = c
-                    .admin()
-                    .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
+                if !c.access.catalog.has(CatalogScope::GraphCreate)
+                    && !c.access.catalog.has(CatalogScope::Admin)
+                {
+                    return Err(Fail::new(403, "missing catalog scope: graph-create"));
+                }
                 let name = c
                     .body
                     .get("name")

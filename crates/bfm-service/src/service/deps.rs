@@ -95,7 +95,10 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) warming: std::sync::atomic::AtomicBool,
+    instance_id: u64,
 }
+
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
@@ -163,7 +166,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             sources: sources::SourceStore::default(),
             recorder,
             warming: std::sync::atomic::AtomicBool::new(false),
+            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
+    }
+
+    /// Unique identifier for this service instance across its lifetime.
+    #[must_use]
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
     }
 
     /// Waits for recall records queued so far to land, up to `deadline`.
@@ -280,5 +290,46 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.data_dir.clone(),
             namespace.to_owned(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse_config;
+    use crate::test_support::temp_dir;
+    use bfm_core::compat::Env;
+    use bfm_store::port::StorageLike;
+
+    #[tokio::test]
+    async fn instance_ids_are_strictly_unique_even_across_drops() {
+        let dir = temp_dir("memory-instance-id-");
+        let storage = Arc::new(dir.storage());
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &serde_json::json!({
+                "data_dir": dir.path(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+                "embedding_driver": "none",
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let id1 = {
+            let svc = MemoryService::open(ServiceDeps::new(cfg.clone(), Arc::clone(&storage)))
+                .unwrap_or_else(|e| panic!("{e}"));
+            svc.instance_id()
+        };
+        let id2 = MemoryService::open(ServiceDeps::new(cfg, storage))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .instance_id();
+        assert_ne!(id1, id2);
+        assert!(id2 > id1);
     }
 }
