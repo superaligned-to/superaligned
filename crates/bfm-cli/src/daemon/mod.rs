@@ -1,3 +1,7 @@
+pub mod inspect;
+#[cfg(test)]
+mod tests;
+
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,9 +11,12 @@ use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_service::config::Config;
 use serde_json::Value;
 
+pub use inspect::ManagedService;
+
 use crate::private_file::write_private;
 use crate::result::CommandResult;
-use crate::sys::now_ms;
+use crate::server_guard::serve_lock_path;
+use crate::sys::{Sys, now_ms};
 
 const POLL_MS: u64 = 100;
 const START_TIMEOUT_MS: f64 = 30_000.0;
@@ -53,6 +60,24 @@ pub trait Ops: Sync {
     fn log_tail(&self, log_path: &str) -> Vec<String>;
     fn now(&self) -> f64;
     fn wait(&self, ms: u64) -> impl Future<Output = ()> + Send;
+
+    fn serve_locked(&self, _home: &str) -> bool {
+        false
+    }
+
+    fn service_state(&self, _sys: &Sys, _config_path: &str) -> Option<ManagedService> {
+        None
+    }
+
+    fn restart_service(
+        &self,
+        _cfg: &Config,
+        _config_path: &str,
+        _sys: &Sys,
+        _svc: &ManagedService,
+    ) -> impl Future<Output = Option<CommandResult>> + Send {
+        async { None }
+    }
 }
 
 pub struct RealOps;
@@ -235,6 +260,30 @@ impl Ops for RealOps {
     fn wait(&self, ms: u64) -> impl Future<Output = ()> + Send {
         tokio::time::sleep(Duration::from_millis(ms))
     }
+
+    fn serve_locked(&self, home: &str) -> bool {
+        inspect::real_serve_locked(home)
+    }
+
+    fn service_state(&self, sys: &Sys, config_path: &str) -> Option<ManagedService> {
+        inspect::real_service_state(sys, config_path)
+    }
+
+    fn restart_service(
+        &self,
+        cfg: &Config,
+        config_path: &str,
+        sys: &Sys,
+        _svc: &ManagedService,
+    ) -> impl Future<Output = Option<CommandResult>> + Send {
+        let cfg = cfg.clone();
+        let config_path = config_path.to_owned();
+        let sys = sys.clone();
+        async move {
+            let argv = vec!["restart".to_owned()];
+            Some(crate::commands::service::run_service(&cfg, &argv, &config_path, &sys).await)
+        }
+    }
 }
 
 fn liveness_of(data_dir: &str, ops: &impl Ops) -> Liveness {
@@ -277,7 +326,7 @@ fn health_note(h: Health) -> &'static str {
     }
 }
 
-fn uptime_of(started_at: &str, now: f64) -> String {
+pub(crate) fn uptime_of(started_at: &str, now: f64) -> String {
     let ms = parse_instant(started_at).map_or(f64::NAN, |t| now - t);
     if !ms.is_finite() || ms < 0.0 {
         return "unknown".to_owned();
@@ -309,6 +358,216 @@ fn result(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
         err,
         linger: false,
     }
+}
+
+fn config_display(config_path: &str, sys: &Sys) -> String {
+    inspect::normalize_path(config_path, &sys.cwd)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn service_prefix(svc: &ManagedService) -> &'static str {
+    match svc {
+        ManagedService::Launchd { domain, .. } if domain == "system" => "sudo ",
+        ManagedService::Launchd { .. } | ManagedService::Systemd { .. } => "",
+    }
+}
+
+fn service_start_refusal(svc: &ManagedService, cfg: &Config) -> Vec<String> {
+    let prefix = service_prefix(svc);
+    let manager = match svc {
+        ManagedService::Launchd { domain, label, .. } => format!("launchd ({domain}, {label})"),
+        ManagedService::Systemd { unit, .. } => format!("systemd ({unit})"),
+    };
+    vec![
+        format!(
+            "BFM is managed by {manager} on {}:{}.",
+            cfg.listen_address, cfg.listen_port
+        ),
+        format!(
+            "Run `{prefix}bfm service restart` to restart it, or `{prefix}bfm service uninstall` first."
+        ),
+    ]
+}
+
+fn service_stop_guidance(svc: &ManagedService) -> Vec<String> {
+    let prefix = service_prefix(svc);
+    let manager = match svc {
+        ManagedService::Launchd { domain, label, .. } => format!("launchd ({domain}, {label})"),
+        ManagedService::Systemd { unit, .. } => format!("systemd ({unit})"),
+    };
+    vec![
+        format!("BFM is managed by {manager}, which restarts stopped processes."),
+        format!(
+            "Run `{prefix}bfm service uninstall` to stop and remove it, or `{prefix}bfm service restart` to restart it."
+        ),
+    ]
+}
+
+fn service_restart_fallback(svc: &ManagedService) -> String {
+    let prefix = service_prefix(svc);
+    format!("Run `{prefix}bfm service restart` to restart the service.")
+}
+
+fn answering_stop_guidance(cfg: &Config, locked: bool) -> Vec<String> {
+    if locked {
+        vec![
+            format!(
+                "BFM is running in the foreground (`bfm serve`) on {}:{}.",
+                cfg.listen_address, cfg.listen_port
+            ),
+            "Stop it with Ctrl-C in its terminal.".to_owned(),
+        ]
+    } else {
+        vec![
+            format!(
+                "BFM is answering on {}:{}, not managed by `bfm start` or a service.",
+                cfg.listen_address, cfg.listen_port
+            ),
+            "Stop the process listening on that port directly.".to_owned(),
+        ]
+    }
+}
+
+fn answering_restart_guidance(cfg: &Config, locked: bool) -> Vec<String> {
+    if locked {
+        vec![
+            format!(
+                "BFM is running in the foreground (`bfm serve`) on {}:{}.",
+                cfg.listen_address, cfg.listen_port
+            ),
+            "Stop it with Ctrl-C in its terminal and start it again.".to_owned(),
+        ]
+    } else {
+        vec![
+            format!(
+                "BFM is answering on {}:{}, not managed by `bfm start` or a service.",
+                cfg.listen_address, cfg.listen_port
+            ),
+            "Stop the process listening on that port before starting BFM again.".to_owned(),
+        ]
+    }
+}
+
+fn service_status(
+    cfg: &Config,
+    config_path: &str,
+    sys: &Sys,
+    svc: &ManagedService,
+    health: Health,
+    stale: Option<String>,
+) -> CommandResult {
+    let up = health == Health::Answering;
+    let log_path = server_log_path(&cfg.data_dir);
+    let config_line = format!("config: {}", config_display(config_path, sys));
+    let mut out = match svc {
+        ManagedService::Launchd {
+            domain,
+            label,
+            state,
+            pid,
+        } => {
+            let headline = if up {
+                "BFM is running and answering"
+            } else {
+                "BFM is loaded as a service but not answering"
+            };
+            let mut lines = vec![
+                headline.to_owned(),
+                format!("mode: service (launchd {domain})"),
+                format!("service: {label}"),
+                format!("state: {}", state.as_deref().unwrap_or("unknown")),
+                format!(
+                    "pid: {}",
+                    pid.map_or_else(|| "none".to_owned(), |p| p.to_string())
+                ),
+                format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
+                config_line,
+                format!("log: {log_path}"),
+                format!("health: {}", health_note(health)),
+            ];
+            if domain.starts_with("user/") {
+                lines.push(crate::commands::service::BOOT_NOTE.to_owned());
+            }
+            lines
+        }
+        ManagedService::Systemd { unit, active, pid } => {
+            let headline = if up {
+                "BFM is running and answering"
+            } else {
+                "BFM is installed as a service but not answering"
+            };
+            vec![
+                headline.to_owned(),
+                "mode: service (systemd user)".to_owned(),
+                format!("service: {unit}"),
+                format!("state: {active}"),
+                format!(
+                    "pid: {}",
+                    pid.map_or_else(|| "none".to_owned(), |p| p.to_string())
+                ),
+                format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
+                config_line,
+                format!("log: {log_path}"),
+                format!("health: {}", health_note(health)),
+            ]
+        }
+    };
+    if let Some(note) = stale {
+        out.push(note);
+    }
+    result(u32::from(!up), out, Vec::new())
+}
+
+fn serve_status(
+    cfg: &Config,
+    config_path: &str,
+    sys: &Sys,
+    locked: bool,
+    stale: Option<String>,
+) -> CommandResult {
+    let mode = if locked {
+        "foreground (serve)"
+    } else {
+        "external"
+    };
+    let mut out = vec![
+        "BFM is running and answering".to_owned(),
+        format!("mode: {mode}"),
+        format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
+        format!("config: {}", config_display(config_path, sys)),
+    ];
+    if locked {
+        out.push(format!("lock: {}", serve_lock_path(&sys.home).display()));
+    }
+    out.push(format!("log: {}", server_log_path(&cfg.data_dir)));
+    out.push(format!("health: {}", health_note(Health::Answering)));
+    if let Some(note) = stale {
+        out.push(note);
+    }
+    result(0, out, Vec::new())
+}
+
+fn locked_silent_status(
+    cfg: &Config,
+    config_path: &str,
+    sys: &Sys,
+    stale: Option<String>,
+) -> CommandResult {
+    let mut out = vec![
+        "BFM is not answering".to_owned(),
+        "mode: none on this port (serve.lock held under this home)".to_owned(),
+        format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
+        format!("config: {}", config_display(config_path, sys)),
+        format!("lock: {}", serve_lock_path(&sys.home).display()),
+        format!("health: {}", health_note(Health::Silent)),
+        "note: another server under this home holds serve.lock, or this config is starting up"
+            .to_owned(),
+    ];
+    if let Some(note) = stale {
+        out.push(note);
+    }
+    result(1, out, Vec::new())
 }
 
 pub async fn await_answer(cfg: &Config, ops: &impl Ops, timeout_ms: f64) -> Health {
@@ -348,7 +607,7 @@ async fn await_free(cfg: &Config, ops: &impl Ops, timeout_ms: f64) -> bool {
     }
 }
 
-async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult {
+async fn start(cfg: &Config, config_path: &str, sys: &Sys, ops: &impl Ops) -> CommandResult {
     let live = liveness_of(&cfg.data_dir, ops);
     if let Liveness::Running(r) = &live {
         return result(
@@ -367,6 +626,43 @@ async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult
     if !matches!(live, Liveness::Stopped) {
         out.push(stale_note(&live, &cfg.data_dir));
         clear_server_record(&cfg.data_dir);
+    }
+    if let Some(svc) = ops.service_state(sys, config_path) {
+        return result(1, out, service_start_refusal(&svc, cfg));
+    }
+    let health = ops.probe(&cfg.listen_address, cfg.listen_port as u16).await;
+    if health == Health::Answering {
+        let locked = ops.serve_locked(&sys.home);
+        let err = if locked {
+            vec![
+                format!(
+                    "BFM is already running in the foreground (`bfm serve`) on {}:{}.",
+                    cfg.listen_address, cfg.listen_port
+                ),
+                "Stop it with Ctrl-C in its terminal first.".to_owned(),
+            ]
+        } else {
+            vec![
+                format!(
+                    "BFM is already answering on {}:{}.",
+                    cfg.listen_address, cfg.listen_port
+                ),
+                "Stop that listener before running `bfm start`.".to_owned(),
+            ]
+        };
+        return result(1, out, err);
+    }
+    if health == Health::Foreign {
+        return result(
+            1,
+            out,
+            vec![format!(
+                "cannot start BFM on {}:{}: {}",
+                cfg.listen_address,
+                cfg.listen_port,
+                health_note(health)
+            )],
+        );
     }
     let log_path = server_log_path(&cfg.data_dir);
     let target = std::path::absolute(config_path)
@@ -421,23 +717,36 @@ async fn start(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult
     result(1, out, e)
 }
 
-async fn stop(cfg: &Config, ops: &impl Ops) -> CommandResult {
+async fn stop(cfg: &Config, config_path: &str, sys: &Sys, ops: &impl Ops) -> CommandResult {
     let live = liveness_of(&cfg.data_dir, ops);
     let r = match &live {
-        Liveness::Stopped => {
-            return result(0, vec!["BFM is not running".to_owned()], Vec::new());
-        }
         Liveness::Running(r) => r.clone(),
         _ => {
-            clear_server_record(&cfg.data_dir);
-            return result(
-                0,
-                vec![
-                    stale_note(&live, &cfg.data_dir),
-                    "nothing to stop".to_owned(),
-                ],
-                Vec::new(),
-            );
+            let stale =
+                (!matches!(live, Liveness::Stopped)).then(|| stale_note(&live, &cfg.data_dir));
+            if let Some(svc) = ops.service_state(sys, config_path) {
+                if stale.is_some() {
+                    clear_server_record(&cfg.data_dir);
+                }
+                return result(1, stale.into_iter().collect(), service_stop_guidance(&svc));
+            }
+            let locked = ops.serve_locked(&sys.home);
+            let health = ops.probe(&cfg.listen_address, cfg.listen_port as u16).await;
+            if health == Health::Answering {
+                if stale.is_some() {
+                    clear_server_record(&cfg.data_dir);
+                }
+                return result(
+                    1,
+                    stale.into_iter().collect(),
+                    answering_stop_guidance(cfg, locked),
+                );
+            }
+            if let Some(note) = stale {
+                clear_server_record(&cfg.data_dir);
+                return result(0, vec![note, "nothing to stop".to_owned()], Vec::new());
+            }
+            return result(0, vec!["BFM is not running".to_owned()], Vec::new());
         }
     };
     ops.signal(r.pid, "TERM");
@@ -465,8 +774,55 @@ async fn stop(cfg: &Config, ops: &impl Ops) -> CommandResult {
     )
 }
 
-async fn restart(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResult {
-    let halted = stop(cfg, ops).await;
+async fn restart(cfg: &Config, config_path: &str, sys: &Sys, ops: &impl Ops) -> CommandResult {
+    let live = liveness_of(&cfg.data_dir, ops);
+    if !matches!(live, Liveness::Running(_)) {
+        let stale = (!matches!(live, Liveness::Stopped)).then(|| stale_note(&live, &cfg.data_dir));
+        if let Some(svc) = ops.service_state(sys, config_path) {
+            if stale.is_some() {
+                clear_server_record(&cfg.data_dir);
+            }
+            if let Some(mut res) = ops.restart_service(cfg, config_path, sys, &svc).await {
+                if let Some(note) = stale {
+                    res.out.insert(0, note);
+                }
+                return res;
+            }
+            return result(
+                1,
+                stale.into_iter().collect(),
+                vec![service_restart_fallback(&svc)],
+            );
+        }
+        let locked = ops.serve_locked(&sys.home);
+        let health = ops.probe(&cfg.listen_address, cfg.listen_port as u16).await;
+        if health == Health::Answering {
+            if stale.is_some() {
+                clear_server_record(&cfg.data_dir);
+            }
+            return result(
+                1,
+                stale.into_iter().collect(),
+                answering_restart_guidance(cfg, locked),
+            );
+        }
+        if health == Health::Foreign {
+            if stale.is_some() {
+                clear_server_record(&cfg.data_dir);
+            }
+            return result(
+                1,
+                stale.into_iter().collect(),
+                vec![format!(
+                    "cannot start BFM on {}:{}: {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    health_note(health)
+                )],
+            );
+        }
+    }
+    let halted = stop(cfg, config_path, sys, ops).await;
     if halted.exit_code != 0 {
         return halted;
     }
@@ -480,40 +836,71 @@ async fn restart(cfg: &Config, config_path: &str, ops: &impl Ops) -> CommandResu
             )],
         );
     }
-    let mut started = start(cfg, config_path, ops).await;
+    let mut started = start(cfg, config_path, sys, ops).await;
     let mut out = halted.out;
     out.append(&mut started.out);
     started.out = out;
     started
 }
 
-async fn status(cfg: &Config, ops: &impl Ops) -> CommandResult {
+async fn status(cfg: &Config, config_path: &str, sys: &Sys, ops: &impl Ops) -> CommandResult {
     let live = liveness_of(&cfg.data_dir, ops);
     let r = match &live {
-        Liveness::Stopped => {
-            return result(
-                1,
-                vec![
-                    "BFM is not running".to_owned(),
-                    format!(
-                        "record: {} (absent)",
-                        server_record_path(&cfg.data_dir).display()
-                    ),
-                ],
-                Vec::new(),
-            );
-        }
         Liveness::Running(r) => r.clone(),
-        Liveness::Gone(r) | Liveness::Recycled(r) => {
-            return result(
-                1,
-                vec![
-                    stale_note(&live, &cfg.data_dir),
-                    format!("log: {}", r.log_path),
-                    "Run `bfm start` to bring it back.".to_owned(),
-                ],
-                Vec::new(),
-            );
+        _ => {
+            let stale =
+                (!matches!(live, Liveness::Stopped)).then(|| stale_note(&live, &cfg.data_dir));
+            if let Some(svc) = ops.service_state(sys, config_path) {
+                let health = ops.probe(&cfg.listen_address, cfg.listen_port as u16).await;
+                return service_status(cfg, config_path, sys, &svc, health, stale);
+            }
+            let locked = ops.serve_locked(&sys.home);
+            let health = ops.probe(&cfg.listen_address, cfg.listen_port as u16).await;
+            if health == Health::Answering {
+                return serve_status(cfg, config_path, sys, locked, stale);
+            }
+            if locked && health == Health::Silent {
+                return locked_silent_status(cfg, config_path, sys, stale);
+            }
+            return match &live {
+                Liveness::Gone(r) | Liveness::Recycled(r) => {
+                    let mut out = vec![
+                        stale_note(&live, &cfg.data_dir),
+                        format!("log: {}", r.log_path),
+                        "Run `bfm start` to bring it back.".to_owned(),
+                    ];
+                    if health == Health::Foreign {
+                        out.push(format!("health: {}", health_note(health)));
+                    }
+                    result(1, out, Vec::new())
+                }
+                Liveness::Stopped => {
+                    if health == Health::Foreign {
+                        result(
+                            1,
+                            vec![
+                                "BFM is not running".to_owned(),
+                                format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
+                                format!("health: {}", health_note(health)),
+                            ],
+                            Vec::new(),
+                        )
+                    } else {
+                        result(
+                            1,
+                            vec![
+                                "BFM is not running".to_owned(),
+                                format!(
+                                    "record: {} (absent)",
+                                    server_record_path(&cfg.data_dir).display()
+                                ),
+                            ],
+                            Vec::new(),
+                        )
+                    }
+                }
+                Liveness::Running(_) => result(1, Vec::new(), Vec::new()),
+            };
         }
     };
     let health = ops.probe(&r.address, r.port).await;
@@ -546,170 +933,22 @@ pub async fn run_daemon_with(
     cfg: &Config,
     command: &str,
     config_path: &str,
+    sys: &Sys,
     ops: &impl Ops,
 ) -> CommandResult {
     match command {
-        "start" => start(cfg, config_path, ops).await,
-        "stop" => stop(cfg, ops).await,
-        "restart" => restart(cfg, config_path, ops).await,
-        _ => status(cfg, ops).await,
+        "start" => start(cfg, config_path, sys, ops).await,
+        "stop" => stop(cfg, config_path, sys, ops).await,
+        "restart" => restart(cfg, config_path, sys, ops).await,
+        _ => status(cfg, config_path, sys, ops).await,
     }
 }
 
-pub async fn run_daemon_command(cfg: &Config, command: &str, config_path: &str) -> CommandResult {
-    run_daemon_with(cfg, command, config_path, &RealOps).await
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-
-    use super::*;
-
-    struct Fake {
-        alive: Mutex<Option<String>>,
-        health: Mutex<Health>,
-        signals: Mutex<Vec<String>>,
-        clock: Mutex<f64>,
-        launched: Mutex<u32>,
-    }
-
-    impl Fake {
-        fn new() -> Self {
-            Self {
-                alive: Mutex::new(None),
-                health: Mutex::new(Health::Silent),
-                signals: Mutex::new(Vec::new()),
-                clock: Mutex::new(1_000_000.0),
-                launched: Mutex::new(0),
-            }
-        }
-    }
-
-    impl Ops for Fake {
-        fn identify(&self, _pid: u32) -> Option<String> {
-            self.alive.lock().map(|a| a.clone()).unwrap_or(None)
-        }
-        fn signal(&self, _pid: u32, sig: &str) {
-            if let Ok(mut s) = self.signals.lock() {
-                s.push(sig.to_owned());
-            }
-            if sig == "TERM"
-                && let Ok(mut a) = self.alive.lock()
-            {
-                *a = None;
-            }
-        }
-        fn launch(&self, _args: &[String], _log: &str, _cwd: &str) -> Option<u32> {
-            if let Ok(mut a) = self.alive.lock() {
-                *a = Some("Mon Oct 19 memory serve".to_owned());
-            }
-            if let Ok(mut h) = self.health.lock() {
-                *h = Health::Answering;
-            }
-            if let Ok(mut l) = self.launched.lock() {
-                *l += 1;
-            }
-            Some(4242)
-        }
-        fn probe(&self, _a: &str, _p: u16) -> impl Future<Output = Health> + Send {
-            let h = self.health.lock().map(|h| *h).unwrap_or(Health::Silent);
-            async move { h }
-        }
-        async fn free(&self, _a: &str, _p: u16) -> bool {
-            true
-        }
-        fn log_tail(&self, _l: &str) -> Vec<String> {
-            Vec::new()
-        }
-        fn now(&self) -> f64 {
-            self.clock.lock().map_or(0.0, |mut c| {
-                *c += 50.0;
-                *c
-            })
-        }
-        async fn wait(&self, _ms: u64) {}
-    }
-
-    fn cfg(dir: &Path) -> Config {
-        let raw = Value::Object(
-            vec![
-                (
-                    "data_dir".to_owned(),
-                    Value::String(dir.to_string_lossy().into_owned()),
-                ),
-                (
-                    "embedding_api_key".to_owned(),
-                    Value::String("sk".to_owned()),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        match bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), "/h") {
-            Ok(c) => c,
-            Err(e) => panic!("{}", e.text()),
-        }
-    }
-
-    fn tmp() -> PathBuf {
-        let p = std::env::temp_dir().join(format!("nm-daemon-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::create_dir_all(&p);
-        p
-    }
-
-    #[tokio::test]
-    async fn start_records_the_process_and_stop_clears_it() {
-        let d = tmp();
-        let c = cfg(&d);
-        let ops = Fake::new();
-        let started = run_daemon_with(&c, "start", "/tmp/bfm.toml", &ops).await;
-        assert_eq!(started.exit_code, 0, "{:?}", started.err);
-        assert!(started.out[0].contains("(pid 4242)"));
-        assert_eq!(read_server_record(&c.data_dir).map(|r| r.pid), Some(4242));
-        let again = run_daemon_with(&c, "start", "/tmp/bfm.toml", &ops).await;
-        assert_eq!(again.exit_code, 1);
-        assert!(again.err[0].contains("already running (pid 4242)"));
-        let status = run_daemon_with(&c, "status", "/tmp/bfm.toml", &ops).await;
-        assert_eq!(status.exit_code, 0);
-        assert!(status.out[0].contains("running and answering"));
-        let stopped = run_daemon_with(&c, "stop", "/tmp/bfm.toml", &ops).await;
-        assert_eq!(stopped.out, vec!["stopped BFM (pid 4242)".to_owned()]);
-        assert!(read_server_record(&c.data_dir).is_none());
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[tokio::test]
-    async fn a_stale_record_is_reported_and_replaced_on_start() {
-        let d = tmp();
-        let c = cfg(&d);
-        let ops = Fake::new();
-        let stale = ServerRecord {
-            pid: 99,
-            identity: "old".to_owned(),
-            address: "127.0.0.1".to_owned(),
-            port: 8787,
-            log_path: "/tmp/x.log".to_owned(),
-            config_path: "/tmp/c.json".to_owned(),
-            started_at: "2026-01-01T00:00:00.000Z".to_owned(),
-        };
-        assert!(write_server_record(&c.data_dir, &stale).is_ok());
-        let status = run_daemon_with(&c, "status", "/tmp/c.json", &ops).await;
-        assert_eq!(status.exit_code, 1);
-        assert!(status.out[0].contains("no such process exists"));
-        let started = run_daemon_with(&c, "start", "/tmp/c.json", &ops).await;
-        assert_eq!(started.exit_code, 0);
-        assert!(started.out[0].contains("no such process exists"));
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn uptime_shows_the_two_largest_units() {
-        let at = "2026-01-01T00:00:00.000Z";
-        let t0 = parse_instant(at).unwrap_or(0.0);
-        assert_eq!(uptime_of(at, t0 + 93_784_000.0), "1d 2h");
-        assert_eq!(uptime_of(at, t0 + 400.0), "0s");
-        assert_eq!(uptime_of(at, t0 - 1.0), "unknown");
-        assert_eq!(uptime_of("junk", t0), "unknown");
-    }
+pub async fn run_daemon_command(
+    cfg: &Config,
+    command: &str,
+    config_path: &str,
+    sys: &Sys,
+) -> CommandResult {
+    run_daemon_with(cfg, command, config_path, sys, &RealOps).await
 }

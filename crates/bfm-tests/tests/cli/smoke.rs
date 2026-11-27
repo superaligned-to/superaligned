@@ -71,11 +71,21 @@ impl Ws {
     }
 }
 
-fn workspace() -> Ws {
+fn unused_port() -> u16 {
+    let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
+        panic!("bind ephemeral port");
+    };
+    let Ok(addr) = listener.local_addr() else {
+        panic!("local_addr");
+    };
+    addr.port()
+}
+
+fn workspace_with_port(port: u16) -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{u}\"\nembedding_api_key = \"sk-test\"\n",
+        "data_dir = \"{d}/data\"\nlisten_port = {port}\nstorage_driver = \"postgres\"\ndatabase_url = \"{u}\"\nembedding_api_key = \"sk-test\"\n",
         d = dir.path().display(),
         u = dir.database_url()
     );
@@ -87,6 +97,10 @@ fn workspace() -> Ws {
         panic!("{e}");
     }
     Ws { dir, home }
+}
+
+fn workspace() -> Ws {
+    workspace_with_port(unused_port())
 }
 
 #[cfg(unix)]
@@ -407,4 +421,109 @@ async fn the_bfm_env_name_is_read() {
     .await;
     assert_eq!(out.exit_code, 1);
     assert!(joined(&out.err).contains("filesystem"), "{:?}", out.err);
+}
+
+#[cfg(unix)]
+async fn healthz_server(body: &'static str) -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(l) => l,
+        Err(e) => panic!("{e}"),
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                continue;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    (port, handle)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reports_running_and_stop_refuses_when_foreground_serve_holds_lock() {
+    let (port, handle) = healthz_server(r#"{"ok":true,"product":"bfm"}"#).await;
+    let ws = workspace_with_port(port);
+    let cfg = ws.cfg();
+    let lock_path = bfm_cli::server_guard::serve_lock_path(&ws.home.path().to_string_lossy());
+    let _lock = match bfm_cli::server_guard::hold_serve_lock(&lock_path) {
+        Ok(Some(f)) => f,
+        Ok(None) => panic!("expected shared serve.lock"),
+        Err(e) => panic!("{e}"),
+    };
+
+    let status = ws.run(&["status", "--config", &cfg]).await;
+    assert_eq!(status.exit_code, 0, "{:?}", status.err);
+    let out = joined(&status.out);
+    assert!(out.contains("BFM is running and answering"), "{out}");
+    assert!(out.contains("mode: foreground (serve)"), "{out}");
+
+    let stop = ws.run(&["stop", "--config", &cfg]).await;
+    assert_eq!(stop.exit_code, 1);
+    assert!(joined(&stop.err).contains("Ctrl-C"), "{:?}", stop.err);
+
+    let start = ws.run(&["start", "--config", &cfg]).await;
+    assert_eq!(start.exit_code, 1);
+    assert!(joined(&start.err).contains("Ctrl-C"), "{:?}", start.err);
+
+    handle.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reports_running_when_untracked_bfm_answers_without_serve_lock() {
+    let (port, handle) = healthz_server(r#"{"ok":true,"product":"bfm"}"#).await;
+    let ws = workspace_with_port(port);
+    let cfg = ws.cfg();
+
+    let status = ws.run(&["status", "--config", &cfg]).await;
+    assert_eq!(status.exit_code, 0, "{:?}", status.err);
+    let out = joined(&status.out);
+    assert!(out.contains("BFM is running and answering"), "{out}");
+    assert!(out.contains("mode: external"), "{out}");
+
+    let stop = ws.run(&["stop", "--config", &cfg]).await;
+    assert_eq!(stop.exit_code, 1);
+    assert!(
+        joined(&stop.err).contains("not managed by `bfm start` or a service"),
+        "{:?}",
+        stop.err
+    );
+
+    handle.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reports_foreign_listener_when_non_bfm_answers_port() {
+    let (port, handle) = healthz_server(r#"{"ok":true}"#).await;
+    let ws = workspace_with_port(port);
+    let cfg = ws.cfg();
+
+    let status = ws.run(&["status", "--config", &cfg]).await;
+    assert_eq!(status.exit_code, 1);
+    let out = joined(&status.out);
+    assert!(out.contains("BFM is not running"), "{out}");
+    assert!(out.contains("did not identify as BFM"), "{out}");
+
+    let start = ws.run(&["start", "--config", &cfg]).await;
+    assert_eq!(start.exit_code, 1);
+    assert!(
+        joined(&start.err).contains("did not identify as BFM"),
+        "{:?}",
+        start.err
+    );
+
+    handle.abort();
 }

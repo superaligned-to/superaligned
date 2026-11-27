@@ -87,7 +87,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return memories::run_memories(&rest, sys).await;
     }
     let owned;
-    let sys = if command == "service" {
+    let sys = if matches!(command, "service" | "status" | "stop" | "restart") {
         match service::sudo_sys(sys) {
             Ok(Some(s)) => {
                 owned = s;
@@ -218,7 +218,7 @@ async fn run_bound(
         "install" => install::run_install(Some(cfg), rest, sys),
         "serve" => serve::run_serve(cfg, &serve_opts(rest, config_path, sys)).await,
         "start" | "stop" | "restart" | "status" => {
-            crate::daemon::run_daemon_command(cfg, command, config_path).await
+            crate::daemon::run_daemon_command(cfg, command, config_path, sys).await
         }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "purge" => purge::run_purge(cfg, rest, backend).await,
