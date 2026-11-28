@@ -14,7 +14,8 @@ use bfm::{Client, ErrorKind};
 use serde_json::json;
 
 pub use crate::connectors::{Origin, TurnPayload};
-use crate::connectors::{ConnectorRegistry, ConnectorUnit};
+use crate::connectors::fact::DecodedFact;
+use crate::connectors::{ConnectorRegistry, ConnectorUnit, FactConnector, SourceConnector};
 use crate::llm::{ExtractionInput, Extractor};
 use crate::ontology::OntologySpec;
 use crate::queue::{BufferedTurn, IngestLogEntry, QueueItem, WorkerStore};
@@ -173,7 +174,7 @@ impl Processor {
                     provenance,
                 };
                 if self
-                    .process_unit(store, &row.graph, "agent-session", &unit, now_ms)
+                    .process_unit(Some(store), &row.graph, "agent-session", &unit, now_ms)
                     .await
                     .is_ok()
                 {
@@ -190,34 +191,83 @@ impl Processor {
         item: &QueueItem,
         now_ms: i64,
     ) -> Result<(), ItemError> {
+        self.process_item_with_store(Some(store), item, now_ms).await
+    }
+
+    async fn process_item_with_store(
+        &self,
+        store: Option<&WorkerStore>,
+        item: &QueueItem,
+        now_ms: i64,
+    ) -> Result<(), ItemError> {
+        let connector_name = self
+            .connectors
+            .resolve(&item.source, &item.kind)
+            .map(SourceConnector::name);
+        if connector_name == Some("fact") {
+            let fact = FactConnector::decode_fact(item).map_err(ItemError::Permanent)?;
+            if let Some(store) = store {
+                let _ = store
+                    .append_log(&IngestLogEntry {
+                        at: fact.observed_at.clone(),
+                        graph: item.graph.clone(),
+                        session_key: fact.session_key.clone(),
+                        observation_id: fact.observation_id.clone(),
+                        stage: "observed".to_owned(),
+                        role: Some("fact".to_owned()),
+                        batch_id: None,
+                        verdict: Some("queued".to_owned()),
+                        reason: None,
+                        payload: json!({
+                            "queueId": item.id,
+                            "source": item.source,
+                            "kind": item.kind,
+                            "connector": "fact",
+                        }),
+                        created_ms: now_ms,
+                    })
+                    .await;
+            }
+            return self
+                .process_direct_fact(store, &item.graph, &fact, now_ms)
+                .await;
+        }
+
         let (connector_name, units) = self
             .connectors
             .decode(item)
             .map_err(ItemError::Permanent)?;
 
         for unit in units {
-            let _ = store
-                .append_log(&IngestLogEntry {
-                    at: unit.at.clone(),
-                    graph: item.graph.clone(),
-                    session_key: unit.session_key.clone(),
-                    observation_id: unit.observation_id.clone(),
-                    stage: "observed".to_owned(),
-                    role: Some(unit.role.clone()),
-                    batch_id: None,
-                    verdict: Some("queued".to_owned()),
-                    reason: None,
-                    payload: json!({
-                        "queueId": item.id,
-                        "source": item.source,
-                        "kind": item.kind,
-                        "connector": connector_name,
-                    }),
-                    created_ms: now_ms,
-                })
-                .await;
+            if let Some(store) = store {
+                let _ = store
+                    .append_log(&IngestLogEntry {
+                        at: unit.at.clone(),
+                        graph: item.graph.clone(),
+                        session_key: unit.session_key.clone(),
+                        observation_id: unit.observation_id.clone(),
+                        stage: "observed".to_owned(),
+                        role: Some(unit.role.clone()),
+                        batch_id: None,
+                        verdict: Some("queued".to_owned()),
+                        reason: None,
+                        payload: json!({
+                            "queueId": item.id,
+                            "source": item.source,
+                            "kind": item.kind,
+                            "connector": connector_name,
+                        }),
+                        created_ms: now_ms,
+                    })
+                    .await;
+            }
 
             if unit.buffer_only {
+                let Some(store) = store else {
+                    return Err(ItemError::Permanent(
+                        "signal_buffer requires an attached WorkerStore".to_owned(),
+                    ));
+                };
                 let turn = BufferedTurn {
                     observation_id: unit.observation_id.clone(),
                     role: unit.role.clone(),
@@ -246,9 +296,78 @@ impl Processor {
         Ok(())
     }
 
+    async fn process_direct_fact(
+        &self,
+        store: Option<&WorkerStore>,
+        graph: &str,
+        fact: &DecodedFact,
+        now_ms: i64,
+    ) -> Result<(), ItemError> {
+        let client = self
+            .delegated_client(&fact.origin)
+            .map_err(ItemError::Permanent)?;
+        let graphs = client.graphs();
+
+        let mut write = BatchWrite::new(&fact.content, &fact.category)
+            .session_key(&fact.session_key)
+            .condition(BatchWriteCondition::IfAbsentByHash);
+        if let Some(subject) = &fact.subject {
+            write = write.subject(subject);
+        }
+        if let Some(entity_ref) = &fact.entity_ref {
+            write = write.entity_ref(entity_ref);
+        }
+        if !fact.tags.is_empty() {
+            write = write.tags(fact.tags.clone());
+        }
+        if let Some(valid_at) = &fact.valid_at {
+            write = write.valid_at(valid_at);
+        }
+        if !fact.observed_at.is_empty() {
+            write = write.observed_at(&fact.observed_at);
+        }
+        if let Some(confidence) = fact.confidence {
+            write = write.confidence(confidence);
+        }
+
+        let batch = MutateBatch::new(vec![BatchOp::write(write)])
+            .idempotency_key(format!("worker:{}:{}", graph, fact.observation_id))
+            .session_key(&fact.session_key);
+        graphs
+            .mutate(graph, &batch)
+            .await
+            .map_err(|e| classify_sdk_error("mutate", &e))?;
+
+        if let Some(store) = store {
+            let _ = store
+                .append_log(&IngestLogEntry {
+                    at: fact.observed_at.clone(),
+                    graph: graph.to_owned(),
+                    session_key: fact.session_key.clone(),
+                    observation_id: fact.observation_id.clone(),
+                    stage: "persist".to_owned(),
+                    role: Some("fact".to_owned()),
+                    batch_id: None,
+                    verdict: Some("written".to_owned()),
+                    reason: None,
+                    payload: json!({
+                        "mutated_ops": 1,
+                        "written": 1,
+                        "nodes": 0,
+                        "edges": 0,
+                        "aliases": 0,
+                    }),
+                    created_ms: now_ms,
+                })
+                .await;
+        }
+
+        Ok(())
+    }
+
     async fn process_unit(
         &self,
-        store: &WorkerStore,
+        store: Option<&WorkerStore>,
         graph: &str,
         connector_name: &str,
         unit: &ConnectorUnit,
@@ -308,35 +427,37 @@ impl Processor {
             .await
             .map_err(ItemError::Transient)?;
 
-        let _ = store
-            .append_log(&IngestLogEntry {
-                at: unit.at.clone(),
-                graph: graph.to_owned(),
-                session_key: unit.session_key.clone(),
-                observation_id: unit.observation_id.clone(),
-                stage: "extraction".to_owned(),
-                role: Some(unit.role.clone()),
-                batch_id: None,
-                verdict: Some(if plan.is_empty() {
-                    "empty".to_owned()
-                } else {
-                    "extracted".to_owned()
-                }),
-                reason: None,
-                payload: json!({
-                    "nodes": plan.nodes.len(),
-                    "edges": plan.edges.len(),
-                    "updates": plan.updates.len(),
-                    "close_nodes": plan.close_nodes.len(),
-                    "close_edges": plan.close_edges.len(),
-                    "memories": plan.memories.len(),
-                    "retractions": plan.retractions.len(),
-                    "recurrences": plan.recurrences.len(),
-                    "aliases": plan.aliases.len(),
-                }),
-                created_ms: now_ms,
-            })
-            .await;
+        if let Some(store) = store {
+            let _ = store
+                .append_log(&IngestLogEntry {
+                    at: unit.at.clone(),
+                    graph: graph.to_owned(),
+                    session_key: unit.session_key.clone(),
+                    observation_id: unit.observation_id.clone(),
+                    stage: "extraction".to_owned(),
+                    role: Some(unit.role.clone()),
+                    batch_id: None,
+                    verdict: Some(if plan.is_empty() {
+                        "empty".to_owned()
+                    } else {
+                        "extracted".to_owned()
+                    }),
+                    reason: None,
+                    payload: json!({
+                        "nodes": plan.nodes.len(),
+                        "edges": plan.edges.len(),
+                        "updates": plan.updates.len(),
+                        "close_nodes": plan.close_nodes.len(),
+                        "close_edges": plan.close_edges.len(),
+                        "memories": plan.memories.len(),
+                        "retractions": plan.retractions.len(),
+                        "recurrences": plan.recurrences.len(),
+                        "aliases": plan.aliases.len(),
+                    }),
+                    created_ms: now_ms,
+                })
+                .await;
+        }
 
         // 5. Commit all graph mutations (nodes, updates, closures, edges, memories, retractions)
         //    in a single atomic `POST /v1/graphs/{graph}/mutate` batch.
@@ -471,32 +592,35 @@ impl Processor {
                 .map_err(|e| classify_sdk_error("aliases", &e))?;
         }
 
-        let _ = store
-            .append_log(&IngestLogEntry {
-                at: unit.at.clone(),
-                graph: graph.to_owned(),
-                session_key: unit.session_key.clone(),
-                observation_id: unit.observation_id.clone(),
-                stage: "persist".to_owned(),
-                role: Some(unit.role.clone()),
-                batch_id: None,
-                verdict: Some("written".to_owned()),
-                reason: None,
-                payload: json!({
-                    "mutated_ops": mutated_ops,
-                    "written": plan.memories.len(),
-                    "nodes": plan.nodes.len(),
-                    "edges": plan.edges.len(),
-                    "aliases": plan.aliases.len(),
-                }),
-                created_ms: now_ms,
-            })
-            .await;
+        if let Some(store) = store {
+            let _ = store
+                .append_log(&IngestLogEntry {
+                    at: unit.at.clone(),
+                    graph: graph.to_owned(),
+                    session_key: unit.session_key.clone(),
+                    observation_id: unit.observation_id.clone(),
+                    stage: "persist".to_owned(),
+                    role: Some(unit.role.clone()),
+                    batch_id: None,
+                    verdict: Some("written".to_owned()),
+                    reason: None,
+                    payload: json!({
+                        "mutated_ops": mutated_ops,
+                        "written": plan.memories.len(),
+                        "nodes": plan.nodes.len(),
+                        "edges": plan.edges.len(),
+                        "aliases": plan.aliases.len(),
+                    }),
+                    created_ms: now_ms,
+                })
+                .await;
+        }
 
         Ok(())
     }
 }
 
+#[derive(Debug)]
 enum ItemError {
     Permanent(String),
     Transient(String),
@@ -515,7 +639,42 @@ fn classify_sdk_error(step: &str, err: &bfm::Error) -> ItemError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use serde_json::Value;
+    use tokio::net::TcpListener;
+
     use super::*;
+    use crate::llm::ExtractFuture;
+    use crate::queue::Status;
+
+    struct CountingPanicExtractor {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Extractor for CountingPanicExtractor {
+        fn extract<'a>(&'a self, _input: &'a ExtractionInput) -> ExtractFuture<'a> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err("LLM extractor must not be called for fact items".to_owned()) })
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct RecordedMutateCall {
+        path: String,
+        on_behalf_of: Option<String>,
+        body: Value,
+    }
+
+    #[derive(Clone, Default)]
+    struct MockMutateState {
+        calls: Arc<Mutex<Vec<RecordedMutateCall>>>,
+    }
 
     #[test]
     fn legacy_access_payload_reads_only_token_and_never_replays_grants() {
@@ -536,5 +695,136 @@ mod tests {
             serde_json::from_value(raw).unwrap_or_else(|e| panic!("parse payload: {e}"));
         assert_eq!(parsed.origin.token, "tok-origin-42");
         assert_eq!(parsed.origin.principal, "ada");
+    }
+
+    #[tokio::test]
+    async fn fact_item_commits_batch_write_without_invoking_llm() {
+        let state = MockMutateState::default();
+        let router = Router::new()
+            .route(
+                "/v1/graphs/{graph}/mutate",
+                post(
+                    |State(st): State<MockMutateState>,
+                     Path(graph): Path<String>,
+                     headers: HeaderMap,
+                     Json(body): Json<Value>| async move {
+                        let obo = headers
+                            .get("bfm-on-behalf-of")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_owned);
+                        if let Ok(mut guard) = st.calls.lock() {
+                            guard.push(RecordedMutateCall {
+                                path: format!("/v1/graphs/{graph}/mutate"),
+                                on_behalf_of: obo,
+                                body,
+                            });
+                        }
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "revision": 1,
+                                "idempotent_replay": false,
+                                "results": [{
+                                    "kind": "written",
+                                    "id": "mem-fact-1",
+                                    "superseded_ids": []
+                                }]
+                            })),
+                        )
+                    },
+                ),
+            )
+            .with_state(state.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind mock: {e}"));
+        let addr = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("local_addr: {e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let llm_calls = Arc::new(AtomicUsize::new(0));
+        let client = Client::builder(format!("http://{addr}"))
+            .bearer("worker-tok")
+            .build()
+            .unwrap_or_else(|e| panic!("build client: {e}"));
+        let processor = Processor::new(
+            client,
+            Arc::new(CountingPanicExtractor {
+                calls: Arc::clone(&llm_calls),
+            }),
+            8,
+            3,
+            60_000,
+            1_000,
+        );
+
+        let item = QueueItem {
+            id: 55,
+            graph: "ops".to_owned(),
+            source: "ci".to_owned(),
+            kind: "fact".to_owned(),
+            external_id: Some("fact-55".to_owned()),
+            at: "2026-11-28T11:00:00Z".to_owned(),
+            session: Some("sess-fact".to_owned()),
+            actor: None,
+            payload: json!({
+                "origin": { "principal": "ada", "token": "tok-ada" },
+                "body": {
+                    "content": "Primary database runs on PostgreSQL 17",
+                    "category": "fact",
+                    "entityRef": "service:postgres",
+                    "tags": ["infra"],
+                    "validAt": "2026-11-20T00:00:00Z"
+                }
+            })
+            .to_string(),
+            status: Status::Claimed,
+            attempts: 0,
+            claimed_by: None,
+            lease_until_ms: None,
+            not_before_ms: 0,
+            last_error: None,
+            created_ms: 0,
+            updated_ms: 0,
+        };
+
+        processor
+            .process_item_with_store(None, &item, 10_000)
+            .await
+            .unwrap_or_else(|e| panic!("process fact failed: {e:?}"));
+
+        assert_eq!(llm_calls.load(Ordering::SeqCst), 0);
+
+        let recorded = state
+            .calls
+            .lock()
+            .unwrap_or_else(|e| panic!("lock calls: {e}"))
+            .clone();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].path, "/v1/graphs/ops/mutate");
+        assert_eq!(recorded[0].on_behalf_of.as_deref(), Some("tok-ada"));
+        assert_eq!(recorded[0].body["operations"][0]["op"], "write");
+        assert_eq!(
+            recorded[0].body["operations"][0]["content"],
+            "Primary database runs on PostgreSQL 17"
+        );
+        assert_eq!(recorded[0].body["operations"][0]["category"], "fact");
+        assert_eq!(
+            recorded[0].body["operations"][0]["entity_ref"],
+            "service:postgres"
+        );
+        assert_eq!(recorded[0].body["operations"][0]["tags"], json!(["infra"]));
+        assert_eq!(
+            recorded[0].body["operations"][0]["session_key"],
+            "sess-fact"
+        );
+        assert_eq!(
+            recorded[0].body["operations"][0]["valid_at"],
+            "2026-11-20T00:00:00Z"
+        );
     }
 }

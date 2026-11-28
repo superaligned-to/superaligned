@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::connectors::{ConnectorUnit, Origin, SourceConnector, deserialize_origin};
+use crate::connectors::{
+    ConnectorUnit, Origin, SourceConnector, deserialize_origin, merge_origin, resolve_at,
+    unwrap_work_body,
+};
 use crate::queue::QueueItem;
 
 pub const DEFAULT_MAX_CHUNK_CHARS: usize = 4_000;
@@ -16,10 +19,12 @@ struct DocumentPayload {
     #[serde(default, alias = "document_ref")]
     document_ref: Option<String>,
     #[serde(default)]
+    slug: Option<String>,
+    #[serde(default)]
     title: Option<String>,
     #[serde(default)]
     path: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "text")]
     content: String,
     #[serde(default)]
     chunks: Vec<String>,
@@ -56,28 +61,20 @@ impl SourceConnector for DocumentImportConnector {
     }
 
     fn decode(&self, item: &QueueItem) -> Result<Vec<ConnectorUnit>, String> {
-        let parsed: DocumentPayload = serde_json::from_str(&item.payload)
-            .map_err(|e| format!("invalid document payload JSON: {e}"))?;
+        let (parsed, top_origin, top_at) =
+            unwrap_work_body::<DocumentPayload>(&item.payload, "document")?;
 
         let doc_ref = parsed
             .document_ref
             .filter(|s| !s.trim().is_empty())
+            .or_else(|| parsed.slug.clone().filter(|s| !s.trim().is_empty()))
             .or_else(|| parsed.path.clone().filter(|s| !s.trim().is_empty()))
             .or_else(|| item.external_id.clone().filter(|s| !s.trim().is_empty()))
+            .or_else(|| parsed.title.clone().filter(|s| !s.trim().is_empty()))
             .unwrap_or_else(|| format!("doc-{}", item.id));
 
-        let at = if parsed.at.is_empty() {
-            item.at.clone()
-        } else {
-            parsed.at
-        };
-
-        let mut origin = parsed.origin;
-        if origin.token.is_empty()
-            && let Some(actor) = &item.actor
-        {
-            origin.token = actor.clone();
-        }
+        let at = resolve_at(parsed.at, top_at, &item.at);
+        let origin = merge_origin(parsed.origin, top_origin, item.actor.as_deref());
 
         let limit = parsed
             .max_chunk_chars
@@ -120,6 +117,9 @@ impl SourceConnector for DocumentImportConnector {
             provenance.insert("chunk_count".to_owned(), json!(chunk_count));
             if let Some(title) = &parsed.title {
                 provenance.insert("title".to_owned(), json!(title));
+            }
+            if let Some(slug) = &parsed.slug {
+                provenance.insert("slug".to_owned(), json!(slug));
             }
             if let Some(path) = &parsed.path {
                 provenance.insert("path".to_owned(), json!(path));
@@ -250,5 +250,52 @@ mod tests {
             Some(&json!("document"))
         );
         assert_eq!(units[0].origin.token, "tok-ada");
+    }
+
+    #[test]
+    fn decodes_wrapped_ingest_document_body_with_text_and_title_fallback() {
+        let item = QueueItem {
+            id: 12,
+            graph: "ops".to_owned(),
+            source: "cli".to_owned(),
+            kind: "document".to_owned(),
+            external_id: None,
+            at: "2026-11-28T09:00:00Z".to_owned(),
+            session: None,
+            actor: Some("tok-fallback".to_owned()),
+            payload: json!({
+                "origin": { "principal": "ada", "token": "tok-ada" },
+                "label": "cli-import",
+                "agent": { "kind": "cli", "id": "bfm" },
+                "body": {
+                    "title": "Runbook",
+                    "text": "Restart the gateway before draining connections.",
+                    "maxChunks": 4
+                }
+            })
+            .to_string(),
+            status: Status::Claimed,
+            attempts: 0,
+            claimed_by: None,
+            lease_until_ms: None,
+            not_before_ms: 0,
+            last_error: None,
+            created_ms: 0,
+            updated_ms: 0,
+        };
+
+        let units = DocumentImportConnector::default()
+            .decode(&item)
+            .unwrap_or_else(|e| panic!("decode wrapped doc: {e}"));
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].document_ref.as_deref(), Some("Runbook"));
+        assert_eq!(units[0].observation_id, "Runbook");
+        assert_eq!(units[0].session_key, "doc:Runbook");
+        assert_eq!(
+            units[0].content,
+            "# Runbook\n\nRestart the gateway before draining connections."
+        );
+        assert_eq!(units[0].origin.token, "tok-ada");
+        assert_eq!(units[0].origin.principal, "ada");
     }
 }

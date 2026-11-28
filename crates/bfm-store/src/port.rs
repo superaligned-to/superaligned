@@ -161,23 +161,6 @@ pub struct TailRead {
     pub from_start: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct ListQuery<'a> {
-    pub namespaces: &'a [String],
-    pub scope: &'a [String],
-    pub entity_ref: Option<&'a str>,
-    pub after: Option<&'a str>,
-    pub limit: usize,
-    pub now_ms: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ListPage {
-    pub items: Vec<(String, MemoryFile)>,
-    pub has_more: bool,
-    pub matched: usize,
-}
-
 /// The last `want` bytes of a resource, from its parts newest first (the rows
 /// covering them), flagged as the whole resource when nothing older was left
 /// unread and it fits in the window.
@@ -226,13 +209,6 @@ pub trait StorageLike: Send + Sync {
         &self,
         namespace: Option<&str>,
     ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send;
-    fn list_page(
-        &self,
-        query: ListQuery<'_>,
-    ) -> impl Future<Output = Result<Option<ListPage>, StoreError>> + Send {
-        let _ = query;
-        async { Ok(None) }
-    }
 
     fn memory_versions(
         &self,
@@ -281,15 +257,6 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Option<Vec<GraphFacts>>, StoreError>> + Send {
         let _ = ids;
         std::future::ready(Ok(None))
-    }
-
-    fn current_entity_counts(
-        &self,
-        namespace: &str,
-        now_ms: f64,
-    ) -> impl Future<Output = Result<Option<Vec<(String, usize)>>, StoreError>> + Send {
-        let _ = (namespace, now_ms);
-        async { Ok(None) }
     }
 
     /// Applies patch entries, removes the `clear` fields outright, and dates an
@@ -362,25 +329,6 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Option<MemoryFile>, StoreError>> + Send {
         let _ = (src, write);
         std::future::ready(Ok(None))
-    }
-
-    fn current_memory_ids(
-        &self,
-        namespace: &str,
-        ids: &[String],
-        now_ms: f64,
-    ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send {
-        async move {
-            let mut current = Vec::new();
-            for id in ids {
-                if let Some(file) = self.get_memory_by_id(id, Some(namespace)).await?
-                    && bfm_core::temporal::is_current(&file.frontmatter, now_ms)
-                {
-                    current.push(id.clone());
-                }
-            }
-            Ok(current)
-        }
     }
 
     /// Changes whenever `read_all_memories` could answer differently, except

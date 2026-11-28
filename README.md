@@ -103,7 +103,7 @@ cargo build --release --manifest-path workers/bfm-worker/Cargo.toml
 export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
 
 bfm init
-bfm start            # engine + embedded PostgreSQL + bfm-worker
+bfm serve            # engine + embedded PostgreSQL + bfm-worker
 # or: bfm serve --no-worker   # foreground engine only, no LLM required
 ```
 

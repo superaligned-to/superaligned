@@ -13,10 +13,6 @@ pub const EVENTS: [&str; 4] = [
 pub const SERVER: &str = "bfm";
 pub const OLD_SERVER: &str = "memory";
 
-pub fn is_ours(name: &str) -> bool {
-    name == SERVER || name == OLD_SERVER
-}
-
 pub fn ours(rows: &[Row]) -> Option<&Row> {
     rows.iter()
         .find(|r| r.name == SERVER)

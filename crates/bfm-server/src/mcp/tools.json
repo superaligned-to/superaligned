@@ -47,7 +47,7 @@
   {
     "name": "recall_diagnose",
     "scope": "read",
-    "description": "Explain why a recall returned what it did: which ceiling bound the result, which memories were selected and whether the context was truncated. Use it to debug a recall; retrieve with recall_run, and use memory_search for an explicit lookup.",
+    "description": "Explain why a recall returned what it did: which ceiling bound the result, which memories were selected and whether the context was truncated. Use it to debug a recall; retrieve with recall_run, and use graph_search for an explicit lookup.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -62,7 +62,7 @@
   {
     "name": "recall_run",
     "scope": "read",
-    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
+    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search covers explicit lookups and recall_diagnose explains a recall.",
     "inputSchema": {
       "type": "object",
       "required": ["prompt"],

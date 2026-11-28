@@ -196,6 +196,20 @@ fn worker_spawn_args(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Optio
         args.push("--llm-model".to_owned());
         args.push(model.to_owned());
     }
+    let provider = cfg.llm_provider.as_str().trim();
+    if !provider.is_empty() {
+        args.push("--provider".to_owned());
+        args.push(provider.to_owned());
+    }
+    if let Some(bin) = cfg
+        .llm_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--harness-bin".to_owned());
+        args.push(bin.to_owned());
+    }
     Some(args)
 }
 
@@ -285,5 +299,53 @@ mod tests {
         assert_eq!(locate_worker_binary(Some(&env), None), Some(fake_worker));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worker_spawn_args_forwards_provider_and_harness_bin() {
+        let cfg = bfm_service::config::parse_config(
+            &serde_json::json!({
+                "database_url": "postgres://u:p@127.0.0.1:5432/bfm",
+                "llm_provider": "claude-code",
+                "llm_command": "/opt/bin/claude-custom"
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("parse config: {}", e.text()));
+        let addr: SocketAddr = "0.0.0.0:8787".parse().unwrap_or_else(|e| panic!("{e}"));
+        let args = worker_spawn_args(&cfg, addr, Some(&Env::new()))
+            .unwrap_or_else(|| panic!("expected worker spawn args"));
+
+        let has_pair = |flag: &str, val: &str| {
+            args.windows(2)
+                .any(|pair| pair[0] == flag && pair[1] == val)
+        };
+        assert!(has_pair("--provider", "claude-code"), "args: {args:?}");
+        assert!(
+            has_pair("--harness-bin", "/opt/bin/claude-custom"),
+            "args: {args:?}"
+        );
+
+        let openai_cfg = bfm_service::config::parse_config(
+            &serde_json::json!({
+                "database_url": "postgres://u:p@127.0.0.1:5432/bfm"
+            }),
+            &Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("parse openai config: {}", e.text()));
+        let openai_args = worker_spawn_args(&openai_cfg, addr, Some(&Env::new()))
+            .unwrap_or_else(|| panic!("expected openai worker spawn args"));
+        assert!(
+            openai_args
+                .windows(2)
+                .any(|pair| pair[0] == "--provider" && pair[1] == "openai"),
+            "args: {openai_args:?}"
+        );
+        assert!(
+            !openai_args.iter().any(|a| a == "--harness-bin"),
+            "args: {openai_args:?}"
+        );
     }
 }

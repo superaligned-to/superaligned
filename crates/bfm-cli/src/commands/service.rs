@@ -386,7 +386,7 @@ async fn install<O: Ops>(
             1,
             Vec::new(),
             vec![
-                "a `bfm start` daemon is running on the same port. Run `bfm stop` first."
+                "a `bfm serve` daemon is running on the same port. Run `bfm service stop` first."
                     .to_owned(),
             ],
         );

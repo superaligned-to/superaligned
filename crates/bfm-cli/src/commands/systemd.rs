@@ -154,7 +154,7 @@ async fn install<O: Ops>(
     c: &Linux<'_, O>,
 ) -> CommandResult {
     if daemon_running(&cfg.data_dir, c.ops) {
-        let msg = "a `bfm start` daemon is running on the same port. Run `bfm stop` first.";
+        let msg = "a `bfm serve` daemon is running on the same port. Run `bfm service stop` first.";
 
         return res(1, Vec::new(), vec![msg.to_owned()]);
     }

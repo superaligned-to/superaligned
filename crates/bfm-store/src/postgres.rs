@@ -23,7 +23,6 @@ mod graph;
 mod graphs;
 #[cfg(test)]
 mod graphs_tests;
-mod listing;
 mod locking;
 mod memory;
 mod memory_stats;
@@ -49,7 +48,6 @@ pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;
 pub(crate) use state::{LIST_KEYS, READ_BODIES};
 
-use bfm_core::log;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -70,7 +68,7 @@ use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::cache::AnyCache;
-use crate::port::{ListPage, ListQuery, MemoryPatch, StateStore, StorageLike, StoreError};
+use crate::port::{MemoryPatch, StateStore, StorageLike, StoreError};
 use crate::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
@@ -534,75 +532,11 @@ pub(crate) struct Backend {
     pub(crate) identity: String,
     key_turns: std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     locked: Arc<Semaphore>,
-    list_indexes: AtomicBool,
     pub(crate) changes: crate::changes::ChangeLog,
     ontology: std::sync::RwLock<Option<Arc<derive::Ontology>>>,
 }
 
 impl Backend {
-    pub(crate) fn ensure_list_indexes(self: &Arc<Self>) {
-        if self.list_indexes.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let b = Arc::clone(self);
-        tokio::spawn(async move {
-            if let Err(error) = b.build_list_indexes().await
-                && !b.is_closed()
-            {
-                log::warn(
-                    "store",
-                    "list indexes not built",
-                    &[("error", Value::String(error.to_string()))],
-                );
-            }
-        });
-    }
-
-    // The legacy advisory-lock prefix coordinates index creation with running
-    // releases and is retained across the product rename.
-    async fn build_list_indexes(&self) -> Result<(), StoreError> {
-        let conn = self.pool.acquire().await?;
-        let c = conn.client();
-        let key = format!("memory:list-indexes:{}", self.schema());
-        c.execute("select pg_advisory_lock(hashtextextended($1, 0))", &[&key])
-            .await
-            .map_err(store_error)?;
-        let mut built = Ok(());
-        for (name, def) in listing::indexes() {
-            let valid: Option<bool> = c
-                .query_opt(
-                    "select i.indisvalid from pg_index i join pg_class r on r.oid = i.indexrelid \
-                     join pg_namespace n on n.oid = r.relnamespace where r.relname = $1 and n.nspname = $2",
-                    &[&name, &self.schema()],
-                )
-                .await
-                .map_err(store_error)?
-                .map(|row| row.get(0));
-            let step = match valid {
-                Some(true) => Ok(()),
-                Some(false) => match c
-                    .batch_execute(&format!("drop index concurrently {name}"))
-                    .await
-                {
-                    Ok(()) => c.batch_execute(&def).await,
-                    Err(error) => Err(error),
-                },
-                None => c.batch_execute(&def).await,
-            };
-            if let Err(error) = step {
-                built = Err(store_error(error));
-                break;
-            }
-        }
-        let _ = c
-            .execute(
-                "select pg_advisory_unlock(hashtextextended($1, 0))",
-                &[&key],
-            )
-            .await;
-        built
-    }
-
     async fn key_turn(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let turn = {
             let mut turns = match self.key_turns.lock() {
@@ -1179,7 +1113,6 @@ impl StorageLike for PostgresStorage {
         &self,
         namespace: Option<&str>,
     ) -> Result<Vec<MemoryFile>, StoreError> {
-        self.backend.ensure_list_indexes();
         match namespace {
             None => {
                 self.backend
@@ -1222,10 +1155,6 @@ impl StorageLike for PostgresStorage {
         self.backend.records(" and id = any($1)", &[&ids]).await
     }
 
-    async fn list_page(&self, query: ListQuery<'_>) -> Result<Option<ListPage>, StoreError> {
-        self.list_current(query).await
-    }
-
     async fn graph_facts(
         &self,
         namespaces: &[String],
@@ -1240,14 +1169,6 @@ impl StorageLike for PostgresStorage {
         ids: &[String],
     ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
         self.stored_graph("n.id", ids).await.map(Some)
-    }
-
-    async fn current_entity_counts(
-        &self,
-        namespace: &str,
-        now_ms: f64,
-    ) -> Result<Option<Vec<(String, usize)>>, StoreError> {
-        self.entity_counts(namespace, now_ms).await
     }
 
     async fn update_memory(
@@ -1299,15 +1220,6 @@ impl StorageLike for PostgresStorage {
         write: MemoryWrite,
     ) -> Result<Option<MemoryFile>, StoreError> {
         self.backend.move_memory(src, &write).await.map(Some)
-    }
-
-    async fn current_memory_ids(
-        &self,
-        namespace: &str,
-        ids: &[String],
-        now_ms: f64,
-    ) -> Result<Vec<String>, StoreError> {
-        self.current_stats_memory_ids(namespace, ids, now_ms).await
     }
 
     async fn memory_revision(&self) -> Result<Option<String>, StoreError> {

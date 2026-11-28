@@ -13,7 +13,7 @@ export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
 
 bfm init
 bfm doctor
-bfm start
+bfm serve
 ```
 
 The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback, backed by an embedded PostgreSQL cluster managed by BFM under `~/.bfm/data/postgres` (binaries in `~/.bfm/postgres`, installed and upgraded in place via `bfm doctor --fix`). To run BFM in Docker against an external PostgreSQL instead, see [self-hosting.md](self-hosting.md).

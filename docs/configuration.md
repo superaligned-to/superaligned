@@ -16,7 +16,7 @@ backup_driver = "none"                  # or "filesystem"
 
 ```bash
 bfm init                        # interactive setup, writes bfm.toml
-bfm start                       # run engine + embedded PostgreSQL + bfm-worker
+bfm serve                       # run engine + embedded PostgreSQL + bfm-worker
 bfm serve --no-worker           # foreground engine alone, no LLM required
 bfm doctor                      # check config, models (--verify), hooks (--probe-hooks)
 bfm backup now                  # take a snapshot

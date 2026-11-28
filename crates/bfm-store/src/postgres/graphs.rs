@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use bfm_core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 use tokio::sync::Semaphore;
@@ -23,7 +22,6 @@ const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
 const RECORD_ONTOLOGY: &str =
     "update graphs set ontology = $2 where name = $1 and ontology is null";
 const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
-const SET_ONTOLOGY_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
 
 fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
     match binding {
@@ -108,7 +106,6 @@ pub(super) async fn open_store(
         identity,
         key_turns: std::sync::Mutex::new(HashMap::new()),
         locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
-        list_indexes: AtomicBool::new(false),
         changes: crate::changes::ChangeLog::default(),
         ontology: std::sync::RwLock::new(None),
     });
@@ -328,28 +325,6 @@ impl Graphs {
             .execute(
                 RECORD_DEFAULT_BINDING,
                 &[&DEFAULT_GRAPH, &onto_graph, &onto_rev, &schemaless],
-            )
-            .await
-            .map_err(store_error)?;
-        Ok(())
-    }
-
-    /// Updates a graph's ontology binding in the catalog.
-    pub async fn set_ontology_binding(
-        &self,
-        name: &str,
-        binding: &GraphOntology,
-    ) -> Result<(), StoreError> {
-        let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
-        let onto_graph = onto_graph.map(str::to_owned);
-        self.default
-            .backend()
-            .work_client()
-            .await?
-            .client()
-            .execute(
-                SET_ONTOLOGY_BINDING,
-                &[&name, &onto_graph, &onto_rev, &schemaless],
             )
             .await
             .map_err(store_error)?;

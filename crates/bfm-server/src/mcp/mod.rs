@@ -73,11 +73,6 @@ impl McpError {
             ErrKind::Internal => "internal",
         }
     }
-
-    #[must_use]
-    pub fn is_not_found(&self) -> bool {
-        self.kind == ErrKind::Service(ServiceCode::NotFound)
-    }
 }
 
 impl std::fmt::Display for McpError {

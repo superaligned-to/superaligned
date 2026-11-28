@@ -1,8 +1,6 @@
 use crate::transport::ParsedUrl;
 use bfm_core::json::num;
 use bfm_core::pagination::{PageRequest, paginate};
-use bfm_service::admin::error::AdminError;
-use bfm_service::fault::{Fault, ServiceCode};
 use serde_json::Value;
 
 use crate::seam::{CURSOR_INVALID, Call, Fail, Out};
@@ -24,10 +22,6 @@ pub fn obj(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
-pub fn strs(list: &[String]) -> Value {
-    Value::Array(list.iter().map(|v| s(v)).collect())
-}
-
 pub fn bstr(body: &Value, k: &str) -> Option<String> {
     body.get(k).and_then(Value::as_str).map(str::to_owned)
 }
@@ -44,32 +38,8 @@ pub fn bflag(body: &Value, k: &str) -> bool {
     body.get(k).and_then(Value::as_bool) == Some(true)
 }
 
-pub fn qs(url: &ParsedUrl, k: &str) -> Option<Value> {
-    url.get(k).map(s)
-}
-
 pub fn qstr(url: &ParsedUrl, k: &str) -> Option<String> {
     url.get(k).map(str::to_owned)
-}
-
-pub fn fault_of_admin(err: AdminError) -> Fault {
-    match err {
-        AdminError::Service(e) => Fault::service(
-            ServiceCode::parse(e.code.as_str()).unwrap_or(ServiceCode::BadRequest),
-            e.message,
-        ),
-        AdminError::Token(e) => Fault::service(
-            ServiceCode::parse(e.code.as_str()).unwrap_or(ServiceCode::BadRequest),
-            e.message,
-        ),
-        AdminError::Recall(e) => Fault::service(
-            ServiceCode::parse(e.code.as_str()).unwrap_or(ServiceCode::BadRequest),
-            e.message,
-        ),
-        AdminError::Forbidden(message) => Fault::service(ServiceCode::Forbidden, message),
-        AdminError::Range(m) => Fault::range(m),
-        AdminError::Store(m) | AdminError::Other(m) => Fault::internal(m),
-    }
 }
 
 pub fn form_escape(text: &str) -> String {

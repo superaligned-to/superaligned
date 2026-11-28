@@ -37,14 +37,16 @@ impl Busy {
     pub fn message(&self) -> String {
         match self {
             Self::Locked(p) => format!(
-                "a BFM server holds {}. Stop it first (`bfm stop`, or Ctrl-C the foreground `bfm serve`).",
+                "a BFM server holds {}. Stop it first (`bfm service stop`, or Ctrl-C the foreground `bfm serve`).",
                 p.display()
             ),
             Self::Daemon(dir) => {
-                format!("a `bfm start` daemon is running against {dir}. Run `bfm stop` first.")
+                format!(
+                    "a `bfm serve` daemon is running against {dir}. Run `bfm service stop` first."
+                )
             }
             Self::Listening(addr, port) => format!(
-                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm stop`, or `bfm service uninstall`)."
+                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm service stop`, or `bfm service uninstall`)."
             ),
             Self::Launchd(l) => format!(
                 "the launchd job {} is loaded in {} (state {}). Run `{}launchctl bootout {}/{}` first; `bfm service install` loads it again afterwards.",

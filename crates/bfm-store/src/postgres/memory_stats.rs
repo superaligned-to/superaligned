@@ -56,28 +56,3 @@ impl Backend {
         .await
     }
 }
-
-impl PostgresStorage {
-    pub(super) async fn current_stats_memory_ids(
-        &self,
-        namespace: &str,
-        ids: &[String],
-        now_ms: f64,
-    ) -> Result<Vec<String>, StoreError> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let files = self
-            .backend
-            .records(
-                " and properties->>'namespace' = $1 and id = any($2)",
-                &[&namespace, &ids],
-            )
-            .await?;
-        Ok(files
-            .iter()
-            .filter(|file| bfm_core::temporal::is_current(&file.frontmatter, now_ms))
-            .filter_map(|file| file.frontmatter.id().map(str::to_owned))
-            .collect())
-    }
-}

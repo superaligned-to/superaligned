@@ -249,7 +249,6 @@ pub struct OntologySchema {
     node_types: BTreeMap<String, NodeTypeDef>,
     edge_types: BTreeMap<String, EdgeTypeDef>,
     node_ancestors: HashMap<String, HashSet<String>>,
-    edge_ancestors: HashMap<String, HashSet<String>>,
     effective_node_props: HashMap<String, BTreeMap<String, PropertyDef>>,
     effective_edge_props: HashMap<String, BTreeMap<String, PropertyDef>>,
     effective_domains: HashMap<String, Vec<String>>,
@@ -433,7 +432,6 @@ impl OntologySchema {
             node_types,
             edge_types,
             node_ancestors: HashMap::new(),
-            edge_ancestors: HashMap::new(),
             effective_node_props,
             effective_edge_props,
             effective_domains,
@@ -468,25 +466,6 @@ impl OntologySchema {
                 .node_ancestors
                 .get(sub)
                 .is_some_and(|anc| anc.contains(sup))
-    }
-
-    #[must_use]
-    pub fn is_edge_subtype(&self, sub: &str, sup: &str) -> bool {
-        sub == sup
-            || self
-                .edge_ancestors
-                .get(sub)
-                .is_some_and(|anc| anc.contains(sup))
-    }
-
-    #[must_use]
-    pub fn effective_node_properties(&self, kind: &str) -> Option<&BTreeMap<String, PropertyDef>> {
-        self.effective_node_props.get(kind)
-    }
-
-    #[must_use]
-    pub fn effective_edge_properties(&self, kind: &str) -> Option<&BTreeMap<String, PropertyDef>> {
-        self.effective_edge_props.get(kind)
     }
 
     /// Validates a node's type and properties against this schema.
@@ -1040,7 +1019,7 @@ pub fn compile_ontology_with_limits(
         .iter()
         .map(|(k, v)| (k.clone(), v.extends.clone()))
         .collect();
-    let (edge_ancestors, edge_topo) =
+    let (_, edge_topo) =
         resolve_hierarchy(&edge_parents, limits.max_inheritance_depth, "edge_type")?;
 
     // Compute effective properties in topological order (parents before children).
@@ -1104,7 +1083,6 @@ pub fn compile_ontology_with_limits(
         node_types,
         edge_types,
         node_ancestors,
-        edge_ancestors,
         effective_node_props,
         effective_edge_props,
         effective_domains,

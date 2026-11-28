@@ -339,7 +339,7 @@ mod tests {
         let fresh = render().unwrap_or_else(|e| panic!("{e}"));
         assert!(
             COMMITTED == fresh,
-            "docs/openapi.json is stale: run `bfm openapi --write docs/openapi.json`"
+            "docs/openapi.json is stale: run `cargo run -p bfm-server --example openapi > docs/openapi.json`"
         );
     }
 

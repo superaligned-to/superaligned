@@ -1,17 +1,21 @@
 //! Pluggable source connector abstraction for the standalone BFM worker.
 //!
 //! Connectors decode queued items (`QueueItem`) from heterogeneous sources into
-//! normalized [`ConnectorUnit`] records ready for ontology-driven extraction.
-//! Two connectors ship out of the box:
-//! - [`AgentSessionConnector`] (`turn` / `session` / `buffer`)
+//! normalized [`ConnectorUnit`] records ready for ontology-driven extraction or
+//! direct fact writes.
+//! Three connectors ship out of the box:
+//! - [`FactConnector`] (`fact`)
 //! - [`DocumentImportConnector`] (`document` / `doc` / `import`)
+//! - [`AgentSessionConnector`] (`turn` / `session` / `buffer`)
 
 pub mod agent_session;
 pub mod document;
+pub mod fact;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -19,6 +23,7 @@ use crate::queue::QueueItem;
 
 pub use agent_session::{AgentSessionConnector, TurnPayload};
 pub use document::DocumentImportConnector;
+pub use fact::FactConnector;
 
 /// Origin identity carried by a queued payload.
 ///
@@ -44,6 +49,69 @@ pub(crate) fn deserialize_origin<'de, D: Deserializer<'de>>(de: D) -> Result<Ori
         principal: stored.principal,
         token: stored.token,
     })
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkEnvelopeHeader {
+    #[serde(default)]
+    at: String,
+    #[serde(default, alias = "access", deserialize_with = "deserialize_origin")]
+    origin: Origin,
+}
+
+/// Unwraps `{ "origin": ..., "body": { ... } }` queue payloads produced by
+/// `POST /v1/ingest` while remaining compatible with flat payloads.
+pub(crate) fn unwrap_work_body<T: DeserializeOwned>(
+    raw_json: &str,
+    label: &str,
+) -> Result<(T, Option<Origin>, Option<String>), String> {
+    let raw: Value = serde_json::from_str(raw_json)
+        .map_err(|e| format!("invalid {label} payload JSON: {e}"))?;
+    if let Some(body) = raw.get("body").filter(|v| !v.is_null()) {
+        let env: WorkEnvelopeHeader = serde_json::from_value(raw.clone())
+            .map_err(|e| format!("invalid wrapped {label} payload JSON: {e}"))?;
+        let parsed: T = serde_json::from_value(body.clone())
+            .map_err(|e| format!("invalid {label} payload body JSON: {e}"))?;
+        Ok((parsed, Some(env.origin), Some(env.at)))
+    } else {
+        let parsed: T = serde_json::from_value(raw)
+            .map_err(|e| format!("invalid {label} payload JSON: {e}"))?;
+        Ok((parsed, None, None))
+    }
+}
+
+pub(crate) fn merge_origin(
+    mut origin: Origin,
+    top_origin: Option<Origin>,
+    item_actor: Option<&str>,
+) -> Origin {
+    if let Some(top) = top_origin {
+        if origin.token.is_empty() {
+            origin.token = top.token;
+        }
+        if origin.principal.is_empty() {
+            origin.principal = top.principal;
+        }
+    }
+    if origin.token.is_empty()
+        && let Some(actor) = item_actor
+    {
+        origin.token = actor.to_owned();
+    }
+    origin
+}
+
+pub(crate) fn resolve_at(at: String, top_at: Option<String>, item_at: &str) -> String {
+    if !at.trim().is_empty() {
+        return at;
+    }
+    if let Some(top) = top_at
+        && !top.trim().is_empty()
+    {
+        return top;
+    }
+    item_at.to_owned()
 }
 
 /// Normalized extraction unit decoded by a [`SourceConnector`].
@@ -89,11 +157,12 @@ impl ConnectorRegistry {
         Self::default()
     }
 
-    /// Creates a registry pre-populated with the two shipped connectors:
-    /// [`AgentSessionConnector`] and [`DocumentImportConnector`].
+    /// Creates a registry pre-populated with the shipped connectors:
+    /// [`FactConnector`], [`DocumentImportConnector`], and [`AgentSessionConnector`].
     #[must_use]
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
+        reg.register(Arc::new(FactConnector));
         reg.register(Arc::new(DocumentImportConnector::default()));
         reg.register(Arc::new(AgentSessionConnector));
         reg
