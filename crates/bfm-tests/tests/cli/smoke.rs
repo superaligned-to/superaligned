@@ -245,7 +245,12 @@ async fn a_stopped_daemon_reports_itself_and_init_writes_config() {
     assert!(joined(&status.out).contains("BFM is not running"));
     let init_cfg = ws.dir.path().join("init-out.toml");
     let init = ws
-        .run(&["init", "--path", &init_cfg.to_string_lossy(), "--no-postgres"])
+        .run(&[
+            "init",
+            "--path",
+            &init_cfg.to_string_lossy(),
+            "--no-postgres",
+        ])
         .await;
     assert_eq!(init.exit_code, 0, "{:?}", init.err);
     assert!(init_cfg.exists());

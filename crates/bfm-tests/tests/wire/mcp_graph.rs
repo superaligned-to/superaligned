@@ -651,9 +651,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(names_def_read.contains(&"memory_list"));
     assert!(names_def_read.contains(&"graph_nodes_list"));
-    assert!(!names_def_read.contains(&"memory_write"));
     assert!(!names_def_read.contains(&"graph_mutate"));
     assert!(!names_def_read.contains(&"settings_get"));
 

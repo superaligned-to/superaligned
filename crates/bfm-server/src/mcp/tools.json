@@ -91,98 +91,6 @@
     }
   },
   {
-    "name": "memory_write",
-    "scope": "write",
-    "description": "Store one memory directly, bypassing extraction. subject names who asserted it: user, agent, or world. sources records where the claim came from and links draws edges to stored memories; both are stored on the memory as extraction stores them, and an invalid entry refuses the whole write. A write that repeats a stored memory or an idempotencyKey returns duplicate and adds nothing.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["content", "category"],
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "type": "string",
-          "description": "the memory body"
-        },
-        "category": {
-          "type": "string",
-          "description": "a built-in category (fact, decision, preference, commitment, relationship, principle, moment, skill, procedure) or one a profile defines"
-        },
-        "subject": {
-          "type": "string",
-          "description": "user, agent or world; who asserted the fact"
-        },
-        "sessionKey": {
-          "type": "string",
-          "description": "the conversation this memory came from"
-        },
-        "entityRef": {
-          "type": "string",
-          "description": "stable slug this memory is about"
-        },
-        "structuredAttributes": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "string key-value attributes; a later memory with the same entityRef and attribute supersedes this one"
-        },
-        "sources": {
-          "type": "array",
-          "maxItems": 20,
-          "description": "where the claim came from; each source needs a quote, an id or a url",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": { "type": "string", "description": "what the source is, such as slack, email, doc or meeting" },
-              "id": { "type": "string", "description": "the source's id in its own system" },
-              "url": { "type": "string", "description": "http or https address of the source" },
-              "title": { "type": "string", "description": "title of the source" },
-              "author": { "type": "string", "description": "who said or wrote it" },
-              "channel": { "type": "string", "description": "channel, thread or folder it sits in" },
-              "observedAt": { "type": "string", "description": "ISO instant it was said; defaults to now" },
-              "quote": { "type": "string", "maxLength": 2000, "description": "the exact words the memory rests on" },
-              "turnId": { "type": "string", "description": "id of the conversation turn it came from" }
-            }
-          }
-        },
-        "links": {
-          "type": "array",
-          "maxItems": 50,
-          "description": "edges from this memory to stored memories; one per kind and target",
-          "items": {
-            "type": "object",
-            "required": ["kind", "targetId"],
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": ["supports", "contradicts", "elaborates", "corrects", "relation"],
-                "description": "how this memory relates to the target; relation needs a label"
-              },
-              "targetId": { "type": "string", "description": "id of a stored memory the caller can read" },
-              "label": {
-                "type": "string",
-                "maxLength": 64,
-                "description": "name of a relation link, such as rests_on; letters, digits, underscores, hyphens and dots"
-              },
-              "weight": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1,
-                "description": "how much the edge is worth; the kind's weight when absent"
-              }
-            }
-          }
-        },
-        "idempotencyKey": {
-          "type": "string",
-          "description": "repeat-safe key"
-        }
-      }
-    }
-  },
-  {
     "name": "recall_run",
     "scope": "read",
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
@@ -236,7 +144,7 @@
   {
     "name": "recall_feedback",
     "scope": "write",
-    "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only — it never changes ranking, corrections or forgetting. Ids outside the caller's read context are ignored; memoryIds holds at most 50 ids and writes are rate-bounded.",
+    "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only \u2014 it never changes ranking, corrections or forgetting. Ids outside the caller's read context are ignored; memoryIds holds at most 50 ids and writes are rate-bounded.",
     "inputSchema": {
       "type": "object",
       "required": ["memoryIds", "verdict"],
@@ -259,172 +167,6 @@
         "sessionKey": {
           "type": "string",
           "description": "optional stable key for this conversation"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_search",
-    "scope": "read",
-    "description": "Return a page of ranked memory matches. Pass nextCursor with the same query to continue; cursors expire after 10 minutes. Each result carries id and content; verbose adds the record's category, subject, threadId, entityRef, namespace, timestamps, source, tags, importance, recurrence and provenance sources (their quoted text only where retained-text access permits). entityRef, category, subject, threadId, since and until narrow the result set. Filters select within the recalled candidate window (at most 100 rows) and never widen it, so a match ranked below it stays out of reach whatever the filters say. Results are ranked by relevance; sort=recent orders by observation time, newest first. Use for explicit lookups; recall_run packs context for a prompt.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["text"],
-      "additionalProperties": false,
-      "properties": {
-        "text": {
-          "type": "string",
-          "description": "query"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "verbose": {
-          "type": "boolean",
-          "description": "include category, subject, threadId, entityRef, namespace, created, observedAt, source, tags, importance, recurrence and sources per result"
-        },
-        "entityRef": {
-          "type": "string",
-          "description": "exact entityRef match"
-        },
-        "category": {
-          "type": "string",
-          "description": "exact category match"
-        },
-        "subject": {
-          "type": "string",
-          "description": "exact subject match"
-        },
-        "threadId": {
-          "type": "string",
-          "description": "exact threadId match"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; results observed at or after it"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; results observed at or before it"
-        },
-        "sort": {
-          "type": "string",
-          "enum": ["relevance", "recent"],
-          "description": "relevance (default) keeps ranked order; recent orders newest first"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_list",
-    "scope": "read",
-    "description": "Enumerate memories in the caller's read context without a query, newest first: ids and titles. Use it to take stock of what is stored; use memory_search for ranked matches to a query. The page is capped and a per-context window budget bounds how many rows may be enumerated. Two other views share this tool: groupBy counts memories grouped by category, entityRef, source, tag, subject, threadId, UTC day or ISO week (total counts matches; groups come back largest first, capped at 100), and since or until without groupBy lists what changed over a window, newest first: new, superseded (with cause), retracted, removed by a later document revision, removed, contradicted (with contradictedBy and the edge), and correction events (defaults to the last 7 days; correction hints require the generic admin capability, so other callers see counts and ids).",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "search": {
-          "type": "string",
-          "description": "optional substring filter over id, content, category and agent; listing only"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "page size; listing caps at 50 and change pages at 200"
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "groupBy": {
-          "type": "string",
-          "enum": ["category", "entityRef", "source", "tag", "subject", "threadId", "day", "week"],
-          "description": "count memories per group instead of listing them"
-        },
-        "category": {
-          "type": "string",
-          "description": "with groupBy, narrow to one category before grouping"
-        },
-        "entityRef": {
-          "type": "string",
-          "description": "with groupBy, narrow to one entityRef before grouping"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; with groupBy, memories observed at or after it; without it, the change window start, default 7 days before until"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; with groupBy, memories observed at or before it; without it, the change window end, default now"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_get",
-    "scope": "read",
-    "description": "Fetch one memory by id, or up to 50 with ids. Pass exactly one of id and ids. A replaced memory is returned with its status and supersededBy, so a trail can show what was replaced; a forgotten one is missing. With ids, any that are missing or outside the caller's scope are listed separately under missing.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "memory id"
-        },
-        "ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 50,
-          "description": "memory ids"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_update",
-    "scope": "write",
-    "description": "Merge keys into one memory's structuredAttributes in place. A string sets a key and null removes it; keys left out are kept. The memory keeps its id and content, and each change is appended to its attributeEdits with the values it replaced. Returns the updated memory.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["id", "structuredAttributes"],
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "memory id"
-        },
-        "structuredAttributes": {
-          "type": "object",
-          "additionalProperties": {
-            "type": ["string", "null"]
-          },
-          "description": "keys to set, or null to remove"
-        }
-      }
-    }
-  },
-  {
-    "name": "memory_forget",
-    "scope": "lifecycle",
-    "description": "Mark one memory forgotten. Reversible only by an operator.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["id"],
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "memory id"
         }
       }
     }
@@ -462,7 +204,7 @@
   {
     "name": "ingest_log",
     "scope": "read",
-    "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise — text refused by the judge, text under the importance floor, and turns dropped at the buffer auth — beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
+    "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise \u2014 text refused by the judge, text under the importance floor, and turns dropped at the buffer auth \u2014 beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -526,13 +268,32 @@
             "additionalProperties": false,
             "required": ["source", "kind", "payload"],
             "properties": {
-              "source": { "type": "string", "description": "Free-text label for the sender." },
-              "kind": { "type": "string", "enum": ["turn", "document", "fact", "event"] },
-              "externalId": { "type": "string", "description": "Idempotency key within the source." },
-              "at": { "type": "string", "description": "ISO 8601 time of the item; defaults to now." },
-              "session": { "type": "string", "description": "Required for a turn." },
-              "actor": { "type": "string" },
-              "payload": { "type": "object" }
+              "source": {
+                "type": "string",
+                "description": "Free-text label for the sender."
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["turn", "document", "fact", "event"]
+              },
+              "externalId": {
+                "type": "string",
+                "description": "Idempotency key within the source."
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time of the item; defaults to now."
+              },
+              "session": {
+                "type": "string",
+                "description": "Required for a turn."
+              },
+              "actor": {
+                "type": "string"
+              },
+              "payload": {
+                "type": "object"
+              }
             }
           }
         }
@@ -937,7 +698,9 @@
         },
         "operations": {
           "type": "array",
-          "items": { "type": "object" },
+          "items": {
+            "type": "object"
+          },
           "description": "ordered list of mutation operations"
         },
         "idempotency_key": {
@@ -972,16 +735,27 @@
           "type": "object",
           "required": ["id"],
           "properties": {
-            "id": { "type": "string" },
-            "model": { "type": "string" },
-            "dimensions": { "type": "integer", "minimum": 1 },
-            "revision": { "type": "string" }
+            "id": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "dimensions": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
           },
           "description": "embedding space descriptor"
         },
         "vector": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "description": "embedding vector values"
         }
       }
@@ -1006,7 +780,9 @@
         },
         "vector": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "description": "precomputed query vector (requires space)"
         },
         "space": {
@@ -1097,7 +873,9 @@
         },
         "vector": {
           "type": "array",
-          "items": { "type": "number" },
+          "items": {
+            "type": "number"
+          },
           "description": "optional precomputed query vector (requires space)"
         },
         "space": {
@@ -1108,8 +886,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "lexical": { "type": "number", "minimum": 0 },
-            "vector": { "type": "number", "minimum": 0 }
+            "lexical": {
+              "type": "number",
+              "minimum": 0
+            },
+            "vector": {
+              "type": "number",
+              "minimum": 0
+            }
           },
           "description": "optional lexical and vector ranking weights"
         },
@@ -1210,12 +994,16 @@
         },
         "edge_types": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional allowed edge types"
         },
         "edge_weights": {
           "type": "object",
-          "additionalProperties": { "type": "number" },
+          "additionalProperties": {
+            "type": "number"
+          },
           "description": "optional per-edge-type weight overrides"
         },
         "direction": {
@@ -1286,12 +1074,16 @@
         },
         "edge_types": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional allowed edge types"
         },
         "edge_weights": {
           "type": "object",
-          "additionalProperties": { "type": "number" },
+          "additionalProperties": {
+            "type": "number"
+          },
           "description": "optional per-edge-type weight overrides"
         },
         "direction": {
@@ -1345,12 +1137,16 @@
         },
         "edge_types": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional allowed edge types"
         },
         "edge_weights": {
           "type": "object",
-          "additionalProperties": { "type": "number" },
+          "additionalProperties": {
+            "type": "number"
+          },
           "description": "optional per-edge-type weight overrides"
         },
         "direction": {

@@ -9,18 +9,6 @@ const TOOLS_JSON: &str = include_str!("tools.json");
 pub const LIST_PAGE_MAX: usize = 50;
 pub const LIST_ROW_BUDGET: usize = 500;
 pub const LIST_BUDGET_WINDOW_MS: u64 = 60_000;
-pub const GET_MANY_MAX: usize = 50;
-
-pub const COUNT_GROUPINGS: [&str; 8] = [
-    "category",
-    "entityRef",
-    "source",
-    "tag",
-    "subject",
-    "threadId",
-    "day",
-    "week",
-];
 
 pub fn tools() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();

@@ -126,8 +126,8 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
             let live = start(dir.path()).await;
             tool(
                 live.port(),
-                "memory_write",
-                json!({"content": MEMORY, "category": "fact"}),
+                "graph_mutate",
+                json!({"graph": "default", "operations": [{"op": "write", "content": MEMORY, "category": "fact"}]}),
             )
             .await;
             let client = client(&live);
@@ -235,8 +235,8 @@ fn a_follow_up_recalls_from_the_last_prompt_and_the_workspace_is_accepted() {
             let live = start(dir.path()).await;
             tool(
                 live.port(),
-                "memory_write",
-                json!({"content": MEMORY, "category": "fact"}),
+                "graph_mutate",
+                json!({"graph": "default", "operations": [{"op": "write", "content": MEMORY, "category": "fact"}]}),
             )
             .await;
             let client = client(&live);

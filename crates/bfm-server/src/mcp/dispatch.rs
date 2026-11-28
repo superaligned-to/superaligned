@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_core::access::GraphName;
 use bfm_core::json::obj;
@@ -491,10 +490,6 @@ impl<'a> Args<'a> {
     pub(super) fn s(&self, key: &str) -> Option<String> {
         self.raw(key).and_then(Value::as_str).map(str::to_owned)
     }
-
-    pub(super) fn n(&self, key: &str) -> Option<f64> {
-        self.raw(key).and_then(Value::as_f64)
-    }
 }
 
 pub async fn dispatch_mcp<B: McpBackend>(
@@ -658,12 +653,6 @@ async fn run_tool<B: McpBackend>(
 static WINDOWS: LazyLock<Mutex<HashMap<String, Vec<u64>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 fn prune(windows: &mut HashMap<String, Vec<u64>>, token_id: &str, now: u64) -> usize {
     let fresh: Vec<u64> = windows
         .get(token_id)
@@ -796,14 +785,8 @@ mod tests {
             "recall_diagnose",
             "document_import",
             "turn_observe",
-            "memory_write",
-            "memory_update",
             "recall_run",
             "recall_feedback",
-            "memory_search",
-            "memory_list",
-            "memory_get",
-            "memory_forget",
         ];
         for rt in &ROUTE_TOOLS {
             let route = ROUTES

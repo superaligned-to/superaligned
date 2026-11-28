@@ -5,7 +5,6 @@ use serde_json::Value;
 
 pub mod dispatch;
 pub mod legacy;
-mod memory_tools;
 pub mod tools;
 
 pub use dispatch::{

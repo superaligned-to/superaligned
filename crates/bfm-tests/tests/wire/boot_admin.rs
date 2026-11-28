@@ -214,15 +214,19 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let written = text_of(
             &tool(
                 port,
-                "memory_write",
+                "graph_mutate",
                 json!({
-                    "content": "The beta renderer uses an amber deployment marker.",
-                    "category": "fact"
+                    "graph": "default",
+                    "operations": [{
+                        "op": "write",
+                        "content": "The beta renderer uses an amber deployment marker.",
+                        "category": "fact"
+                    }]
                 }),
             )
             .await,
         );
-        let id = written["id"]
+        let id = written["results"][0]["id"]
             .as_str()
             .unwrap_or_else(|| panic!("{written}"));
         let (status, memory) = call(
@@ -246,45 +250,10 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         .await;
         assert_eq!(status, 400);
         assert_eq!(refused["error"]["message"], "namespaces were removed");
-        let refused = tool(port, "memory_get", json!({"namespace": "default", "id": id})).await;
-        assert_eq!(
-            refused["error"]["message"], "namespaces were removed",
-            "{refused}"
+        let got = text_of(
+            &tool(port, "graph_node_get", json!({"graph": "default", "id": id})).await,
         );
-
-        let many = text_of(
-            &tool(
-                port,
-                "memory_get",
-                json!({"ids": [id, "mem-00000000000000000000aaaa"]}),
-            )
-            .await,
-        );
-        assert_eq!(many["items"].as_array().map(Vec::len), Some(1), "{many}");
-        assert_eq!(many["missing"], json!(["mem-00000000000000000000aaaa"]));
-        let both = tool(
-            port,
-            "memory_get",
-            json!({"id": id, "ids": [id]}),
-        )
-        .await;
-        assert!(both["error"].is_object(), "{both}");
-        let counts = text_of(
-            &tool(
-                port,
-                "memory_list",
-                json!({"groupBy": "category"}),
-            )
-            .await,
-        );
-        assert!(counts["total"].as_u64().is_some_and(|n| n >= 1), "{counts}");
-        let changes = tool(
-            port,
-            "memory_list",
-            json!({"since": "2020-01-01T00:00:00.000Z"}),
-        )
-        .await;
-        assert!(changes.get("error").is_none(), "{changes}");
+        assert_eq!(got["id"], id, "{got}");
         let bad = tool(port, "system_diagnostics", json!({"section": "nope"})).await;
         assert!(bad["error"].is_object(), "{bad}");
         let gone = tool(port, "system_health", json!({})).await;

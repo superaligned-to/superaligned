@@ -711,9 +711,9 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         assert_eq!(res.status, 403, "{}: {}", req.label, res.body);
     }
     let mcp_write = rpc(
-        "memory_write",
+        "graph_mutate",
         "tools/call",
-        json!({"name": "memory_write", "arguments": {"content": "nope", "category": "fact"}}),
+        json!({"name": "graph_mutate", "arguments": {"graph": "default", "operations": [{"op": "write", "content": "nope", "category": "fact"}]}}),
     );
     let mcp_res = send(port, &mcp_write, &bearer(other_secret)).await;
     let mcp_body: Value = serde_json::from_str(&mcp_res.body).unwrap_or(Value::Null);
@@ -781,9 +781,9 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         .as_str()
         .unwrap_or_else(|| panic!("{written}"));
     let mcp_get = rpc(
-        "memory_get",
+        "graph_node_get",
         "tools/call",
-        json!({"name": "memory_get", "arguments": {"id": id}}),
+        json!({"name": "graph_node_get", "arguments": {"graph": "default", "id": id}}),
     );
     let read_back = send(port, &mcp_get, &bearer(full_default_secret)).await;
     assert_eq!(read_back.status, 200, "{}", read_back.body);
@@ -795,11 +795,11 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     )
     .unwrap_or(Value::Null);
     assert_eq!(
-        got["frontmatter"]["actor"]["principal"], "bob",
+        got["provenance"]["actor"]["principal"], "bob",
         "provenance actor principal must come from token, not body: {got}"
     );
     assert_eq!(
-        got["frontmatter"]["actor"]["token"], "bob-full-default",
+        got["provenance"]["actor"]["token"], "bob-full-default",
         "provenance actor token must come from token, not body: {got}"
     );
 

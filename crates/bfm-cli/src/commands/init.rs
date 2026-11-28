@@ -75,6 +75,8 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
         }
     }
     let _ = parse_config(&serde_json::json!({}), &sys.env, &sys.home);
-    out.push("next: edit bfm.toml if needed, then run `bfm service install` or `bfm serve`".to_owned());
+    out.push(
+        "next: edit bfm.toml if needed, then run `bfm service install` or `bfm serve`".to_owned(),
+    );
     CommandResult::ok(out)
 }
