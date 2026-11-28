@@ -152,11 +152,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             embeddings: deps.embeddings,
             sink,
             settings,
-            policy: PolicyReader::new(
-                deps.never_store,
-                Arc::clone(&vocab),
-                profile.instructions.judge.clone(),
-            ),
+            policy: PolicyReader::new(deps.never_store, Arc::clone(&vocab)),
             clock: deps.clock,
             feedback: FeedbackWindows::new(),
             projections: projection::Projections::new(graph, Arc::clone(&vocab), budget),

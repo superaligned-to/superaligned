@@ -392,7 +392,7 @@ impl<G: Auth> Server<G> {
         let mut credit = 0.0;
         let mut retry_after = None;
         match out {
-            Ok(Out::Json(v) | Out::Accepted(v) | Out::Coded(_, v)) => {
+            Ok(Out::Json(v) | Out::Coded(_, v)) => {
                 credit = v.get("credit").and_then(Value::as_f64).unwrap_or(0.0);
                 let results = v.get("results").and_then(Value::as_array);
                 for r in results.into_iter().flatten() {

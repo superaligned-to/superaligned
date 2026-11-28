@@ -1,7 +1,6 @@
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::path::Path;
-use std::process::Command;
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
@@ -103,91 +102,9 @@ fn with_exts(cmd: &str, pathext: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(unix)]
-#[must_use]
-pub(crate) fn identify(pid: u32) -> Option<String> {
-    let out = Command::new("ps")
-        .args(["-o", "lstart=,command=", "-p", &pid.to_string()])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!line.is_empty()).then_some(line)
-}
-
-#[cfg(not(unix))]
-#[must_use]
-pub(crate) fn identify(pid: u32) -> Option<String> {
-    let out = Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    parse_tasklist(&String::from_utf8_lossy(&out.stdout), pid)
-}
-
-#[cfg(any(not(unix), test))]
-#[must_use]
-fn parse_tasklist(out: &str, pid: u32) -> Option<String> {
-    out.lines().find_map(|l| {
-        let mut f = l.trim().strip_prefix('"')?.split("\",\"");
-        let name = f.next()?;
-        let id = f.next()?;
-        (id.trim_matches('"') == pid.to_string()).then(|| format!("{name} {pid}"))
-    })
-}
-
-#[cfg(any(not(unix), test))]
-fn taskkill_args(pid: u32, sig: &str) -> Vec<String> {
-    let mut a = vec!["/PID".to_owned(), pid.to_string()];
-    if sig == "KILL" {
-        a.push("/F".to_owned());
-    }
-    a
-}
-
-pub(crate) fn signal(pid: u32, sig: &str) {
-    #[cfg(unix)]
-    let mut cmd = {
-        let mut c = Command::new("kill");
-        c.args([format!("-{sig}"), pid.to_string()]);
-        c
-    };
-    #[cfg(not(unix))]
-    let mut cmd = {
-        let mut c = Command::new("taskkill");
-        c.args(taskkill_args(pid, sig));
-        c
-    };
-    let _ = cmd
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tasklist_csv_names_the_image_and_pid() {
-        let out = "\"bfm.exe\",\"4242\",\"Console\",\"1\",\"12,345 K\"\r\n";
-        assert_eq!(parse_tasklist(out, 4242), Some("bfm.exe 4242".to_owned()));
-        assert_eq!(parse_tasklist(out, 42), None);
-        assert_eq!(
-            parse_tasklist(
-                "INFO: No tasks are running which match the specified criteria.",
-                1
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn graceful_taskkill_asks_and_kill_forces() {
-        assert_eq!(taskkill_args(42, "TERM"), ["/PID", "42"]);
-        assert_eq!(taskkill_args(42, "KILL"), ["/PID", "42", "/F"]);
-    }
 
     #[test]
     fn pathext_skips_the_bare_name_unless_it_has_an_extension() {

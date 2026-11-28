@@ -542,7 +542,6 @@ impl<G: Auth> Server<G> {
         };
         Ok(match self.backend.call(&call).await? {
             Out::Json(v) => Reply::json(200, &v),
-            Out::Accepted(v) => Reply::json(202, &v),
             Out::Coded(status, v) => Reply::json(status, &v),
             Out::Text(status, content_type, text) => Reply::text(status, content_type, text),
         })

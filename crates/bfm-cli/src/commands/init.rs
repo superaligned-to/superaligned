@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use bfm_engine::service::config::{load_config_file, parse_config, read_config_path};
+use bfm_engine::service::config::{load_config_file, read_config_path};
 
 use crate::args::{has, index_of};
 use crate::pg_embedded::{Layout, read_install, run_install};
@@ -74,7 +74,6 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
             }
         }
     }
-    let _ = parse_config(&serde_json::json!({}), &sys.env, &sys.home);
     out.push(
         "next: edit bfm.toml if needed, then run `bfm service install` or `bfm serve`".to_owned(),
     );

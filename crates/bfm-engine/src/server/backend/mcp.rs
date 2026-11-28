@@ -117,7 +117,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Adapter<'_, 
             .await
             .map_err(fail_err)?
         {
-            Out::Json(v) | Out::Accepted(v) | Out::Coded(_, v) => Ok(v),
+            Out::Json(v) | Out::Coded(_, v) => Ok(v),
             Out::Text(_, _, text) => Ok(Value::String(text)),
         }
     }

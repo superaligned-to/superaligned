@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use crate::core::graph::types::{Edge, Node};
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::{Map, Value, json};
@@ -607,7 +605,7 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
     assert_eq!(kept.frontmatter.get("status"), Some(&json!("forgotten")));
     assert_eq!(kept.frontmatter.get("accessCount"), Some(&json!(1)));
 
-    ok(storage.remove_memory_file(Path::new(&kept.locator)).await);
+    assert!(ok(storage.erase_node("mem-1").await));
     let purged = ok(storage.revision().await);
     assert_eq!(ok(storage.tombstone("mem-1").await), Some(purged));
     for table in [
@@ -778,8 +776,7 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
     .unwrap_or_else(|e| panic!("{e}"));
 
     let before_erase = ok(storage.revision().await);
-    let file = stored(&storage, "mem-1").await;
-    ok(storage.remove_memory_file(Path::new(&file.locator)).await);
+    assert!(ok(storage.erase_node("mem-1").await));
     let erased_rev = ok(storage.revision().await);
     assert!(erased_rev > before_erase);
     assert_eq!(ok(storage.tombstone("mem-1").await), Some(erased_rev));

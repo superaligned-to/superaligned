@@ -277,7 +277,7 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     if let Some(k) = keyless_public_endpoint(cfg) {
         out.push(format!("warning: {k}"));
     }
-    out.extend(bfm_engine::service::config::ingest::describe_routes(
+    out.extend(bfm_engine::service::config::describe_routes(
         &bfm_engine::service::config::effective(cfg),
     ));
     let run = verify::Run::pending(cfg);
@@ -324,8 +324,6 @@ pub fn build_client(cfg: &Config) -> Result<LlmClient, String> {
     let (fast, deep) = (cfg.model_fast.clone(), cfg.model_deep.clone());
     Ok(create_llm_client(LlmOptions {
         transport,
-        max_in_flight: cfg.llm_concurrency as usize,
-        max_queue: 256,
         models: Box::new(move || (fast.clone(), deep.clone())),
     }))
 }

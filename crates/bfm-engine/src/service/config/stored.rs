@@ -61,10 +61,10 @@ mod tests {
 
     #[test]
     fn the_refusal_prints_what_to_copy_and_how_to_delete() {
-        let body = "model_fast = \"m-fast\"\nllm_api_key = \"sk-hidden\"\nmmr_lambda = 0.5\n\n[signal_words]\nhigh = [\"decided\"]\n";
+        let body = "model_fast = \"m-fast\"\nllm_api_key = \"sk-hidden\"\nmmr_lambda = 0.5\nprofiles = [\"coding\"]\n";
         let msg = stored_settings_refusal("state/settings.toml", body, "bfm");
         assert!(msg.contains("model_fast = \"m-fast\""), "{msg}");
-        assert!(msg.contains("[signal_words]"), "{msg}");
+        assert!(msg.contains("profiles = [\"coding\"]"), "{msg}");
         assert!(!msg.contains("sk-hidden"), "{msg}");
         assert!(msg.contains("secrets: llm_api_key"), "{msg}");
         assert!(msg.contains("dropped: mmr_lambda"), "{msg}");
@@ -76,8 +76,9 @@ mod tests {
 
     #[test]
     fn a_legacy_json_document_is_read_too() {
-        let msg = stored_settings_refusal("state/settings.json", r#"{"judge_enabled":false}"#, "s");
-        assert!(msg.contains("judge_enabled = false"), "{msg}");
+        let msg =
+            stored_settings_refusal("state/settings.json", r#"{"backup_pg_dump":false}"#, "s");
+        assert!(msg.contains("backup_pg_dump = false"), "{msg}");
         assert!(msg.contains("delete from s.documents"), "{msg}");
     }
 }

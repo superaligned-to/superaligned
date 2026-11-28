@@ -92,7 +92,6 @@ pub async fn open_store(prefix: &str) -> (TempDir, PostgresStorage) {
     let dir = temp_dir(prefix);
     let storage = dir.storage();
     ok(storage.ensure_directories().await, "ensure_directories");
-    storage.invalidate_cache();
     (dir, storage)
 }
 
@@ -195,13 +194,6 @@ impl<S: StorageLike> StorageLike for FaultyRemove<'_, S> {
         self.inner.get_memory_by_id(id, namespace).await
     }
 
-    async fn read_memory_by_locator(
-        &self,
-        locator: &Path,
-    ) -> Result<Option<MemoryFile>, StoreError> {
-        self.inner.read_memory_by_locator(locator).await
-    }
-
     async fn read_all_memories(
         &self,
         namespace: Option<&str>,
@@ -226,26 +218,14 @@ impl<S: StorageLike> StorageLike for FaultyRemove<'_, S> {
         self.inner.record_recurrence(id, at_iso).await
     }
 
-    async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
-        if let Some(msg) = (self.fails)(locator) {
+    async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
+        if let Some(msg) = (self.fails)(Path::new(id)) {
             return Err(StoreError::message(msg));
         }
-        self.inner.remove_memory_file(locator).await
-    }
-
-    async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         self.inner.erase_node(id).await
     }
 
     async fn node_versions(&self, id: &str) -> Result<Vec<MemoryFile>, StoreError> {
         self.inner.node_versions(id).await
-    }
-
-    async fn invalidate_memory(&self, id: &str) -> Result<(), StoreError> {
-        self.inner.invalidate_memory(id).await
-    }
-
-    fn invalidate_cache(&self) {
-        self.inner.invalidate_cache();
     }
 }

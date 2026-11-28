@@ -5,7 +5,6 @@
 //! `BFM_TEST_PG_VECTOR_MODE=native|portable` makes CI assert which image
 //! it ran against.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -415,11 +414,11 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
     let vecs = vectors(&store).await;
     let storage = store.storage();
     let space = header("m@2", "m", 2);
-    let kept = ok(
+    let _ = ok(
         storage.write_memory(write_in("kept", "default")).await,
         "write",
     );
-    let gone = ok(
+    let _ = ok(
         storage.write_memory(write_in("gone", "default")).await,
         "write",
     );
@@ -458,7 +457,7 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
         [("kept", 1000), ("gone", 600)]
     );
 
-    ok(storage.remove_memory_file(Path::new(&gone)).await, "remove");
+    assert!(ok(storage.erase_node("gone").await, "erase"));
     assert_eq!(
         ranked(&nearest(&vecs, Owner::Node, "m@2", &[1.0, 0.0]).await),
         [("kept", 1000)],
@@ -470,7 +469,7 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
         1,
         "a turn is not the node that shares its id"
     );
-    ok(storage.remove_memory_file(Path::new(&kept)).await, "remove");
+    assert!(ok(storage.erase_node("kept").await, "erase"));
     assert!(
         nearest(&vecs, Owner::Node, "m@2", &[1.0, 0.0])
             .await

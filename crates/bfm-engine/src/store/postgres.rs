@@ -608,20 +608,6 @@ impl Backend {
         format!("postgres:{}:{}", self.identity, encode_uri_component(id))
     }
 
-    fn id_for(&self, locator: &str) -> Result<String, StoreError> {
-        let prefix = format!("postgres:{}:", self.identity);
-        let Some(rest) = locator.strip_prefix(&prefix) else {
-            return Err(StoreError::message(
-                "Memory locator does not belong to this PostgreSQL store",
-            ));
-        };
-        let id = decode_uri_component(rest)?;
-        if id.is_empty() || self.locator_for(&id) != locator {
-            return Err(StoreError::message("Invalid PostgreSQL memory locator"));
-        }
-        Ok(id)
-    }
-
     fn active_client_if_any(&self) -> Option<Arc<Client>> {
         ACTIVE_TX
             .try_with(|slot| slot.borrow().as_ref().map(|tx| tx.client.clone()))
@@ -1100,15 +1086,6 @@ impl StorageLike for PostgresStorage {
         self.read_locked(id, namespace).await
     }
 
-    async fn read_memory_by_locator(
-        &self,
-        locator: &Path,
-    ) -> Result<Option<MemoryFile>, StoreError> {
-        let locator = locator.to_string_lossy();
-        let id = self.backend.id_for(&locator)?;
-        self.backend.read_id(&id).await
-    }
-
     async fn read_all_memories(
         &self,
         namespace: Option<&str>,
@@ -1194,32 +1171,12 @@ impl StorageLike for PostgresStorage {
         self.backend.record_recurrence(id, at_iso).await
     }
 
-    async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
-        let locator = locator.to_string_lossy();
-        let id = self.backend.id_for(&locator)?;
-        self.backend.remove_memory(&id).await
-    }
-
     async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         self.erase_node(id).await
     }
 
     async fn node_versions(&self, id: &str) -> Result<Vec<MemoryFile>, StoreError> {
         self.node_versions(id).await
-    }
-
-    async fn invalidate_memory(&self, _id: &str) -> Result<(), StoreError> {
-        Ok(())
-    }
-
-    fn invalidate_cache(&self) {}
-
-    async fn move_memory(
-        &self,
-        src: &MemoryFile,
-        write: MemoryWrite,
-    ) -> Result<Option<MemoryFile>, StoreError> {
-        self.backend.move_memory(src, &write).await.map(Some)
     }
 
     async fn memory_revision(&self) -> Result<Option<String>, StoreError> {

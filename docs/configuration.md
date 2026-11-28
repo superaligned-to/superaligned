@@ -245,15 +245,11 @@ Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s 
 
 ## Extraction
 
-| Key                      | Default        | Meaning                                                             |
-| ------------------------ | -------------- | ------------------------------------------------------------------- |
-| `signal_words`           | built-in lists | `[signal_words]` table with `high`, `medium`, and `low` regex lists |
-| `extraction_instruction` | built-in       | Instruction passed to the extraction model                          |
-| `judge_enabled`          | `true`         | Judge extracted facts for durability before writing                 |
-| `corrections_enabled`    | `true`         | Apply detected corrections to the records they name                 |
-| `never_store_patterns`   | `[]`           | Regex patterns a fact must not match to be written                  |
+| Key                    | Default | Meaning                                            |
+| ---------------------- | ------- | -------------------------------------------------- |
+| `never_store_patterns` | `[]`    | Regex patterns a fact must not match to be written |
 
-`never_store_patterns` and `signal_words` use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) matched case-insensitively (Unicode `\w`/`\d`/`\s`/`\b`, no look-around or backreferences). An invalid regex stops startup with the field and index.
+`never_store_patterns` uses [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) matched case-insensitively (Unicode `\w`/`\d`/`\s`/`\b`, no look-around or backreferences). An invalid regex stops startup with the field and index.
 
 ## Metrics
 

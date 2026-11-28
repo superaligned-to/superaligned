@@ -259,7 +259,7 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
             .get_memory_by_id(&id, None)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let what = match (rng.below(6), &current) {
+        let what = match (rng.below(5), &current) {
             (0 | 1, _) | (_, None) => {
                 let ns = current
                     .as_ref()
@@ -293,34 +293,9 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
                     .unwrap_or_else(|e| panic!("patch {id}: {e}"));
                 "patch"
             }
-            (3, Some(src)) => {
-                let ns = src
-                    .frontmatter
-                    .get("namespace")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let to = if ns == NAMESPACES[0] {
-                    NAMESPACES[1]
-                } else {
-                    NAMESPACES[0]
-                };
-                let mut fm = src.frontmatter.clone();
-                fm.set("namespace", to);
+            (3, Some(_)) => {
                 storage
-                    .move_memory(
-                        src,
-                        MemoryWrite {
-                            frontmatter: fm,
-                            content: src.content.clone(),
-                        },
-                    )
-                    .await
-                    .unwrap_or_else(|e| panic!("move {id}: {e}"));
-                "move"
-            }
-            (4, Some(src)) => {
-                storage
-                    .remove_memory_file(Path::new(&src.locator))
+                    .erase_node(&id)
                     .await
                     .unwrap_or_else(|e| panic!("purge {id}: {e}"));
                 "purge"

@@ -19,7 +19,6 @@
 //! handle is; the store's own `sslmode` handling is exercised by
 //! `sslmode_modes_are_the_node_ones` through the store surface.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -221,14 +220,12 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     let a = open(&url, &schema, Some(Arc::clone(&cache))).await;
     let b = open(&url, &schema, Some(Arc::clone(&cache))).await;
 
-    let locator = ok(
+    let _ = ok(
         a.storage()
             .write_memory(write("one", "alpha", " Example "))
             .await,
         "write",
-    )
-    .to_string_lossy()
-    .into_owned();
+    );
 
     // A dedicated revision separates hot projections from queue writes.
     let projection = ok(a.state().projection_revision().await, "projection")
@@ -325,28 +322,9 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
             .await,
         "clear",
     );
-    let cleared = ok(
-        a.storage()
-            .read_memory_by_locator(Path::new(&locator))
-            .await,
-        "read by locator",
-    )
-    .unwrap_or_else(|| panic!("the locator must read"));
+    let cleared = ok(a.storage().get_memory_by_id("one", None).await, "get")
+        .unwrap_or_else(|| panic!("one must exist"));
     assert_eq!(cleared.frontmatter.superseded_by(), None);
-
-    // A locator this store never issued is refused, not answered "absent".
-    let error = a
-        .storage()
-        .read_memory_by_locator(Path::new("../../bad"))
-        .await
-        .err()
-        .unwrap_or_else(|| panic!("a foreign locator must be refused"));
-    assert!(
-        error
-            .to_string()
-            .contains("Memory locator does not belong to this PostgreSQL store"),
-        "{error}"
-    );
 
     // An id that belongs to another namespace cannot be re-written.
     let error = a
@@ -519,10 +497,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     assert_eq!(access_count(&reopened, "one").await, 20.0);
 
     // Removal, then the final state.
-    ok(
-        b.storage().remove_memory_file(Path::new(&locator)).await,
-        "remove",
-    );
+    assert!(ok(b.storage().erase_node("one").await, "erase"));
     assert_eq!(
         ok(b.storage().get_memory_by_id("one", None).await, "get"),
         None
@@ -569,16 +544,13 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     let b = second.unwrap_or_else(|error| panic!("second open: {error}"));
     let other = open(&url, &other_schema, Some(Arc::clone(&cache))).await;
 
-    // Identical ids in two installations stay isolated, and a locator from one
-    // is refused by the other.
-    let locator = ok(
+    // Identical ids in two installations stay isolated.
+    ok(
         a.storage()
             .write_memory(write("same-id", "isolated", "installation A"))
             .await,
         "write a",
-    )
-    .to_string_lossy()
-    .into_owned();
+    );
     ok(
         other
             .storage()
@@ -597,14 +569,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         )
         .map(|file| file.content),
         Some("installation B".to_owned())
-    );
-    assert!(
-        other
-            .storage()
-            .read_memory_by_locator(Path::new(&locator))
-            .await
-            .is_err(),
-        "a locator from another installation must be refused"
     );
     assert_ne!(
         a.identity(),
@@ -671,10 +635,7 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     );
     assert_eq!(
         ok(
-            upgraded
-                .storage()
-                .read_memory_by_locator(Path::new(&locator))
-                .await,
+            upgraded.storage().get_memory_by_id("same-id", None).await,
             "read after upgrade"
         )
         .map(|file| file.content),

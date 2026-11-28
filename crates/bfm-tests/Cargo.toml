@@ -114,10 +114,6 @@ name = "curation_categories"
 path = "tests/curation/categories.rs"
 
 [[test]]
-name = "contract_pg_move"
-path = "tests/contract/pg_move.rs"
-
-[[test]]
 name = "wire_access_log"
 path = "tests/wire/access_log.rs"
 

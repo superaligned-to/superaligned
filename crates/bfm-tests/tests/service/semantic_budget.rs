@@ -483,12 +483,6 @@ impl StorageLike for SlowProjection {
     ) -> Result<Option<MemoryFile>, StoreError> {
         self.inner.get_memory_by_id(id, namespace).await
     }
-    async fn read_memory_by_locator(
-        &self,
-        locator: &Path,
-    ) -> Result<Option<MemoryFile>, StoreError> {
-        self.inner.read_memory_by_locator(locator).await
-    }
     async fn read_all_memories(
         &self,
         namespace: Option<&str>,
@@ -509,15 +503,6 @@ impl StorageLike for SlowProjection {
     }
     async fn record_recurrence(&self, id: &str, at: &str) -> Result<(), StoreError> {
         self.inner.record_recurrence(id, at).await
-    }
-    async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
-        self.inner.remove_memory_file(locator).await
-    }
-    async fn invalidate_memory(&self, id: &str) -> Result<(), StoreError> {
-        self.inner.invalidate_memory(id).await
-    }
-    fn invalidate_cache(&self) {
-        self.inner.invalidate_cache();
     }
 }
 

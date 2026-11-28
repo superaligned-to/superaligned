@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::state::PostgresStateStore;
-use crate::store::ingest_queue_tests::{concurrent_claims, contract, depth_limit};
+use crate::store::ingest_queue_tests::{contract, depth_limit};
 use crate::store::postgres::{PostgresOptions, open_postgres_storage};
 
 async fn queue_case<F, Fut>(name: &str, run: F)
@@ -28,18 +28,13 @@ where
 }
 
 #[tokio::test]
-async fn the_ingest_queue_claims_retries_and_fails_over_leases() {
+async fn the_ingest_queue_enqueues_deduplicates_and_reports_stats() {
     queue_case("contract", contract).await;
 }
 
 #[tokio::test]
 async fn the_ingest_queue_refuses_a_full_queue() {
     queue_case("depth", depth_limit).await;
-}
-
-#[tokio::test]
-async fn concurrent_workers_never_claim_an_item_twice() {
-    queue_case("concurrent", concurrent_claims).await;
 }
 
 #[tokio::test]

@@ -101,7 +101,6 @@ impl std::error::Error for ConfigError {}
 
 mod auth;
 mod env;
-pub mod ingest;
 mod parse;
 pub(crate) mod schema;
 mod stored;
@@ -120,29 +119,64 @@ pub type Entries = Map<String, Value>;
 
 #[must_use]
 pub fn effective(cfg: &Config) -> Entries {
-    let mut out = match cfg.to_json_value() {
+    match cfg.to_json_value() {
         Value::Object(entries) => entries,
         _ => Map::new(),
-    };
-    out.entry("signal_words").or_insert_with(|| {
-        Value::Object(
-            ingest::default_signal_words()
-                .into_iter()
-                .map(|(level, words)| {
-                    (
-                        level.to_owned(),
-                        Value::Array(
-                            words
-                                .into_iter()
-                                .map(|w| Value::String(w.to_owned()))
-                                .collect(),
-                        ),
-                    )
-                })
-                .collect(),
-        )
-    });
-    out.entry("extraction_instruction")
-        .or_insert_with(|| Value::String(ingest::extraction_instruction()));
-    out
+    }
+}
+
+fn entry<'a>(entries: &'a Entries, key: &str) -> Option<&'a str> {
+    entries
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+}
+
+const JOBS: [&str; 2] = ["extraction", "judge"];
+
+#[must_use]
+pub fn model_for(entries: &Entries, job: &str) -> String {
+    entry(entries, &format!("{job}_model"))
+        .or_else(|| entry(entries, "model_fast"))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[must_use]
+pub fn describe_routes(entries: &Entries) -> Vec<String> {
+    JOBS.iter()
+        .map(|&job| {
+            let model = model_for(entries, job);
+            let shown = if model.is_empty() {
+                "provider default"
+            } else {
+                &model
+            };
+            format!("{job}: {shown}")
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(pairs: &[(&str, &str)]) -> Entries {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), Value::String((*v).to_owned())))
+            .collect()
+    }
+
+    #[test]
+    fn a_job_model_overrides_the_fast_model_for_that_job_only() {
+        let e = entries(&[("model_fast", "f"), ("judge_model", "j")]);
+        assert_eq!(model_for(&e, "extraction"), "f");
+        assert_eq!(model_for(&e, "judge"), "j");
+        assert_eq!(describe_routes(&e), ["extraction: f", "judge: j"]);
+        assert_eq!(
+            describe_routes(&entries(&[])),
+            ["extraction: provider default", "judge: provider default"]
+        );
+    }
 }

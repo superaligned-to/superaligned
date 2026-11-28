@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::commands::service::{current_uid, launchctl, locate, parse_print};
-use crate::daemon::{Ops, daemon_running};
 
 pub const SERVE_LOCK: &str = "serve.lock";
 const CONNECT_TIMEOUT_MS: u64 = 300;
@@ -19,7 +18,6 @@ pub struct Launchd {
 
 pub struct Guard<'a> {
     pub locks: Vec<PathBuf>,
-    pub data_dirs: Vec<String>,
     pub endpoints: Vec<(String, u16)>,
     pub launchd: &'a dyn Fn() -> Option<Launchd>,
 }
@@ -27,7 +25,6 @@ pub struct Guard<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Busy {
     Locked(PathBuf),
-    Daemon(String),
     Listening(String, u16),
     Launchd(Launchd),
 }
@@ -37,16 +34,11 @@ impl Busy {
     pub fn message(&self) -> String {
         match self {
             Self::Locked(p) => format!(
-                "a BFM server holds {}. Stop it first (`bfm service stop`, or Ctrl-C the foreground `bfm serve`).",
+                "a BFM server holds {}. Stop it first (`bfm service uninstall`, or stop the running `bfm serve` process).",
                 p.display()
             ),
-            Self::Daemon(dir) => {
-                format!(
-                    "a `bfm serve` daemon is running against {dir}. Run `bfm service stop` first."
-                )
-            }
             Self::Listening(addr, port) => format!(
-                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm service stop`, or `bfm service uninstall`)."
+                "something is answering on {addr}:{port}, the configured server address. Stop that server first (`bfm service uninstall`, or stop the running `bfm serve` process)."
             ),
             Self::Launchd(l) => format!(
                 "the launchd job {} is loaded in {} (state {}). Run `{}launchctl bootout {}/{}` first; `bfm service install` loads it again afterwards.",
@@ -120,12 +112,9 @@ pub fn listening(addr: &str, port: u16) -> bool {
         .any(|a| TcpStream::connect_timeout(a, timeout).is_ok())
 }
 
-pub fn busy(g: &Guard<'_>, ops: &impl Ops) -> Option<Busy> {
+pub fn busy(g: &Guard<'_>) -> Option<Busy> {
     if let Some(p) = g.locks.iter().find(|p| locked(p)) {
         return Some(Busy::Locked(p.clone()));
-    }
-    if let Some(d) = g.data_dirs.iter().find(|d| daemon_running(d, ops)) {
-        return Some(Busy::Daemon(d.clone()));
     }
     if let Some(l) = (g.launchd)()
         && l.pid != Some(u64::from(std::process::id()))
@@ -156,7 +145,6 @@ pub fn real_launchd() -> Option<Launchd> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::RealOps;
 
     fn dir() -> PathBuf {
         let p = std::env::temp_dir().join(format!("nm-guard-{}", uuid::Uuid::new_v4()));
@@ -185,7 +173,6 @@ mod tests {
     ) -> Guard<'a> {
         Guard {
             locks,
-            data_dirs: Vec::new(),
             endpoints,
             launchd,
         }
@@ -198,15 +185,13 @@ mod tests {
         let held = hold_serve_lock(&p).ok().flatten();
         assert!(held.is_some());
         assert_eq!(
-            busy(&guard(vec![p.clone()], Vec::new(), &none), &RealOps),
+            busy(&guard(vec![p.clone()], Vec::new(), &none)),
             Some(Busy::Locked(p.clone()))
         );
         drop(held);
-        assert!(settles(|| busy(
-            &guard(vec![p.clone()], Vec::new(), &none),
-            &RealOps
-        )
-        .is_none()));
+        assert!(settles(
+            || busy(&guard(vec![p.clone()], Vec::new(), &none)).is_none()
+        ));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -239,17 +224,19 @@ mod tests {
         };
         let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
         assert_eq!(
-            busy(
-                &guard(Vec::new(), vec![("0.0.0.0".to_owned(), port)], &none),
-                &RealOps
-            ),
+            busy(&guard(
+                Vec::new(),
+                vec![("0.0.0.0".to_owned(), port)],
+                &none
+            )),
             Some(Busy::Listening("0.0.0.0".to_owned(), port))
         );
         drop(l);
-        assert!(settles(|| busy(
-            &guard(Vec::new(), vec![("127.0.0.1".to_owned(), port)], &none),
-            &RealOps
-        )
+        assert!(settles(|| busy(&guard(
+            Vec::new(),
+            vec![("127.0.0.1".to_owned(), port)],
+            &none
+        ))
         .is_none()));
     }
 
@@ -271,40 +258,12 @@ mod tests {
                 pid: Some(u64::from(std::process::id())),
             })
         };
-        let got = busy(&guard(Vec::new(), Vec::new(), &other), &RealOps);
+        let got = busy(&guard(Vec::new(), Vec::new(), &other));
         assert!(matches!(got, Some(Busy::Launchd(_))));
         assert!(
             got.map(|b| b.message())
                 .is_some_and(|m| m.contains("launchctl bootout"))
         );
-        assert_eq!(busy(&guard(Vec::new(), Vec::new(), &me), &RealOps), None);
-    }
-
-    #[test]
-    fn a_live_daemon_record_is_busy() {
-        let d = dir();
-        let data = d.to_string_lossy().into_owned();
-        let pid = std::process::id();
-        let Some(identity) = RealOps.identify(pid) else {
-            panic!("ps");
-        };
-        let rec = crate::daemon::ServerRecord {
-            pid,
-            identity,
-            address: "127.0.0.1".to_owned(),
-            port: 1,
-            log_path: "/dev/null".to_owned(),
-            config_path: "/dev/null".to_owned(),
-            started_at: "2026-10-21T00:00:00.000Z".to_owned(),
-        };
-        assert!(crate::daemon::write_server_record(&data, &rec).is_ok());
-        let g = Guard {
-            locks: Vec::new(),
-            data_dirs: vec![data.clone()],
-            endpoints: Vec::new(),
-            launchd: &none,
-        };
-        assert_eq!(busy(&g, &RealOps), Some(Busy::Daemon(data)));
-        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(busy(&guard(Vec::new(), Vec::new(), &me)), None);
     }
 }

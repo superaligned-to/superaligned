@@ -73,7 +73,6 @@ impl From<Denied> for Fail {
 
 pub enum Out {
     Json(Value),
-    Accepted(Value),
     Coded(u16, Value),
     Text(u16, &'static str, String),
 }

@@ -38,10 +38,7 @@ impl Transport for Stub {
             tokio::task::yield_now().await;
             self.now.fetch_sub(1, Ordering::SeqCst);
             match &self.answer {
-                Ok(c) => Ok(CompletionResult {
-                    content: c.clone(),
-                    usage: None,
-                }),
+                Ok(c) => Ok(CompletionResult { content: c.clone() }),
                 Err(m) => Err(LlmError::message(m.clone())),
             }
         })
@@ -75,8 +72,6 @@ impl Rig {
                     peak: peak.clone(),
                     answer: answer.clone(),
                 }),
-                max_in_flight: 2,
-                max_queue: 8,
                 models: Box::new(move || (m.clone(), m.clone())),
             }))
         }

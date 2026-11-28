@@ -3,8 +3,7 @@ use std::net::IpAddr;
 use crate::llm::openai::{OpenAiTransport, probe_chat_tools};
 use crate::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
 use bfm_engine::core::scrub::scrub_text;
-use bfm_engine::service::config::Config;
-use bfm_engine::service::config::ingest::model_for;
+use bfm_engine::service::config::{Config, model_for};
 use bfm_engine::service::doctor::{is_throttle_message, sustained_rate_line};
 use bfm_engine::service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};
 use serde_json::Value;
@@ -304,7 +303,7 @@ fn embed_kind(e: &EmbeddingError) -> Kind {
 }
 
 fn answers_facts(content: &str) -> bool {
-    let Ok(v) = extract_json(content) else {
+    let Some(v) = extract_json(content) else {
         return false;
     };
     v.get("facts").and_then(Value::as_array).is_some_and(|f| {

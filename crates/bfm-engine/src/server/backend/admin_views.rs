@@ -1,7 +1,6 @@
 use crate::core::access::{Admin, CatalogPermit};
 use crate::service::admin::eff::Eff;
-use crate::service::config::Entries;
-use crate::service::config::ingest::model_for;
+use crate::service::config::{Entries, model_for};
 use crate::service::settings::SettingsView;
 use serde_json::Value;
 

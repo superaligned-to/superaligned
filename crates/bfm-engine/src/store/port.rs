@@ -16,7 +16,7 @@
 use crate::core::log;
 use std::fmt;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, Node};
@@ -199,11 +199,6 @@ pub trait StorageLike: Send + Sync {
         self.get_memory_by_id(id, namespace)
     }
 
-    /// Reads by a locator this backend itself issued, bypassing the cache.
-    fn read_memory_by_locator(
-        &self,
-        locator: &Path,
-    ) -> impl Future<Output = Result<Option<MemoryFile>, StoreError>> + Send;
     /// Scoped by namespace when one is given; never a cross-tenant scan.
     fn read_all_memories(
         &self,
@@ -298,12 +293,6 @@ pub trait StorageLike: Send + Sync {
         id: &str,
         at_iso: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
-    /// Deletes the record behind a locator this backend issued, every version
-    /// of it; absent is not an error.
-    fn remove_memory_file(
-        &self,
-        locator: &Path,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send;
     /// Erases every version of `id`, its vectors in every space, and its
     /// derived rows, leaving a content-free tombstone. Answers `true` when the
     /// node existed and was erased.
@@ -317,18 +306,6 @@ pub trait StorageLike: Send + Sync {
         id: &str,
     ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
         async move { Ok(self.get_memory_by_id(id, None).await?.into_iter().collect()) }
-    }
-    fn invalidate_memory(&self, id: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
-
-    fn invalidate_cache(&self);
-
-    fn move_memory(
-        &self,
-        src: &MemoryFile,
-        write: MemoryWrite,
-    ) -> impl Future<Output = Result<Option<MemoryFile>, StoreError>> + Send {
-        let _ = (src, write);
-        std::future::ready(Ok(None))
     }
 
     /// Changes whenever `read_all_memories` could answer differently, except

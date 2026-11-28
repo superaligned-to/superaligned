@@ -11,7 +11,6 @@ fn harness(config: &Config) -> Option<HarnessTransport> {
     Some(HarnessTransport::new(
         spec(config.llm_provider.as_str())?,
         config.llm_command.clone(),
-        config.llm_concurrency as usize,
     ))
 }
 

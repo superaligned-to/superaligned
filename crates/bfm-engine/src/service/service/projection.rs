@@ -617,12 +617,6 @@ mod tests {
         ) -> Result<Option<MemoryFile>, StoreError> {
             self.inner.get_memory_by_id(id, namespace).await
         }
-        async fn read_memory_by_locator(
-            &self,
-            locator: &Path,
-        ) -> Result<Option<MemoryFile>, StoreError> {
-            self.inner.read_memory_by_locator(locator).await
-        }
         async fn read_all_memories(
             &self,
             namespace: Option<&str>,
@@ -644,15 +638,6 @@ mod tests {
         }
         async fn record_recurrence(&self, id: &str, at: &str) -> Result<(), StoreError> {
             self.inner.record_recurrence(id, at).await
-        }
-        async fn remove_memory_file(&self, locator: &Path) -> Result<(), StoreError> {
-            self.inner.remove_memory_file(locator).await
-        }
-        async fn invalidate_memory(&self, id: &str) -> Result<(), StoreError> {
-            self.inner.invalidate_memory(id).await
-        }
-        fn invalidate_cache(&self) {
-            self.inner.invalidate_cache();
         }
         async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
             self.inner.memory_revision().await
@@ -914,12 +899,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&written, &archived));
         assert_eq!(archived.bm25.size(), 2);
 
-        let locator = archived
-            .snap
-            .get_memory_by_id("mem-0000000b")
-            .map(|m| m.locator)
-            .unwrap_or_default();
-        ok(st.remove_memory_file(Path::new(&locator)).await);
+        assert!(ok(st.erase_node("mem-0000000b").await));
         let removed = proj(&p, &st, dir.path()).await;
         assert!(!has(&removed, "mem-0000000b"));
 
@@ -1052,13 +1032,8 @@ mod tests {
         let mut patch = MemoryPatch::new();
         patch.set("status", "archived");
         ok(st.update_memory("mem-00000003", &patch, &[]).await);
-        let locator = first
-            .snap
-            .get_memory_by_id("mem-00000006")
-            .map(|m| m.locator)
-            .unwrap_or_default();
         drop(first);
-        ok(st.remove_memory_file(Path::new(&locator)).await);
+        assert!(ok(st.erase_node("mem-00000006").await));
 
         let second = p
             .get(&st, dir.path(), &read)

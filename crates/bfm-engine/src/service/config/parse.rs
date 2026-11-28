@@ -115,10 +115,6 @@ pub struct Config {
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
     pub projection_memory_mb: u32,
-    pub signal_words: Option<Value>,
-    pub extraction_instruction: Option<String>,
-    pub judge_enabled: bool,
-    pub corrections_enabled: bool,
     pub never_store_patterns: Vec<String>,
 }
 
@@ -234,10 +230,6 @@ impl Config {
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
             projection_memory_mb: number_of(object, "projection_memory_mb"),
-            signal_words: object.get("signal_words").cloned(),
-            extraction_instruction: optional_string_of(object, "extraction_instruction"),
-            judge_enabled: bool_of(object, "judge_enabled"),
-            corrections_enabled: bool_of(object, "corrections_enabled"),
             never_store_patterns: strings_of(object, "never_store_patterns"),
         }
     }
@@ -777,16 +769,6 @@ impl Config {
         if !self.tokens.is_empty() {
             put("tokens", tokens_json(&self.tokens));
         }
-        if let Some(words) = &self.signal_words {
-            put("signal_words", words.clone());
-        }
-        put_optional(
-            &mut put,
-            "extraction_instruction",
-            self.extraction_instruction.as_deref(),
-        );
-        put("judge_enabled", Value::Bool(self.judge_enabled));
-        put("corrections_enabled", Value::Bool(self.corrections_enabled));
         put(
             "never_store_patterns",
             string_array(&self.never_store_patterns),
@@ -856,6 +838,10 @@ mod tests {
             "mmr_lambda",
             "buffer_max_turns",
             "ingest_queue_workers",
+            "signal_words",
+            "extraction_instruction",
+            "judge_enabled",
+            "corrections_enabled",
         ] {
             let e = error_of(&format!(r#"{{"{key}":"x"}}"#));
             assert!(

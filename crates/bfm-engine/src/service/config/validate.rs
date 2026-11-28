@@ -6,7 +6,6 @@ use serde_json::Value;
 
 use super::auth::{validate_tokens, validate_users};
 use super::expand_tilde;
-use super::ingest::{LEVELS, SIGNAL_WORD_LEN_MAX, SIGNAL_WORDS_MAX};
 use super::schema::{Default, Field, Transform, Validator};
 
 pub(crate) fn path_label(path: &[String]) -> String {
@@ -282,16 +281,6 @@ pub(crate) fn validate(
                 None
             }
         },
-        Validator::StrictBool => {
-            let before = issues.len();
-            validate_store_bool(path, value, issues);
-            store_validated(issues, before, value)
-        }
-        Validator::TrimmedStr { min, max } => {
-            let before = issues.len();
-            validate_trimmed_string(path, value, min, max, issues);
-            store_validated(issues, before, value)
-        }
         Validator::BoundedStrList {
             item_min,
             item_max,
@@ -300,11 +289,6 @@ pub(crate) fn validate(
         } => {
             let before = issues.len();
             validate_string_list(path, value, item_min, item_max, list_max, trim, issues);
-            store_validated(issues, before, value)
-        }
-        Validator::SignalWords => {
-            let before = issues.len();
-            validate_signal_words(path, value, issues);
             store_validated(issues, before, value)
         }
         Validator::Users => {
@@ -341,48 +325,6 @@ pub(crate) fn default_value(field: &Field) -> Option<Value> {
         Default::Bool(value) => Some(Value::Bool(value)),
         Default::Int(value) => Some(num(value as f64)),
         Default::EmptyList => Some(Value::Array(Vec::new())),
-    }
-}
-
-fn validate_store_bool(path: &[String], value: &Value, issues: &mut Vec<String>) {
-    if !matches!(value, Value::Bool(_)) {
-        issue(
-            issues,
-            path,
-            format!("Expected boolean, received {}", type_name(value)),
-        );
-    }
-}
-
-fn validate_trimmed_string(
-    path: &[String],
-    value: &Value,
-    min: usize,
-    max: usize,
-    issues: &mut Vec<String>,
-) {
-    match value {
-        Value::String(text) => {
-            let trimmed = text.trim();
-            if trimmed.len() < min {
-                issue(
-                    issues,
-                    path,
-                    format!("String must contain at least {min} character(s)"),
-                );
-            } else if trimmed.len() > max {
-                issue(
-                    issues,
-                    path,
-                    format!("String must contain at most {max} character(s)"),
-                );
-            }
-        }
-        other => issue(
-            issues,
-            path,
-            format!("Expected string, received {}", type_name(other)),
-        ),
     }
 }
 
@@ -436,46 +378,6 @@ fn validate_string_list(
             ),
         }
         path.pop();
-    }
-}
-
-fn validate_signal_words(path: &mut Vec<String>, value: &Value, issues: &mut Vec<String>) {
-    let Value::Object(entries) = value else {
-        issue(
-            issues,
-            path,
-            format!("Expected object, received {}", type_name(value)),
-        );
-        return;
-    };
-    for level in LEVELS {
-        path.push(level.to_owned());
-        match entries.get_key_value(level) {
-            None => issue(issues, path, "Required"),
-            Some((_, list)) => validate_string_list(
-                path,
-                list,
-                1,
-                SIGNAL_WORD_LEN_MAX,
-                SIGNAL_WORDS_MAX,
-                true,
-                issues,
-            ),
-        }
-        path.pop();
-    }
-    let unknown: Vec<String> = entries
-        .iter()
-        .map(|(key, _)| key)
-        .filter(|key| !LEVELS.contains(&key.as_str()))
-        .map(|key| format!("'{key}'"))
-        .collect();
-    if !unknown.is_empty() {
-        issue(
-            issues,
-            path,
-            format!("Unrecognized key(s) in object: {}", unknown.join(", ")),
-        );
     }
 }
 

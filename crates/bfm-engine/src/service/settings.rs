@@ -6,11 +6,7 @@ use crate::store::port::StoreError;
 use serde_json::{Map, Value};
 
 use crate::service::audit::{AUDIT_TAIL, read_audit_tail};
-use crate::service::config::ingest::{
-    BUFFER_MAX_MINUTES, BUFFER_MAX_TURNS, EXTRACTION_MIN_CHARS, default_signal_words,
-    describe_routes, extraction_guidance, extraction_instruction,
-};
-use crate::service::config::{Config, Entries, effective};
+use crate::service::config::{Config, Entries, describe_routes, effective};
 use crate::service::service::SEMANTIC_DEDUP_THRESHOLD;
 
 pub use crate::service::config::schema::{
@@ -94,12 +90,6 @@ fn plural(n: u32, noun: &str) -> String {
 
 #[must_use]
 pub fn narrative(effective: &Entries) -> Vec<String> {
-    let text = |key: &str| -> String {
-        match effective.get(key) {
-            Some(Value::String(value)) => value.clone(),
-            _ => String::new(),
-        }
-    };
     let number = |key: &str| -> u32 {
         effective
             .get(key)
@@ -107,7 +97,6 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
             .filter(|v| *v >= 0.0)
             .map_or(0, |v| v as u32)
     };
-    let flag = |key: &str| -> bool { matches!(effective.get(key), Some(Value::Bool(true))) };
     let list = |key: &str| -> Vec<String> {
         match effective.get(key) {
             Some(Value::Array(items)) => items
@@ -117,47 +106,16 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
             _ => Vec::new(),
         }
     };
-    let min_chars = format!(
-        "A session's turns are held until they add up to {EXTRACTION_MIN_CHARS} characters; below that nothing is sent."
-    );
-    let high = list_of_signal(effective, "high");
-    let default_high: Vec<&str> = default_signal_words()[0].1.clone();
-    let phrases = if high == default_high {
-        "a high-signal phrase (a decision, a commitment, a correction or a rule)".to_owned()
-    } else {
-        format!(
-            "one of {}",
-            plural(high.len() as u32, "operator-defined high-signal phrase")
-        )
-    };
-    let trigger = format!(
-        "Once past that, the session is sent to extraction as soon as a turn carries {phrases}, \
-         or after {}, or after {}, whichever comes first.",
-        plural(BUFFER_MAX_TURNS, "turn"),
-        plural(BUFFER_MAX_MINUTES as u32, "minute")
-    );
-    let instruction = if [extraction_instruction(), extraction_guidance()]
-        .contains(&text("extraction_instruction"))
-    {
-        "the built-in instruction"
-    } else {
-        "a custom instruction"
-    };
     let routes = describe_routes(effective);
     let (extraction_route, judge_route) = (&routes[0], &routes[1]);
     let extraction = format!(
-        "Extraction runs on {} with {instruction}.",
+        "Extraction runs on {}.",
         extraction_route.trim_start_matches("extraction: ")
     );
-    let judge = if flag("judge_enabled") {
-        format!(
-            "Each extracted fact is then judged for durability on {}; a fact that will not matter in a month is refused.",
-            judge_route.trim_start_matches("judge: ")
-        )
-    } else {
-        "The durability judge is off; every extracted fact that passes screening is written."
-            .to_owned()
-    };
+    let judge = format!(
+        "Each extracted fact is then judged for durability on {}; a fact that will not matter in a month is refused.",
+        judge_route.trim_start_matches("judge: ")
+    );
     let never_store = list("never_store_patterns");
     let screening = if never_store.is_empty() {
         "Facts are screened against the built-in credential shapes only.".to_owned()
@@ -176,38 +134,7 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
         plural(number("ingest_log_retention_days"), "day"),
         plural(number("ingest_log_max_age_days"), "day")
     );
-    let corrections = if flag("corrections_enabled") {
-        "Detected corrections are applied to the memories they name, and the ledger records each application."
-            .to_owned()
-    } else {
-        "Detected corrections are recorded in the ledger; applying them is off.".to_owned()
-    };
-    vec![
-        min_chars,
-        trigger,
-        extraction,
-        judge,
-        screening,
-        dedup,
-        queue,
-        corrections,
-    ]
-}
-
-fn list_of_signal<'a>(effective: &'a Entries, level: &str) -> Vec<&'a str> {
-    match effective.get("signal_words").and_then(Value::as_object) {
-        Some(entries) => entries
-            .get_key_value(level)
-            .and_then(|(_, value)| value.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<&str>>()
-            })
-            .unwrap_or_default(),
-        None => Vec::new(),
-    }
+    vec![extraction, judge, screening, dedup, queue]
 }
 
 #[cfg(test)]
@@ -218,7 +145,6 @@ mod tests {
     fn the_narrative_names_the_resolved_route_of_each_job() {
         let effective: Entries = vec![
             ("model_fast".to_owned(), Value::String("f".to_owned())),
-            ("judge_enabled".to_owned(), Value::Bool(true)),
             ("judge_model".to_owned(), Value::String("j".to_owned())),
         ]
         .into_iter()

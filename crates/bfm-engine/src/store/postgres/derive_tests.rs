@@ -6,7 +6,7 @@ use crate::core::graph::types::{NodeKind, entity_node_id, resolved_entity_ref};
 use crate::core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
 use serde_json::{Value, json};
 
-use super::memory_tests::{AT, LATER, count, finish, memory, ok, open, stored, target};
+use super::memory_tests::{AT, LATER, count, finish, memory, ok, open, target};
 use super::{DERIVED, PostgresStore};
 use crate::store::port::{MemoryPatch, StorageLike};
 
@@ -318,10 +318,7 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
         .update_memory("m1", &patch(json!({ "importance": { "score": 0.9 } })), &[])
         .await);
     check("a field the graph does not read").await;
-    let locator = stored(&storage, "m2").await.locator;
-    ok(storage
-        .remove_memory_file(std::path::Path::new(&locator))
-        .await);
+    assert!(ok(storage.erase_node("m2").await));
     check("a purge").await;
     ok(storage
         .update_memory("m3", &patch(json!({ "status": "forgotten" })), &[])

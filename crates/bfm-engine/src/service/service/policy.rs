@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use crate::core::vocab::Vocabulary as Compiled;
 use serde_json::Value;
 
-use crate::service::config::ingest::{extraction_guidance, extraction_instruction, model_for};
 use crate::service::sanitize::{NeverStoreRule, compile_never_store};
 
 use super::settings::Eff;
@@ -14,35 +13,23 @@ pub(crate) const SEMANTIC_DEDUP_THRESHOLD: f64 = 0.92;
 
 #[derive(Clone, Debug)]
 pub struct IngestPolicy {
-    pub signal_words: Option<Value>,
-    pub extraction_instruction: String,
-    pub guidance: Option<String>,
-    pub judge_enabled: bool,
     pub never_store: Vec<NeverStoreRule>,
     pub semantic_dedup_threshold: f64,
-    pub extraction_model: String,
     pub vocab: Arc<Compiled>,
-    pub judge_fragment: Option<String>,
 }
 
 pub(crate) struct PolicyReader {
     file_rules: Vec<NeverStoreRule>,
     vocab: Arc<Compiled>,
-    judge_fragment: Option<String>,
     memo: Mutex<Option<(String, Vec<NeverStoreRule>)>>,
 }
 
 impl PolicyReader {
     #[must_use]
-    pub(crate) fn new(
-        file_rules: Vec<NeverStoreRule>,
-        vocab: Arc<Compiled>,
-        judge_fragment: Option<String>,
-    ) -> Self {
+    pub(crate) fn new(file_rules: Vec<NeverStoreRule>, vocab: Arc<Compiled>) -> Self {
         Self {
             file_rules,
             vocab,
-            judge_fragment,
             memo: Mutex::new(None),
         }
     }
@@ -62,12 +49,7 @@ impl PolicyReader {
                 all
             }
         };
-        Ok(ingest_policy_from(
-            eff,
-            rules,
-            Arc::clone(&self.vocab),
-            self.judge_fragment.clone(),
-        ))
+        Ok(ingest_policy_from(rules, Arc::clone(&self.vocab)))
     }
 }
 
@@ -88,33 +70,11 @@ pub(crate) fn never_store_rules(
 }
 
 #[must_use]
-fn ingest_policy_from(
-    eff: &Eff,
-    never_store: Vec<NeverStoreRule>,
-    vocab: Arc<Compiled>,
-    judge_fragment: Option<String>,
-) -> IngestPolicy {
+fn ingest_policy_from(never_store: Vec<NeverStoreRule>, vocab: Arc<Compiled>) -> IngestPolicy {
     IngestPolicy {
-        signal_words: eff.get("signal_words").cloned(),
-        extraction_instruction: eff
-            .str("extraction_instruction")
-            .unwrap_or_default()
-            .to_owned(),
-        guidance: eff
-            .str("extraction_instruction")
-            .map(str::trim)
-            .filter(|t| {
-                !t.is_empty()
-                    && *t != extraction_instruction().trim()
-                    && *t != extraction_guidance().trim()
-            })
-            .map(str::to_owned),
-        judge_enabled: eff.flag("judge_enabled"),
         never_store,
         semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
-        extraction_model: model_for(&eff.0, "extraction"),
         vocab,
-        judge_fragment,
     }
 }
 

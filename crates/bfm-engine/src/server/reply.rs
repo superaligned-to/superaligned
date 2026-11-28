@@ -12,15 +12,6 @@ pub struct Reply {
 
 impl Reply {
     #[must_use]
-    pub fn empty(status: u16) -> Self {
-        Self {
-            status,
-            headers: Vec::new(),
-            body: Vec::new(),
-        }
-    }
-
-    #[must_use]
     pub fn json(status: u16, val: &Value) -> Self {
         let body = val.to_string().into_bytes();
         Self {

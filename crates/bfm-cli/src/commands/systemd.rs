@@ -3,7 +3,7 @@ use std::path::Path;
 use bfm_engine::service::config::Config;
 
 use super::service::Exec;
-use crate::daemon::{Health, Ops, await_answer, daemon_running, server_log_path};
+use crate::daemon::{Health, Ops, await_answer, server_log_path};
 use crate::result::CommandResult;
 
 pub const UNIT: &str = "bfm.service";
@@ -153,12 +153,6 @@ async fn install<O: Ops>(
     boot: bool,
     c: &Linux<'_, O>,
 ) -> CommandResult {
-    if daemon_running(&cfg.data_dir, c.ops) {
-        let msg = "a `bfm serve` daemon is running on the same port. Run `bfm service stop` first.";
-
-        return res(1, Vec::new(), vec![msg.to_owned()]);
-    }
-
     let target = std::path::absolute(config_path)
         .unwrap_or_else(|_| config_path.into())
         .to_string_lossy()
@@ -383,21 +377,11 @@ mod tests {
     struct Quiet;
 
     impl Ops for Quiet {
-        fn identify(&self, _pid: u32) -> Option<String> {
-            None
-        }
-        fn signal(&self, _pid: u32, _sig: &str) {}
-        fn launch(&self, _args: &[String], _log: &str, _cwd: &str) -> Option<u32> {
-            None
-        }
         async fn probe(&self, _a: &str, _p: u16) -> Health {
             Health::Answering
         }
         async fn free(&self, _a: &str, _p: u16) -> bool {
             true
-        }
-        fn log_tail(&self, _l: &str) -> Vec<String> {
-            Vec::new()
         }
         fn now(&self) -> f64 {
             0.0

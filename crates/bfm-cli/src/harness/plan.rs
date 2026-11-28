@@ -50,7 +50,6 @@ pub struct InstallTarget {
 pub struct InstallPlan {
     pub harness: String,
     pub targets: Vec<InstallTarget>,
-    pub commands: Vec<Vec<String>>,
     pub notes: Vec<String>,
 }
 
@@ -283,7 +282,6 @@ pub fn plan_for_env(
         let plan = InstallPlan {
             harness: opts.harness.clone(),
             targets,
-            commands: Vec::new(),
             notes,
         };
         return Ok(plan);
@@ -315,7 +313,6 @@ pub fn plan_for_env(
                     Merge::Replace,
                 ),
             ],
-            commands: Vec::new(),
             notes: notes(&[
                 "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches BFM through its local ACLP endpoint.",
                 "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",

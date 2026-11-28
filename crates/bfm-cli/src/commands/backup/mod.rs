@@ -6,7 +6,6 @@ use bfm_engine::store::backup::SharedSink;
 
 use crate::args::{last_of, parse_long};
 use crate::commands::service::{installed, old_plist_path};
-use crate::daemon::RealOps;
 use crate::result::CommandResult;
 use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
 use crate::sys::{Sys, now_ms};
@@ -30,14 +29,13 @@ fn refuse_if_serving(cfg: &Config, home: &str, what: &str) -> Result<(), String>
     let none = || None;
     let g = Guard {
         locks: vec![serve_lock_path(home)],
-        data_dirs: vec![cfg.data_dir.clone()],
         endpoints: vec![(
             cfg.listen_address.clone(),
             u16::try_from(cfg.listen_port).unwrap_or(0),
         )],
         launchd: if agent { &real_launchd } else { &none },
     };
-    match busy(&g, &RealOps) {
+    match busy(&g) {
         Some(b) => Err(format!(
             "{what} refused: a BFM server is running. {}",
             b.message()

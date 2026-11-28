@@ -238,48 +238,6 @@ impl Backend {
         .await
     }
 
-    pub(super) async fn move_memory(
-        &self,
-        src: &MemoryFile,
-        write: &MemoryWrite,
-    ) -> Result<MemoryFile, StoreError> {
-        let id = self.id_for(&src.locator)?;
-        let namespace = namespace_of(&write.frontmatter);
-        if namespace.is_empty() {
-            return Err(StoreError::message("Invalid memory move identity"));
-        }
-        if src.frontmatter.id() != Some(id.as_str()) || write.frontmatter.id() != Some(id.as_str())
-        {
-            return Err(StoreError::message("Invalid memory move identity"));
-        }
-        let src_namespace = namespace_of(&src.frontmatter);
-        self.transaction_result(|| async {
-            let Some(current) = self.record_for_update(&id).await? else {
-                return Err(StoreError::message("Memory no longer exists"));
-            };
-            let current_namespace = namespace_of(&current.frontmatter);
-            if current_namespace == namespace {
-                return Ok(current);
-            }
-            if current_namespace != src_namespace
-                || current.content != src.content
-                || !current.frontmatter.same_ignoring_use(&src.frontmatter)
-            {
-                return Err(StoreError::message(
-                    "Memory changed before promotion; retry the request",
-                ));
-            }
-            let after = MemoryFile {
-                locator: self.locator_for(&id),
-                frontmatter: write.frontmatter.clone(),
-                content: write.content.trim().to_owned(),
-            };
-            self.put_record(Some(&current), &after).await?;
-            Ok(after)
-        })
-        .await
-    }
-
     pub(super) async fn remove_memory(&self, id: &str) -> Result<(), StoreError> {
         self.transaction_result(|| async {
             let Some(before) = self.record_for_update(id).await? else {

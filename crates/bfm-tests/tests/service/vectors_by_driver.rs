@@ -17,7 +17,7 @@ use bfm_engine::service::embeddings::{
 };
 use bfm_engine::service::http::TransportFuture;
 use bfm_engine::service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
-use bfm_engine::store::port::{StateStore as _, StorageLike as _};
+use bfm_engine::store::port::StateStore as _;
 use bfm_engine::store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
 use bfm_engine::store::postgres_vectors::ensure_vector_schema;
 use bfm_engine::store::testing::seed_nodes;
@@ -130,13 +130,8 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
         hits(nodes.search(&[0.0, 1.0, 0.0], 10).await)
     ));
 
-    let m3 = storage
-        .get_memory_by_id("m3", None)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("m3 was seeded"));
     storage
-        .remove_memory_file(Path::new(&m3.locator))
+        .erase_node("m3")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     out.push(format!(

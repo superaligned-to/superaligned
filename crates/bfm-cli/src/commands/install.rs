@@ -144,11 +144,6 @@ fn install_inner(
                 .iter()
                 .map(|t| format!("  {} ({:o}, {})", t.path, t.mode, t.merge.as_str())),
         );
-        out.extend(
-            plan.commands
-                .iter()
-                .map(|c| format!("  run: {}", c.join(" "))),
-        );
         if via_aclp {
             match aclp_cli::base(&sys.env) {
                 Ok(base) => out.extend(aclp_cli::dry_lines(&base, harness, aclp.as_deref(), run)),

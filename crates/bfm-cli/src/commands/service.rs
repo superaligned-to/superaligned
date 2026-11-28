@@ -3,7 +3,7 @@ use std::path::Path;
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::Config;
 
-use crate::daemon::{Health, Ops, RealOps, await_answer, daemon_running, server_log_path};
+use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -381,16 +381,6 @@ async fn install<O: Ops>(
     boot: bool,
     c: &SvcCtx<'_, O>,
 ) -> CommandResult {
-    if daemon_running(&cfg.data_dir, c.ops) {
-        return res(
-            1,
-            Vec::new(),
-            vec![
-                "a `bfm serve` daemon is running on the same port. Run `bfm service stop` first."
-                    .to_owned(),
-            ],
-        );
-    }
     if boot {
         return install_boot(cfg, config_path, c).await;
     }
@@ -878,21 +868,11 @@ mod tests {
     }
 
     impl Ops for NoOps {
-        fn identify(&self, _pid: u32) -> Option<String> {
-            None
-        }
-        fn signal(&self, _pid: u32, _sig: &str) {}
-        fn launch(&self, _args: &[String], _log: &str, _cwd: &str) -> Option<u32> {
-            None
-        }
         async fn probe(&self, _a: &str, _p: u16) -> Health {
             Health::Silent
         }
         async fn free(&self, _a: &str, _p: u16) -> bool {
             !self.listening
-        }
-        fn log_tail(&self, _l: &str) -> Vec<String> {
-            Vec::new()
         }
         fn now(&self) -> f64 {
             self.clock.fetch_add(5_000, Ordering::SeqCst) as f64

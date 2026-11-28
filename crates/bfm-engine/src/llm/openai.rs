@@ -1,14 +1,12 @@
 //! Chat Completions over HTTP, which is the endpoint every OpenAI-compatible
 //! runtime implements.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::core::json::{obj, s};
 use crate::service::http::{describe_failure, http_client};
 
-use super::{
-    CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture, TransportRequest,
-};
+use super::{CompletionResult, LlmError, Transport, TransportFuture, TransportRequest};
 
 /// `chatCompletionsUrl`: trim, strip trailing slashes, join the path.
 pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
@@ -60,91 +58,6 @@ pub fn read_content(payload: &Value) -> Result<String, LlmError> {
     Err(LlmError::message("response carried no assistant content"))
 }
 
-/// `readUsage`: `prompt_tokens`/`completion_tokens` when finite; absent or
-/// non-numeric values are not fabricated.
-#[must_use]
-pub fn read_usage(payload: &Value) -> Option<CompletionUsage> {
-    let usage = payload.get("usage")?;
-    if matches!(usage, Value::Null) {
-        return None;
-    }
-    let number = |key: &str| -> Option<f64> { usage.get(key).and_then(Value::as_f64) };
-    let input = number("prompt_tokens");
-    let output = number("completion_tokens");
-    if input.is_none() && output.is_none() {
-        return None;
-    }
-    Some(CompletionUsage {
-        input_tokens: input,
-        output_tokens: output,
-    })
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RawCall {
-    pub id: String,
-    pub name: String,
-    pub args: Value,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Turn {
-    pub text: String,
-    pub calls: Vec<RawCall>,
-}
-
-pub fn read_turn(payload: &Value) -> Result<Turn, LlmError> {
-    let msg = payload
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|first| first.get("message"))
-        .ok_or_else(|| LlmError::message("response carried no choices"))?;
-    let text: String = match msg.get("content") {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Array(parts)) => parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(Value::as_str))
-            .collect(),
-        _ => String::new(),
-    };
-    let calls = match msg.get("tool_calls") {
-        Some(Value::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| read_call(i, item))
-            .collect::<Result<Vec<RawCall>, LlmError>>()?,
-        _ => Vec::new(),
-    };
-    Ok(Turn { text, calls })
-}
-
-fn read_call(idx: usize, item: &Value) -> Result<RawCall, LlmError> {
-    let func = item
-        .get("function")
-        .ok_or_else(|| LlmError::message("tool call carried no function"))?;
-    let name = func
-        .get("name")
-        .and_then(Value::as_str)
-        .ok_or_else(|| LlmError::message("tool call carried no function name"))?
-        .to_owned();
-    let id = match item.get("id").and_then(Value::as_str) {
-        Some(id) if !id.is_empty() => id.to_owned(),
-        _ => format!("call_{idx}"),
-    };
-    let raw = match func.get("arguments") {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    };
-    let args = if raw.trim().is_empty() {
-        Value::Object(Map::new())
-    } else {
-        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| Value::String(raw.clone()))
-    };
-    Ok(RawCall { id, name, args })
-}
-
 pub struct Probe {
     pub called: bool,
 }
@@ -186,11 +99,18 @@ pub async fn probe_chat_tools(
         ("tool_choice", s("auto")),
     ]);
     let payload = transport.post_json(body, timeout_ms, None).await?;
-    let turn = read_turn(&payload)?;
+    let msg = payload
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|first| first.get("message"))
+        .ok_or_else(|| LlmError::message("response carried no choices"))?;
+    let called = msg
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .is_some_and(|calls| !calls.is_empty());
 
-    Ok(Probe {
-        called: !turn.calls.is_empty(),
-    })
+    Ok(Probe { called })
 }
 
 pub struct OpenAiTransportOptions {
@@ -222,11 +142,6 @@ impl OpenAiTransport {
             api_key,
             client: http_client().map_err(LlmError::message)?,
         })
-    }
-
-    #[must_use]
-    pub fn url(&self) -> &str {
-        &self.url
     }
 
     #[must_use]
@@ -287,10 +202,8 @@ impl OpenAiTransport {
                 request.signal.as_ref(),
             )
             .await?;
-        let usage = read_usage(&payload);
         Ok(CompletionResult {
             content: read_content(&payload)?,
-            usage,
         })
     }
 
@@ -408,7 +321,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use crate::core::json::num;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -503,105 +415,6 @@ mod tests {
                 .err()
                 .map(|error| error.message),
             Some("response carried no choices".to_owned())
-        );
-    }
-
-    #[test]
-    fn usage_reads_only_finite_numbers() {
-        let payload = object(vec![(
-            "usage",
-            object(vec![
-                ("prompt_tokens", num(10.0)),
-                ("completion_tokens", num(4.0)),
-            ]),
-        )]);
-        assert_eq!(
-            read_usage(&payload),
-            Some(CompletionUsage {
-                input_tokens: Some(10.0),
-                output_tokens: Some(4.0)
-            })
-        );
-        assert_eq!(read_usage(&object(vec![])), None);
-        let partial = object(vec![(
-            "usage",
-            object(vec![("prompt_tokens", Value::String("10".to_owned()))]),
-        )]);
-        assert_eq!(read_usage(&partial), None);
-    }
-
-    fn turn_of(message: &str) -> Result<Turn, LlmError> {
-        let payload =
-            serde_json::from_str::<Value>(&format!(r#"{{"choices":[{{"message":{message}}}]}}"#))
-                .unwrap_or(Value::Null);
-
-        read_turn(&payload)
-    }
-
-    #[test]
-    fn a_turn_reads_text_and_calls_in_order() {
-        let turn = turn_of(
-            r#"{"content":"thinking","tool_calls":[
-                {"id":"a","function":{"name":"one","arguments":"{\"k\":1}"}},
-                {"id":"b","function":{"name":"two","arguments":"{}"}}]}"#,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-
-        assert_eq!(turn.text, "thinking");
-        assert_eq!(
-            turn.calls
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>(),
-            ["one", "two"]
-        );
-        assert_eq!(turn.calls[0].args, object(vec![("k", num(1.0))]));
-    }
-
-    #[test]
-    fn a_call_without_an_id_gets_a_positional_one() {
-        let turn = turn_of(r#"{"tool_calls":[{"function":{"name":"one","arguments":"{}"}}]}"#)
-            .unwrap_or_else(|e| panic!("{e}"));
-
-        assert_eq!(turn.calls[0].id, "call_0");
-    }
-
-    #[test]
-    fn arguments_may_arrive_as_an_object_or_not_at_all() {
-        let turn = turn_of(
-            r#"{"tool_calls":[
-                {"id":"a","function":{"name":"one","arguments":{"k":"v"}}},
-                {"id":"b","function":{"name":"two"}}]}"#,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-
-        assert_eq!(
-            turn.calls[0].args,
-            object(vec![("k", Value::String("v".to_owned()))])
-        );
-        assert_eq!(turn.calls[1].args, Value::Object(Map::new()));
-    }
-
-    #[test]
-    fn unparseable_arguments_are_kept_as_text() {
-        let turn =
-            turn_of(r#"{"tool_calls":[{"id":"a","function":{"name":"one","arguments":"{oops"}}]}"#)
-                .unwrap_or_else(|e| panic!("{e}"));
-
-        assert_eq!(turn.calls[0].args, Value::String("{oops".to_owned()));
-    }
-
-    #[test]
-    fn a_turn_without_choices_or_a_function_name_is_an_error() {
-        assert_eq!(
-            read_turn(&object(vec![])).err().map(|e| e.message),
-            Some("response carried no choices".to_owned())
-        );
-        assert_eq!(
-            turn_of(r#"{"tool_calls":[{"id":"a","function":{}}]}"#)
-                .err()
-                .map(|e| e.message),
-            Some("tool call carried no function name".to_owned())
         );
     }
 

@@ -37,18 +37,12 @@ pub(crate) enum Validator {
     },
     Enum(&'static [&'static str]),
     Profiles,
-    StrictBool,
-    TrimmedStr {
-        min: usize,
-        max: usize,
-    },
     BoundedStrList {
         item_min: usize,
         item_max: usize,
         list_max: usize,
         trim: bool,
     },
-    SignalWords,
     Users,
     Tokens,
 }
@@ -103,7 +97,6 @@ pub(crate) struct Field {
     pub(crate) mutability: Mutability,
 }
 
-pub(crate) const EXTRACTION_INSTRUCTION_MAX: usize = 8000;
 pub(crate) const NEVER_STORE_MAX: usize = 64;
 pub(crate) const NEVER_STORE_PATTERN_MAX: usize = 256;
 
@@ -116,7 +109,7 @@ const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", 
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 54] = [
+pub(crate) const FIELDS: [Field; 50] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -478,33 +471,6 @@ pub(crate) const FIELDS: [Field; 54] = [
         mutability: Mutability::Secret { registry: 3 },
         default: Default::None,
         validator: Validator::Tokens,
-    },
-    Field {
-        key: "signal_words",
-        default: Default::None,
-        validator: Validator::SignalWords,
-        mutability: Mutability::Mutable { settings: 26 },
-    },
-    Field {
-        key: "extraction_instruction",
-        default: Default::None,
-        validator: Validator::TrimmedStr {
-            min: 1,
-            max: EXTRACTION_INSTRUCTION_MAX,
-        },
-        mutability: Mutability::Mutable { settings: 27 },
-    },
-    Field {
-        key: "judge_enabled",
-        default: Default::Bool(true),
-        validator: Validator::StrictBool,
-        mutability: Mutability::Mutable { settings: 28 },
-    },
-    Field {
-        key: "corrections_enabled",
-        default: Default::Bool(true),
-        validator: Validator::StrictBool,
-        mutability: Mutability::Mutable { settings: 29 },
     },
     Field {
         key: "never_store_patterns",

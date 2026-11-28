@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bfm_engine::core::compat::Env;
-use bfm_engine::server::backend::agent_conv::list_response;
 use bfm_engine::server::transport::guard_policy_for;
 use bfm_engine::server::{
     Auth, Backend, Call, Fail, Fut, LocalAuth, McpCall, Out, Server, ServerCfg,
@@ -60,15 +59,6 @@ impl Backend for Stub {
                         .filter_map(|name| call.url.get(name).map(|v| ((*name).to_owned(), s(v))))
                         .collect();
                     Ok(Out::Json(obj(vec![("opts", Value::Object(opts))])))
-                }
-                "GET /v1/graphs/{graph}/nodes" => {
-                    let items: Vec<String> = ["alpha", "beta", "gamma"]
-                        .iter()
-                        .map(|n| (*n).to_owned())
-                        .collect();
-                    list_response(call, &items, Clone::clone, false, |page| {
-                        Value::Array(page.iter().map(|n| s(n)).collect())
-                    })
                 }
                 other => Err(Fail::new(404, format!("no stub for {other}"))),
             }

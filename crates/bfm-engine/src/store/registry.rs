@@ -361,14 +361,6 @@ pub async fn append_state_file(target: &Path, body: &str) -> Result<(), StoreErr
         .map_err(|error| access_error(store.kind(), error))
 }
 
-pub async fn remove_state_file(target: &Path) -> Result<(), StoreError> {
-    let (store, key) = state_resource(target)?;
-    store
-        .remove(&key)
-        .await
-        .map_err(|error| access_error(store.kind(), error))
-}
-
 /// Serializes read/modify/write work for one target behind the backend's lock.
 pub async fn with_state_lock<T, F, Fut>(target: &Path, work: F) -> T
 where

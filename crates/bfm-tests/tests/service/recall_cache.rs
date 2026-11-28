@@ -330,15 +330,9 @@ async fn every_write_path_is_seen_by_the_next_recall() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ids(&bench, "quokka invoice").await.contains(&id));
-    let stored = bench
-        .storage
-        .get_memory_by_id(&id, None)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("{id} is stored"));
     bench
         .storage
-        .remove_memory_file(Path::new(&stored.locator))
+        .erase_node(&id)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&bench, "quokka invoice").await.contains(&id));

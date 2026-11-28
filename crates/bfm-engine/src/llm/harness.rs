@@ -3,21 +3,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, Command};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 
 use crate::core::json::{obj, s};
 use crate::core::scrub::scrub_text;
 use crate::service::config::SECRET_ENV;
 
 use super::{
-    ChatMessage, ChatRole, CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture,
-    TransportRequest,
+    ChatMessage, ChatRole, CompletionResult, LlmError, Transport, TransportFuture, TransportRequest,
 };
 
 const OUTPUT_CAP: usize = 8 * 1024 * 1024;
@@ -163,31 +161,6 @@ fn text_at<'a>(v: &'a Value, path: &str) -> &'a str {
     v.pointer(path).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn usage(v: Option<&Value>, input: &[&str], output: &str) -> Option<CompletionUsage> {
-    let v = v.filter(|v| v.is_object())?;
-    let n = |k: &str| v.get(k).and_then(Value::as_f64);
-    let read: Vec<f64> = input.iter().filter_map(|k| n(k)).collect();
-
-    Some(CompletionUsage {
-        input_tokens: (!read.is_empty()).then(|| read.iter().sum()),
-        output_tokens: n(output),
-    })
-}
-
-fn plus(a: Option<f64>, b: Option<f64>) -> Option<f64> {
-    match (a, b) {
-        (None, None) => None,
-        (x, y) => Some(x.unwrap_or(0.0) + y.unwrap_or(0.0)),
-    }
-}
-
-fn sum(a: &CompletionUsage, b: &CompletionUsage) -> CompletionUsage {
-    CompletionUsage {
-        input_tokens: plus(a.input_tokens, b.input_tokens),
-        output_tokens: plus(a.output_tokens, b.output_tokens),
-    }
-}
-
 async fn cancelled(signal: Option<watch::Receiver<bool>>) {
     let Some(mut rx) = signal else {
         std::future::pending::<()>().await;
@@ -204,7 +177,7 @@ async fn cancelled(signal: Option<watch::Receiver<bool>>) {
     }
 }
 
-fn answer(text: &str, usage: Option<CompletionUsage>) -> Result<CompletionResult, String> {
+fn answer(text: &str) -> Result<CompletionResult, String> {
     let content = text.trim();
 
     if content.is_empty() {
@@ -213,7 +186,6 @@ fn answer(text: &str, usage: Option<CompletionUsage>) -> Result<CompletionResult
 
     Ok(CompletionResult {
         content: content.to_owned(),
-        usage,
     })
 }
 
@@ -229,26 +201,14 @@ fn read_claude(out: &str) -> Result<CompletionResult, String> {
     let text = text_at(&v, "/result");
 
     if v.get("is_error").and_then(Value::as_bool) != Some(false) {
-        return Err(answer(text, None).map_or_else(|e| e, |r| r.content));
+        return Err(answer(text).map_or_else(|e| e, |r| r.content));
     }
 
-    answer(
-        &structured(&v, text),
-        usage(
-            v.get("usage"),
-            &[
-                "input_tokens",
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-            ],
-            "output_tokens",
-        ),
-    )
+    answer(&structured(&v, text))
 }
 
 fn read_codex(out: &str) -> Result<CompletionResult, String> {
     let mut text = String::new();
-    let mut used = None;
     let mut why = NO_ANSWER.to_owned();
 
     for e in events(out) {
@@ -256,34 +216,27 @@ fn read_codex(out: &str) -> Result<CompletionResult, String> {
             "item.completed" if text_at(&e, "/item/type") == "agent_message" => {
                 text = text_at(&e, "/item/text").to_owned();
             }
-            "turn.completed" => used = usage(e.get("usage"), &["input_tokens"], "output_tokens"),
             "turn.failed" => return Err(text_at(&e, "/error/message").to_owned()),
             "error" => why = text_at(&e, "/message").to_owned(),
             _ => {}
         }
     }
 
-    answer(&text, used).map_err(|_| why)
+    answer(&text).map_err(|_| why)
 }
 
 fn read_opencode(out: &str) -> Result<CompletionResult, String> {
     let mut text = String::new();
-    let mut used: Option<CompletionUsage> = None;
 
     for e in events(out) {
         match text_at(&e, "/type") {
             "text" => text.push_str(text_at(&e, "/part/text")),
             "error" => return Err(text_at(&e, "/error/message").to_owned()),
-            "step_finish" => {
-                if let Some(u) = usage(e.pointer("/part/tokens"), &["input"], "output") {
-                    used = Some(sum(&used.unwrap_or_default(), &u));
-                }
-            }
             _ => {}
         }
     }
 
-    answer(&text, used)
+    answer(&text)
 }
 
 fn read_agy(out: &str) -> Result<CompletionResult, String> {
@@ -300,14 +253,11 @@ fn read_agy(out: &str) -> Result<CompletionResult, String> {
         ));
     }
 
-    answer(
-        &structured(&res, text_at(&res, "/response")),
-        usage(res.get("usage"), &["input_tokens"], "output_tokens"),
-    )
+    answer(&structured(&res, text_at(&res, "/response")))
 }
 
 fn read_pi(out: &str) -> Result<CompletionResult, String> {
-    answer(out, None)
+    answer(out)
 }
 
 fn prompt_of(msgs: &[ChatMessage]) -> String {
@@ -402,17 +352,12 @@ fn last_line(text: &str) -> &str {
 pub struct HarnessTransport {
     spec: &'static Spec,
     cmd: Option<String>,
-    slots: Arc<Semaphore>,
 }
 
 impl HarnessTransport {
     #[must_use]
-    pub fn new(spec: &'static Spec, cmd: Option<String>, concurrency: usize) -> Self {
-        Self {
-            spec,
-            cmd,
-            slots: Arc::new(Semaphore::new(concurrency.max(1))),
-        }
+    pub fn new(spec: &'static Spec, cmd: Option<String>) -> Self {
+        Self { spec, cmd }
     }
 
     pub fn bin(&self) -> Result<PathBuf, LlmError> {
@@ -494,11 +439,6 @@ impl HarnessTransport {
         timeout_ms: u64,
         signal: Option<watch::Receiver<bool>>,
     ) -> Result<CompletionResult, LlmError> {
-        let _slot = self
-            .slots
-            .acquire()
-            .await
-            .map_err(|e| LlmError::message(e.to_string()))?;
         let bin = self.bin()?;
         let dir = Workdir::new()?;
         let mut child = self
@@ -598,7 +538,7 @@ mod tests {
         fn transport(&self, provider: &str) -> HarnessTransport {
             let spec = spec(provider).unwrap_or_else(|| panic!("{provider} has no spec"));
 
-            HarnessTransport::new(spec, Some(self.0.join("cli").display().to_string()), 2)
+            HarnessTransport::new(spec, Some(self.0.join("cli").display().to_string()))
         }
 
         fn read(&self, name: &str) -> String {
@@ -752,10 +692,6 @@ JSON"#
             res.ok(),
             Some(CompletionResult {
                 content: "pong".to_owned(),
-                usage: Some(CompletionUsage {
-                    input_tokens: Some(10.0),
-                    output_tokens: Some(3.0)
-                })
             })
         );
         assert_eq!(fake.read("stdin0"), "be brief\n\nUSER: hi");
@@ -878,17 +814,10 @@ JSON"#
     }
 
     #[test]
-    fn each_reader_takes_the_final_text_and_the_reported_usage() {
-        let used = |i: f64, o: f64| {
-            Some(CompletionUsage {
-                input_tokens: Some(i),
-                output_tokens: Some(o),
-            })
-        };
-        let ok = |content: &str, usage: Option<CompletionUsage>| {
+    fn each_reader_takes_the_final_text() {
+        let ok = |content: &str| {
             Ok(CompletionResult {
                 content: content.to_owned(),
-                usage,
             })
         };
 
@@ -896,7 +825,7 @@ JSON"#
             read_claude(
                 r#"{"is_error":false,"result":"x","structured_output":{"content":"y"},"usage":{"input_tokens":1,"output_tokens":2}}"#
             ),
-            ok(r#"{"content":"y"}"#, used(1.0, 2.0))
+            ok(r#"{"content":"y"}"#)
         );
         assert_eq!(
             read_claude(r#"{"is_error":true,"result":"Not logged in"}"#),
@@ -907,7 +836,7 @@ JSON"#
             read_codex(
                 "{\"type\":\"error\",\"message\":\"reconnecting\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"pong\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9,\"cached_input_tokens\":5,\"output_tokens\":1}}"
             ),
-            ok("pong", used(9.0, 1.0))
+            ok("pong")
         );
         assert_eq!(
             read_codex(r#"{"type":"turn.failed","error":{"message":"unsupported model"}}"#),
@@ -921,7 +850,7 @@ JSON"#
             read_opencode(
                 "{\"type\":\"text\",\"part\":{\"text\":\"po\"}}\n{\"type\":\"text\",\"part\":{\"text\":\"ng\"}}\n{\"type\":\"step_finish\",\"part\":{\"tokens\":{\"input\":7,\"output\":2}}}\n{\"type\":\"step_finish\",\"part\":{\"tokens\":{\"input\":1,\"output\":1}}}"
             ),
-            ok("pong", used(8.0, 3.0))
+            ok("pong")
         );
         assert_eq!(
             read_opencode(r#"{"type":"error","error":{"type":"unknown","message":"no provider"}}"#),
@@ -931,7 +860,7 @@ JSON"#
             read_agy(
                 "{\"event\":\"init\"}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"pong\\n\",\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}"
             ),
-            ok("pong", used(5.0, 1.0))
+            ok("pong")
         );
         assert_eq!(
             read_agy(
@@ -939,14 +868,14 @@ JSON"#
             ),
             Err("ERROR authentication required".to_owned())
         );
-        assert_eq!(read_pi(" pong\n"), ok("pong", None));
+        assert_eq!(read_pi(" pong\n"), ok("pong"));
         assert_eq!(read_pi("\n"), Err(NO_ANSWER.to_owned()));
     }
 
     #[test]
     fn the_binary_is_llm_command_or_the_standard_name_on_path() {
         let spec = spec("claude-code").unwrap_or_else(|| panic!("no spec"));
-        let named = HarnessTransport::new(spec, Some("/opt/claude".to_owned()), 1);
+        let named = HarnessTransport::new(spec, Some("/opt/claude".to_owned()));
 
         assert_eq!(named.bin().ok(), Some(PathBuf::from("/opt/claude")));
         assert_eq!(named.describe(), "claude-code CLI at /opt/claude");

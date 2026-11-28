@@ -11,7 +11,7 @@ pub mod select;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -92,16 +92,9 @@ pub fn user_message(content: impl Into<String>) -> ChatMessage {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CompletionUsage {
-    pub input_tokens: Option<f64>,
-    pub output_tokens: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionResult {
     pub content: String,
-    pub usage: Option<CompletionUsage>,
 }
 
 /// What a transport is handed: the model this tier resolved to, the messages,
@@ -138,52 +131,25 @@ impl std::fmt::Display for LlmError {
 
 impl std::error::Error for LlmError {}
 
-/// The schema-validation failure: the message and the raw text it came from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SchemaValidationError {
-    pub message: String,
-    pub raw: String,
-}
-
-impl SchemaValidationError {
-    #[must_use]
-    pub fn new(message: impl Into<String>, raw: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            raw: raw.into(),
-        }
-    }
-}
-
-impl std::fmt::Display for SchemaValidationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for SchemaValidationError {}
-
 /// `extractJson`: the model's answer with its optional code fence removed,
-/// falling back to the outermost braces. `Err` carries the raw text.
-pub fn extract_json(raw: &str) -> Result<Value, SchemaValidationError> {
+/// falling back to the outermost braces.
+#[must_use]
+pub fn extract_json(raw: &str) -> Option<Value> {
     let text = raw.trim();
     let candidate = match fenced_json(text) {
         Some(inner) => inner.trim(),
         None => text,
     };
     if let Some(value) = parse_json_value(candidate) {
-        return Ok(value);
+        return Some(value);
     }
     if let (Some(start), Some(end)) = (candidate.find('{'), candidate.rfind('}'))
         && start < end
         && let Some(value) = parse_json_value(&candidate[start..=end])
     {
-        return Ok(value);
+        return Some(value);
     }
-    Err(SchemaValidationError::new(
-        "model response contained no parseable JSON",
-        raw,
-    ))
+    None
 }
 
 /// The first fenced block, its leading whitespace dropped, bounded to 200000
@@ -216,11 +182,6 @@ pub trait Transport: Send + Sync {
     ) -> TransportFuture<'a, Result<CompletionResult, LlmError>>;
 }
 
-/// A validator the client runs over a parsed answer.
-pub trait Schema: Send + Sync {
-    fn parse(&self, value: &Value) -> Result<Value, String>;
-}
-
 /// A request in the client's vocabulary.
 #[derive(Clone, Debug)]
 pub struct CompleteRequest {
@@ -242,52 +203,12 @@ impl CompleteRequest {
             signal: None,
         }
     }
-
-    #[must_use]
-    pub fn for_job(job: Job, messages: Vec<ChatMessage>) -> Self {
-        Self {
-            job: Some(job),
-            ..Self::new(Tier::Fast, messages)
-        }
-    }
 }
 
-/// The semaphore guarding in-flight calls: `limit` active, `max_queue`
-/// waiting, anything beyond refused with the recorded message.
-struct Semaphore {
-    state: Mutex<SemaphoreState>,
-    notify: tokio::sync::Notify,
-}
-
-struct SemaphoreState {
-    active: usize,
-    waiting: usize,
-}
-
-struct SemaphoreGuard<'a> {
-    semaphore: &'a Semaphore,
-}
-
-impl Drop for SemaphoreGuard<'_> {
-    fn drop(&mut self) {
-        let mut state = lock(&self.semaphore.state);
-        state.active -= 1;
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-/// What the client needs: the transport, the in-flight cap, and the models —
+/// What the client needs: the transport and the models —
 /// read per call, so a model renamed at runtime reaches the next request.
 pub struct LlmOptions {
     pub transport: Arc<dyn Transport>,
-    pub max_in_flight: usize,
-    pub max_queue: usize,
     pub models: Box<dyn Fn() -> (String, String) + Send + Sync>,
 }
 
@@ -297,18 +218,16 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 /// `createLlmClient`.
 pub struct LlmClient {
     options: LlmOptions,
-    semaphore: Semaphore,
 }
 
 impl LlmClient {
-    /// `complete`: resolve the model, acquire a slot, drive the transport.
+    /// `complete`: resolve the model and drive the transport.
     pub async fn complete(&self, request: &CompleteRequest) -> Result<CompletionResult, LlmError> {
         let (fast, deep) = (self.options.models)();
         let model = match request.tier {
             Tier::Fast => fast,
             Tier::Deep => deep,
         };
-        let guard = self.acquire().await?;
         let transport_request = TransportRequest {
             model,
             job: request.job,
@@ -316,271 +235,41 @@ impl LlmClient {
             timeout_ms: request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
             signal: request.signal.clone(),
         };
-        let started = std::time::Instant::now();
-        let result = self.options.transport.complete(transport_request).await;
-        drop(guard);
-        self.semaphore.notify.notify_waiters();
-        let tier = [("tier", request.tier.as_str())];
-        crate::core::metrics::observe(
-            "bfm_llm_request_duration_seconds",
-            &tier,
-            started.elapsed().as_secs_f64(),
-        );
-        match &result {
-            Err(_) => crate::core::metrics::add("bfm_llm_errors_total", &tier, 1.0),
-            Ok(res) => {
-                let usage = res.usage.as_ref();
-                for (dir, n) in [
-                    ("input", usage.and_then(|u| u.input_tokens)),
-                    ("output", usage.and_then(|u| u.output_tokens)),
-                ] {
-                    if let Some(n) = n {
-                        crate::core::metrics::add(
-                            "bfm_llm_tokens_total",
-                            &[("tier", tier[0].1), ("direction", dir)],
-                            n,
-                        );
-                    }
-                }
-            }
-        }
-        result
-    }
-
-    async fn acquire(&self) -> Result<SemaphoreGuard<'_>, LlmError> {
-        loop {
-            let notified = self.semaphore.notify.notified();
-            {
-                let mut state = lock(&self.semaphore.state);
-                if state.active < self.options.max_in_flight {
-                    state.active += 1;
-                    return Ok(SemaphoreGuard {
-                        semaphore: &self.semaphore,
-                    });
-                }
-                if state.waiting >= self.options.max_queue {
-                    return Err(LlmError::message(format!(
-                        "inference queue is full ({} in flight, {} queued)",
-                        state.active, state.waiting
-                    )));
-                }
-                state.waiting += 1;
-            }
-            notified.await;
-            let mut state = lock(&self.semaphore.state);
-            state.waiting -= 1;
-        }
-    }
-
-    /// `parseWithSchema`: one retry, then raise.
-    pub async fn parse_with_schema(
-        &self,
-        request: &CompleteRequest,
-        schema: &dyn Schema,
-    ) -> Result<Value, LlmError> {
-        let mut last = String::new();
-        for _attempt in 0..2 {
-            let result = self.complete(request).await?;
-            last = result.content.clone();
-            let Ok(parsed) = extract_json(&result.content) else {
-                continue;
-            };
-            match schema.parse(&parsed) {
-                Ok(value) => return Ok(value),
-                Err(issues) => last = issues,
-            }
-        }
-        Err(LlmError::message(format!(
-            "model response failed schema validation twice: {last}"
-        )))
-    }
-
-    /// `inFlight`.
-    #[must_use]
-    pub fn in_flight(&self) -> usize {
-        lock(&self.semaphore.state).active
-    }
-
-    /// `queued`.
-    #[must_use]
-    pub fn queued(&self) -> usize {
-        lock(&self.semaphore.state).waiting
+        self.options.transport.complete(transport_request).await
     }
 }
 
 /// `createLlmClient`.
 #[must_use]
 pub fn create_llm_client(options: LlmOptions) -> LlmClient {
-    LlmClient {
-        options,
-        semaphore: Semaphore {
-            state: Mutex::new(SemaphoreState {
-                active: 0,
-                waiting: 0,
-            }),
-            notify: tokio::sync::Notify::new(),
-        },
-    }
+    LlmClient { options }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::json::num;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn extract_json_prefers_a_fenced_block_and_falls_back_to_braces() {
         assert_eq!(
-            extract_json("```json\n{\"a\":1}\n```").ok(),
+            extract_json("```json\n{\"a\":1}\n```"),
             Some(Value::Object(
                 vec![("a".to_owned(), num(1.0))].into_iter().collect()
             ))
         );
         assert_eq!(
-            extract_json("preamble {\"a\": 1} trailing").ok(),
+            extract_json("preamble {\"a\": 1} trailing"),
             Some(Value::Object(
                 vec![("a".to_owned(), num(1.0))].into_iter().collect()
             ))
         );
-        assert!(extract_json("no json at all").is_err());
+        assert_eq!(extract_json("no json at all"), None);
         assert_eq!(
-            extract_json("```\n{\"b\":2}\n```").ok(),
+            extract_json("```\n{\"b\":2}\n```"),
             Some(Value::Object(
                 vec![("b".to_owned(), num(2.0))].into_iter().collect()
             ))
         );
-    }
-
-    struct ScriptedTransport {
-        answers: Mutex<Vec<Result<CompletionResult, LlmError>>>,
-        calls: AtomicUsize,
-    }
-
-    impl ScriptedTransport {
-        fn new(answers: Vec<Result<CompletionResult, LlmError>>) -> Arc<Self> {
-            Arc::new(Self {
-                answers: Mutex::new(answers),
-                calls: AtomicUsize::new(0),
-            })
-        }
-    }
-
-    impl Transport for ScriptedTransport {
-        fn complete<'a>(
-            &'a self,
-            _request: TransportRequest,
-        ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-            Box::pin(async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                let mut answers = lock(&self.answers);
-                if answers.is_empty() {
-                    return Err(LlmError::message("no scripted answer left"));
-                }
-                answers.remove(0)
-            })
-        }
-    }
-
-    struct AnyObject;
-
-    impl Schema for AnyObject {
-        fn parse(&self, value: &Value) -> Result<Value, String> {
-            match value {
-                Value::Object(_) => Ok(value.clone()),
-                _ => Err("root: Expected object".to_owned()),
-            }
-        }
-    }
-
-    fn client_with(
-        transport: Arc<dyn Transport>,
-        max_in_flight: usize,
-        max_queue: usize,
-    ) -> LlmClient {
-        create_llm_client(LlmOptions {
-            transport,
-            max_in_flight,
-            max_queue,
-            models: Box::new(|| ("fast-model".to_owned(), "deep-model".to_owned())),
-        })
-    }
-
-    fn answer(content: &str) -> Result<CompletionResult, LlmError> {
-        Ok(CompletionResult {
-            content: content.to_owned(),
-            usage: None,
-        })
-    }
-
-    #[tokio::test]
-    async fn the_tier_resolves_the_model_and_the_retry_is_exactly_one() {
-        let transport =
-            ScriptedTransport::new(vec![answer("not json at all"), answer("{\"ok\":true}")]);
-        let client = client_with(transport.clone(), 2, 8);
-        let request = CompleteRequest::new(Tier::Fast, vec![user_message("hi")]);
-        let value = client
-            .parse_with_schema(&request, &AnyObject)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(value.to_string(), "{\"ok\":true}");
-        assert_eq!(transport.calls.load(Ordering::SeqCst), 2, "one retry");
-
-        let transport = ScriptedTransport::new(vec![answer("{\"a\":1}"), answer("{\"a\":2}")]);
-        let client = client_with(transport.clone(), 2, 8);
-        struct NeverOk;
-        impl Schema for NeverOk {
-            fn parse(&self, _value: &Value) -> Result<Value, String> {
-                Err("facts.0.content: Expected string, received number".to_owned())
-            }
-        }
-        let error = client
-            .parse_with_schema(&request, &NeverOk)
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("refused"));
-        assert_eq!(
-            error.message,
-            "model response failed schema validation twice: facts.0.content: Expected string, received number"
-        );
-        assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn the_limiter_counts_in_flight_and_refuses_a_full_queue() {
-        struct Pending;
-        impl Transport for Pending {
-            fn complete<'a>(
-                &'a self,
-                _request: TransportRequest,
-            ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-                Box::pin(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    answer("{\"ok\":true}")
-                })
-            }
-        }
-        let client = Arc::new(client_with(Arc::new(Pending), 1, 0));
-        let request = CompleteRequest::new(Tier::Fast, vec![user_message("hi")]);
-        let first = {
-            let client = Arc::clone(&client);
-            let request = request.clone();
-            tokio::spawn(async move { client.complete(&request).await })
-        };
-        while client.in_flight() == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        let error = client
-            .complete(&request)
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("refused"));
-        assert_eq!(
-            error.message,
-            "inference queue is full (1 in flight, 0 queued)"
-        );
-        let _ = first.await;
-        assert_eq!(client.in_flight(), 0);
-        assert_eq!(client.queued(), 0);
     }
 }

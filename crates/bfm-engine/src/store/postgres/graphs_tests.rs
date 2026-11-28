@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::core::types::{MemoryFrontmatter, MemoryWrite};
@@ -271,16 +270,12 @@ async fn two_graphs_keep_the_same_memory_id_apart_in_storage_and_in_the_row_cach
         assert_eq!(content(&twin, "only").await, None);
     }
 
-    let file = twin
-        .storage()
-        .get_memory_by_id("same", None)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("twin holds the id"));
-    twin.storage()
-        .remove_memory_file(Path::new(&file.locator))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        twin.storage()
+            .erase_node("same")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
     assert_eq!(content(&twin, "same").await, None);
     assert_eq!(content(&store, "same").await.as_deref(), Some("in default"));
     assert_eq!(

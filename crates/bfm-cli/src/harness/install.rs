@@ -274,15 +274,6 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     }
 }
 
-struct Applied {
-    wrote: bool,
-    note: Option<String>,
-}
-
-fn applied(wrote: bool, note: Option<String>) -> Result<Applied, InstallError> {
-    Ok(Applied { wrote, note })
-}
-
 fn retire_legacy_settings(path: &str) -> Result<Option<String>, InstallError> {
     let Some(old) = super::settings::legacy_of(path) else {
         return Ok(None);
@@ -297,11 +288,10 @@ fn retire_legacy_settings(path: &str) -> Result<Option<String>, InstallError> {
     )))
 }
 
-fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
+fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     if t.merge == Merge::Replace {
         write_atomic(&t.path, &t.contents, t.mode)?;
-        let note = retire_legacy_settings(&t.path)?;
-        return applied(true, note);
+        return retire_legacy_settings(&t.path);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
     let incoming = match serde_json::from_str::<Value>(&t.contents) {
@@ -332,28 +322,21 @@ fn apply_target(t: &InstallTarget) -> Result<Applied, InstallError> {
         None
     };
     write_atomic(&t.path, &out, t.mode)?;
-    applied(true, note)
+    Ok(note)
 }
 
 pub fn apply(plan: &InstallPlan, home: &str, path: &str) -> Result<ApplyResult, InstallError> {
     apply_with(plan, &|argv| run_command(argv, home, path))
 }
 
-pub fn apply_with(plan: &InstallPlan, run: Run) -> Result<ApplyResult, InstallError> {
+pub fn apply_with(plan: &InstallPlan, _run: Run) -> Result<ApplyResult, InstallError> {
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        let res = apply_target(t)?;
-        if let Some(n) = res.note {
+        if let Some(n) = apply_target(t)? {
             notes.push(n);
         }
-        if res.wrote {
-            written.push(t.path.clone());
-        }
-    }
-    for c in &plan.commands {
-        run(c).map_err(InstallError)?;
-        written.push(format!("ran {}", c.join(" ")));
+        written.push(t.path.clone());
     }
     notes.extend(plan.notes.iter().cloned());
     Ok(ApplyResult { written, notes })
