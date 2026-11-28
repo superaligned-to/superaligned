@@ -96,62 +96,16 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 37] = [
+const ROUTE_TOOLS: [RouteTool; 31] = [
     legacy_route("system_health", "GET /v1/health", None, &[], &[]),
     legacy_route("system_diagnostics", "GET /v1/diagnostics", None, &[], &[]),
     legacy_route("settings_get", "GET /v1/settings", None, &[], &[]),
-    legacy_route(
-        "ingest_health",
-        "GET /v1/ingest-log/health",
-        None,
-        &["windowHours"],
-        &[],
-    ),
-    legacy_route(
-        "ingest_log",
-        "GET /v1/ingest-log",
-        None,
-        &[
-            "cursor", "stage", "reason", "session", "limit", "since", "until",
-        ],
-        &[],
-    ),
-    legacy_route(
-        "ingest_queue_stats",
-        "GET /v1/ingest-queue/stats",
-        None,
-        &[],
-        &[],
-    ),
     legacy_route("ingest", "POST /v1/ingest", None, &[], &["items"]),
     legacy_route(
         "recall_history",
         "GET /v1/recalls",
         None,
         &["since", "until", "cursor", "limit"],
-        &[],
-    ),
-    legacy_route(
-        "activity",
-        "GET /v1/activity",
-        None,
-        &[
-            "since", "until", "kind", "unlinked", "session", "cursor", "limit",
-        ],
-        &[],
-    ),
-    legacy_route(
-        "document_list",
-        "GET /v1/documents",
-        None,
-        &["cursor", "limit"],
-        &[],
-    ),
-    legacy_route(
-        "correction_undo",
-        "POST /v1/corrections/{id}/undo",
-        Some("id"),
-        &[],
         &[],
     ),
     // Generic graph-scoped API tools.
@@ -629,10 +583,9 @@ async fn run_tool<B: McpBackend>(
         let target = match a.s("section").as_deref() {
             None | Some("diagnostics") => "system_diagnostics",
             Some("health") => "system_health",
-            Some("ingest") => "ingest_health",
             Some(_) => {
                 return Err(McpError::bad_request(
-                    "section must be one of diagnostics, health, ingest",
+                    "section must be one of diagnostics, health",
                 ));
             }
         };
@@ -783,7 +736,6 @@ mod tests {
     fn every_route_tool_aligns_with_routes_and_schemas() {
         let legacy_names = [
             "recall_diagnose",
-            "document_import",
             "turn_observe",
             "recall_run",
             "recall_feedback",
@@ -793,10 +745,7 @@ mod tests {
                 .iter()
                 .find(|r| r.key == rt.key)
                 .unwrap_or_else(|| panic!("missing route for {}: {}", rt.name, rt.key));
-            if matches!(
-                rt.name,
-                "system_health" | "ingest_health" | "system_diagnostics"
-            ) {
+            if matches!(rt.name, "system_health" | "system_diagnostics") {
                 continue;
             }
             let tool = find_tool(rt.name)

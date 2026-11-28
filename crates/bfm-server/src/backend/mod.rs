@@ -56,15 +56,9 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
 }
 
 impl<S: StorageLike + 'static> ServiceBackend<S> {
-    fn worker_gate(&self, key: &str) -> Result<(), Fail> {
-        let gated = matches!(
-            key,
-            "POST /v1/turns"
-                | "POST /v1/ingest"
-                | "POST /v1/imports"
-                | "POST /v1/ingest-queue/retry"
-        );
-        if self.worker || !gated {
+    fn require_worker(&self, key: &str) -> Result<(), Fail> {
+        let needs_worker = matches!(key, "POST /v1/turns" | "POST /v1/ingest");
+        if self.worker || !needs_worker {
             return Ok(());
         }
         Err(Fail::new(
@@ -120,7 +114,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
                     ),
                 ])));
             }
-            self.worker_gate(call.key)?;
+            self.require_worker(call.key)?;
             let call = &Call {
                 key: call.key,
                 id: call.id,

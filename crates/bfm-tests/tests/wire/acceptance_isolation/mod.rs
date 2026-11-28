@@ -323,9 +323,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         ("GET", "/v1/graphs/beta/nodes"),
         ("GET", "/v1/graphs/beta/ontology"),
         ("GET", "/v1/recalls"),
-        ("GET", "/v1/ingest-log"),
-        ("GET", "/v1/activity"),
-        ("GET", "/v1/ingest-queue/stats"),
     ] {
         let (st, _, _) = req(port, method, path, None, Some(ALPHA_TOK)).await;
         assert_eq!(st, 403, "alpha token must be denied on {method} {path}");
@@ -836,12 +833,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(!rec.to_string().contains("ALPHAZEBRA"));
     assert!(!rec.to_string().contains("BETAQUARTZ"));
 
-    for path in [
-        "/v1/recalls",
-        "/v1/ingest-log",
-        "/v1/activity",
-        "/v1/ingest-queue/stats",
-    ] {
+    for path in ["/v1/recalls"] {
         let (st, body, _) = req(port, "GET", path, None, Some(ADMIN_TOK)).await;
         assert_eq!(st, 200, "{path}: {body}");
         let text = body.to_string();

@@ -116,8 +116,6 @@ fn a_server_without_a_worker_or_a_model_serves_memory_and_refuses_ingestion() {
         let streamed = parse(&exchange(port, wire(&spec, &host)).await, &host);
         assert!(streamed.body.contains("\"status\":\"rejected\""), "{}", streamed.body);
         assert!(streamed.body.contains("\"reason\":\"unavailable\""), "{}", streamed.body);
-        worker_off(&call(port, "POST", "/v1/imports", Some(&json!({}))).await);
-        worker_off(&call(port, "POST", "/v1/ingest-queue/retry", Some(&json!({}))).await);
 
         let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "turn_observe",

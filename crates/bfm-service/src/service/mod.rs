@@ -27,7 +27,7 @@ mod worker_ops;
 mod write;
 
 pub use crate::fault::{Fault, ServiceCode};
-pub use admin_reads::{IngestLogIn, RecallLogIn};
+pub use admin_reads::RecallLogIn;
 pub use agent::{OBSERVE_EVENTS, clamp};
 pub use batch::{
     BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,
@@ -53,7 +53,6 @@ pub(crate) use ops::FeedbackWindows;
 pub use ops::{ConfirmRequest, PurgeRequest};
 pub use policy::IngestPolicy;
 pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
-pub use queue_admin::IngestQueueIn;
 pub use rank::{Laps, RankIn, RankOut, Stages, TurnHits};
 pub use read::{
     CommunityQueryMember, CommunityQuerySummary, CountRequest, ListRequest, NodeQuery,

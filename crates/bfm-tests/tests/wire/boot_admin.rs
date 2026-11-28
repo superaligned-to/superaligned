@@ -192,24 +192,12 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             let (status, gone) = call(port, method, target, body).await;
             assert_eq!(status, 404, "{method} {target}: {gone}");
         }
-        for name in [
-            "system_diagnostics",
-            "settings_get",
-            "ingest_log",
-            "ingest_queue_stats",
-            "recall_history",
-            "activity",
-            "document_list",
-        ] {
+        for name in ["system_diagnostics", "settings_get", "recall_history"] {
             let res = tool(port, name, json!({})).await;
             assert!(res.get("error").is_none(), "{name}: {res}");
         }
-        for section in ["health", "ingest"] {
-            let res = tool(port, "system_diagnostics", json!({"section": section})).await;
-            assert!(res.get("error").is_none(), "{section}: {res}");
-        }
-        let undo = tool(port, "correction_undo", json!({"id": "c-missing"})).await;
-        assert!(undo["error"]["data"]["code"].is_string(), "{undo}");
+        let res = tool(port, "system_diagnostics", json!({"section": "health"})).await;
+        assert!(res.get("error").is_none(), "health: {res}");
 
         let written = text_of(
             &tool(
@@ -280,47 +268,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
                 .iter()
                 .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
         );
-
-        for n in 0..5 {
-            tool(
-                port,
-                "turn_observe",
-                json!({
-                    "sessionKey": "beta-capture",
-                    "role": "user", "content": format!("{marker} turn {n}")
-                }),
-            )
-            .await;
-        }
-        let queued = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"))
-            .len();
-        let mut seen = 0;
-        let mut target = "/v1/ingest-log?limit=2".to_owned();
-        loop {
-            let (status, page) = call(port, "GET", &target, None).await;
-            assert_eq!(status, 200, "{page}");
-            let items = page["items"].as_array().map_or(0, Vec::len);
-            assert!(items <= 2, "{page}");
-            seen += items;
-            match page["nextCursor"].as_str() {
-                Some(next) => {
-                    target = format!("/v1/ingest-log?limit=2&cursor={next}");
-                }
-                None => break,
-            }
-        }
-        assert_eq!(seen, queued);
-        let (status, bad) = call(
-            port,
-            "GET",
-            "/v1/ingest-log?cursor=bm9wZQ",
-            None,
-        )
-        .await;
-        assert_eq!(status, 400);
-        assert_eq!(bad["error"]["code"], "cursor_invalid");
 
         let (status, _) = call(
             port,

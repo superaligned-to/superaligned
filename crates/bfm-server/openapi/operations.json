@@ -4,7 +4,11 @@
     "tag": "system",
     "coverage": "full",
     "summary": "Liveness, plus recent problems and provider settings for callers that may see them",
-    "responses": { "200": { "ref": "Health" } }
+    "responses": {
+      "200": {
+        "ref": "Health"
+      }
+    }
   },
   "GET /v1/me": {
     "operationId": "me",
@@ -12,14 +16,22 @@
     "coverage": "full",
     "summary": "The account the caller was admitted as",
     "description": "A server that requires no token answers the local account, an administrator with the id local.",
-    "responses": { "200": { "ref": "Me" } }
+    "responses": {
+      "200": {
+        "ref": "Me"
+      }
+    }
   },
   "GET /v1/diagnostics": {
     "operationId": "diagnostics",
     "tag": "system",
     "coverage": "partial",
     "summary": "Data directory and configured models",
-    "responses": { "200": { "ref": "Diagnostics" } },
+    "responses": {
+      "200": {
+        "ref": "Diagnostics"
+      }
+    },
     "errors": [403]
   },
   "GET /v1/settings": {
@@ -27,7 +39,11 @@
     "tag": "settings",
     "coverage": "partial",
     "summary": "Effective settings, with secrets masked",
-    "responses": { "200": { "ref": "Settings" } },
+    "responses": {
+      "200": {
+        "ref": "Settings"
+      }
+    },
     "errors": [403]
   },
   "GET /v1/graph": {
@@ -37,14 +53,22 @@
     "summary": "The memory graph",
     "description": "An edge carries its kind, weight and confidence. A relation edge also carries its label. An edge built from a written link carries the weight its writer gave it.",
     "query": [
-      { "name": "asOf", "type": "string", "description": "ISO instant; the graph as it was believed then." },
+      {
+        "name": "asOf",
+        "type": "string",
+        "description": "ISO instant; the graph as it was believed then."
+      },
       {
         "name": "attributes",
         "type": "boolean",
         "description": "true adds structuredAttributes to each memory node that has any."
       }
     ],
-    "responses": { "200": { "ref": "Graph" } },
+    "responses": {
+      "200": {
+        "ref": "Graph"
+      }
+    },
     "errors": [400, 403]
   },
   "POST /v1/recalls": {
@@ -56,7 +80,10 @@
     "body": {
       "ref": "RecallRequest",
       "required": true,
-      "example": { "prompt": "Which datastore do we use?", "withMemories": true }
+      "example": {
+        "prompt": "Which datastore do we use?",
+        "withMemories": true
+      }
     },
     "responses": {
       "200": {
@@ -64,7 +91,11 @@
         "example": {
           "context": "## Relevant memories\n\n### Thursday 12 November 2026\n\n- Use PostgreSQL for the project datastore.",
           "truncated": false,
-          "includedMemories": [{ "id": "mem-c54d686ee84cb4196aa70fc8" }],
+          "includedMemories": [
+            {
+              "id": "mem-c54d686ee84cb4196aa70fc8"
+            }
+          ],
           "omitted": [],
           "degraded": false,
           "seedCount": 1,
@@ -79,7 +110,12 @@
             "mmrLambda": 0.7,
             "observeEvents": ["context.resolve", "message.received", "tool.completed", "session.ended"]
           },
-          "memories": [{ "id": "mem-c54d686ee84cb4196aa70fc8", "content": "Use PostgreSQL for the project datastore." }]
+          "memories": [
+            {
+              "id": "mem-c54d686ee84cb4196aa70fc8",
+              "content": "Use PostgreSQL for the project datastore."
+            }
+          ]
         }
       }
     },
@@ -91,10 +127,22 @@
     "coverage": "full",
     "summary": "Past recalls, newest first",
     "query": [
-      { "name": "since", "type": "string" },
-      { "name": "until", "type": "string" },
-      { "name": "cursor", "type": "string" },
-      { "name": "limit", "type": "integer" },
+      {
+        "name": "since",
+        "type": "string"
+      },
+      {
+        "name": "until",
+        "type": "string"
+      },
+      {
+        "name": "cursor",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer"
+      },
       {
         "name": "view",
         "type": "string",
@@ -102,7 +150,11 @@
         "description": "summary drops context, seeds, walk and scores."
       }
     ],
-    "responses": { "200": { "ref": "RecallLog" } },
+    "responses": {
+      "200": {
+        "ref": "RecallLog"
+      }
+    },
     "errors": [400, 403]
   },
   "POST /v1/recalls/feedback": {
@@ -111,8 +163,15 @@
     "coverage": "full",
     "summary": "Record whether a recall helped, per memory",
     "description": "Advisory only: it never changes ranking, corrections or forgetting.",
-    "body": { "ref": "RecallFeedback", "required": true },
-    "responses": { "200": { "ref": "RecallFeedbackResult" } },
+    "body": {
+      "ref": "RecallFeedback",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "RecallFeedbackResult"
+      }
+    },
     "errors": [400, 403, 413, 429]
   },
   "POST /v1/recalls/diagnoses": {
@@ -120,8 +179,15 @@
     "tag": "recalls",
     "coverage": "partial",
     "summary": "Explain why a recall returned what it did",
-    "body": { "ref": "RecallDiagnose", "required": true },
-    "responses": { "200": { "ref": "RecallDiagnosis" } },
+    "body": {
+      "ref": "RecallDiagnose",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "RecallDiagnosis"
+      }
+    },
     "errors": [400, 403, 413]
   },
   "POST /v1/turns": {
@@ -133,9 +199,20 @@
     "body": {
       "ref": "TurnRequest",
       "required": true,
-      "example": { "sessionKey": "s1", "role": "user", "content": "We chose sqlite for the cache." }
+      "example": {
+        "sessionKey": "s1",
+        "role": "user",
+        "content": "We chose sqlite for the cache."
+      }
     },
-    "responses": { "200": { "ref": "TurnResult", "example": { "extracted": 0 } } },
+    "responses": {
+      "200": {
+        "ref": "TurnResult",
+        "example": {
+          "extracted": 0
+        }
+      }
+    },
     "errors": [400, 403, 413, 429]
   },
   "POST /v1/ingest": {
@@ -154,9 +231,18 @@
             "source": "billing",
             "kind": "fact",
             "externalId": "inv-1",
-            "payload": { "content": "The invoice export runs nightly at 02:00.", "category": "fact" }
+            "payload": {
+              "content": "The invoice export runs nightly at 02:00.",
+              "category": "fact"
+            }
           },
-          { "source": "ci", "kind": "event", "payload": { "text": "build 77 passed on main" } }
+          {
+            "source": "ci",
+            "kind": "event",
+            "payload": {
+              "text": "build 77 passed on main"
+            }
+          }
         ]
       }
     },
@@ -164,7 +250,18 @@
       "202": {
         "ref": "IngestResult",
         "example": {
-          "results": [{ "index": 0, "status": "accepted", "id": 41 }, { "index": 1, "status": "accepted", "id": 42 }],
+          "results": [
+            {
+              "index": 0,
+              "status": "accepted",
+              "id": 41
+            },
+            {
+              "index": 1,
+              "status": "accepted",
+              "id": 42
+            }
+          ],
           "accepted": 2,
           "duplicate": 0,
           "rejected": 0,
@@ -172,8 +269,12 @@
           "credit": 498
         }
       },
-      "207": { "ref": "IngestResult" },
-      "422": { "ref": "IngestResult" }
+      "207": {
+        "ref": "IngestResult"
+      },
+      "422": {
+        "ref": "IngestResult"
+      }
     },
     "errors": [400, 403, 413, 429]
   },
@@ -183,134 +284,29 @@
     "coverage": "full",
     "summary": "Stream items as NDJSON over one request",
     "description": "The request body is NDJSON, one item per line, sent chunked. The reply is NDJSON too: an ack per item {line, status, id?, reason?}, {credit} lines after each batch (with retryAfter when the queue is full), and a final {done, accepted, duplicate, rejected, retry}. A bad line is rejected and the stream continues. The stream ends early with idle_timeout or stream_item_limit.",
-    "body": { "ref": "IngestItem", "required": true, "contentType": "application/x-ndjson" },
-    "responses": { "200": { "ref": "IngestStreamLine", "contentType": "application/x-ndjson" } },
+    "body": {
+      "ref": "IngestItem",
+      "required": true,
+      "contentType": "application/x-ndjson"
+    },
+    "responses": {
+      "200": {
+        "ref": "IngestStreamLine",
+        "contentType": "application/x-ndjson"
+      }
+    },
     "errors": [400, 403, 429]
-  },
-  "GET /v1/ingest-log": {
-    "operationId": "ingestLog.list",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Page through the ingest log, newest first",
-    "description": "The history of what BFM received and what became of it. Retained text is access-controlled and redacted when the caller may not read it.",
-    "query": [
-      { "name": "stage", "type": "string", "enum": ["observed", "buffer", "extraction", "persist"] },
-      { "name": "reason", "type": "string" },
-      { "name": "session", "type": "string" },
-      { "name": "cursor", "type": "string" },
-      { "name": "limit", "type": "integer" },
-      { "name": "since", "type": "string" },
-      { "name": "until", "type": "string" }
-    ],
-    "responses": { "200": { "ref": "IngestLog" } },
-    "errors": [400, 403]
-  },
-  "GET /v1/ingest-log/health": {
-    "operationId": "ingestLog.health",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "The ingest funnel over a window",
-    "query": [{ "name": "windowHours", "type": "integer", "description": "Defaults to 24 hours." }],
-    "responses": { "200": { "ref": "IngestLogHealth" } },
-    "errors": [400, 403]
-  },
-  "GET /v1/ingest-queue": {
-    "operationId": "ingestQueue.list",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Items in the ingest queue",
-    "query": [
-      { "name": "status", "type": "string", "enum": ["queued", "claimed", "done", "failed"] },
-      { "name": "cursor", "type": "string" },
-      { "name": "limit", "type": "integer" }
-    ],
-    "responses": { "200": { "ref": "QueueItems" } },
-    "errors": [400, 403]
-  },
-  "GET /v1/ingest-queue/stats": {
-    "operationId": "ingestQueue.stats",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "How much work the queue holds, and its limits",
-    "responses": { "200": { "ref": "QueueStats" } },
-    "errors": [403]
-  },
-  "POST /v1/ingest-queue/retry": {
-    "operationId": "ingestQueue.retry",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Put failed items back in the queue",
-    "responses": { "200": { "ref": "QueueRetried" } },
-    "errors": [403]
-  },
-  "GET /v1/activity": {
-    "operationId": "activity",
-    "tag": "activity",
-    "coverage": "partial",
-    "summary": "Sessions, days and agents over a window",
-    "query": [
-      { "name": "since", "type": "string" },
-      { "name": "until", "type": "string" },
-      { "name": "kind", "type": "string" },
-      { "name": "unlinked", "type": "string" },
-      { "name": "session", "type": "string" },
-      { "name": "cursor", "type": "string" },
-      { "name": "limit", "type": "integer" }
-    ],
-    "responses": { "200": { "ref": "Activity" } },
-    "errors": [400, 403]
-  },
-  "POST /v1/imports": {
-    "operationId": "imports.start",
-    "tag": "imports",
-    "coverage": "full",
-    "summary": "Import a document as memories",
-    "description": "Chunking and extraction are server-side. Importing the same slug again is a revision and retires claims the new version no longer makes. Answers 202 with a jobId.",
-    "body": { "ref": "ImportRequest", "required": true },
-    "responses": { "202": { "ref": "JobAccepted" } },
-    "errors": [400, 403, 413]
-  },
-  "GET /v1/imports/{id}": {
-    "operationId": "imports.get",
-    "tag": "imports",
-    "coverage": "full",
-    "summary": "Progress of an import job",
-    "responses": { "200": { "ref": "ImportJob" } },
-    "errors": [400, 403, 404]
-  },
-  "GET /v1/documents": {
-    "operationId": "documents.list",
-    "tag": "imports",
-    "coverage": "partial",
-    "summary": "Imported documents",
-    "query": [{ "name": "limit", "type": "integer" }, { "name": "cursor", "type": "string" }],
-    "responses": { "200": { "ref": "DocumentPage" } },
-    "errors": [400, 403]
-  },
-  "POST /v1/corrections/{id}/undo": {
-    "operationId": "corrections.undo",
-    "tag": "corrections",
-    "coverage": "partial",
-    "summary": "Undo a correction",
-    "responses": { "200": { "ref": "CorrectionUndone" } },
-    "errors": [400, 403, 404]
-  },
-  "POST /v1/purges": {
-    "operationId": "purges.run",
-    "tag": "purges",
-    "coverage": "full",
-    "summary": "Purge forgotten memories older than a window",
-    "description": "Reports what would be purged unless apply is true. An apply must carry expect, the purged count of a prior dry run.",
-    "body": { "ref": "PurgeRequest", "required": false },
-    "responses": { "200": { "ref": "PurgeReport" } },
-    "errors": [400, 403, 409, 413]
   },
   "GET /v1/graphs": {
     "operationId": "graphs.list",
     "tag": "graphs",
     "coverage": "full",
     "summary": "List graphs in the catalog",
-    "responses": { "200": { "ref": "GraphList" } },
+    "responses": {
+      "200": {
+        "ref": "GraphList"
+      }
+    },
     "errors": [401, 403]
   },
   "POST /v1/graphs": {
@@ -318,8 +314,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Create a graph",
-    "body": { "ref": "CreateGraphRequest", "required": true },
-    "responses": { "201": { "ref": "GraphInfo" } },
+    "body": {
+      "ref": "CreateGraphRequest",
+      "required": true
+    },
+    "responses": {
+      "201": {
+        "ref": "GraphInfo"
+      }
+    },
     "errors": [400, 401, 403, 404, 409]
   },
   "GET /v1/graphs/{graph}": {
@@ -327,7 +330,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Inspect a graph and its current revision",
-    "responses": { "200": { "ref": "GraphInfo" } },
+    "responses": {
+      "200": {
+        "ref": "GraphInfo"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}": {
@@ -335,7 +342,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Drop a graph and its schema",
-    "responses": { "200": { "ref": "GraphDeleted" } },
+    "responses": {
+      "200": {
+        "ref": "GraphDeleted"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/nodes": {
@@ -344,12 +355,28 @@
     "coverage": "full",
     "summary": "List nodes in a graph, optionally as of a revision or instant",
     "query": [
-      { "name": "type", "type": "string" },
-      { "name": "revision", "type": "integer" },
-      { "name": "as_of", "type": "string" },
-      { "name": "limit", "type": "integer" }
+      {
+        "name": "type",
+        "type": "string"
+      },
+      {
+        "name": "revision",
+        "type": "integer"
+      },
+      {
+        "name": "as_of",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "NodeList" } },
+    "responses": {
+      "200": {
+        "ref": "NodeList"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/nodes/{id}": {
@@ -357,8 +384,21 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a single node, optionally as of a revision or instant",
-    "query": [{ "name": "revision", "type": "integer" }, { "name": "as_of", "type": "string" }],
-    "responses": { "200": { "ref": "GraphNodeRecord" } },
+    "query": [
+      {
+        "name": "revision",
+        "type": "integer"
+      },
+      {
+        "name": "as_of",
+        "type": "string"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "GraphNodeRecord"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}/nodes/{id}": {
@@ -366,7 +406,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Erase a node across all versions, vectors, and derived rows",
-    "responses": { "200": { "ref": "NodeErased" } },
+    "responses": {
+      "200": {
+        "ref": "NodeErased"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/edges": {
@@ -375,14 +419,36 @@
     "coverage": "full",
     "summary": "List edges in a graph, optionally as of a revision or instant",
     "query": [
-      { "name": "type", "type": "string" },
-      { "name": "from", "type": "string" },
-      { "name": "to", "type": "string" },
-      { "name": "revision", "type": "integer" },
-      { "name": "as_of", "type": "string" },
-      { "name": "limit", "type": "integer" }
+      {
+        "name": "type",
+        "type": "string"
+      },
+      {
+        "name": "from",
+        "type": "string"
+      },
+      {
+        "name": "to",
+        "type": "string"
+      },
+      {
+        "name": "revision",
+        "type": "integer"
+      },
+      {
+        "name": "as_of",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "EdgeList" } },
+    "responses": {
+      "200": {
+        "ref": "EdgeList"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/edges/{id}": {
@@ -390,8 +456,21 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a single edge, optionally as of a revision or instant",
-    "query": [{ "name": "revision", "type": "integer" }, { "name": "as_of", "type": "string" }],
-    "responses": { "200": { "ref": "GraphEdgeRecord" } },
+    "query": [
+      {
+        "name": "revision",
+        "type": "integer"
+      },
+      {
+        "name": "as_of",
+        "type": "string"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "GraphEdgeRecord"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/mutate": {
@@ -399,8 +478,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Execute an atomic batch of graph mutations",
-    "body": { "ref": "MutateBatchRequest", "required": true },
-    "responses": { "200": { "ref": "MutateBatchResponse" } },
+    "body": {
+      "ref": "MutateBatchRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "MutateBatchResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 409, 413]
   },
   "PUT /v1/graphs/{graph}/nodes/{id}/vectors": {
@@ -408,8 +494,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Store a caller-supplied vector for a node in an embedding space",
-    "body": { "ref": "PutVectorRequest", "required": true },
-    "responses": { "200": { "ref": "PutVectorResponse" } },
+    "body": {
+      "ref": "PutVectorRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "PutVectorResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 409]
   },
   "POST /v1/graphs/{graph}/vectors/search": {
@@ -417,8 +510,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
-    "body": { "ref": "VectorSearchRequest", "required": true },
-    "responses": { "200": { "ref": "VectorSearchResponse" } },
+    "body": {
+      "ref": "VectorSearchRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "VectorSearchResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 503, 504]
   },
   "POST /v1/graphs/{graph}/search/lexical": {
@@ -426,8 +526,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "BM25 search over visible nodes in a graph, optionally as of a revision or instant",
-    "body": { "ref": "LexicalSearchRequest", "required": true },
-    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "body": {
+      "ref": "LexicalSearchRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphSearchResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 503, 504]
   },
   "POST /v1/graphs/{graph}/search/hybrid": {
@@ -435,8 +542,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
-    "body": { "ref": "HybridSearchRequest", "required": true },
-    "responses": { "200": { "ref": "GraphSearchResponse" } },
+    "body": {
+      "ref": "HybridSearchRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphSearchResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 503, 504]
   },
   "POST /v1/graphs/{graph}/query": {
@@ -444,8 +558,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Structured query over visible nodes by type and property filters, optionally as of a revision or instant",
-    "body": { "ref": "NodeQueryRequest", "required": true },
-    "responses": { "200": { "ref": "NodeList" } },
+    "body": {
+      "ref": "NodeQueryRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "NodeList"
+      }
+    },
     "errors": [400, 401, 403, 404, 503, 504]
   },
   "GET /v1/graphs/{graph}/ontology": {
@@ -454,10 +575,21 @@
     "coverage": "full",
     "summary": "Export a graph's ontology as JSON or profile TOML",
     "query": [
-      { "name": "format", "type": "string", "enum": ["json", "toml"] },
-      { "name": "revision", "type": "integer" }
+      {
+        "name": "format",
+        "type": "string",
+        "enum": ["json", "toml"]
+      },
+      {
+        "name": "revision",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "OntologyDocument" } },
+    "responses": {
+      "200": {
+        "ref": "OntologyDocument"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/ontology/import": {
@@ -465,9 +597,22 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Import an ontology document (JSON or profile TOML) into an ontology graph",
-    "query": [{ "name": "format", "type": "string", "enum": ["json", "toml"] }],
-    "body": { "ref": "OntologyImportRequest", "required": true },
-    "responses": { "200": { "ref": "OntologyImportOutcome" } },
+    "query": [
+      {
+        "name": "format",
+        "type": "string",
+        "enum": ["json", "toml"]
+      }
+    ],
+    "body": {
+      "ref": "OntologyImportRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "OntologyImportOutcome"
+      }
+    },
     "errors": [400, 401, 403, 404, 413]
   },
   "GET /v1/graphs/{graph}/projections": {
@@ -475,7 +620,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "List live projection definitions of a graph",
-    "responses": { "200": { "ref": "ProjectionList" } },
+    "responses": {
+      "200": {
+        "ref": "ProjectionList"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "PUT /v1/graphs/{graph}/projections/{id}": {
@@ -489,14 +638,22 @@
       "example": {
         "definition": {
           "node_types": ["person", "project"],
-          "edge_types": { "works_on": 1.5 },
-          "temporal": { "kind": "any" }
+          "edge_types": {
+            "works_on": 1.5
+          },
+          "temporal": {
+            "kind": "any"
+          }
         }
       }
     },
     "responses": {
-      "200": { "ref": "ProjectionRecord" },
-      "201": { "ref": "ProjectionRecord" }
+      "200": {
+        "ref": "ProjectionRecord"
+      },
+      "201": {
+        "ref": "ProjectionRecord"
+      }
     },
     "errors": [400, 401, 403, 404]
   },
@@ -505,8 +662,17 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read the live version or a numbered version of a projection definition",
-    "query": [{ "name": "version", "type": "integer" }],
-    "responses": { "200": { "ref": "ProjectionRecord" } },
+    "query": [
+      {
+        "name": "version",
+        "type": "integer"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "ProjectionRecord"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}/projections/{id}": {
@@ -514,7 +680,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Retire a projection definition while keeping its numbered versions readable",
-    "responses": { "200": { "ref": "ProjectionDeleted" } },
+    "responses": {
+      "200": {
+        "ref": "ProjectionDeleted"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/projections/{id}/versions": {
@@ -522,7 +692,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "List all stored versions of a projection definition, oldest first",
-    "responses": { "200": { "ref": "ProjectionVersions" } },
+    "responses": {
+      "200": {
+        "ref": "ProjectionVersions"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/projections/{id}/resolve": {
@@ -530,8 +704,21 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
-    "query": [{ "name": "version", "type": "integer" }, { "name": "revision", "type": "integer" }],
-    "responses": { "200": { "ref": "ResolvedProjection" } },
+    "query": [
+      {
+        "name": "version",
+        "type": "integer"
+      },
+      {
+        "name": "revision",
+        "type": "integer"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "ResolvedProjection"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/aliases": {
@@ -539,7 +726,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read the entity alias decision log for a graph",
-    "responses": { "200": { "ref": "AliasLogResponse" } },
+    "responses": {
+      "200": {
+        "ref": "AliasLogResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/aliases": {
@@ -547,8 +738,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Append entity alias decisions to a graph's alias log",
-    "body": { "ref": "CommitAliasesRequest", "required": true },
-    "responses": { "200": { "ref": "CommitAliasesResponse" } },
+    "body": {
+      "ref": "CommitAliasesRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "CommitAliasesResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/source-turns": {
@@ -556,8 +754,15 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Record a conversation source turn in a graph",
-    "body": { "ref": "RecordSourceTurnRequest", "required": true },
-    "responses": { "200": { "ref": "RecordSourceTurnResponse" } },
+    "body": {
+      "ref": "RecordSourceTurnRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "RecordSourceTurnResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/source-turns": {
@@ -566,11 +771,25 @@
     "coverage": "full",
     "summary": "Look up source turns in a graph by id or session",
     "query": [
-      { "name": "ids", "type": "string", "description": "Comma separated turn ids (or repeated ids parameter)." },
-      { "name": "session_key", "type": "string" },
-      { "name": "limit", "type": "integer" }
+      {
+        "name": "ids",
+        "type": "string",
+        "description": "Comma separated turn ids (or repeated ids parameter)."
+      },
+      {
+        "name": "session_key",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "SourceTurnListResponse" } },
+    "responses": {
+      "200": {
+        "ref": "SourceTurnListResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/source-turns/{id}": {
@@ -578,7 +797,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a single source turn from a graph",
-    "responses": { "200": { "ref": "SourceTurn" } },
+    "responses": {
+      "200": {
+        "ref": "SourceTurn"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/nodes/{id}/recurrence": {
@@ -586,26 +809,49 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Increment the recurrence counter of a current memory node",
-    "body": { "ref": "BumpRecurrenceRequest", "required": false },
-    "responses": { "200": { "ref": "RecurrenceBumpResponse" } },
+    "body": {
+      "ref": "BumpRecurrenceRequest",
+      "required": false
+    },
+    "responses": {
+      "200": {
+        "ref": "RecurrenceBumpResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/corrections/candidates": {
     "operationId": "graphs.corrections.candidates",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Scored lexical and vector candidate search filtered by provenance session",
-    "body": { "ref": "ProvenanceSearchRequest", "required": true },
-    "responses": { "200": { "ref": "ProvenanceSearchResponse" } },
+    "summary": "Scored lexical and vector candidate search filtered by session",
+    "body": {
+      "ref": "ProvenanceSearchRequest",
+      "required": true
+    },
+    "responses": {
+      "200": {
+        "ref": "ProvenanceSearchResponse"
+      }
+    },
     "errors": [400, 401, 403, 404, 503]
   },
   "GET /v1/graphs/{graph}/extraction/snapshot": {
     "operationId": "graphs.extraction.snapshot",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Read the stored memory corpus, canonical entities, and alias log for extraction lookup",
-    "query": [{ "name": "include_superseded", "type": "boolean" }],
-    "responses": { "200": { "ref": "ExtractionSnapshotResponse" } },
+    "summary": "Read the stored memory corpus, entities, and alias log for extraction lookup",
+    "query": [
+      {
+        "name": "include_superseded",
+        "type": "boolean"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "ExtractionSnapshotResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/traverse": {
@@ -620,7 +866,9 @@
       "example": {
         "seeds": ["node_1"],
         "edge_types": ["works_on"],
-        "edge_weights": { "works_on": 0.9 },
+        "edge_weights": {
+          "works_on": 0.9
+        },
         "max_hops": 3,
         "max_nodes": 100,
         "max_edges": 1000
@@ -634,8 +882,18 @@
           "revision": 1,
           "as_of": "2026-11-27T10:00:00.000Z",
           "hits": [
-            { "id": "node_1", "score": 1.0, "hops": 0 },
-            { "id": "node_2", "score": 0.72, "hops": 1, "via": "works_on", "from": "node_1" }
+            {
+              "id": "node_1",
+              "score": 1.0,
+              "hops": 0
+            },
+            {
+              "id": "node_2",
+              "score": 0.72,
+              "hops": 1,
+              "via": "works_on",
+              "from": "node_1"
+            }
           ],
           "telemetry": {
             "deepest_hop": 1,
@@ -700,7 +958,12 @@
       "ref": "GraphPageRankRequest",
       "required": true,
       "example": {
-        "seeds": [{ "id": "node_1", "score": 1.0 }],
+        "seeds": [
+          {
+            "id": "node_1",
+            "score": 1.0
+          }
+        ],
         "damping": 0.85,
         "max_iters": 100,
         "max_nodes": 5000,
@@ -716,7 +979,16 @@
           "as_of": "2026-11-27T10:00:00.000Z",
           "iterations": 12,
           "converged": true,
-          "scores": [{ "id": "node_1", "score": 0.6 }, { "id": "node_2", "score": 0.4 }]
+          "scores": [
+            {
+              "id": "node_1",
+              "score": 0.6
+            },
+            {
+              "id": "node_2",
+              "score": 0.4
+            }
+          ]
         }
       }
     },
@@ -727,7 +999,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Run or look up a derived community detection run pinned to a graph revision",
-    "description": "Keyed by (graph, revision, projection, parameters, seed). Returns 200 with cached=true if the run already exists, or 201 after computing Leiden communities without writing to canonical nodes or edges.",
+    "description": "Keyed by (graph, revision, projection, parameters, seed). Returns 200 with cached=true if the run already exists, or 201 after computing Leiden communities without modifying graph nodes or edges.",
     "body": {
       "ref": "CommunityRunRequest",
       "required": false,
@@ -738,8 +1010,12 @@
       }
     },
     "responses": {
-      "200": { "ref": "CommunityRunDetail" },
-      "201": { "ref": "CommunityRunDetail" }
+      "200": {
+        "ref": "CommunityRunDetail"
+      },
+      "201": {
+        "ref": "CommunityRunDetail"
+      }
     },
     "errors": [400, 401, 403, 404, 413, 429, 503]
   },
@@ -748,8 +1024,21 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "List derived community runs of a graph",
-    "query": [{ "name": "limit", "type": "integer" }, { "name": "offset", "type": "integer" }],
-    "responses": { "200": { "ref": "CommunityRunList" } },
+    "query": [
+      {
+        "name": "limit",
+        "type": "integer"
+      },
+      {
+        "name": "offset",
+        "type": "integer"
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "CommunityRunList"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/communities/runs/{id}": {
@@ -757,7 +1046,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a stored derived community run and its hierarchy level summaries",
-    "responses": { "200": { "ref": "CommunityRunDetail" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityRunDetail"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}/communities/runs/{id}": {
@@ -765,7 +1058,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Delete a stored derived community run and its levels and memberships",
-    "responses": { "200": { "ref": "CommunityRunDeleted" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityRunDeleted"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/communities/runs/{id}/cancel": {
@@ -773,7 +1070,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Signal cooperative cancellation for an in-flight community run",
-    "responses": { "200": { "ref": "CommunityRunCancelled" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityRunCancelled"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/communities/runs/{id}/levels": {
@@ -781,7 +1082,11 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Query hierarchy levels and parent-child community links of a stored run",
-    "responses": { "200": { "ref": "CommunityRunLevelsResponse" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityRunLevelsResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/communities/runs/{id}/members": {
@@ -790,13 +1095,32 @@
     "coverage": "full",
     "summary": "Query node memberships of a stored community run",
     "query": [
-      { "name": "level", "type": "integer" },
-      { "name": "community", "type": "integer" },
-      { "name": "node_id", "type": "string" },
-      { "name": "limit", "type": "integer" },
-      { "name": "offset", "type": "integer" }
+      {
+        "name": "level",
+        "type": "integer"
+      },
+      {
+        "name": "community",
+        "type": "integer"
+      },
+      {
+        "name": "node_id",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "type": "integer"
+      },
+      {
+        "name": "offset",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "CommunityRunMembersResponse" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityRunMembersResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/communities/evolution": {
@@ -805,12 +1129,30 @@
     "coverage": "full",
     "summary": "Compare community structure and evolution between two stored runs",
     "query": [
-      { "name": "from", "type": "string", "required": true },
-      { "name": "to", "type": "string", "required": true },
-      { "name": "from_level", "type": "integer" },
-      { "name": "to_level", "type": "integer" }
+      {
+        "name": "from",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "to",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "from_level",
+        "type": "integer"
+      },
+      {
+        "name": "to_level",
+        "type": "integer"
+      }
     ],
-    "responses": { "200": { "ref": "CommunityEvolutionResponse" } },
+    "responses": {
+      "200": {
+        "ref": "CommunityEvolutionResponse"
+      }
+    },
     "errors": [400, 401, 403, 404]
   }
 }

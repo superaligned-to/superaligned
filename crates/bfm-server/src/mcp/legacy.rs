@@ -1,4 +1,3 @@
-use bfm_core::json::obj;
 use bfm_service::service::OBSERVE_EVENTS;
 use serde_json::{Map, Value};
 
@@ -64,40 +63,6 @@ pub(super) async fn run_legacy<B: McpBackend>(
                     },
                 )
                 .await
-        }
-        "document_import" => {
-            if let Some(raw_job) = a.raw("jobId").filter(|v| !v.is_null()) {
-                match raw_job.as_str().filter(|s| !s.is_empty()) {
-                    Some(job) => {
-                        backend
-                            .route(
-                                principal,
-                                &RouteCall {
-                                    key: "GET /v1/imports/{id}",
-                                    graph: None,
-                                    id: Some(job),
-                                    query: Vec::new(),
-                                    body: obj(vec![]),
-                                },
-                            )
-                            .await
-                    }
-                    None => Err(McpError::bad_request("jobId must be a non-empty string")),
-                }
-            } else {
-                backend
-                    .route(
-                        principal,
-                        &RouteCall {
-                            key: "POST /v1/imports",
-                            graph: None,
-                            id: None,
-                            query: Vec::new(),
-                            body: body_from(a, &["slug", "text", "title", "maxChunks"]),
-                        },
-                    )
-                    .await
-            }
         }
         "turn_observe" => match a.s("role").as_deref() {
             Some("user" | "assistant") => {

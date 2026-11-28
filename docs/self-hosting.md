@@ -200,4 +200,3 @@ Logs are one JSON object per line on stdout (`ts`, `level`, `component`, `msg`),
 - **Removed dashboard & `ui_origins`.** Replaced by `public_url`.
 - **No DB-stored settings.** Remove legacy settings documents as printed at startup.
 - **Auth on non-loopback.** Requires `BFM_AUTH_MODE=tokens` and an admin token (`BFM_ALLOW_OPEN_NETWORK` was removed).
-- **Purge confirmation.** `POST /v1/purges` with `apply: true` requires `expect` matching the dry-run count.

@@ -699,13 +699,6 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
             kind: "application/json",
             body: String::new(),
         },
-        Req {
-            label: "POST /v1/purges".to_owned(),
-            method: "POST",
-            target: "/v1/purges".to_owned(),
-            kind: "application/json",
-            body: json!({"apply": false}).to_string(),
-        },
     ] {
         let res = send(port, &req, &bearer(other_secret)).await;
         assert_eq!(res.status, 403, "{}: {}", req.label, res.body);
@@ -803,26 +796,25 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         "provenance actor token must come from token, not body: {got}"
     );
 
-    // 4. `purge` writes audit entries with `actor` and `graph`.
-    let purge_res = send(
+    // 4. `erase` writes audit entries with `actor` and `graph`.
+    let erase_res = send(
         port,
         &Req {
-            label: "POST /v1/purges".to_owned(),
-            method: "POST",
-            target: "/v1/purges".to_owned(),
+            label: "DELETE /v1/graphs/default/nodes/{id}".to_owned(),
+            method: "DELETE",
+            target: format!("/v1/graphs/default/nodes/{id}"),
             kind: "application/json",
-            body: json!({"windowDays": 1, "apply": true, "expect": 0}).to_string(),
+            body: json!({"reason": "audit check"}).to_string(),
         },
         &bearer(full_default_secret),
     )
     .await;
-    assert_eq!(purge_res.status, 200, "{}", purge_res.body);
+    assert_eq!(erase_res.status, 200, "{}", erase_res.body);
 
     let audit = bfm_service::audit::read_audit_tail(&dir.path().to_string_lossy(), 10)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let keys: Vec<&str> = audit.iter().filter_map(|e| e["key"].as_str()).collect();
-    assert!(keys.contains(&"memory.purge"), "{audit:?}");
+    assert!(!audit.is_empty(), "{audit:?}");
     for entry in &audit {
         assert_eq!(entry["actor"]["principal"], "bob", "{entry}");
         assert_eq!(entry["actor"]["token"], "bob-full-default", "{entry}");

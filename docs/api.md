@@ -248,7 +248,7 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents/resolve
 
 ## Derived communities
 
-Community detection runs Leiden clustering over a graph revision (or over a named projection) and stores hierarchical levels and memberships as derived data without mutating canonical nodes or edges.
+Community detection runs Leiden clustering over a graph revision (or over a named projection) and stores hierarchical levels and memberships as derived data without modifying graph nodes or edges.
 
 | Method & Path                                          | Scope   | Purpose                                                                                                                                           |
 | ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -267,11 +267,10 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \
   -d '{"projection": "incidents", "resolution": 1.0, "seed": 42}'
 ```
 
-## Ingestion, worker helpers, and lifecycle
+## Ingestion and worker helpers
 
 Raw turns, documents, and external events go through the ingestion queue, which `bfm-worker` processes asynchronously and writes back via `/v1/graphs/{graph}/mutate`:
 
-- **Ingestion**: `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/ingest/stream`, `GET /v1/ingest-log`, `GET /v1/ingest-log/health`, `GET /v1/ingest-queue`, `GET /v1/ingest-queue/stats`, `POST /v1/ingest-queue/retry`, `GET /v1/activity`, `POST /v1/imports`, `GET /v1/imports/{id}`, `GET /v1/documents`. See [ingest.md](ingest.md).
-- **Worker & provenance helpers**: `GET/POST /v1/graphs/{graph}/aliases`, `POST/GET /v1/graphs/{graph}/source-turns`, `GET /v1/graphs/{graph}/source-turns/{id}`, `POST /v1/graphs/{graph}/nodes/{id}/recurrence`, `POST /v1/graphs/{graph}/corrections/candidates`, `GET /v1/graphs/{graph}/extraction/snapshot`.
-- **Lifecycle & purge**: `POST /v1/corrections/{id}/undo` (scope `lifecycle`) and `POST /v1/purges` (scope `erase`; dry-run first, then pass `apply: true` with `expect: <count>`).
+- **Ingestion**: `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/ingest/stream`. See [ingest.md](ingest.md).
+- **Worker helpers**: `GET/POST /v1/graphs/{graph}/aliases`, `POST/GET /v1/graphs/{graph}/source-turns`, `GET /v1/graphs/{graph}/source-turns/{id}`, `POST /v1/graphs/{graph}/nodes/{id}/recurrence`, `POST /v1/graphs/{graph}/corrections/candidates`, `GET /v1/graphs/{graph}/extraction/snapshot`.
 - **Operational**: `GET /v1/health`, `GET /v1/me`, `GET /v1/diagnostics`, `GET /v1/settings` (plus unauthenticated `/healthz` and `/readyz`).

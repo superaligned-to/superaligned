@@ -98,13 +98,6 @@ const fn write(key: &'static str) -> Route {
     }
 }
 
-const fn lifecycle(key: &'static str) -> Route {
-    Route {
-        key,
-        need: Need::Graph(Scope::Lifecycle),
-    }
-}
-
 const fn erase(key: &'static str) -> Route {
     Route {
         key,
@@ -119,7 +112,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 65] = [
+pub const ROUTES: [Route; 54] = [
     open("GET /v1/health"),
     open("GET /v1/me"),
     admin("GET /v1/diagnostics"),
@@ -132,17 +125,6 @@ pub const ROUTES: [Route; 65] = [
     write("POST /v1/turns"),
     write("POST /v1/ingest"),
     write("POST /v1/ingest/stream"),
-    read("GET /v1/ingest-log"),
-    read("GET /v1/ingest-log/health"),
-    read("GET /v1/ingest-queue"),
-    read("GET /v1/ingest-queue/stats"),
-    lifecycle("POST /v1/ingest-queue/retry"),
-    read("GET /v1/activity"),
-    write("POST /v1/imports"),
-    read("GET /v1/imports/{id}"),
-    read("GET /v1/documents"),
-    lifecycle("POST /v1/corrections/{id}/undo"),
-    erase("POST /v1/purges"),
     admin("GET /v1/graphs"),
     graph_create("POST /v1/graphs"),
     read("GET /v1/graphs/{graph}"),
@@ -279,13 +261,8 @@ mod tests {
 
     #[test]
     fn ids_bind_to_their_pattern() {
-        let (k, p) = hit("GET /v1/imports/imp_1").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "GET /v1/imports/{id}");
-        assert_eq!(p.id(), Some("imp_1"));
-
-        let (k, p) = hit("POST /v1/corrections/c_9/undo").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "POST /v1/corrections/{id}/undo");
-        assert_eq!(p.id(), Some("c_9"));
+        assert_eq!(hit("GET /v1/imports/imp_1"), None);
+        assert_eq!(hit("POST /v1/corrections/c_9/undo"), None);
     }
 
     #[test]

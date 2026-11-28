@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use bfm_core::compat::Env;
 use bfm_server::boot::{BootOpts, Booted, boot, runtime};
 use bfm_service::config::parse_config;
+use bfm_store::ingest_queue::IngestQueueStore as _;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -14,7 +15,7 @@ use tokio::net::TcpStream;
 
 struct Daemon {
     live: Booted,
-    _dir: bfm_tests::TempDir,
+    dir: bfm_tests::TempDir,
 }
 
 async fn start(extra: Value) -> Daemon {
@@ -43,7 +44,7 @@ async fn start(extra: Value) -> Daemon {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    Daemon { live, _dir: dir }
+    Daemon { live, dir }
 }
 
 struct Res {
@@ -82,11 +83,12 @@ async fn post(port: u16, target: &str, body: &Value) -> Res {
     .await
 }
 
-async fn queue_stats(port: u16) -> Value {
-    call(port, "GET", "/v1/ingest-queue/stats", None, "")
+async fn queue_stats(dir: &bfm_tests::TempDir) -> bfm_store::ingest_queue::Stats {
+    bfm_store::queue_any::queue_store(dir.path())
+        .unwrap_or_else(|e| panic!("{e}"))
+        .stats()
         .await
-        .body["queue"]
-        .clone()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn turn(n: usize) -> Value {
@@ -141,8 +143,8 @@ fn a_single_envelope_is_accepted_at_once_and_a_resend_is_a_duplicate() {
             again.body["results"][0]["id"],
             first.body["results"][0]["id"]
         );
-        let stats = queue_stats(port).await;
-        assert_eq!(stats["queued"], 1, "{stats}");
+        let stats = queue_stats(&d.dir).await;
+        assert_eq!(stats.queued, 1, "{stats:?}");
         d.live.stop().await;
     });
 }
@@ -187,7 +189,7 @@ fn a_batch_reports_each_item_and_answers_207_when_some_are_rejected() {
                 "role_invalid"
             ]
         );
-        assert_eq!(queue_stats(port).await["queued"], 1);
+        assert_eq!(queue_stats(&d.dir).await.queued, 1);
 
         let all_bad = post(port, "/v1/ingest", &json!({"items": [{"kind": "turn"}]})).await;
         assert_eq!(all_bad.status, 422, "{}", all_bad.body);
@@ -225,7 +227,7 @@ fn oversized_bodies_and_batches_are_refused_with_413() {
         big["payload"]["content"] = json!("x".repeat(4096));
         let large = post(port, "/v1/ingest", &json!({"items": [big]})).await;
         assert_eq!(large.status, 413, "{}", large.body);
-        assert_eq!(queue_stats(port).await["queued"], 0);
+        assert_eq!(queue_stats(&d.dir).await.queued, 0);
         d.live.stop().await;
     });
 }
@@ -246,7 +248,7 @@ fn a_full_queue_answers_429_with_retry_after() {
             "{:?}",
             full.headers
         );
-        assert_eq!(queue_stats(port).await["queued"], 2);
+        assert_eq!(queue_stats(&d.dir).await.queued, 2);
         d.live.stop().await;
     });
 }
@@ -271,13 +273,7 @@ fn a_request_naming_a_namespace_is_refused() {
         )
         .await;
         assert_eq!(inline.status, 400, "{}", inline.body);
-        let queue = call(port, "GET", "/v1/ingest-queue", None, "").await;
-        assert_eq!(
-            queue.body["items"].as_array().map(Vec::len),
-            Some(0),
-            "{}",
-            queue.body
-        );
+        assert_eq!(queue_stats(&d.dir).await.queued, 0);
         let null = post(
             port,
             "/v1/ingest",
@@ -311,7 +307,7 @@ fn a_fact_becomes_a_memory_through_the_worker() {
         })
         .await;
         until("the fact item to be done", || async {
-            queue_stats(port).await["done"] == 1
+            queue_stats(&d.dir).await.done == 1
         })
         .await;
         let again = post(port, "/v1/ingest", &fact).await;
@@ -342,11 +338,11 @@ fn a_document_is_handed_to_the_import_worker_and_a_path_source_is_refused() {
         let res = post(port, "/v1/ingest", &doc).await;
         assert_eq!(res.status, 202, "{}", res.body);
         until("the document item to be handled", || async {
-            queue_stats(port).await["done"] == 1
+            queue_stats(&d.dir).await.done == 1
         })
         .await;
-        let stats = queue_stats(port).await;
-        assert_eq!(stats["done"], 1, "{stats}");
+        let stats = queue_stats(&d.dir).await;
+        assert_eq!(stats.done, 1, "{stats:?}");
         let path = post(
             port,
             "/v1/ingest",
@@ -373,14 +369,17 @@ fn an_event_enters_the_ingest_log_and_is_never_extracted() {
         });
         let res = post(port, "/v1/ingest", &event).await;
         assert_eq!(res.status, 202, "{}", res.body);
-        let stats = queue_stats(port).await;
-        assert_eq!(
-            (stats["queued"].as_u64(), stats["claimed"].as_u64()),
-            (Some(0), Some(0))
+        let stats = queue_stats(&d.dir).await;
+        assert_eq!((stats.queued, stats.claimed), (0, 0));
+        assert_eq!(stats.done, 1, "{stats:?}");
+        let log = bfm_service::ingest_log::read_log(d.dir.path(), "default", usize::MAX)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            log.iter()
+                .any(|e| e.stage == "observed" && e.session_key.contains("ci-runs")),
+            "{log:?}"
         );
-        assert_eq!(stats["done"], 1, "{stats}");
-        let log = call(port, "GET", "/v1/ingest-log?stage=observed", None, "").await;
-        assert!(log.body.to_string().contains("ci-runs"), "{}", log.body);
         assert_eq!(
             statuses(&post(port, "/v1/ingest", &event).await),
             ["duplicate"]
@@ -403,7 +402,7 @@ fn a_large_batch_is_accepted_in_one_request() {
         let res = post(port, "/v1/ingest", &json!({ "items": items })).await;
         assert_eq!(res.status, 202, "{}", res.body.to_string().chars().take(300).collect::<String>());
         assert_eq!(res.body["accepted"], 500);
-        assert_eq!(queue_stats(port).await["done"], 500);
+        assert_eq!(queue_stats(&d.dir).await.done, 500);
         d.live.stop().await;
     });
 }
@@ -526,7 +525,7 @@ fn the_mcp_ingest_tool_enqueues_a_batch() {
         let text = res.body["result"]["content"][0]["text"].as_str().unwrap_or_default();
         let out: Value = serde_json::from_str(text).unwrap_or(Value::Null);
         assert_eq!(out["accepted"], 2, "{out}");
-        assert_eq!(queue_stats(port).await["queued"], 2);
+        assert_eq!(queue_stats(&d.dir).await.queued, 2);
         d.live.stop().await;
     });
 }

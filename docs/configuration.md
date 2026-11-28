@@ -119,14 +119,14 @@ Legacy 0.1 `namespaces` and `default_namespace` keys were removed; use named gra
 
 Local embeddings use an OpenAI-compatible endpoint such as Ollama (`http://127.0.0.1:11434/v1`). BFM never runs or downloads an embedding model in-process; pull it first (for example `ollama pull nomic-embed-text`). Set `embedding_driver = "none"` to disable server-side embedding calls (lexical search, structured queries, graph algorithms, and caller-supplied vectors via `PUT /v1/graphs/{graph}/nodes/{id}/vectors` all still work).
 
-Changing `embedding_model` or `embedding_dimensions` creates a new vector space; restart the server (`bfm restart`) so new writes index into the new space.
+Changing `embedding_model` or `embedding_dimensions` creates a new vector space; restart the server (`bfm service restart`) so new writes index into the new space.
 
 ## Running without a worker or a model
 
 `bfm serve --no-worker` runs the graph engine without spawning `bfm-worker` and needs no LLM key. Pair it with `embedding_driver = "none"` to make zero external model calls.
 
 - **Works as usual:** all graph catalog routes (`/v1/graphs`), ontology export/import, atomic mutations (`POST /v1/graphs/{graph}/mutate`), node/edge reads and erasure (`DELETE /v1/graphs/{graph}/nodes/{id}`), caller-supplied vector storage and search, lexical/hybrid search, structured `query`, `traverse`, `paths`, `pagerank`, named `projections`, derived `communities`, `GET /v1/graph`, and keyword-only `POST /v1/recalls`.
-- **Returns `503` (`unavailable`, `"worker not running"`):** `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/imports`, and `POST /v1/ingest-queue/retry`. The MCP tools `turn_observe`, `ingest`, and `document_import` return the same error, and `POST /v1/ingest/stream` rejects each line with reason `unavailable`.
+- **Returns `503` (`unavailable`, `"worker not running"`):** `POST /v1/turns` and `POST /v1/ingest`. The MCP tools `turn_observe` and `ingest` return the same error, and `POST /v1/ingest/stream` rejects each line with reason `unavailable`.
 
 When running `bfm serve` with the worker enabled, `bfm` locates `bfm-worker` via `BFM_WORKER_BIN`, next to the `bfm` binary, or on `PATH`, and uses `BFM_WORKER_SCHEMA` (default `bfm_worker`). Standalone worker flags and environment variables are documented in [ingest.md](ingest.md#running-bfm-worker-standalone).
 
@@ -242,8 +242,6 @@ Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s 
 | `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                 |
 | `ingest_stream_idle_secs` | `60`      | Seconds without data before `/v1/ingest/stream` closes |
 | `ingest_stream_max_items` | `1000000` | Items one stream may carry                             |
-
-Use `GET /v1/ingest-queue` and `POST /v1/ingest-queue/retry` (admin scope) to inspect and recover queued work.
 
 ## Extraction
 

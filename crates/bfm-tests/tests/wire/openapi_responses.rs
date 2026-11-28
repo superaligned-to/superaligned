@@ -330,70 +330,8 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
-        "GET /v1/ingest-log",
-        call(port, "GET", "/v1/ingest-log", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/ingest-log/health",
-        call(port, "GET", "/v1/ingest-log/health", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/ingest-queue",
-        call(port, "GET", "/v1/ingest-queue", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/ingest-queue/stats",
-        call(port, "GET", "/v1/ingest-queue/stats", None).await,
-        &d,
-    );
-    run(
-        "POST /v1/ingest-queue/retry",
-        call(port, "POST", "/v1/ingest-queue/retry", Some(&empty)).await,
-        &d,
-    );
-    run(
-        "GET /v1/activity",
-        call(port, "GET", "/v1/activity", None).await,
-        &d,
-    );
-    run(
         "GET /v1/graph",
         call(port, "GET", "/v1/graph", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/documents",
-        call(port, "GET", "/v1/documents", None).await,
-        &d,
-    );
-    let started = call(
-        port,
-        "POST",
-        "/v1/imports",
-        Some(&json!({"slug": "doc-1", "text": "The cache is sqlite. Deploys run on Fridays.", "title": "Notes"})),
-    )
-    .await;
-    let job = started.body["jobId"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    run("POST /v1/imports", started, &d);
-    run(
-        "GET /v1/imports/{id}",
-        call(port, "GET", &format!("/v1/imports/{job}"), None).await,
-        &d,
-    );
-    run(
-        "POST /v1/purges",
-        call(port, "POST", "/v1/purges", Some(&empty)).await,
-        &d,
-    );
-    run(
-        "POST /v1/corrections/{id}/undo",
-        call(port, "POST", "/v1/corrections/nope/undo", Some(&empty)).await,
         &d,
     );
 

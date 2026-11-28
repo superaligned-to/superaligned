@@ -651,7 +651,7 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Scored lexical and vector candidate search filtered by provenance session
+    /// Scored lexical and vector candidate search filtered by session
     /// (`POST /v1/graphs/{graph}/corrections/candidates`).
     ///
     /// # Errors
@@ -671,7 +671,7 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Read the stored memory corpus, canonical entities, and alias log for extraction lookup
+    /// Read the stored memory corpus, entities, and alias log for extraction lookup
     /// (`GET /v1/graphs/{graph}/extraction/snapshot`).
     ///
     /// # Errors

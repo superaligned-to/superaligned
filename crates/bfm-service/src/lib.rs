@@ -1,11 +1,11 @@
 //! `bfm-service`: the engine's use cases over `bfm-store` and `bfm-core`.
 //!
 //! - Write and curate: `service`, `persist`, `correction`, `purge`, `entity_alias`, `sources`.
-//! - Recall and read: `service`, `recall`, `activity`, `memory_fields`.
+//! - Recall and read: `service`, `recall`, `memory_fields`.
 //! - Ingest log: `ingest_log`.
 //! - Embeddings: `embeddings`.
 //! - Operate: `config`, `settings`, `profile`, `admin`, `audit`, `backup`, `doctor`.
-//! - Shared plumbing: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`, `request_filters`,
+//! - Utilities: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`, `request_filters`,
 //!   `agent_identity`.
 
 #![forbid(unsafe_code)]
@@ -17,7 +17,6 @@ pub use bfm_core::iso_instant;
 /// `Date.parse` for the bounded timestamps logs and ledgers write and read.
 pub(crate) use bfm_core::temporal::parse_instant;
 
-pub mod activity;
 pub mod admin;
 pub mod audit;
 pub mod backup;

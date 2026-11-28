@@ -779,7 +779,7 @@ class AsyncGraphs:
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> ProvenanceSearchResponse:
-        """Scored lexical and vector candidate search filtered by provenance session."""
+        """Scored lexical and vector candidate search filtered by session."""
         payload = body(
             ProvenanceSearchRequest,
             query=query,
@@ -805,7 +805,7 @@ class AsyncGraphs:
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> ExtractionSnapshotResponse:
-        """Read the stored memory corpus, canonical entities, and alias log."""
+        """Read the stored memory corpus, entities, and alias log."""
         call = build_call(
             "GET",
             _graph_path(graph, "/extraction/snapshot"),

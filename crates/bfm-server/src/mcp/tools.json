@@ -60,37 +60,6 @@
     }
   },
   {
-    "name": "document_import",
-    "scope": "write",
-    "description": "Import a document as memories. Chunking and extraction are server-side. Re-importing the same slug retires claims the new version no longer makes. Returns a jobId; call document_import again with only that jobId to poll its progress.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "slug": {
-          "type": "string",
-          "description": "stable id for this document; re-importing it is a revision"
-        },
-        "text": {
-          "type": "string",
-          "description": "the whole document"
-        },
-        "title": {
-          "type": "string",
-          "description": "optional human title"
-        },
-        "maxChunks": {
-          "type": "number",
-          "description": "refuse a document that splits into more"
-        },
-        "jobId": {
-          "type": "string",
-          "description": "poll an import started earlier, instead of starting one"
-        }
-      }
-    }
-  },
-  {
     "name": "recall_run",
     "scope": "read",
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; memory_search covers explicit lookups and recall_diagnose explains a recall.",
@@ -202,56 +171,6 @@
     }
   },
   {
-    "name": "ingest_log",
-    "scope": "read",
-    "description": "Page through the ingest log, newest first. Without since it reads a bounded window at the end of the queue. It carries what the pipeline deliberately did not memorise \u2014 text refused by the judge, text under the importance floor, and turns dropped at the buffer auth \u2014 beside the verdict trail for everything else. Retained text is access-controlled: callers may read entries allowed by their access context, while the generic admin capability can read every entry. Text reads are budgeted and audited; a refused text read returns the entry redacted. See system_diagnostics with section ingest for the aggregate the slices explain.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "stage": {
-          "type": "string",
-          "enum": ["observed", "buffer", "extraction", "persist"]
-        },
-        "reason": {
-          "type": "string",
-          "description": "the entry verdict: queued, held, below_min_chars, deduped, empty, written, kept_by_operator, credential, never_store, judge, importance, duplicate, semantic_duplicate"
-        },
-        "session": {
-          "type": "string",
-          "description": "restrict the slice to one sessionKey"
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "default 200, clamped at 1000"
-        },
-        "since": {
-          "type": "string",
-          "description": "ISO instant; entries at or after it"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; entries at or before it"
-        }
-      }
-    }
-  },
-  {
-    "name": "ingest_queue_stats",
-    "scope": "read",
-    "description": "How much work the ingest queue holds: items waiting, claimed by a worker, failed for good and done, the age of the oldest waiting item, and the configured depth limit, worker count, retry budget and lease. Items enter the queue when a harness hook or the ACLP endpoint reports a turn; an extraction worker claims them, and an item that keeps failing parks as failed until it is retried. Use ingest_log for what became of each observation.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {}
-    }
-  },
-  {
     "name": "ingest",
     "scope": "write",
     "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
@@ -324,83 +243,6 @@
           "type": "integer",
           "minimum": 1,
           "description": "default 200, clamped at 1000"
-        }
-      }
-    }
-  },
-  {
-    "name": "activity",
-    "scope": "read",
-    "description": "Observe and recall events in a time window (paged), plus the sessions, days, agents and totals in that window.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "since": {
-          "type": "string",
-          "description": "ISO instant; entries at or after it"
-        },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; entries at or before it"
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "kind": {
-          "type": "string",
-          "enum": ["observe", "recall"]
-        },
-        "unlinked": {
-          "type": "boolean",
-          "description": "only events without a sessionKey"
-        },
-        "session": {
-          "type": "string",
-          "description": "only one sessionKey"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200,
-          "description": "default 50"
-        }
-      }
-    }
-  },
-  {
-    "name": "document_list",
-    "scope": "read",
-    "description": "Imported documents, newest first.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        }
-      }
-    }
-  },
-  {
-    "name": "correction_undo",
-    "scope": "lifecycle",
-    "description": "Undo one applied correction: restore the memory it superseded.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["id"],
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "the correction id"
         }
       }
     }

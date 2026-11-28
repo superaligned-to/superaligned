@@ -55,7 +55,7 @@ fn invalid_id_segment(id: &str) -> bool {
 
 impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Adapter<'_, S, P> {
     /// Routes one MCP call in-process through the public HTTP route table,
-    /// enforcing route matching, graph/catalog scope checks, and `worker_gate`.
+    /// enforcing route matching, graph/catalog scope checks, and worker availability.
     async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
         let Some((method, pattern_path)) = rc.key.split_once(' ') else {
             return Err(McpError::internal("bad route"));

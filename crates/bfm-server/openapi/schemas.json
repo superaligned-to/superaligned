@@ -22,7 +22,9 @@
               "cursor_invalid"
             ]
           },
-          "message": { "type": "string" },
+          "message": {
+            "type": "string"
+          },
           "details": {}
         }
       }
@@ -32,25 +34,45 @@
     "type": "object",
     "required": ["id", "name", "kind", "admin"],
     "properties": {
-      "id": { "type": "string" },
-      "name": { "type": "string" },
-      "kind": { "type": "string", "enum": ["user", "service"] },
-      "admin": { "type": "boolean", "description": "Whether the caller's token holds the catalog scope admin." }
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["user", "service"]
+      },
+      "admin": {
+        "type": "boolean",
+        "description": "Whether the caller's token holds the catalog scope admin."
+      }
     }
   },
   "Health": {
     "type": "object",
     "required": ["ok"],
     "properties": {
-      "ok": { "type": "boolean" },
+      "ok": {
+        "type": "boolean"
+      },
       "database": {
         "type": "object",
         "required": ["ok"],
         "properties": {
-          "ok": { "type": "boolean" },
-          "schemaVersion": { "type": "integer" },
-          "currentSchemaVersion": { "type": "integer" },
-          "error": { "type": "string" }
+          "ok": {
+            "type": "boolean"
+          },
+          "schemaVersion": {
+            "type": "integer"
+          },
+          "currentSchemaVersion": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          }
         }
       },
       "alerts": {
@@ -63,14 +85,26 @@
               "type": "object",
               "required": ["at", "level", "message"],
               "properties": {
-                "at": { "type": "string" },
-                "level": { "type": "string" },
-                "message": { "type": "string" },
-                "fields": { "type": "object", "additionalProperties": true }
+                "at": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
               }
             }
           },
-          "providers": { "type": "object", "additionalProperties": true }
+          "providers": {
+            "type": "object",
+            "additionalProperties": true
+          }
         }
       }
     },
@@ -79,9 +113,15 @@
   "Diagnostics": {
     "type": "object",
     "properties": {
-      "dataDir": { "type": "string" },
-      "modelFast": { "type": "string" },
-      "modelDeep": { "type": "string" }
+      "dataDir": {
+        "type": "string"
+      },
+      "modelFast": {
+        "type": "string"
+      },
+      "modelDeep": {
+        "type": "string"
+      }
     },
     "additionalProperties": true
   },
@@ -97,35 +137,67 @@
     },
     "additionalProperties": true
   },
-  "Window": {
-    "type": "object",
-    "required": ["from", "to"],
-    "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
-  },
   "RecallRequest": {
     "type": "object",
     "required": ["prompt"],
     "properties": {
-      "prompt": { "type": "string", "description": "What the caller is about to answer." },
-      "sessionKey": { "type": "string" },
-      "asOf": { "type": "string", "description": "ISO instant; recall the corpus as it was believed then." },
-      "limit": { "type": "integer", "minimum": 0 },
-      "budgetTokens": { "type": "integer", "minimum": 1, "description": "Token budget for the packed context." },
-      "maxHops": { "type": "integer", "minimum": 0 },
-      "beamWidth": { "type": "integer", "minimum": 1 },
-      "maxNodes": { "type": "integer", "minimum": 1 },
-      "minScore": { "type": "number" },
-      "hopDecay": { "type": "number" },
-      "mmrLambda": { "type": "number" },
+      "prompt": {
+        "type": "string",
+        "description": "What the caller is about to answer."
+      },
+      "sessionKey": {
+        "type": "string"
+      },
+      "asOf": {
+        "type": "string",
+        "description": "ISO instant; recall the corpus as it was believed then."
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "budgetTokens": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Token budget for the packed context."
+      },
+      "maxHops": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "beamWidth": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "maxNodes": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "minScore": {
+        "type": "number"
+      },
+      "hopDecay": {
+        "type": "number"
+      },
+      "mmrLambda": {
+        "type": "number"
+      },
       "semanticBudgetMs": {
         "type": "integer",
         "minimum": 1,
         "maximum": 30000,
         "description": "Soft budget for recall setup and one query embedding attempt. An exhausted budget degrades to lexical and graph recall."
       },
-      "trace": { "type": "boolean", "description": "Also return the candidate trace." },
-      "bind": { "type": "boolean" },
-      "includeDerived": { "type": "boolean" },
+      "trace": {
+        "type": "boolean",
+        "description": "Also return the candidate trace."
+      },
+      "bind": {
+        "type": "boolean"
+      },
+      "includeDerived": {
+        "type": "boolean"
+      },
       "includeSource": {
         "type": "boolean",
         "description": "Also pack the conversation turns the matching memories came from, inside the same budget."
@@ -144,7 +216,17 @@
   "ScoredId": {
     "type": "object",
     "required": ["id", "score"],
-    "properties": { "id": { "type": "string" }, "score": { "type": "number" }, "hops": { "type": "integer" } },
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "score": {
+        "type": "number"
+      },
+      "hops": {
+        "type": "integer"
+      }
+    },
     "additionalProperties": true
   },
   "RecallResult": {
@@ -155,45 +237,115 @@
         "type": "string",
         "description": "Markdown context packed under the token budget, ready to put in a prompt."
       },
-      "truncated": { "type": "boolean" },
+      "truncated": {
+        "type": "boolean"
+      },
       "includedMemories": {
         "type": "array",
         "items": {
           "type": "object",
           "required": ["id"],
-          "properties": { "id": { "type": "string" }, "locator": { "type": "string" } },
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "locator": {
+              "type": "string"
+            }
+          },
           "additionalProperties": true
         }
       },
-      "omitted": { "type": "array", "items": {} },
-      "degraded": { "type": "boolean" },
-      "seedCount": { "type": "integer" },
-      "expandedCount": { "type": "integer" },
+      "omitted": {
+        "type": "array",
+        "items": {}
+      },
+      "degraded": {
+        "type": "boolean"
+      },
+      "seedCount": {
+        "type": "integer"
+      },
+      "expandedCount": {
+        "type": "integer"
+      },
       "trace": {
         "type": "object",
         "description": "Present when the request set trace.",
         "properties": {
-          "lexical": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } },
-          "vector": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } },
-          "merged": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } },
-          "walk": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } },
-          "dropped": { "type": "array", "items": {} },
-          "ranked": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } },
-          "selected": { "type": "array", "items": { "$ref": "#/components/schemas/ScoredId" } }
+          "lexical": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          },
+          "vector": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          },
+          "merged": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          },
+          "walk": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {}
+          },
+          "ranked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoredId"
+            }
+          }
         },
         "additionalProperties": true
       },
       "settings": {
         "type": "object",
         "properties": {
-          "budgetTokens": { "type": "integer" },
-          "limit": { "type": "integer" },
-          "maxHops": { "type": "integer" },
-          "beamWidth": { "type": "integer" },
-          "minScore": { "type": "number" },
-          "hopDecay": { "type": "number" },
-          "mmrLambda": { "type": "number" },
-          "observeEvents": { "type": "array", "items": { "type": "string" } }
+          "budgetTokens": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "maxHops": {
+            "type": "integer"
+          },
+          "beamWidth": {
+            "type": "integer"
+          },
+          "minScore": {
+            "type": "number"
+          },
+          "hopDecay": {
+            "type": "number"
+          },
+          "mmrLambda": {
+            "type": "number"
+          },
+          "observeEvents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         },
         "additionalProperties": true
       },
@@ -203,7 +355,14 @@
         "items": {
           "type": "object",
           "required": ["id", "content"],
-          "properties": { "id": { "type": "string" }, "content": { "type": "string" } },
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            }
+          },
           "additionalProperties": true
         }
       }
@@ -214,22 +373,62 @@
     "type": "object",
     "required": ["at", "prompt", "selectedIds"],
     "properties": {
-      "at": { "type": "string" },
-      "seq": { "type": "integer" },
-      "tokenId": { "type": "string" },
-      "namespace": { "type": "string" },
-      "context": { "type": "string", "description": "Omitted with view=summary." },
-      "contextHash": { "type": "string" },
-      "prompt": { "type": "string" },
-      "promptHash": { "type": "string" },
-      "params": { "type": "object", "additionalProperties": true },
-      "seeds": { "type": "array", "items": {} },
-      "walk": { "type": "array", "items": {} },
-      "scores": { "type": "object", "additionalProperties": true },
-      "selectedIds": { "type": "array", "items": { "type": "string" } },
-      "packedTokens": { "type": "integer" },
-      "truncated": { "type": "boolean" },
-      "latencyMs": { "type": "integer" }
+      "at": {
+        "type": "string"
+      },
+      "seq": {
+        "type": "integer"
+      },
+      "tokenId": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": "string"
+      },
+      "context": {
+        "type": "string",
+        "description": "Omitted with view=summary."
+      },
+      "contextHash": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "promptHash": {
+        "type": "string"
+      },
+      "params": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "seeds": {
+        "type": "array",
+        "items": {}
+      },
+      "walk": {
+        "type": "array",
+        "items": {}
+      },
+      "scores": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "selectedIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "packedTokens": {
+        "type": "integer"
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "latencyMs": {
+        "type": "integer"
+      }
     },
     "additionalProperties": true
   },
@@ -237,76 +436,155 @@
     "type": "object",
     "required": ["items", "nextCursor"],
     "properties": {
-      "namespace": { "type": "string" },
-      "items": { "type": "array", "items": { "$ref": "#/components/schemas/RecallLogItem" } },
-      "nextCursor": { "type": ["string", "null"] },
-      "limit": { "type": "integer" },
-      "clamped": { "type": "boolean" }
+      "namespace": {
+        "type": "string"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/RecallLogItem"
+        }
+      },
+      "nextCursor": {
+        "type": ["string", "null"]
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "clamped": {
+        "type": "boolean"
+      }
     }
   },
   "RecallFeedback": {
     "type": "object",
     "required": ["memoryIds", "verdict"],
     "properties": {
-      "memoryIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50 },
-      "verdict": { "type": "string", "enum": ["used", "irrelevant", "wrong"] },
-      "sessionKey": { "type": "string" }
+      "memoryIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 50
+      },
+      "verdict": {
+        "type": "string",
+        "enum": ["used", "irrelevant", "wrong"]
+      },
+      "sessionKey": {
+        "type": "string"
+      }
     }
   },
   "RecallFeedbackResult": {
     "type": "object",
     "required": ["accepted", "dropped"],
     "properties": {
-      "accepted": { "type": "array", "items": { "type": "string" } },
-      "dropped": { "type": "array", "items": {} }
+      "accepted": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "dropped": {
+        "type": "array",
+        "items": {}
+      }
     }
   },
   "RecallDiagnose": {
     "type": "object",
-    "properties": { "prompt": { "type": "string" } },
+    "properties": {
+      "prompt": {
+        "type": "string"
+      }
+    },
     "additionalProperties": true
   },
   "RecallDiagnosis": {
     "type": "object",
     "properties": {
       "bind": {},
-      "selected": { "type": "array", "items": { "type": "string" } },
-      "truncated": { "type": "boolean" }
+      "selected": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": true
-  },
-  "JobAccepted": {
-    "type": "object",
-    "required": ["jobId"],
-    "properties": { "jobId": { "type": "string" } }
   },
   "TurnRequest": {
     "type": "object",
     "required": ["sessionKey", "role", "content"],
     "properties": {
-      "sessionKey": { "type": "string", "description": "Stable key for the conversation." },
-      "role": { "type": "string", "enum": ["user", "assistant"] },
-      "content": { "type": "string" },
-      "flush": { "type": "boolean", "description": "Extract now regardless of the trigger." },
-      "observedAt": { "type": "string" },
-      "turnId": { "type": "string", "description": "Idempotency key within the session." }
+      "sessionKey": {
+        "type": "string",
+        "description": "Stable key for the conversation."
+      },
+      "role": {
+        "type": "string",
+        "enum": ["user", "assistant"]
+      },
+      "content": {
+        "type": "string"
+      },
+      "flush": {
+        "type": "boolean",
+        "description": "Extract now regardless of the trigger."
+      },
+      "observedAt": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string",
+        "description": "Idempotency key within the session."
+      }
     }
   },
   "TurnResult": {
     "type": "object",
     "required": ["extracted"],
-    "properties": { "extracted": { "type": "integer", "description": "Memories written by this call." } }
+    "properties": {
+      "extracted": {
+        "type": "integer",
+        "description": "Memories written by this call."
+      }
+    }
   },
   "IngestItem": {
     "type": "object",
     "required": ["source", "kind", "payload"],
     "properties": {
-      "source": { "type": "string", "maxLength": 128, "description": "Free-text label for the sender." },
-      "kind": { "type": "string", "enum": ["turn", "document", "fact", "event"] },
-      "externalId": { "type": "string", "maxLength": 256, "description": "Idempotency key within the source." },
-      "at": { "type": "string", "description": "ISO 8601 time of the item; defaults to now." },
-      "session": { "type": "string", "description": "Required for a turn." },
-      "actor": { "type": "string" },
+      "source": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "Free-text label for the sender."
+      },
+      "kind": {
+        "type": "string",
+        "enum": ["turn", "document", "fact", "event"]
+      },
+      "externalId": {
+        "type": "string",
+        "maxLength": 256,
+        "description": "Idempotency key within the source."
+      },
+      "at": {
+        "type": "string",
+        "description": "ISO 8601 time of the item; defaults to now."
+      },
+      "session": {
+        "type": "string",
+        "description": "Required for a turn."
+      },
+      "actor": {
+        "type": "string"
+      },
       "payload": {
         "type": "object",
         "description": "Up to 256 KiB. turn: {role, content}. fact: {content, category, subject?, entityRef?, structuredAttributes?}. document: {text, title?, slug?, maxChunks?}. event: {text?, ...}."
@@ -317,7 +595,13 @@
     "type": "object",
     "required": ["items"],
     "properties": {
-      "items": { "type": "array", "items": { "$ref": "#/components/schemas/IngestItem" }, "minItems": 1 }
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/IngestItem"
+        },
+        "minItems": 1
+      }
     }
   },
   "IngestResult": {
@@ -330,168 +614,86 @@
           "type": "object",
           "required": ["index", "status"],
           "properties": {
-            "index": { "type": "integer" },
-            "status": { "type": "string", "enum": ["accepted", "duplicate", "rejected"] },
-            "id": { "type": "integer", "description": "Queue item id, for accepted and duplicate items." },
-            "reason": { "type": "string", "description": "Why an item was rejected, for example kind_invalid." }
+            "index": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string",
+              "enum": ["accepted", "duplicate", "rejected"]
+            },
+            "id": {
+              "type": "integer",
+              "description": "Queue item id, for accepted and duplicate items."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why an item was rejected, for example kind_invalid."
+            }
           }
         }
       },
-      "accepted": { "type": "integer" },
-      "duplicate": { "type": "integer" },
-      "rejected": { "type": "integer" },
-      "depth": { "type": "integer", "description": "Items waiting in the queue after this call." },
-      "credit": { "type": "integer", "description": "How many more items the queue will take now." }
+      "accepted": {
+        "type": "integer"
+      },
+      "duplicate": {
+        "type": "integer"
+      },
+      "rejected": {
+        "type": "integer"
+      },
+      "depth": {
+        "type": "integer",
+        "description": "Items waiting in the queue after this call."
+      },
+      "credit": {
+        "type": "integer",
+        "description": "How many more items the queue will take now."
+      }
     }
   },
   "IngestStreamLine": {
     "type": "object",
     "description": "One line of the NDJSON reply: an ack {line, status, id?, reason?}, a credit line {credit, retryAfter?}, or the final {done, accepted, duplicate, rejected, retry, error?}.",
     "properties": {
-      "line": { "type": "integer" },
-      "status": { "type": "string" },
-      "id": { "type": "integer" },
-      "reason": { "type": "string" },
+      "line": {
+        "type": "integer"
+      },
+      "status": {
+        "type": "string"
+      },
+      "id": {
+        "type": "integer"
+      },
+      "reason": {
+        "type": "string"
+      },
       "retry": {},
-      "lines": { "type": "integer", "description": "On the final line: how many lines were read." },
-      "credit": { "type": "integer" },
-      "retryAfter": { "type": "integer" },
-      "done": { "type": "boolean" },
-      "accepted": { "type": "integer" },
-      "duplicate": { "type": "integer" },
-      "rejected": { "type": "integer" },
-      "error": { "type": "string", "description": "idle_timeout or stream_item_limit when the stream ended early." }
-    },
-    "additionalProperties": true
-  },
-  "IngestLogEntry": {
-    "type": "object",
-    "required": ["at", "stage"],
-    "properties": {
-      "at": { "type": "string" },
-      "namespace": { "type": "string" },
-      "sessionKey": { "type": "string" },
-      "observationId": { "type": "string" },
-      "stage": { "type": "string", "enum": ["observed", "buffer", "extraction", "persist"] },
-      "role": { "type": "string" },
-      "reason": { "type": "string" },
-      "hash": { "type": "string" },
-      "text": { "type": "string", "description": "Retained text; redacted when the caller may not read it." },
-      "tokenId": { "type": "string" }
-    },
-    "additionalProperties": true
-  },
-  "IngestLog": {
-    "type": "object",
-    "required": ["items", "nextCursor"],
-    "properties": {
-      "namespace": { "type": "string" },
-      "items": { "type": "array", "items": { "$ref": "#/components/schemas/IngestLogEntry" } },
-      "nextCursor": { "type": ["string", "null"] },
-      "limit": { "type": "integer" },
-      "clamped": { "type": "boolean" }
-    }
-  },
-  "QueueCounts": {
-    "type": "object",
-    "required": ["queued", "claimed", "failed", "done"],
-    "properties": {
-      "queued": { "type": "integer" },
-      "claimed": { "type": "integer" },
-      "failed": { "type": "integer" },
-      "done": { "type": "integer" },
-      "oldestQueuedAgeMs": { "type": ["integer", "null"] }
-    }
-  },
-  "IngestLogHealth": {
-    "type": "object",
-    "required": ["namespace", "window", "observations", "extractions", "written"],
-    "properties": {
-      "namespace": { "type": "string" },
-      "window": { "$ref": "#/components/schemas/Window" },
-      "baseline": { "$ref": "#/components/schemas/Window" },
-      "observations": { "type": "integer" },
-      "bufferVerdicts": { "type": "object", "additionalProperties": { "type": "integer" } },
-      "extractions": { "type": "integer" },
-      "factsProduced": { "type": "integer" },
-      "stageErrors": { "type": "integer" },
-      "written": { "type": "integer" },
-      "rejected": { "type": "object", "additionalProperties": { "type": "integer" } },
-      "lastWriteAt": { "type": ["string", "null"] },
-      "yieldPct": { "type": "number" },
-      "duplicateShare": { "type": "number" },
-      "droppedAppends": { "type": "integer" },
-      "baselineObservations": { "type": "integer" },
-      "writtenPerDay": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "observedPerDay": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "backup": { "type": "object", "additionalProperties": true },
-      "queue": { "$ref": "#/components/schemas/QueueCounts" }
-    },
-    "additionalProperties": true
-  },
-  "QueueItem": {
-    "type": "object",
-    "required": ["id", "status", "kind"],
-    "properties": {
-      "id": { "type": "integer" },
-      "namespace": { "type": "string" },
-      "source": { "type": "string" },
-      "kind": { "type": "string", "enum": ["turn", "document", "fact", "event"] },
-      "status": { "type": "string", "enum": ["queued", "claimed", "done", "failed"] },
-      "attempts": { "type": "integer" },
-      "at": { "type": "string" },
-      "createdAt": { "type": "string" },
-      "updatedAt": { "type": "string" },
-      "session": { "type": "string" },
-      "externalId": { "type": "string" },
-      "lastError": { "type": "string" }
-    },
-    "additionalProperties": true
-  },
-  "QueueItems": {
-    "type": "object",
-    "required": ["items", "nextCursor"],
-    "properties": {
-      "items": { "type": "array", "items": { "$ref": "#/components/schemas/QueueItem" } },
-      "nextCursor": { "type": ["string", "null"] }
-    }
-  },
-  "QueueStats": {
-    "type": "object",
-    "required": ["queue", "limits"],
-    "properties": {
-      "queue": { "$ref": "#/components/schemas/QueueCounts" },
-      "limits": {
-        "type": "object",
-        "required": ["maxDepth", "workers", "maxAttempts", "leaseSecs"],
-        "properties": {
-          "maxDepth": { "type": "integer" },
-          "workers": { "type": "integer" },
-          "maxAttempts": { "type": "integer" },
-          "leaseSecs": { "type": "integer" }
-        }
+      "lines": {
+        "type": "integer",
+        "description": "On the final line: how many lines were read."
+      },
+      "credit": {
+        "type": "integer"
+      },
+      "retryAfter": {
+        "type": "integer"
+      },
+      "done": {
+        "type": "boolean"
+      },
+      "accepted": {
+        "type": "integer"
+      },
+      "duplicate": {
+        "type": "integer"
+      },
+      "rejected": {
+        "type": "integer"
+      },
+      "error": {
+        "type": "string",
+        "description": "idle_timeout or stream_item_limit when the stream ended early."
       }
-    }
-  },
-  "QueueRetried": {
-    "type": "object",
-    "required": ["retried"],
-    "properties": { "retried": { "type": "integer", "description": "Failed items put back in the queue." } }
-  },
-  "Activity": {
-    "type": "object",
-    "required": ["items", "nextCursor"],
-    "properties": {
-      "namespace": { "type": "string" },
-      "window": { "$ref": "#/components/schemas/Window" },
-      "items": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "nextCursor": { "type": ["string", "null"] },
-      "total": { "type": "integer" },
-      "sessions": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "days": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "agents": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "totals": { "type": "object", "additionalProperties": { "type": "integer" } },
-      "coverage": { "type": "object", "additionalProperties": true }
     },
     "additionalProperties": true
   },
@@ -499,18 +701,36 @@
     "type": "object",
     "required": ["nodes", "edges"],
     "properties": {
-      "namespace": { "type": "string" },
-      "namespaces": { "type": "array", "items": { "type": "string" } },
-      "version": { "type": "string" },
-      "earliest": { "type": "string" },
+      "namespace": {
+        "type": "string"
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "version": {
+        "type": "string"
+      },
+      "earliest": {
+        "type": "string"
+      },
       "nodes": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
-            "id": { "type": "string" },
-            "kind": { "type": "string", "description": "memory or entity." },
-            "supersededBy": { "type": "string" },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "description": "memory or entity."
+            },
+            "supersededBy": {
+              "type": "string"
+            },
             "structuredAttributes": {
               "type": "object",
               "additionalProperties": true,
@@ -520,7 +740,12 @@
           "additionalProperties": true
         }
       },
-      "edges": { "type": "array", "items": { "$ref": "#/components/schemas/GraphEdge" } }
+      "edges": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/GraphEdge"
+        }
+      }
     },
     "additionalProperties": true
   },
@@ -528,87 +753,44 @@
     "type": "object",
     "required": ["from", "to", "kind", "weight"],
     "properties": {
-      "from": { "type": "string" },
-      "to": { "type": "string" },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
       "kind": {
         "type": "string",
         "description": "about, supports, contradicts, elaborates, corrects, co_occurs, supersedes or relation."
       },
-      "label": { "type": "string", "description": "The relation's name; only on a relation edge." },
+      "label": {
+        "type": "string",
+        "description": "The relation's name; only on a relation edge."
+      },
       "weight": {
         "type": "number",
         "description": "The weight a written link gave the edge, else the weight of its kind."
       },
-      "confidence": { "type": "number" }
-    },
-    "additionalProperties": true
-  },
-  "ImportRequest": {
-    "type": "object",
-    "required": ["slug", "text"],
-    "properties": {
-      "slug": { "type": "string", "description": "Stable id for the document; importing it again is a revision." },
-      "text": { "type": "string", "description": "The whole document." },
-      "title": { "type": "string" },
-      "maxChunks": { "type": "integer", "description": "Refuse a document that splits into more." }
-    }
-  },
-  "ImportJob": {
-    "type": "object",
-    "required": ["id", "state"],
-    "properties": {
-      "id": { "type": "string" },
-      "slug": { "type": "string" },
-      "namespace": { "type": "string" },
-      "state": { "type": "string" },
-      "startedAt": { "type": "string" },
-      "progress": { "type": "object", "additionalProperties": { "type": "integer" } }
-    },
-    "additionalProperties": true
-  },
-  "DocumentPage": {
-    "type": "object",
-    "required": ["items", "nextCursor"],
-    "properties": {
-      "items": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "nextCursor": { "type": ["string", "null"] },
-      "total": { "type": "integer" }
-    }
-  },
-  "PurgeRequest": {
-    "type": "object",
-    "properties": {
-      "windowDays": { "type": "integer", "minimum": 0 },
-      "apply": { "type": "boolean", "description": "false (default) reports what would be purged. true needs expect." },
-      "expect": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "Required with apply: the number of purged memories a dry run with the same windowDays reported. A different number answers 409 and purges nothing."
+      "confidence": {
+        "type": "number"
       }
-    }
-  },
-  "PurgeReport": {
-    "type": "object",
-    "required": ["applied"],
-    "properties": {
-      "namespace": { "type": "string" },
-      "applied": { "type": "boolean" },
-      "windowDays": { "type": "integer" },
-      "purged": { "type": "array", "items": {} },
-      "failed": { "type": "array", "items": {} },
-      "feedbackErased": { "type": "integer" },
-      "examined": { "type": "integer" }
     },
     "additionalProperties": true
   },
-  "CorrectionUndone": { "type": "object", "additionalProperties": true },
   "GraphOntologyBinding": {
     "type": "object",
     "required": ["mode"],
     "properties": {
-      "mode": { "type": "string", "enum": ["unset", "none", "metamodel", "pinned"] },
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" }
+      "mode": {
+        "type": "string",
+        "enum": ["unset", "none", "metamodel", "pinned"]
+      },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -616,9 +798,15 @@
     "type": "object",
     "required": ["name", "ontology"],
     "properties": {
-      "name": { "type": "string" },
-      "ontology": { "$ref": "#/components/schemas/GraphOntologyBinding" },
-      "revision": { "type": "integer" }
+      "name": {
+        "type": "string"
+      },
+      "ontology": {
+        "$ref": "#/components/schemas/GraphOntologyBinding"
+      },
+      "revision": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -628,7 +816,9 @@
     "properties": {
       "graphs": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphInfo" }
+        "items": {
+          "$ref": "#/components/schemas/GraphInfo"
+        }
       }
     },
     "additionalProperties": false
@@ -637,16 +827,25 @@
     "type": "object",
     "required": ["name"],
     "properties": {
-      "name": { "type": "string" },
+      "name": {
+        "type": "string"
+      },
       "ontology": {
         "oneOf": [
-          { "type": "string", "enum": ["default", "none", "metamodel"] },
+          {
+            "type": "string",
+            "enum": ["default", "none", "metamodel"]
+          },
           {
             "type": "object",
             "required": ["graph"],
             "properties": {
-              "graph": { "type": "string" },
-              "revision": { "type": "integer" }
+              "graph": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer"
+              }
             }
           }
         ]
@@ -657,8 +856,12 @@
     "type": "object",
     "required": ["name", "deleted"],
     "properties": {
-      "name": { "type": "string" },
-      "deleted": { "type": "boolean" }
+      "name": {
+        "type": "string"
+      },
+      "deleted": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -666,13 +869,29 @@
     "type": "object",
     "required": ["id", "type", "properties", "provenance"],
     "properties": {
-      "id": { "type": "string" },
-      "type": { "type": "string" },
-      "properties": { "type": "object", "additionalProperties": true },
-      "content": { "type": "string" },
-      "valid_at": { "type": "string" },
-      "invalid_at": { "type": "string" },
-      "provenance": { "type": "object", "additionalProperties": true }
+      "id": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "properties": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "content": {
+        "type": "string"
+      },
+      "valid_at": {
+        "type": "string"
+      },
+      "invalid_at": {
+        "type": "string"
+      },
+      "provenance": {
+        "type": "object",
+        "additionalProperties": true
+      }
     },
     "additionalProperties": false
   },
@@ -680,13 +899,21 @@
     "type": "object",
     "required": ["graph", "revision", "nodes"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
       "nodes": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphNodeRecord" }
+        "items": {
+          "$ref": "#/components/schemas/GraphNodeRecord"
+        }
       },
-      "community": { "$ref": "#/components/schemas/CommunityQuerySummary" }
+      "community": {
+        "$ref": "#/components/schemas/CommunityQuerySummary"
+      }
     },
     "additionalProperties": false
   },
@@ -694,8 +921,12 @@
     "type": "object",
     "required": ["id", "erased"],
     "properties": {
-      "id": { "type": "string" },
-      "erased": { "type": "boolean" }
+      "id": {
+        "type": "string"
+      },
+      "erased": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -703,14 +934,32 @@
     "type": "object",
     "required": ["id", "type", "from", "to", "properties", "provenance"],
     "properties": {
-      "id": { "type": "string" },
-      "type": { "type": "string" },
-      "from": { "type": "string" },
-      "to": { "type": "string" },
-      "properties": { "type": "object", "additionalProperties": true },
-      "valid_at": { "type": "string" },
-      "invalid_at": { "type": "string" },
-      "provenance": { "type": "object", "additionalProperties": true }
+      "id": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "properties": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "valid_at": {
+        "type": "string"
+      },
+      "invalid_at": {
+        "type": "string"
+      },
+      "provenance": {
+        "type": "object",
+        "additionalProperties": true
+      }
     },
     "additionalProperties": false
   },
@@ -718,11 +967,17 @@
     "type": "object",
     "required": ["graph", "revision", "edges"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
       "edges": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphEdgeRecord" }
+        "items": {
+          "$ref": "#/components/schemas/GraphEdgeRecord"
+        }
       }
     },
     "additionalProperties": false
@@ -731,11 +986,18 @@
     "type": "object",
     "required": ["operations"],
     "properties": {
-      "idempotency_key": { "type": "string" },
-      "session_key": { "type": "string" },
+      "idempotency_key": {
+        "type": "string"
+      },
+      "session_key": {
+        "type": "string"
+      },
       "operations": {
         "type": "array",
-        "items": { "type": "object", "additionalProperties": true }
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
       }
     }
   },
@@ -743,11 +1005,18 @@
     "type": "object",
     "required": ["revision", "idempotent_replay", "results"],
     "properties": {
-      "revision": { "type": "integer" },
-      "idempotent_replay": { "type": "boolean" },
+      "revision": {
+        "type": "integer"
+      },
+      "idempotent_replay": {
+        "type": "boolean"
+      },
       "results": {
         "type": "array",
-        "items": { "type": "object", "additionalProperties": true }
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
       }
     },
     "additionalProperties": false
@@ -760,15 +1029,25 @@
         "type": "object",
         "required": ["id"],
         "properties": {
-          "id": { "type": "string" },
-          "model": { "type": "string" },
-          "dimensions": { "type": "integer" },
-          "revision": { "type": "string" }
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "dimensions": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "string"
+          }
         }
       },
       "vector": {
         "type": "array",
-        "items": { "type": "number" }
+        "items": {
+          "type": "number"
+        }
       }
     }
   },
@@ -776,9 +1055,15 @@
     "type": "object",
     "required": ["id", "space", "dimensions"],
     "properties": {
-      "id": { "type": "string" },
-      "space": { "type": "string" },
-      "dimensions": { "type": "integer" }
+      "id": {
+        "type": "string"
+      },
+      "space": {
+        "type": "string"
+      },
+      "dimensions": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -786,17 +1071,31 @@
     "type": "object",
     "required": ["run_id"],
     "properties": {
-      "run_id": { "type": "string", "description": "Derived community run id in this graph." },
-      "level": { "type": "integer", "minimum": 0, "description": "Hierarchy level within the run (defaults to 0)." },
+      "run_id": {
+        "type": "string",
+        "description": "Derived community run id in this graph."
+      },
+      "level": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Hierarchy level within the run (defaults to 0)."
+      },
       "expand": {
         "type": "boolean",
         "description": "Expand seed hits to all visible nodes sharing their communities."
       },
-      "community_id": { "type": "integer", "minimum": 0, "description": "Restrict results to one community id." },
+      "community_id": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Restrict results to one community id."
+      },
       "community_ids": {
         "type": "array",
         "minItems": 1,
-        "items": { "type": "integer", "minimum": 0 },
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
         "description": "Restrict results to a set of community ids."
       },
       "weight": {
@@ -811,17 +1110,31 @@
     "type": "object",
     "required": ["run_id"],
     "properties": {
-      "run_id": { "type": "string", "description": "Derived community run id in this graph." },
-      "level": { "type": "integer", "minimum": 0, "description": "Hierarchy level within the run (defaults to 0)." },
+      "run_id": {
+        "type": "string",
+        "description": "Derived community run id in this graph."
+      },
+      "level": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Hierarchy level within the run (defaults to 0)."
+      },
       "expand": {
         "type": "boolean",
         "description": "Expand matched seed nodes to all visible nodes sharing their communities."
       },
-      "community_id": { "type": "integer", "minimum": 0, "description": "Restrict results to one community id." },
+      "community_id": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Restrict results to one community id."
+      },
       "community_ids": {
         "type": "array",
         "minItems": 1,
-        "items": { "type": "integer", "minimum": 0 },
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        },
         "description": "Restrict results to a set of community ids."
       }
     },
@@ -831,11 +1144,23 @@
     "type": "object",
     "required": ["run_id", "level", "community_id", "expanded"],
     "properties": {
-      "run_id": { "type": "string" },
-      "level": { "type": "integer", "minimum": 0 },
-      "community_id": { "type": "integer", "minimum": 0 },
-      "expanded": { "type": "boolean" },
-      "seed_node_id": { "type": "string" }
+      "run_id": {
+        "type": "string"
+      },
+      "level": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "community_id": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "expanded": {
+        "type": "boolean"
+      },
+      "seed_node_id": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -843,9 +1168,16 @@
     "type": "object",
     "required": ["node_id", "community_id", "expanded"],
     "properties": {
-      "node_id": { "type": "string" },
-      "community_id": { "type": "integer", "minimum": 0 },
-      "expanded": { "type": "boolean" }
+      "node_id": {
+        "type": "string"
+      },
+      "community_id": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "expanded": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -853,14 +1185,33 @@
     "type": "object",
     "required": ["run_id", "level", "mode", "community_ids", "expanded_count", "memberships"],
     "properties": {
-      "run_id": { "type": "string" },
-      "level": { "type": "integer", "minimum": 0 },
-      "mode": { "type": "string", "enum": ["annotate", "filter", "expand"] },
-      "community_ids": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-      "expanded_count": { "type": "integer", "minimum": 0 },
+      "run_id": {
+        "type": "string"
+      },
+      "level": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "mode": {
+        "type": "string",
+        "enum": ["annotate", "filter", "expand"]
+      },
+      "community_ids": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "expanded_count": {
+        "type": "integer",
+        "minimum": 0
+      },
       "memberships": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityQueryMember" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityQueryMember"
+        }
       }
     },
     "additionalProperties": false
@@ -872,30 +1223,67 @@
         "type": "string",
         "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
       },
-      "space": { "type": "string", "description": "Vector space id when supplying an embedding." },
+      "space": {
+        "type": "string",
+        "description": "Vector space id when supplying an embedding."
+      },
       "vector": {
         "type": "array",
-        "items": { "type": "number" },
+        "items": {
+          "type": "number"
+        },
         "description": "Caller-supplied query embedding."
       },
-      "community": { "$ref": "#/components/schemas/CommunityRetrievalOptions" },
-      "as_of": { "type": "string", "description": "ISO-8601 instant; defaults to now." },
-      "revision": { "type": "integer", "minimum": 0 },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
-      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+      "community": {
+        "$ref": "#/components/schemas/CommunityRetrievalOptions"
+      },
+      "as_of": {
+        "type": "string",
+        "description": "ISO-8601 instant; defaults to now."
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30000
+      }
     }
   },
   "GraphSearchHit": {
     "type": "object",
     "required": ["id", "type", "score", "node"],
     "properties": {
-      "id": { "type": "string" },
-      "type": { "type": "string" },
-      "score": { "type": "number" },
-      "lexical_rank": { "type": "integer", "minimum": 1 },
-      "vector_rank": { "type": "integer", "minimum": 1 },
-      "community": { "$ref": "#/components/schemas/GraphSearchHitCommunity" },
-      "node": { "$ref": "#/components/schemas/GraphNodeRecord" }
+      "id": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "score": {
+        "type": "number"
+      },
+      "lexical_rank": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "vector_rank": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "community": {
+        "$ref": "#/components/schemas/GraphSearchHitCommunity"
+      },
+      "node": {
+        "$ref": "#/components/schemas/GraphNodeRecord"
+      }
     },
     "additionalProperties": false
   },
@@ -903,15 +1291,27 @@
     "type": "object",
     "required": ["graph", "revision", "space", "hits", "degraded"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "space": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "space": {
+        "type": "string"
+      },
       "hits": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+        "items": {
+          "$ref": "#/components/schemas/GraphSearchHit"
+        }
       },
-      "degraded": { "type": "boolean" },
-      "degraded_reason": { "type": "string" }
+      "degraded": {
+        "type": "boolean"
+      },
+      "degraded_reason": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -919,77 +1319,175 @@
     "type": "object",
     "required": ["text"],
     "properties": {
-      "text": { "type": "string" },
-      "community": { "$ref": "#/components/schemas/CommunityRetrievalOptions" },
-      "as_of": { "type": "string" },
-      "revision": { "type": "integer", "minimum": 0 },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
-      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+      "text": {
+        "type": "string"
+      },
+      "community": {
+        "$ref": "#/components/schemas/CommunityRetrievalOptions"
+      },
+      "as_of": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30000
+      }
     }
   },
   "HybridSearchRequest": {
     "type": "object",
     "required": ["text"],
     "properties": {
-      "text": { "type": "string" },
-      "space": { "type": "string" },
+      "text": {
+        "type": "string"
+      },
+      "space": {
+        "type": "string"
+      },
       "vector": {
         "type": "array",
-        "items": { "type": "number" }
+        "items": {
+          "type": "number"
+        }
       },
       "weights": {
         "type": "object",
         "properties": {
-          "lexical": { "type": "number", "minimum": 0 },
-          "vector": { "type": "number", "minimum": 0 },
-          "community": { "type": "number", "minimum": 0 }
+          "lexical": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vector": {
+            "type": "number",
+            "minimum": 0
+          },
+          "community": {
+            "type": "number",
+            "minimum": 0
+          }
         },
         "additionalProperties": false
       },
-      "community": { "$ref": "#/components/schemas/CommunityRetrievalOptions" },
-      "as_of": { "type": "string" },
-      "revision": { "type": "integer", "minimum": 0 },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
-      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+      "community": {
+        "$ref": "#/components/schemas/CommunityRetrievalOptions"
+      },
+      "as_of": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30000
+      }
     }
   },
   "GraphSearchResponse": {
     "type": "object",
     "required": ["graph", "revision", "hits", "degraded"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "space": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "space": {
+        "type": "string"
+      },
       "hits": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphSearchHit" }
+        "items": {
+          "$ref": "#/components/schemas/GraphSearchHit"
+        }
       },
-      "degraded": { "type": "boolean" },
-      "degraded_reason": { "type": "string" }
+      "degraded": {
+        "type": "boolean"
+      },
+      "degraded_reason": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
   "NodeQueryRequest": {
     "type": "object",
     "properties": {
-      "type": { "type": "string" },
-      "where": { "type": "object", "additionalProperties": true },
-      "order_by": { "type": "string" },
-      "order": { "type": "string", "enum": ["asc", "desc"] },
-      "community": { "$ref": "#/components/schemas/CommunityQueryOptions" },
-      "as_of": { "type": "string" },
-      "revision": { "type": "integer", "minimum": 0 },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
-      "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 }
+      "type": {
+        "type": "string"
+      },
+      "where": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "order_by": {
+        "type": "string"
+      },
+      "order": {
+        "type": "string",
+        "enum": ["asc", "desc"]
+      },
+      "community": {
+        "$ref": "#/components/schemas/CommunityQueryOptions"
+      },
+      "as_of": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30000
+      }
     }
   },
   "OntologyDocument": {
     "type": "object",
     "required": ["node_types", "edge_types"],
     "properties": {
-      "name": { "type": ["string", "null"] },
-      "node_types": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-      "edge_types": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+      "name": {
+        "type": ["string", "null"]
+      },
+      "node_types": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "edge_types": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
     },
     "additionalProperties": true
   },
@@ -1001,10 +1499,18 @@
     "type": "object",
     "required": ["graph", "revision", "node_types", "edge_types"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "node_types": { "type": "integer" },
-      "edge_types": { "type": "integer" }
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "node_types": {
+        "type": "integer"
+      },
+      "edge_types": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1014,7 +1520,10 @@
         "type": "object",
         "required": ["kind"],
         "properties": {
-          "kind": { "type": "string", "enum": ["any"] }
+          "kind": {
+            "type": "string",
+            "enum": ["any"]
+          }
         },
         "additionalProperties": false
       },
@@ -1022,8 +1531,13 @@
         "type": "object",
         "required": ["kind", "at"],
         "properties": {
-          "kind": { "type": "string", "enum": ["as_of"] },
-          "at": { "type": "string" }
+          "kind": {
+            "type": "string",
+            "enum": ["as_of"]
+          },
+          "at": {
+            "type": "string"
+          }
         },
         "additionalProperties": false
       },
@@ -1031,9 +1545,16 @@
         "type": "object",
         "required": ["kind"],
         "properties": {
-          "kind": { "type": "string", "enum": ["within"] },
-          "from": { "type": ["string", "null"] },
-          "to": { "type": ["string", "null"] }
+          "kind": {
+            "type": "string",
+            "enum": ["within"]
+          },
+          "from": {
+            "type": ["string", "null"]
+          },
+          "to": {
+            "type": ["string", "null"]
+          }
         },
         "additionalProperties": false
       }
@@ -1046,13 +1567,19 @@
       "node_types": {
         "type": "array",
         "minItems": 1,
-        "items": { "type": "string" }
+        "items": {
+          "type": "string"
+        }
       },
       "edge_types": {
         "type": "object",
-        "additionalProperties": { "type": "number" }
+        "additionalProperties": {
+          "type": "number"
+        }
       },
-      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+      "temporal": {
+        "$ref": "#/components/schemas/TemporalConstraint"
+      }
     },
     "additionalProperties": false
   },
@@ -1063,13 +1590,19 @@
       "node_types": {
         "type": "array",
         "minItems": 1,
-        "items": { "type": "string" }
+        "items": {
+          "type": "string"
+        }
       },
       "edge_types": {
         "type": "object",
-        "additionalProperties": { "type": "number" }
+        "additionalProperties": {
+          "type": "number"
+        }
       },
-      "temporal": { "$ref": "#/components/schemas/TemporalConstraint" }
+      "temporal": {
+        "$ref": "#/components/schemas/TemporalConstraint"
+      }
     },
     "additionalProperties": false
   },
@@ -1079,23 +1612,39 @@
         "type": "object",
         "required": ["definition"],
         "properties": {
-          "definition": { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+          "definition": {
+            "$ref": "#/components/schemas/ProjectionDefinitionInput"
+          }
         },
         "additionalProperties": false
       },
-      { "$ref": "#/components/schemas/ProjectionDefinitionInput" }
+      {
+        "$ref": "#/components/schemas/ProjectionDefinitionInput"
+      }
     ]
   },
   "ProjectionRecord": {
     "type": "object",
     "required": ["name", "version", "definition", "created_at"],
     "properties": {
-      "name": { "type": "string" },
-      "version": { "type": "integer" },
-      "definition": { "$ref": "#/components/schemas/ProjectionDefinition" },
-      "deleted": { "type": "boolean" },
-      "created_at": { "type": "string" },
-      "created_by": { "type": "string" }
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      },
+      "definition": {
+        "$ref": "#/components/schemas/ProjectionDefinition"
+      },
+      "deleted": {
+        "type": "boolean"
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "created_by": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1103,10 +1652,14 @@
     "type": "object",
     "required": ["graph", "projections"],
     "properties": {
-      "graph": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
       "projections": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+        "items": {
+          "$ref": "#/components/schemas/ProjectionRecord"
+        }
       }
     },
     "additionalProperties": false
@@ -1115,10 +1668,14 @@
     "type": "object",
     "required": ["name", "versions"],
     "properties": {
-      "name": { "type": "string" },
+      "name": {
+        "type": "string"
+      },
       "versions": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/ProjectionRecord" }
+        "items": {
+          "$ref": "#/components/schemas/ProjectionRecord"
+        }
       }
     },
     "additionalProperties": false
@@ -1127,8 +1684,12 @@
     "type": "object",
     "required": ["name", "deleted"],
     "properties": {
-      "name": { "type": "string" },
-      "deleted": { "type": "boolean" }
+      "name": {
+        "type": "string"
+      },
+      "deleted": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -1136,8 +1697,12 @@
     "type": "object",
     "required": ["id", "type"],
     "properties": {
-      "id": { "type": "string" },
-      "type": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1145,11 +1710,21 @@
     "type": "object",
     "required": ["id", "type", "from", "to", "weight"],
     "properties": {
-      "id": { "type": "string" },
-      "type": { "type": "string" },
-      "from": { "type": "string" },
-      "to": { "type": "string" },
-      "weight": { "type": "number" }
+      "id": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "weight": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1157,32 +1732,59 @@
     "type": "object",
     "required": ["graph", "projection", "version", "revision", "digest", "nodes", "edges"],
     "properties": {
-      "graph": { "type": "string" },
-      "projection": { "type": "string" },
-      "version": { "type": "integer" },
-      "revision": { "type": "integer" },
-      "digest": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
+      "projection": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "digest": {
+        "type": "string"
+      },
       "nodes": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/ProjectionSubgraphNode" }
+        "items": {
+          "$ref": "#/components/schemas/ProjectionSubgraphNode"
+        }
       },
       "edges": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/ProjectionSubgraphEdge" }
+        "items": {
+          "$ref": "#/components/schemas/ProjectionSubgraphEdge"
+        }
       }
     },
     "additionalProperties": false
   },
-  "AliasVerdict": { "type": "string", "enum": ["same", "distinct"] },
+  "AliasVerdict": {
+    "type": "string",
+    "enum": ["same", "distinct"]
+  },
   "AliasEntry": {
     "type": "object",
     "required": ["from", "to", "verdict", "at"],
     "properties": {
-      "from": { "type": "string" },
-      "to": { "type": "string" },
-      "verdict": { "$ref": "#/components/schemas/AliasVerdict" },
-      "at": { "type": "string" },
-      "reason": { "type": "string" }
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "verdict": {
+        "$ref": "#/components/schemas/AliasVerdict"
+      },
+      "at": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1190,8 +1792,15 @@
     "type": "object",
     "required": ["graph", "entries"],
     "properties": {
-      "graph": { "type": "string" },
-      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+      "graph": {
+        "type": "string"
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AliasEntry"
+        }
+      }
     },
     "additionalProperties": false
   },
@@ -1199,27 +1808,51 @@
     "type": "object",
     "required": ["from", "to", "verdict"],
     "properties": {
-      "from": { "type": "string" },
-      "to": { "type": "string" },
-      "verdict": { "$ref": "#/components/schemas/AliasVerdict" },
-      "at": { "type": "string" },
-      "reason": { "type": ["string", "null"] }
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "verdict": {
+        "$ref": "#/components/schemas/AliasVerdict"
+      },
+      "at": {
+        "type": "string"
+      },
+      "reason": {
+        "type": ["string", "null"]
+      }
     }
   },
   "CommitAliasesRequest": {
     "type": "object",
     "required": ["entries"],
     "properties": {
-      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntryInput" } }
+      "entries": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AliasEntryInput"
+        }
+      }
     }
   },
   "CommitAliasesResponse": {
     "type": "object",
     "required": ["graph", "committed", "entries"],
     "properties": {
-      "graph": { "type": "string" },
-      "committed": { "type": "integer" },
-      "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+      "graph": {
+        "type": "string"
+      },
+      "committed": {
+        "type": "integer"
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AliasEntry"
+        }
+      }
     },
     "additionalProperties": false
   },
@@ -1227,13 +1860,27 @@
     "type": "object",
     "required": ["id", "namespace", "sessionKey", "pos", "role", "at", "text"],
     "properties": {
-      "id": { "type": "string" },
-      "namespace": { "type": "string" },
-      "sessionKey": { "type": "string" },
-      "pos": { "type": "integer" },
-      "role": { "type": "string" },
-      "at": { "type": "string" },
-      "text": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": "string"
+      },
+      "sessionKey": {
+        "type": "string"
+      },
+      "pos": {
+        "type": "integer"
+      },
+      "role": {
+        "type": "string"
+      },
+      "at": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1241,24 +1888,51 @@
     "type": "object",
     "required": ["session_key", "role", "text"],
     "properties": {
-      "id": { "type": "string" },
-      "observation_id": { "type": "string" },
-      "session_key": { "type": "string" },
-      "role": { "type": "string" },
-      "text": { "type": "string" },
-      "at": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "observation_id": {
+        "type": "string"
+      },
+      "session_key": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "at": {
+        "type": "string"
+      }
     }
   },
   "RecordSourceTurnResponse": {
     "type": "object",
     "required": ["graph", "stored", "duplicate", "filtered", "turn"],
     "properties": {
-      "graph": { "type": "string" },
-      "stored": { "type": "boolean" },
-      "duplicate": { "type": "boolean" },
-      "filtered": { "type": "boolean" },
+      "graph": {
+        "type": "string"
+      },
+      "stored": {
+        "type": "boolean"
+      },
+      "duplicate": {
+        "type": "boolean"
+      },
+      "filtered": {
+        "type": "boolean"
+      },
       "turn": {
-        "oneOf": [{ "$ref": "#/components/schemas/SourceTurn" }, { "type": "null" }]
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SourceTurn"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "additionalProperties": false
@@ -1267,25 +1941,45 @@
     "type": "object",
     "required": ["graph", "turns", "missing"],
     "properties": {
-      "graph": { "type": "string" },
-      "turns": { "type": "array", "items": { "$ref": "#/components/schemas/SourceTurn" } },
-      "missing": { "type": "array", "items": { "type": "string" } }
+      "graph": {
+        "type": "string"
+      },
+      "turns": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/SourceTurn"
+        }
+      },
+      "missing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
     },
     "additionalProperties": false
   },
   "BumpRecurrenceRequest": {
     "type": "object",
     "properties": {
-      "at": { "type": ["string", "null"] }
+      "at": {
+        "type": ["string", "null"]
+      }
     }
   },
   "RecurrenceCounters": {
     "type": "object",
     "required": ["count"],
     "properties": {
-      "count": { "type": "integer" },
-      "firstSeen": { "type": "string" },
-      "lastSeen": { "type": "string" }
+      "count": {
+        "type": "integer"
+      },
+      "firstSeen": {
+        "type": "string"
+      },
+      "lastSeen": {
+        "type": "string"
+      }
     },
     "additionalProperties": true
   },
@@ -1293,8 +1987,12 @@
     "type": "object",
     "required": ["id", "recurrence"],
     "properties": {
-      "id": { "type": "string" },
-      "recurrence": { "$ref": "#/components/schemas/RecurrenceCounters" }
+      "id": {
+        "type": "string"
+      },
+      "recurrence": {
+        "$ref": "#/components/schemas/RecurrenceCounters"
+      }
     },
     "additionalProperties": false
   },
@@ -1302,22 +2000,51 @@
     "type": "object",
     "required": ["query"],
     "properties": {
-      "query": { "type": "string" },
-      "sessions": { "type": "array", "items": { "type": "string" } },
-      "exclude_ids": { "type": "array", "items": { "type": "string" } },
-      "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-      "as_of": { "type": "string" }
+      "query": {
+        "type": "string"
+      },
+      "sessions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "exclude_ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "as_of": {
+        "type": "string"
+      }
     }
   },
   "ProvenanceCandidate": {
     "type": "object",
     "required": ["id", "score", "locator", "content", "frontmatter"],
     "properties": {
-      "id": { "type": "string" },
-      "score": { "type": "number" },
-      "locator": { "type": "string" },
-      "content": { "type": "string" },
-      "frontmatter": { "type": "object", "additionalProperties": true }
+      "id": {
+        "type": "string"
+      },
+      "score": {
+        "type": "number"
+      },
+      "locator": {
+        "type": "string"
+      },
+      "content": {
+        "type": "string"
+      },
+      "frontmatter": {
+        "type": "object",
+        "additionalProperties": true
+      }
     },
     "additionalProperties": false
   },
@@ -1325,10 +2052,21 @@
     "type": "object",
     "required": ["graph", "degraded", "candidates"],
     "properties": {
-      "graph": { "type": "string" },
-      "degraded": { "type": "boolean" },
-      "degraded_reason": { "type": "string" },
-      "candidates": { "type": "array", "items": { "$ref": "#/components/schemas/ProvenanceCandidate" } }
+      "graph": {
+        "type": "string"
+      },
+      "degraded": {
+        "type": "boolean"
+      },
+      "degraded_reason": {
+        "type": "string"
+      },
+      "candidates": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ProvenanceCandidate"
+        }
+      }
     },
     "additionalProperties": false
   },
@@ -1336,10 +2074,19 @@
     "type": "object",
     "required": ["id", "locator", "frontmatter", "content"],
     "properties": {
-      "id": { "type": "string" },
-      "locator": { "type": "string" },
-      "frontmatter": { "type": "object", "additionalProperties": true },
-      "content": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "locator": {
+        "type": "string"
+      },
+      "frontmatter": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "content": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1347,13 +2094,27 @@
     "type": "object",
     "required": ["id", "slug", "importance", "degree"],
     "properties": {
-      "id": { "type": "string" },
-      "slug": { "type": "string" },
-      "subtype": { "type": "string" },
-      "importance": { "type": "number" },
-      "validAt": { "type": "string" },
-      "invalidAt": { "type": "string" },
-      "degree": { "type": "integer" }
+      "id": {
+        "type": "string"
+      },
+      "slug": {
+        "type": "string"
+      },
+      "subtype": {
+        "type": "string"
+      },
+      "importance": {
+        "type": "number"
+      },
+      "validAt": {
+        "type": "string"
+      },
+      "invalidAt": {
+        "type": "string"
+      },
+      "degree": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1361,25 +2122,54 @@
     "type": "object",
     "required": ["graph", "asOf", "asOfMs", "corpus", "entities", "aliases"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "asOf": { "type": "string" },
-      "asOfMs": { "type": "number" },
-      "corpus": { "type": "array", "items": { "$ref": "#/components/schemas/SnapshotMemory" } },
-      "entities": { "type": "array", "items": { "$ref": "#/components/schemas/SnapshotEntity" } },
-      "aliases": { "type": "array", "items": { "$ref": "#/components/schemas/AliasEntry" } }
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "asOf": {
+        "type": "string"
+      },
+      "asOfMs": {
+        "type": "number"
+      },
+      "corpus": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/SnapshotMemory"
+        }
+      },
+      "entities": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/SnapshotEntity"
+        }
+      },
+      "aliases": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AliasEntry"
+        }
+      }
     },
     "additionalProperties": false
   },
   "GraphSeedInput": {
     "oneOf": [
-      { "type": "string" },
+      {
+        "type": "string"
+      },
       {
         "type": "object",
         "required": ["id"],
         "properties": {
-          "id": { "type": "string" },
-          "score": { "type": "number" }
+          "id": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          }
         },
         "additionalProperties": false
       }
@@ -1392,39 +2182,77 @@
       "seeds": {
         "type": "array",
         "minItems": 1,
-        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+        "items": {
+          "$ref": "#/components/schemas/GraphSeedInput"
+        }
       },
       "edge_types": {
         "type": "array",
-        "items": { "type": "string" }
+        "items": {
+          "type": "string"
+        }
       },
       "edge_weights": {
         "type": "object",
-        "additionalProperties": { "type": "number" }
+        "additionalProperties": {
+          "type": "number"
+        }
       },
       "direction": {
         "type": "string",
         "enum": ["outgoing", "incoming", "both"]
       },
-      "max_hops": { "type": "integer", "minimum": 0 },
-      "beam_width": { "type": "integer", "minimum": 1 },
-      "min_score": { "type": "number", "minimum": 0 },
-      "hop_decay": { "type": "number" },
-      "max_nodes": { "type": "integer", "minimum": 1 },
-      "max_edges": { "type": "integer", "minimum": 1 },
-      "revision": { "type": "integer", "minimum": 0 },
-      "as_of": { "type": "string" }
+      "max_hops": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "beam_width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "min_score": {
+        "type": "number",
+        "minimum": 0
+      },
+      "hop_decay": {
+        "type": "number"
+      },
+      "max_nodes": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "max_edges": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "as_of": {
+        "type": "string"
+      }
     }
   },
   "GraphTraversalHit": {
     "type": "object",
     "required": ["id", "score", "hops"],
     "properties": {
-      "id": { "type": "string" },
-      "score": { "type": "number" },
-      "hops": { "type": "integer" },
-      "via": { "type": "string" },
-      "from": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "score": {
+        "type": "number"
+      },
+      "hops": {
+        "type": "integer"
+      },
+      "via": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1442,15 +2270,39 @@
       "evicted_by_beam"
     ],
     "properties": {
-      "deepest_hop": { "type": "integer" },
-      "exhausted": { "type": "boolean" },
-      "nodes_visited": { "type": "integer" },
-      "edges_walked": { "type": "integer" },
-      "skipped_by_max_nodes": { "type": "integer" },
-      "capped_by_max_nodes": { "type": "integer" },
-      "stopped_by_max_edges": { "type": "boolean" },
-      "culled_by_score": { "type": "array", "items": { "type": "integer" } },
-      "evicted_by_beam": { "type": "array", "items": { "type": "integer" } }
+      "deepest_hop": {
+        "type": "integer"
+      },
+      "exhausted": {
+        "type": "boolean"
+      },
+      "nodes_visited": {
+        "type": "integer"
+      },
+      "edges_walked": {
+        "type": "integer"
+      },
+      "skipped_by_max_nodes": {
+        "type": "integer"
+      },
+      "capped_by_max_nodes": {
+        "type": "integer"
+      },
+      "stopped_by_max_edges": {
+        "type": "boolean"
+      },
+      "culled_by_score": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "evicted_by_beam": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      }
     },
     "additionalProperties": false
   },
@@ -1458,14 +2310,24 @@
     "type": "object",
     "required": ["graph", "revision", "as_of", "hits", "telemetry"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "as_of": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "as_of": {
+        "type": "string"
+      },
       "hits": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphTraversalHit" }
+        "items": {
+          "$ref": "#/components/schemas/GraphTraversalHit"
+        }
       },
-      "telemetry": { "$ref": "#/components/schemas/GraphTraversalTelemetry" }
+      "telemetry": {
+        "$ref": "#/components/schemas/GraphTraversalTelemetry"
+      }
     },
     "additionalProperties": false
   },
@@ -1473,35 +2335,71 @@
     "type": "object",
     "required": ["from", "to"],
     "properties": {
-      "from": { "type": "string" },
-      "to": { "type": "string" },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
       "edge_types": {
         "type": "array",
-        "items": { "type": "string" }
+        "items": {
+          "type": "string"
+        }
       },
       "edge_weights": {
         "type": "object",
-        "additionalProperties": { "type": "number" }
+        "additionalProperties": {
+          "type": "number"
+        }
       },
       "direction": {
         "type": "string",
         "enum": ["outgoing", "incoming", "both"]
       },
-      "max_hops": { "type": "integer", "minimum": 0 },
-      "max_nodes": { "type": "integer", "minimum": 1 },
-      "max_edges": { "type": "integer", "minimum": 1 },
-      "revision": { "type": "integer", "minimum": 0 },
-      "as_of": { "type": "string" }
+      "max_hops": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "max_nodes": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "max_edges": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "as_of": {
+        "type": "string"
+      }
     }
   },
   "GraphPath": {
     "type": "object",
     "required": ["nodes", "via", "hops", "score"],
     "properties": {
-      "nodes": { "type": "array", "items": { "type": "string" } },
-      "via": { "type": "array", "items": { "type": "string" } },
-      "hops": { "type": "integer" },
-      "score": { "type": "number" }
+      "nodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "via": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "hops": {
+        "type": "integer"
+      },
+      "score": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1509,12 +2407,25 @@
     "type": "object",
     "required": ["graph", "revision", "as_of", "found"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "as_of": { "type": "string" },
-      "found": { "type": "boolean" },
-      "path": { "$ref": "#/components/schemas/GraphPath" },
-      "reason": { "type": "string", "enum": ["unreachable", "budget_spent"] }
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "as_of": {
+        "type": "string"
+      },
+      "found": {
+        "type": "boolean"
+      },
+      "path": {
+        "$ref": "#/components/schemas/GraphPath"
+      },
+      "reason": {
+        "type": "string",
+        "enum": ["unreachable", "budget_spent"]
+      }
     },
     "additionalProperties": false
   },
@@ -1525,36 +2436,67 @@
       "seeds": {
         "type": "array",
         "minItems": 1,
-        "items": { "$ref": "#/components/schemas/GraphSeedInput" }
+        "items": {
+          "$ref": "#/components/schemas/GraphSeedInput"
+        }
       },
       "edge_types": {
         "type": "array",
-        "items": { "type": "string" }
+        "items": {
+          "type": "string"
+        }
       },
       "edge_weights": {
         "type": "object",
-        "additionalProperties": { "type": "number" }
+        "additionalProperties": {
+          "type": "number"
+        }
       },
       "direction": {
         "type": "string",
         "enum": ["outgoing", "incoming", "both"]
       },
-      "damping": { "type": "number" },
-      "tolerance": { "type": "number" },
-      "max_iters": { "type": "integer", "minimum": 0 },
-      "max_nodes": { "type": "integer", "minimum": 1 },
-      "max_edges": { "type": "integer", "minimum": 1 },
-      "limit": { "type": "integer", "minimum": 1 },
-      "revision": { "type": "integer", "minimum": 0 },
-      "as_of": { "type": "string" }
+      "damping": {
+        "type": "number"
+      },
+      "tolerance": {
+        "type": "number"
+      },
+      "max_iters": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "max_nodes": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "max_edges": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "as_of": {
+        "type": "string"
+      }
     }
   },
   "GraphPageRankScore": {
     "type": "object",
     "required": ["id", "score"],
     "properties": {
-      "id": { "type": "string" },
-      "score": { "type": "number" }
+      "id": {
+        "type": "string"
+      },
+      "score": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1562,14 +2504,26 @@
     "type": "object",
     "required": ["graph", "revision", "as_of", "iterations", "converged", "scores"],
     "properties": {
-      "graph": { "type": "string" },
-      "revision": { "type": "integer" },
-      "as_of": { "type": "string" },
-      "iterations": { "type": "integer" },
-      "converged": { "type": "boolean" },
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "as_of": {
+        "type": "string"
+      },
+      "iterations": {
+        "type": "integer"
+      },
+      "converged": {
+        "type": "boolean"
+      },
       "scores": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/GraphPageRankScore" }
+        "items": {
+          "$ref": "#/components/schemas/GraphPageRankScore"
+        }
       }
     },
     "additionalProperties": false
@@ -1577,14 +2531,30 @@
   "CommunityRunRequest": {
     "type": "object",
     "properties": {
-      "revision": { "type": "integer" },
-      "projection": { "type": "string" },
-      "projection_version": { "type": "integer" },
-      "resolution": { "type": "number" },
-      "max_iterations": { "type": "integer" },
-      "max_nodes": { "type": "integer" },
-      "max_edges": { "type": "integer" },
-      "seed": { "type": "integer" }
+      "revision": {
+        "type": "integer"
+      },
+      "projection": {
+        "type": "string"
+      },
+      "projection_version": {
+        "type": "integer"
+      },
+      "resolution": {
+        "type": "number"
+      },
+      "max_iterations": {
+        "type": "integer"
+      },
+      "max_nodes": {
+        "type": "integer"
+      },
+      "max_edges": {
+        "type": "integer"
+      },
+      "seed": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1592,9 +2562,15 @@
     "type": "object",
     "required": ["level", "community_count", "modularity"],
     "properties": {
-      "level": { "type": "integer" },
-      "community_count": { "type": "integer" },
-      "modularity": { "type": "number" }
+      "level": {
+        "type": "integer"
+      },
+      "community_count": {
+        "type": "integer"
+      },
+      "modularity": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1614,20 +2590,49 @@
       "created_at"
     ],
     "properties": {
-      "id": { "type": "string" },
-      "graph": { "type": "string" },
-      "run_key": { "type": "string" },
-      "revision": { "type": "integer" },
-      "projection": { "type": "string" },
-      "projection_version": { "type": "integer" },
-      "parameters": { "type": "object", "additionalProperties": true },
-      "seed": { "type": "integer" },
-      "node_count": { "type": "integer" },
-      "edge_count": { "type": "integer" },
-      "level_count": { "type": "integer" },
-      "capped": { "type": "boolean" },
-      "created_at": { "type": "string" },
-      "created_by": { "type": "string" }
+      "id": {
+        "type": "string"
+      },
+      "graph": {
+        "type": "string"
+      },
+      "run_key": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "projection": {
+        "type": "string"
+      },
+      "projection_version": {
+        "type": "integer"
+      },
+      "parameters": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "node_count": {
+        "type": "integer"
+      },
+      "edge_count": {
+        "type": "integer"
+      },
+      "level_count": {
+        "type": "integer"
+      },
+      "capped": {
+        "type": "boolean"
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "created_by": {
+        "type": "string"
+      }
     },
     "additionalProperties": false
   },
@@ -1648,24 +2653,57 @@
       "levels"
     ],
     "properties": {
-      "id": { "type": "string" },
-      "graph": { "type": "string" },
-      "run_key": { "type": "string" },
-      "revision": { "type": "integer" },
-      "projection": { "type": "string" },
-      "projection_version": { "type": "integer" },
-      "parameters": { "type": "object", "additionalProperties": true },
-      "seed": { "type": "integer" },
-      "node_count": { "type": "integer" },
-      "edge_count": { "type": "integer" },
-      "level_count": { "type": "integer" },
-      "capped": { "type": "boolean" },
-      "created_at": { "type": "string" },
-      "created_by": { "type": "string" },
-      "cached": { "type": "boolean" },
+      "id": {
+        "type": "string"
+      },
+      "graph": {
+        "type": "string"
+      },
+      "run_key": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "projection": {
+        "type": "string"
+      },
+      "projection_version": {
+        "type": "integer"
+      },
+      "parameters": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "node_count": {
+        "type": "integer"
+      },
+      "edge_count": {
+        "type": "integer"
+      },
+      "level_count": {
+        "type": "integer"
+      },
+      "capped": {
+        "type": "boolean"
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "created_by": {
+        "type": "string"
+      },
+      "cached": {
+        "type": "boolean"
+      },
       "levels": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityLevelSummary" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityLevelSummary"
+        }
       }
     },
     "additionalProperties": false
@@ -1674,10 +2712,14 @@
     "type": "object",
     "required": ["graph", "runs"],
     "properties": {
-      "graph": { "type": "string" },
+      "graph": {
+        "type": "string"
+      },
       "runs": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityRunRecord" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityRunRecord"
+        }
       }
     },
     "additionalProperties": false
@@ -1686,9 +2728,15 @@
     "type": "object",
     "required": ["graph", "id", "deleted"],
     "properties": {
-      "graph": { "type": "string" },
-      "id": { "type": "string" },
-      "deleted": { "type": "boolean" }
+      "graph": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "deleted": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -1696,9 +2744,15 @@
     "type": "object",
     "required": ["graph", "id", "cancelled"],
     "properties": {
-      "graph": { "type": "string" },
-      "id": { "type": "string" },
-      "cancelled": { "type": "boolean" }
+      "graph": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "cancelled": {
+        "type": "boolean"
+      }
     },
     "additionalProperties": false
   },
@@ -1706,9 +2760,15 @@
     "type": "object",
     "required": ["community_id", "size"],
     "properties": {
-      "community_id": { "type": "integer" },
-      "size": { "type": "integer" },
-      "parent_community_id": { "type": "integer" }
+      "community_id": {
+        "type": "integer"
+      },
+      "size": {
+        "type": "integer"
+      },
+      "parent_community_id": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1716,12 +2776,20 @@
     "type": "object",
     "required": ["level", "community_count", "modularity", "communities"],
     "properties": {
-      "level": { "type": "integer" },
-      "community_count": { "type": "integer" },
-      "modularity": { "type": "number" },
+      "level": {
+        "type": "integer"
+      },
+      "community_count": {
+        "type": "integer"
+      },
+      "modularity": {
+        "type": "number"
+      },
       "communities": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunitySummaryItem" }
+        "items": {
+          "$ref": "#/components/schemas/CommunitySummaryItem"
+        }
       }
     },
     "additionalProperties": false
@@ -1730,12 +2798,20 @@
     "type": "object",
     "required": ["graph", "run_id", "revision", "levels"],
     "properties": {
-      "graph": { "type": "string" },
-      "run_id": { "type": "string" },
-      "revision": { "type": "integer" },
+      "graph": {
+        "type": "string"
+      },
+      "run_id": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
       "levels": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityLevelDetail" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityLevelDetail"
+        }
       }
     },
     "additionalProperties": false
@@ -1744,9 +2820,15 @@
     "type": "object",
     "required": ["level", "node_id", "community_id"],
     "properties": {
-      "level": { "type": "integer" },
-      "node_id": { "type": "string" },
-      "community_id": { "type": "integer" }
+      "level": {
+        "type": "integer"
+      },
+      "node_id": {
+        "type": "string"
+      },
+      "community_id": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1754,13 +2836,23 @@
     "type": "object",
     "required": ["graph", "run_id", "revision", "members"],
     "properties": {
-      "graph": { "type": "string" },
-      "run_id": { "type": "string" },
-      "revision": { "type": "integer" },
-      "level": { "type": "integer" },
+      "graph": {
+        "type": "string"
+      },
+      "run_id": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "level": {
+        "type": "integer"
+      },
       "members": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityMemberRecord" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityMemberRecord"
+        }
       }
     },
     "additionalProperties": false
@@ -1769,11 +2861,21 @@
     "type": "object",
     "required": ["run_id", "revision", "level", "community_count", "node_count"],
     "properties": {
-      "run_id": { "type": "string" },
-      "revision": { "type": "integer" },
-      "level": { "type": "integer" },
-      "community_count": { "type": "integer" },
-      "node_count": { "type": "integer" }
+      "run_id": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer"
+      },
+      "level": {
+        "type": "integer"
+      },
+      "community_count": {
+        "type": "integer"
+      },
+      "node_count": {
+        "type": "integer"
+      }
     },
     "additionalProperties": false
   },
@@ -1781,12 +2883,24 @@
     "type": "object",
     "required": ["from_community", "to_community", "shared_nodes", "from_size", "to_size", "jaccard"],
     "properties": {
-      "from_community": { "type": "integer" },
-      "to_community": { "type": "integer" },
-      "shared_nodes": { "type": "integer" },
-      "from_size": { "type": "integer" },
-      "to_size": { "type": "integer" },
-      "jaccard": { "type": "number" }
+      "from_community": {
+        "type": "integer"
+      },
+      "to_community": {
+        "type": "integer"
+      },
+      "shared_nodes": {
+        "type": "integer"
+      },
+      "from_size": {
+        "type": "integer"
+      },
+      "to_size": {
+        "type": "integer"
+      },
+      "jaccard": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1798,10 +2912,24 @@
         "type": "string",
         "enum": ["continued", "split", "merged", "born", "dissolved"]
       },
-      "from_communities": { "type": "array", "items": { "type": "integer" } },
-      "to_communities": { "type": "array", "items": { "type": "integer" } },
-      "shared_nodes": { "type": "integer" },
-      "jaccard": { "type": "number" }
+      "from_communities": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "to_communities": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      },
+      "shared_nodes": {
+        "type": "integer"
+      },
+      "jaccard": {
+        "type": "number"
+      }
     },
     "additionalProperties": false
   },
@@ -1809,19 +2937,41 @@
     "type": "object",
     "required": ["graph", "from", "to", "shared_node_count", "added_nodes", "removed_nodes", "overlaps", "events"],
     "properties": {
-      "graph": { "type": "string" },
-      "from": { "$ref": "#/components/schemas/CommunityEvolutionRunRef" },
-      "to": { "$ref": "#/components/schemas/CommunityEvolutionRunRef" },
-      "shared_node_count": { "type": "integer" },
-      "added_nodes": { "type": "array", "items": { "type": "string" } },
-      "removed_nodes": { "type": "array", "items": { "type": "string" } },
+      "graph": {
+        "type": "string"
+      },
+      "from": {
+        "$ref": "#/components/schemas/CommunityEvolutionRunRef"
+      },
+      "to": {
+        "$ref": "#/components/schemas/CommunityEvolutionRunRef"
+      },
+      "shared_node_count": {
+        "type": "integer"
+      },
+      "added_nodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "removed_nodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "overlaps": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityOverlapRecord" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityOverlapRecord"
+        }
       },
       "events": {
         "type": "array",
-        "items": { "$ref": "#/components/schemas/CommunityEventRecord" }
+        "items": {
+          "$ref": "#/components/schemas/CommunityEventRecord"
+        }
       }
     },
     "additionalProperties": false

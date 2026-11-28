@@ -3,7 +3,7 @@
 BFM separates ingestion from the graph engine. The engine validates incoming items, persists them to the ingest queue, and returns immediately. Extraction, turn buffering, document chunking, and entity resolution run outside the engine in `bfm-worker`, which writes results back over HTTP using `POST /v1/graphs/{graph}/mutate` and the graph-scoped worker helper routes.
 
 - When you run `bfm serve`, the CLI locates `bfm-worker` (via `BFM_WORKER_BIN`, next to the `bfm` binary, or on `PATH`) and spawns it automatically.
-- When you run `bfm serve --no-worker`, no worker starts. Queue-backed routes (`POST /v1/turns`, `POST /v1/ingest`, `POST /v1/imports`, `POST /v1/ingest-queue/retry`) return `503` (`unavailable`: `worker not running`), and `POST /v1/ingest/stream` rejects lines with reason `unavailable`.
+- When you run `bfm serve --no-worker`, no worker starts. Queue-backed routes (`POST /v1/turns`, `POST /v1/ingest`) return `503` (`unavailable`: `worker not running`), and `POST /v1/ingest/stream` rejects lines with reason `unavailable`.
 - In self-hosted or multi-process setups, run `bfm-worker` as a standalone process pointing at the engine URL and PostgreSQL database.
 
 Harness hooks and the ACLP endpoint (`listen_port + 1`) use the same queue via `POST /v1/turns` or ACLP `input.submitted`. There is no source registry: `source` is a free-text label on each item, and access uses the same bearer token as other routes.

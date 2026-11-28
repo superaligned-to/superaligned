@@ -531,7 +531,7 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_scopes_gate_traversal_paths_and_pagerank_per_graph() {
+async fn read_scopes_control_traversal_paths_and_pagerank_per_graph() {
     let admin_tok = "adm-aaaa111111111111111111111111111111111111";
     let read_x_tok = "rdx-bbbb222222222222222222222222222222222222";
     let write_x_only = "wrx-cccc333333333333333333333333333333333333";

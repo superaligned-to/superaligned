@@ -152,7 +152,7 @@ async fn watermark(mark: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Scrubs lines matching `rewrite` across either a single-document state
 /// payload (`lo == 0`) or streamed rows (`lo > 0`).
@@ -160,7 +160,7 @@ pub(crate) async fn scrub_stream(
     target: &Path,
     rewrite: &(dyn Fn(&str) -> Verdict + Sync),
 ) -> Result<(), StoreError> {
-    let _turn = GATE.lock().await;
+    let _turn = SWEEP_LOCK.lock().await;
     let Ok((store, key)) = state_resource(target) else {
         return Ok(());
     };
@@ -212,7 +212,7 @@ pub(crate) async fn sweep(
     mark: &Path,
     plan: &Plan<'_>,
 ) -> Result<Counts, StoreError> {
-    let _turn = GATE.lock().await;
+    let _turn = SWEEP_LOCK.lock().await;
     let (store, key) = state_resource(target)?;
     let Some((lo, hi)) = store.stream_bounds(&key).await? else {
         return Ok(Counts::default());
