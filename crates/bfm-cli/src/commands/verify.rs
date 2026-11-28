@@ -376,18 +376,7 @@ async fn embed_route(cfg: &Config, deps: &Deps<'_>) -> Outcome {
             &format!("the model returns {width} dimensions but embedding_dimensions is {d}"),
         );
     }
-    let mut said = format!("{width} dimensions");
-    if deps.opts.ollama_keep_alive
-        && let Some(w) = super::doctor::ollama::keep_alive_warning(
-            &cfg.embedding_base_url,
-            &cfg.embedding_model,
-            (deps.opts.now)(),
-        )
-        .await
-    {
-        said.push_str(&format!("; warning: {w}"));
-    }
-    Outcome::Verified(said)
+    Outcome::Verified(format!("{width} dimensions"))
 }
 
 pub struct Run {

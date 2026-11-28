@@ -20,7 +20,6 @@ use crate::sys::Sys;
 use crate::sys::now_ms;
 
 pub mod harness;
-pub mod ollama;
 pub mod probe;
 pub mod profiles;
 pub mod storage;
@@ -349,7 +348,7 @@ async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> 
     if ready {
         return Ok(Vec::new());
     }
-    crate::commands::postgres::run_install(&l).await
+    crate::pg_embedded::run_install(&l).await
 }
 
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {

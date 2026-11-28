@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use bfm_cli::backend::open_backend;
 use bfm_cli::dispatch::main_fn;
 use bfm_cli::pg_embedded::pins::{self, Pin};
 use bfm_cli::pg_embedded::target::{host, target};
@@ -187,9 +186,6 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
             assert!(conf.contains("listen_addresses = '127.0.0.1'"), "{conf}");
         }
     }
-
-    let backend = open_backend(&cfg).await.unwrap_or_else(|e| panic!("{e}"));
-    backend.close().await;
 
     let store = bfm_store::postgres::open_postgres_storage(bfm_store::postgres::PostgresOptions {
         url: first.dsn.clone(),

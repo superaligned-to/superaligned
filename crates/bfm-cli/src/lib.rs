@@ -2,7 +2,6 @@
 #![recursion_limit = "512"]
 
 pub mod args;
-pub mod backend;
 pub mod commands;
 pub mod daemon;
 pub mod dispatch;
@@ -17,7 +16,6 @@ pub mod prompt;
 pub mod result;
 pub mod server_guard;
 pub mod sys;
-pub mod tree;
 
 use std::io::Write as _;
 

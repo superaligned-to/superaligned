@@ -17,10 +17,9 @@ use super::init_plan::{
     storage_labels, validate_built_config, validate_dimensions, validate_postgres_url,
     validate_url,
 };
-use super::postgres::{host_pin, run_install};
 use crate::args::{has, index_of};
 use crate::harness::aclp_cli::on_path;
-use crate::pg_embedded::{Layout, ensure_running, read_install};
+use crate::pg_embedded::{Layout, ensure_running, host_pin, read_install, run_install};
 use crate::prompt::{PromptCancelled, can_prompt, cancelled, current_io, missing_flags};
 use crate::result::CommandResult;
 use crate::server_guard::{locked, serve_lock_path};

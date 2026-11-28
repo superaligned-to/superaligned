@@ -209,69 +209,23 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
 }
 
 #[tokio::test]
-async fn the_store_commands_refuse_bad_arguments_with_their_usage() {
-    let ws = workspace();
-    let cfg = ws.cfg();
-    for (cmd, bad, usage) in [
-        ("ingest-log", "--limit", "usage: bfm ingest-log"),
-        ("export", "--bogus", "usage: bfm export"),
-        ("purge", "--bogus", "usage: bfm purge"),
-    ] {
-        let r = ws.run(&[cmd, bad, "--config", &cfg]).await;
-        assert_eq!(r.exit_code, 1, "{cmd}");
-        assert!(joined(&r.err).contains(usage), "{cmd}: {:?}", r.err);
-    }
-    let short = ws
-        .run(&["purge", "--older-than", "3", "--config", &cfg])
-        .await;
-    assert!(joined(&short.err).contains("at least 30"));
-    let inverted = ws
-        .run(&[
-            "ingest-log",
-            "--since",
-            "2026-02-01",
-            "--until",
-            "2026-01-01",
-            "--config",
-            &cfg,
-        ])
-        .await;
-    assert!(joined(&inverted.err).contains("--until is before --since"));
-}
-
-#[tokio::test]
-async fn export_writes_a_header_and_a_private_file() {
-    let ws = workspace();
-    let cfg = ws.cfg();
-    let out = ws.run(&["export", "--config", &cfg]).await;
-    assert_eq!(out.exit_code, 0, "{:?}", out.err);
-    assert_eq!(out.out.len(), 1);
-    assert!(
-        out.out[0].starts_with(r#"{"type":"export-header","tool":"memory","version":1,"at":""#)
-    );
-    let file = ws.dir.path().join("out.jsonl");
-    let to_file = ws
-        .run(&["export", "--out", &file.to_string_lossy(), "--config", &cfg])
-        .await;
-    assert_eq!(to_file.exit_code, 0);
-    assert!(to_file.out.is_empty());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&file)
-            .map(|m| m.permissions().mode() & 0o777)
-            .unwrap_or(0);
-        assert_eq!(mode, 0o600);
-    }
-    let empty = ws.run(&["ingest-log", "--config", &cfg]).await;
-    assert_eq!((empty.exit_code, empty.out.len()), (0, 0));
-}
-
-#[tokio::test]
 async fn removed_commands_are_unknown() {
     let ws = workspace();
     let cfg = ws.cfg();
-    for command in ["queue", "upgrade"] {
+    for command in [
+        "queue",
+        "upgrade",
+        "memories",
+        "sources",
+        "purge",
+        "export",
+        "embeddings",
+        "ingest-log",
+        "ingest-queue",
+        "alias",
+        "postgres",
+        "openapi",
+    ] {
         let res = ws.run(&[command, "--config", &cfg]).await;
         assert_eq!(res.exit_code, 1, "{command}");
         assert!(
@@ -294,45 +248,6 @@ async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
     let init = ws.run(&["init"]).await;
     assert_eq!(init.exit_code, 1);
     assert!(joined(&init.err).contains("needs a terminal to ask questions"));
-}
-
-#[tokio::test]
-async fn an_unpinned_fresh_install_needs_postgres() {
-    let ws = workspace();
-    let cfg = ws.cfg();
-    let d = ws.dir.path().display().to_string();
-    let unpinned = format!("data_dir = \"{d}/data\"\nembedding_api_key = \"sk-test\"\n");
-    let _ = std::fs::write(&cfg, &unpinned);
-    let fresh = ws.run(&["export", "--config", &cfg]).await;
-    assert_eq!(fresh.exit_code, 1);
-    assert!(
-        joined(&fresh.err).contains("bfm postgres install"),
-        "{:?}",
-        fresh.err
-    );
-    assert!(!ws.home.path().join(".bfm/postgres/dist").exists());
-}
-
-#[tokio::test]
-async fn postgres_status_reports_a_missing_install() {
-    let ws = workspace();
-    let cfg = ws.cfg();
-    let st = ws.run(&["postgres", "status", "--config", &cfg]).await;
-    assert_eq!(st.exit_code, 0, "{st:?}");
-    assert!(
-        joined(&st.out).contains(&format!(
-            "cluster directory: {}",
-            ws.dir.path().join("data/postgres").display()
-        )),
-        "{st:?}"
-    );
-    assert!(joined(&st.out).contains("bfm postgres install"), "{st:?}");
-    let bad = ws.run(&["postgres", "--config", &cfg]).await;
-    assert_eq!(bad.exit_code, 1);
-    assert!(joined(&bad.err).contains("install|status|upgrade"));
-    let up = ws.run(&["postgres", "upgrade", "--config", &cfg]).await;
-    assert_eq!(up.exit_code, 1);
-    assert!(joined(&up.err).contains("not installed"), "{up:?}");
 }
 
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {

@@ -1,22 +1,12 @@
-pub mod alias;
 pub mod backup;
 pub mod doctor;
-pub mod embeddings;
-pub mod export;
 pub mod ingest;
-pub mod ingest_log;
-pub mod ingest_queue;
 pub mod init;
 pub mod init_agent;
 pub mod init_plan;
 pub mod install;
-pub mod memories;
-pub mod openapi;
-pub mod postgres;
-pub mod purge;
 pub mod serve;
 pub mod service;
-pub mod sources;
 pub mod store_write;
 pub mod systemd;
 #[cfg(test)]

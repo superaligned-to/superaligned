@@ -11,16 +11,13 @@ use crate::result::CommandResult;
 use crate::server_guard::{Guard, busy, real_launchd, serve_lock_path};
 use crate::sys::{Sys, now_ms};
 
-pub mod allow;
 pub mod bundle;
 pub mod schedule;
 pub mod side;
-pub mod units;
-pub mod verify;
 
+use bfm_service::backup::verify::{compare, digest};
 use bundle::{Manifest, TmpDir, fetch, fetch_dump, manifest};
 use side::{Side, open_side, source_of};
-use verify::{compare, digest};
 
 pub const USAGE: &str =
     "usage: bfm backup now | list | verify <id> | restore <id> [--into <config>] [--dry-run]";

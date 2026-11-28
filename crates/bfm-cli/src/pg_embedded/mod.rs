@@ -376,6 +376,30 @@ pub async fn install(
     Ok(out)
 }
 
+pub fn host_pin() -> Result<Pin, String> {
+    let t = target::target(&target::host())?;
+    pins::pin(t).ok_or_else(|| format!("no PostgreSQL pin for {t}"))
+}
+
+pub fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+pub async fn run_install(l: &Layout) -> Result<Vec<String>, String> {
+    let pin = host_pin()?;
+    if !dist::installed(&l.dist(pin.version, pin.target)) {
+        eprintln!(
+            "downloading PostgreSQL {} for {} ({} MB)",
+            pin.version,
+            pin.target,
+            pin.size / 1_000_000
+        );
+    }
+    install(l, &pin, &http_client()?).await
+}
+
 pub async fn resolve(cfg: &mut Config, home: &str) -> Result<Option<Running>, String> {
     if cfg.storage_driver != StorageDriver::PostgresEmbedded {
         return Ok(None);

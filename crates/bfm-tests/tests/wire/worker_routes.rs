@@ -1,6 +1,5 @@
 #![recursion_limit = "256"]
 
-use bfm_cli::commands::alias::run_alias;
 use bfm_core::access::token_hash;
 use bfm_core::compat::Env;
 use bfm_core::correction::{CorrectionCandidate, pick_target};
@@ -100,7 +99,7 @@ async fn worker_routes_cover_aliases_source_turns_recurrence_provenance_and_snap
     .await;
     assert_eq!(status, 201);
 
-    // 1. Aliases log read & commit + `bfm alias` CLI over HTTP (including graph isolation).
+    // 1. Aliases log read & commit (including graph isolation).
     let (status, empty_aliases) = req(port, "GET", "/v1/graphs/alpha_w/aliases", None, None).await;
     assert_eq!(status, 200);
     assert_eq!(empty_aliases["entries"], json!([]));
@@ -148,44 +147,6 @@ async fn worker_routes_cover_aliases_source_turns_recurrence_provenance_and_snap
     let (status, def_listed) = req(port, "GET", "/v1/graphs/default/aliases", None, None).await;
     assert_eq!(status, 200);
     assert_eq!(def_listed["entries"], json!([]));
-
-    let cli_cfg =
-        parse_config(&json!({}), &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e}"));
-    let url = format!("http://127.0.0.1:{port}");
-    let cli_list = run_alias(
-        &cli_cfg,
-        &[
-            "list".to_owned(),
-            "--graph".to_owned(),
-            "alpha_w".to_owned(),
-            "--url".to_owned(),
-            url.clone(),
-        ],
-    )
-    .await;
-    assert_eq!(cli_list.exit_code, 0, "{:?}", cli_list.err);
-    assert!(
-        cli_list.out[0].starts_with("auth_svc -> library:auth0\t"),
-        "{:?}",
-        cli_list.out
-    );
-    let cli_rm = run_alias(
-        &cli_cfg,
-        &[
-            "remove".to_owned(),
-            "auth_svc".to_owned(),
-            "--graph".to_owned(),
-            "alpha_w".to_owned(),
-            "--url".to_owned(),
-            url.clone(),
-        ],
-    )
-    .await;
-    assert_eq!(cli_rm.exit_code, 0, "{:?}", cli_rm.err);
-    assert_eq!(
-        cli_rm.out,
-        ["removed auth_svc; restored auth_svc -> service:auth"]
-    );
 
     // 2. Source-turn write, dedup, screening, and lookup.
     let (status, t1) = req(
@@ -427,15 +388,15 @@ async fn worker_routes_cover_aliases_source_turns_recurrence_provenance_and_snap
     assert_eq!(status, 200, "{snap:?}");
     assert_eq!(snap["graph"], "alpha_w");
     assert_eq!(snap["corpus"].as_array().map(Vec::len), Some(2));
-    assert_eq!(snap["aliases"].as_array().map(Vec::len), Some(4));
+    assert_eq!(snap["aliases"].as_array().map(Vec::len), Some(2));
     let slugs: Vec<&str> = snap["entities"]
         .as_array()
         .unwrap_or_else(|| panic!("entities"))
         .iter()
         .filter_map(|e| e["slug"].as_str())
         .collect();
-    // Remember CLI remove restored `auth_svc -> service:auth`, so canonical entity slug is `service:auth`!
-    assert!(slugs.contains(&"service:auth"), "{slugs:?}");
+    // Latest alias mapped `auth_svc -> library:auth0`.
+    assert!(slugs.contains(&"library:auth0"), "{slugs:?}");
     assert!(slugs.contains(&"redis_staging"), "{slugs:?}");
 
     live.stop().await;

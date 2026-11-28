@@ -12,12 +12,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_cli::commands::backup::bundle::{create_from, manifest, restore_into};
 use bfm_cli::commands::backup::side::Side;
-use bfm_cli::commands::backup::units::{Opts, copy, preflight};
-use bfm_cli::commands::backup::verify::{Digest, compare, digest};
 use bfm_cli::sys::Sys;
-use bfm_cli::tree;
 use bfm_core::compat::Env;
 use bfm_core::json::num;
+use bfm_service::backup::tree;
+use bfm_service::backup::units::{Opts, copy, preflight};
+use bfm_service::backup::verify::{Digest, compare, digest};
 use bfm_service::config::{Config, parse_config};
 use bfm_service::ingest_log::sweep::sweep_logs;
 use bfm_service::settings::SECRET_KEYS;
