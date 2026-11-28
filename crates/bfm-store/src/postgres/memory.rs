@@ -188,8 +188,7 @@ impl Backend {
                     "Memory id already belongs to another namespace",
                 ));
             }
-            self.put_record(before.as_ref(), &after).await?;
-            self.stats_delta(before.as_ref(), Some(&after)).await
+            self.put_record(before.as_ref(), &after).await
         })
         .await?;
         Ok(PathBuf::from(after.locator))
@@ -234,7 +233,6 @@ impl Backend {
                 content: before.content.clone(),
             };
             self.put_record(Some(&before), &after).await?;
-            self.stats_delta(Some(&before), Some(&after)).await?;
             Ok(Some(after))
         })
         .await
@@ -277,10 +275,6 @@ impl Backend {
                 content: write.content.trim().to_owned(),
             };
             self.put_record(Some(&current), &after).await?;
-            self.lock_stats_namespaces(current_namespace, namespace)
-                .await?;
-            self.stats_delta(Some(&current), None).await?;
-            self.stats_delta(None, Some(&after)).await?;
             Ok(after)
         })
         .await
@@ -300,8 +294,7 @@ impl Backend {
                 before: graph_facts(&before).as_ref(),
                 after: None,
             })
-            .await?;
-            self.stats_delta(Some(&before), None).await
+            .await
         })
         .await
     }

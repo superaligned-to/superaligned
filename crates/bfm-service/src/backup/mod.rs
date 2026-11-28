@@ -22,7 +22,6 @@ use bfm_store::port::StoreError;
 use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage_backed};
 use bfm_store::upgrade::{Backup, Old};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone, Timelike as _, Utc};
-use serde_json::Value;
 
 use crate::config::{BackupDriver, Config};
 
@@ -99,18 +98,6 @@ pub fn default_root(data_dir: &str) -> String {
         .into_owned()
 }
 
-/// The sink the effective settings name, from their read-only
-/// `backup_driver`, `backup_dir` and `data_dir`. Absent means off.
-pub fn sink_of_settings(
-    driver: Option<&str>,
-    dir: Option<&str>,
-    data_dir: &str,
-) -> Result<Option<SharedSink>, String> {
-    let driver = BackupDriver::parse(driver.unwrap_or("none")).unwrap_or(BackupDriver::None);
-    let root = dir.map_or_else(|| default_root(data_dir), str::to_owned);
-    sink_of(driver, &root)
-}
-
 static UP_SINCE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
 
 /// No backup in [`STALE_MS`]; a process that has never seen one waits as
@@ -122,45 +109,6 @@ pub fn stale(last: Option<f64>, now: f64) -> bool {
         Some(at) => now - at > STALE_MS,
         None => now - since > STALE_MS,
     }
-}
-
-/// The `backup` block of `ingest_health`.
-pub async fn health(sink: Result<Option<SharedSink>, String>, now: f64) -> Value {
-    let sink = match sink {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            return Value::Object(
-                vec![("enabled".to_owned(), Value::Bool(false))]
-                    .into_iter()
-                    .collect(),
-            );
-        }
-        Err(e) => {
-            return Value::Object(
-                vec![
-                    ("enabled".to_owned(), Value::Bool(true)),
-                    ("error".to_owned(), Value::String(e)),
-                ]
-                .into_iter()
-                .collect(),
-            );
-        }
-    };
-    let last = last_backup_ms(&sink, now).await;
-    Value::Object(
-        vec![
-            ("enabled".to_owned(), Value::Bool(true)),
-            ("sink".to_owned(), Value::String(sink.describe())),
-            (
-                "lastBackupAt".to_owned(),
-                last.and_then(bfm_core::iso_instant)
-                    .map_or(Value::Null, Value::String),
-            ),
-            ("stale".to_owned(), Value::Bool(stale(last, now))),
-        ]
-        .into_iter()
-        .collect(),
-    )
 }
 
 /// The UTC timestamp part of a snapshot id or archive name.
@@ -534,10 +482,10 @@ mod tests {
     #[tokio::test]
     async fn an_unconfigured_install_has_no_sink() {
         let cfg = crate::config::parse_config(
-            &Value::Object(
+            &serde_json::Value::Object(
                 vec![(
                     "data_dir".to_owned(),
-                    Value::String("/tmp/memory-unconfigured/data".to_owned()),
+                    serde_json::Value::String("/tmp/memory-unconfigured/data".to_owned()),
                 )]
                 .into_iter()
                 .collect(),
@@ -548,14 +496,5 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.backup_driver, BackupDriver::None);
         assert!(matches!(open_sink(&cfg), Ok(None)));
-        assert!(matches!(sink_of_settings(None, None, "/x"), Ok(None)));
-        assert_eq!(
-            health(open_sink(&cfg), 0.0).await,
-            Value::Object(
-                vec![("enabled".to_owned(), Value::Bool(false))]
-                    .into_iter()
-                    .collect()
-            )
-        );
     }
 }

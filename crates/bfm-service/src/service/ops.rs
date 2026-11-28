@@ -1,51 +1,31 @@
-//! Operator actions: confirm, purge and undo requests, and the single-use feedback windows.
+//! Operator actions: node erasure and recall feedback windows.
 
-use bfm_core::log;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
-use bfm_core::access::{Erase, Lifecycle, Permit, Write};
+use bfm_core::access::{Erase, Permit, Write};
+use bfm_core::log;
 use bfm_core::source_turn::linked_turn_ids;
-use bfm_core::temporal::is_administratively_removed;
 use bfm_core::types::MemoryFile;
-use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_store::port::StorageLike;
+use bfm_store::registry::vector_store_at;
+use bfm_store::vectors::Owner;
 use serde_json::Value;
 
-use super::agent::clamp;
-use super::{MemoryService, assert_safe_id, memory_id_shape, require_text};
+use super::{MemoryService, memory_id_shape};
 use crate::audit::{AuditEntry, append_audit_strict, scrub_audit};
-use crate::correction::apply::{
-    CorrectionUndoDeps, CorrectionUndoOutcome, CorrectionUndoRequest, UndoAudit, UndoError,
-    undo_correction,
-};
 use crate::correction::ledger::erase_corrections;
+use crate::embeddings::Embeddings;
+use crate::embeddings::vector_store::vector_store_for;
 use crate::fault::{Fault, ServiceCode};
-use crate::http::TransportFuture;
 use crate::ingest_log::scrub_ingest_log;
-use crate::purge::{
-    PurgeDeps, PurgeOptions, PurgeReport, collect_erase_metadata, forget_node_vectors, run_purge,
-};
 use crate::recall::feedback::{
     RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,
     RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
     erase_recall_feedback_for, is_recall_feedback_verdict,
 };
 use crate::recall::log::scrub_recall_log;
-
-pub(crate) const MIN_PURGE_WINDOW_DAYS: f64 = 30.0;
-
-#[derive(Clone, Debug)]
-pub struct ConfirmRequest {
-    pub ids: Value,
-}
-
-#[derive(Clone, Debug)]
-pub struct PurgeRequest {
-    pub window_days: Option<f64>,
-    pub apply: bool,
-    pub expect: Option<f64>,
-}
 
 pub(crate) struct FeedbackWindows {
     inner: Mutex<HashMap<String, Vec<f64>>>,
@@ -90,175 +70,7 @@ impl Default for FeedbackWindows {
     }
 }
 
-fn undo_fault(err: UndoError) -> Fault {
-    match err {
-        UndoError::NotFound(msg) => Fault::not_found(msg),
-        UndoError::Conflict(msg) => Fault::service(ServiceCode::Conflict, msg),
-        UndoError::Store(err) => Fault::from(err),
-        UndoError::Audit(msg) => Fault::internal(msg),
-    }
-}
-
-fn json_of<T: serde::Serialize>(val: &T) -> Value {
-    serde_json::to_string(val)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .unwrap_or(Value::Null)
-}
-
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub async fn confirm(
-        &self,
-        p: Permit<'_, Lifecycle>,
-        req: &ConfirmRequest,
-    ) -> Result<usize, Fault> {
-        let namespace = p.graph().as_str().to_owned();
-        let raw = req.ids.as_array().map_or(&[][..], Vec::as_slice);
-        if raw.is_empty() {
-            return Err(Fault::bad_request("ids must be a non-empty array"));
-        }
-        let ids = raw
-            .iter()
-            .map(assert_safe_id)
-            .collect::<Result<Vec<_>, _>>()?;
-        let at = self.now();
-        let mut confirmed_ids = Vec::new();
-        for id in ids {
-            let Some(file) = self.storage.get_memory_by_id(&id, None).await? else {
-                continue;
-            };
-            let fm = &file.frontmatter;
-            if fm.get("namespace").and_then(Value::as_str) != Some(namespace.as_str()) {
-                continue;
-            }
-            if !is_administratively_removed(fm) {
-                continue;
-            }
-            if fm.get("confirmedAt").is_some() {
-                continue;
-            }
-            let mut patch = MemoryPatch::new();
-            patch.set("confirmedAt", at.clone());
-            if let Some(updated) = fm.get("updated") {
-                patch.set("updated", updated.clone());
-            }
-            self.storage.update_memory(&id, &patch, &[]).await?;
-            confirmed_ids.push(id);
-        }
-        let confirmed = confirmed_ids.len();
-        if confirmed > 0 {
-            append_audit_strict(
-                &self.cfg.data_dir,
-                &AuditEntry {
-                    at,
-                    actor: p.actor().clone(),
-                    graph: namespace,
-                    key: "memory.confirm".to_owned(),
-                    from: serde_json::json!({ "ids": confirmed_ids }),
-                    to: serde_json::json!({ "confirmed": confirmed }),
-                },
-            )
-            .await?;
-        }
-        Ok(confirmed)
-    }
-
-    /// Executes or previews an age-based purge across `p.graph()`.
-    ///
-    /// Note that backups and snapshots taken before a purge runs are immutable
-    /// point-in-time copies and still retain purged content until they expire
-    /// or are deleted.
-    pub async fn purge(
-        &self,
-        p: Permit<'_, Erase>,
-        req: &PurgeRequest,
-    ) -> Result<PurgeReport, Fault> {
-        let namespace = p.graph().as_str().to_owned();
-        let window_days = clamp(req.window_days, MIN_PURGE_WINDOW_DAYS, 36500.0, 365.0);
-        let now = || self.now();
-        let mut versions_by_id: HashMap<String, Vec<MemoryFile>> = HashMap::new();
-        if req.apply {
-            let Some(expect) = req.expect else {
-                return Err(Fault::bad_request(
-                    "apply needs expect: the number of purged memories a dry run with the same windowDays reports",
-                ));
-            };
-            let dry = run_purge(
-                &PurgeDeps {
-                    storage: &*self.storage,
-                    data_dir: &self.data_dir,
-                    now: &now,
-                    embeddings: None,
-                },
-                &namespace,
-                &PurgeOptions {
-                    window_days,
-                    apply: false,
-                },
-            )
-            .await?;
-            if dry.purged.len() as f64 != expect {
-                return Err(Fault::service(
-                    ServiceCode::Conflict,
-                    "expect does not match what a dry run reports now; nothing was purged. Run the dry run again",
-                ));
-            }
-            for cand in &dry.purged {
-                versions_by_id.insert(cand.id.clone(), self.storage.node_versions(&cand.id).await?);
-            }
-        }
-        let report = run_purge(
-            &PurgeDeps {
-                storage: &*self.storage,
-                data_dir: &self.data_dir,
-                now: &now,
-                embeddings: self.embeddings.as_deref(),
-            },
-            &namespace,
-            &PurgeOptions {
-                window_days,
-                apply: req.apply,
-            },
-        )
-        .await?;
-        if req.apply {
-            let purged_ids: Vec<String> = report.purged.iter().map(|c| c.id.clone()).collect();
-            let mut artifacts = EraseArtifacts::default();
-            for id in &purged_ids {
-                if let Some(versions) = versions_by_id.get(id) {
-                    artifacts.extend(versions);
-                }
-            }
-            if !purged_ids.is_empty() {
-                self.finish_erase_cleanup(&namespace, &purged_ids, artifacts)
-                    .await?;
-            }
-            append_audit_strict(
-                &self.cfg.data_dir,
-                &AuditEntry {
-                    at: self.now(),
-                    actor: p.actor().clone(),
-                    graph: namespace.clone(),
-                    key: "memory.purge".to_owned(),
-                    from: serde_json::json!({ "windowDays": window_days }),
-                    to: serde_json::json!({ "purged": purged_ids.len() }),
-                },
-            )
-            .await?;
-        }
-        if !report.failed.is_empty() {
-            log::warn(
-                "service",
-                "purge could not remove every candidate",
-                &[
-                    ("namespace", Value::String(namespace.to_string())),
-                    ("failed", Value::String(report.failed.len().to_string())),
-                ],
-            );
-        }
-        Ok(report)
-    }
-
     /// Erases every version of node `id`, its node and turn vectors across all
     /// spaces, its derived ledger and log entries, and invalidates any cached
     /// compiled ontology for this graph, leaving a content-free tombstone and
@@ -356,75 +168,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    pub async fn undo_correction(
-        &self,
-        p: Permit<'_, Lifecycle>,
-        id: &Value,
-    ) -> Result<CorrectionUndoOutcome, Fault> {
-        require_text("id", id)?;
-        let id = id.as_str().unwrap_or_default().to_owned();
-        let corrections = crate::correction::ledger::read_corrections(&self.data_dir).await?;
-        let correction = corrections
-            .iter()
-            .find(|correction| correction.id == id)
-            .ok_or_else(|| Fault::not_found("correction not found"))?;
-        if correction.namespace != p.graph().as_str() {
-            return Err(Fault::not_found("correction not found"));
-        }
-        let now = || self.now();
-        let actor = p.actor().clone();
-        let origin = actor.origin();
-        let graph = p.graph().as_str().to_owned();
-        let audit = |undo: UndoAudit| -> TransportFuture<'_, Result<(), String>> {
-            let actor = actor.clone();
-            let graph = graph.clone();
-            Box::pin(async move {
-                let from = Value::Object(
-                    vec![
-                        ("correctionId".to_owned(), Value::String(undo.id)),
-                        ("supersededId".to_owned(), Value::String(undo.superseded_id)),
-                        ("successorId".to_owned(), Value::String(undo.successor_id)),
-                    ]
-                    .into_iter()
-                    .collect(),
-                );
-                append_audit_strict(
-                    &self.cfg.data_dir,
-                    &AuditEntry {
-                        at: self.now(),
-                        actor,
-                        graph,
-                        key: "correction.undo".to_owned(),
-                        from,
-                        to: json_of(&undo.restored),
-                    },
-                )
-                .await
-                .map_err(|e| e.to_string())
-            })
-        };
-        let outcome = undo_correction(
-            &CorrectionUndoDeps {
-                data_dir: &self.data_dir,
-                storage: &*self.storage,
-                now: &now,
-                audit: Some(&audit),
-            },
-            &CorrectionUndoRequest {
-                id,
-                actor: Some(origin.token.clone()),
-            },
-        )
-        .await
-        .map_err(undo_fault)?;
-        if outcome.undone
-            && let Some(namespace) = &outcome.namespace
-        {
-            self.reindex(namespace);
-        }
-        Ok(outcome)
-    }
-
     pub async fn recall_feedback(
         &self,
         p: Permit<'_, Write>,
@@ -504,6 +247,88 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .collect(),
         ))
     }
+}
+
+fn push_unique(dest: &mut Vec<String>, val: &str) {
+    let trimmed = val.trim();
+    if !trimmed.is_empty() && !dest.iter().any(|existing| existing == trimmed) {
+        dest.push(trimmed.to_owned());
+    }
+}
+
+fn collect_erase_metadata(
+    versions: &[MemoryFile],
+    needles: &mut Vec<String>,
+    sessions: &mut Vec<String>,
+) {
+    for file in versions {
+        push_unique(needles, &file.content);
+        for key in ["title", "summary", "slug"] {
+            if let Some(val) = file
+                .frontmatter
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+            {
+                push_unique(needles, val);
+            }
+        }
+        for key in ["sessionKey", "session_key"] {
+            if let Some(val) = file
+                .frontmatter
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                && val.trim() != "direct"
+            {
+                push_unique(sessions, val);
+            }
+        }
+        if let Some(sources) = file
+            .frontmatter
+            .get("sources")
+            .and_then(serde_json::Value::as_array)
+        {
+            for src in sources {
+                if let Some(obj) = src.as_object() {
+                    if let Some(quote) = obj.get("quote").and_then(serde_json::Value::as_str) {
+                        push_unique(needles, quote);
+                    }
+                    for key in ["sessionKey", "session_key"] {
+                        if let Some(s) = obj.get(key).and_then(serde_json::Value::as_str)
+                            && s.trim() != "direct"
+                        {
+                            push_unique(sessions, s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn forget_node_vectors(
+    data_dir: &Path,
+    embeddings: Option<&dyn Embeddings>,
+    ids: &[String],
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    if let Some(db) = vector_store_at(data_dir) {
+        for id in ids {
+            db.forget(Owner::Node, id)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+        return Ok(());
+    }
+    if let Some(embeddings) = embeddings {
+        let space = embeddings.space().map_err(|err| err.to_string())?;
+        let vectors = vector_store_for(data_dir, Owner::Node, &space);
+        for id in ids {
+            vectors.forget(id).await;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]

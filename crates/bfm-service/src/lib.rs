@@ -1,11 +1,11 @@
 //! `bfm-service`: the engine's use cases over `bfm-store` and `bfm-core`.
 //!
-//! - Write and curate: `service`, `persist`, `correction`, `purge`, `entity_alias`, `sources`.
-//! - Recall and read: `service`, `recall`, `memory_fields`.
+//! - Write and curate: `service`, `persist`, `correction`, `entity_alias`, `sources`.
+//! - Recall and read: `service`, `recall`.
 //! - Ingest log: `ingest_log`.
 //! - Embeddings: `embeddings`.
 //! - Operate: `config`, `settings`, `profile`, `admin`, `audit`, `backup`, `doctor`.
-//! - Utilities: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`, `request_filters`,
+//! - Utilities: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`,
 //!   `agent_identity`.
 
 #![forbid(unsafe_code)]
@@ -28,16 +28,13 @@ pub mod entity_alias;
 pub mod fault;
 pub mod http;
 pub mod ingest_log;
-pub mod memory_fields;
 pub mod persist;
 
 pub mod agent_identity;
 pub mod profile;
 mod provenance;
-pub mod purge;
 pub mod random;
 pub mod recall;
-pub mod request_filters;
 pub mod sanitize;
 pub mod service;
 pub mod settings;

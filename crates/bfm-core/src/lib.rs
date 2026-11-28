@@ -40,5 +40,3 @@ pub mod write_envelope;
 
 pub use base64url::{base64_url_decode, base64_url_encode};
 pub use temporal::iso_instant;
-
-pub mod stats;

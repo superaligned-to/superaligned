@@ -23,31 +23,8 @@ use serde_json::Value;
 use crate::sanitize::{NeverStoreRule, screen_content};
 use bfm_core::scrub::scrub_text;
 
-/// The verdicts a buffer entry can carry.
-pub const BUFFER_VERDICTS: [&str; 5] = ["queued", "held", "below_min_chars", "deduped", "empty"];
-
 /// `REJECT_REASONS`, composed here because the log is what writes them.
 pub const REJECT_REASONS: [&str; 6] = [
-    "credential",
-    "never_store",
-    "judge",
-    "importance",
-    "duplicate",
-    "semantic_duplicate",
-];
-
-/// The stages a log line can belong to.
-pub const LOG_STAGES: [&str; 4] = ["observed", "buffer", "extraction", "persist"];
-
-/// Composed, never retyped: `retain_text` is exhaustive over exactly this set.
-pub const LOG_VERDICTS: [&str; 13] = [
-    "queued",
-    "held",
-    "below_min_chars",
-    "deduped",
-    "empty",
-    "written",
-    "kept_by_operator",
     "credential",
     "never_store",
     "judge",
@@ -406,14 +383,6 @@ pub fn dropped_append_path_for(data_dir: &Path, namespace: &str) -> PathBuf {
         .join("ingest-log-dropped.json")
 }
 
-/// A counter file that was never written is genuinely no drops; a file that
-/// will not parse is named (0 is returned, and the caller can tell the two
-/// apart from the `unknown` flag of [`read_dropped_count`]).
-pub async fn read_dropped_appends(data_dir: &Path, namespace: &str) -> Result<f64, StoreError> {
-    let read = read_dropped_count(&dropped_append_path_for(data_dir, namespace)).await?;
-    Ok(read.count as f64)
-}
-
 /// Reads the counter, adds one, and writes it back, under the same per-file
 /// lock the sweep uses.
 pub async fn record_dropped(target: &Path) -> Result<(), StoreError> {
@@ -450,17 +419,6 @@ pub async fn append_log_entry(data_dir: &Path, entry: &LogEntry) {
         if append_line(&target, &format!("{line}\n")).await.is_err() {
             let dropped = dropped_append_path_for(data_dir, &entry.namespace);
             let _ = record_dropped(&dropped).await;
-        } else if crate::ingest_log::stats::log_appended(data_dir, entry)
-            .await
-            .is_err()
-        {
-            let _ = bfm_store::registry::remove_state_file(
-                &data_dir
-                    .join("stats")
-                    .join(bfm_core::namespaces::encode_namespace(&entry.namespace))
-                    .join("ingest.json"),
-            )
-            .await;
         }
     })
     .await;
@@ -523,29 +481,6 @@ pub async fn read_log_since(
     Ok(entries.into_iter().rev().collect())
 }
 
-/// The log-selection filter, the semantics of `bfm ingest-log`.
-#[derive(Clone, Debug, Default)]
-pub struct LogMatch {
-    pub stage: Option<String>,
-    pub verdict: Option<String>,
-    pub session: Option<String>,
-    /// Only `observed` lines carry it; the other stages are matched through
-    /// their observation ids.
-    pub token_id: Option<String>,
-    /// Inclusive.
-    pub since: Option<f64>,
-    pub until: Option<f64>,
-    pub limit: usize,
-}
-
-fn observations_of(entries: &[LogEntry], token_id: &str) -> Vec<String> {
-    entries
-        .iter()
-        .filter(|entry| entry.stage == "observed" && entry.token_id.as_deref() == Some(token_id))
-        .map(|entry| entry.observation_id.clone())
-        .collect()
-}
-
 fn touches(entry: &LogEntry, ids: &[String]) -> bool {
     if ids.contains(&entry.observation_id) {
         return true;
@@ -554,68 +489,6 @@ fn touches(entry: &LogEntry, ids: &[String]) -> bool {
         .observation_ids
         .as_ref()
         .is_some_and(|list| list.iter().any(|id| ids.contains(id)))
-}
-
-fn matches_log_entry(entry: &LogEntry, filter: &LogMatch) -> bool {
-    if let Some(stage) = &filter.stage
-        && &entry.stage != stage
-    {
-        return false;
-    }
-    if let Some(session) = &filter.session
-        && &entry.session_key != session
-    {
-        return false;
-    }
-    if let Some(verdict) = &filter.verdict {
-        if entry.is_stage_error() {
-            return false;
-        }
-        if entry.stage != "buffer" && entry.stage != "persist" {
-            return false;
-        }
-        if entry.verdict() != Some(verdict.as_str()) {
-            return false;
-        }
-    }
-    if filter.since.is_some() || filter.until.is_some() {
-        let Some(at) = bfm_core::temporal::parse_instant(&entry.at) else {
-            return false;
-        };
-        if filter.since.is_some_and(|since| at < since) {
-            return false;
-        }
-        if filter.until.is_some_and(|until| at > until) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Which of `entries` the filter keeps, position by position.
-#[must_use]
-pub fn log_matches(entries: &[LogEntry], filter: &LogMatch) -> Vec<bool> {
-    let ids = filter
-        .token_id
-        .as_deref()
-        .map(|token| observations_of(entries, token));
-    entries
-        .iter()
-        .map(|entry| {
-            matches_log_entry(entry, filter) && ids.as_ref().is_none_or(|ids| touches(entry, ids))
-        })
-        .collect()
-}
-
-#[must_use]
-pub fn select_log_entries(entries: &[LogEntry], filter: &LogMatch) -> Vec<LogEntry> {
-    entries
-        .iter()
-        .zip(log_matches(entries, filter))
-        .filter(|(_, keep)| *keep)
-        .map(|(entry, _)| entry.clone())
-        .take(filter.limit)
-        .collect()
 }
 
 /// Scrubs erased memory ids, orphaned turn observation ids, and erased content
@@ -716,7 +589,21 @@ mod tests {
 
     #[test]
     fn retention_is_exhaustive_over_the_verdict_set() {
-        for verdict in LOG_VERDICTS {
+        for verdict in [
+            "queued",
+            "held",
+            "below_min_chars",
+            "deduped",
+            "empty",
+            "written",
+            "kept_by_operator",
+            "credential",
+            "never_store",
+            "judge",
+            "importance",
+            "duplicate",
+            "semantic_duplicate",
+        ] {
             let retention = retain_text(verdict);
             match verdict {
                 "credential" | "never_store" => assert_eq!(retention, TextRetention::HashOnly),
@@ -804,59 +691,11 @@ mod tests {
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            read_dropped_appends(&dir, "main")
+            read_dropped_count(&dropped)
                 .await
-                .unwrap_or_else(|error| panic!("{error}")),
-            1.0
+                .unwrap_or_else(|error| panic!("{error}"))
+                .count,
+            1
         );
-    }
-
-    #[test]
-    fn selection_matches_the_recorded_semantics() {
-        let observed = observed_entry(&ObservedInput {
-            at: Some("2026-03-01T10:00:00.000Z".to_owned()),
-            namespace: "main".to_owned(),
-            session_key: "s1".to_owned(),
-            observation_id: "obs-1".to_owned(),
-            role: Some("user".to_owned()),
-            content: Some("a turn".to_owned()),
-            never_store: Vec::new(),
-            token_id: Some("google:abc".to_owned()),
-        });
-        let buffer = buffer_entry(&BufferInput {
-            at: Some("2026-03-01T10:00:01.000Z".to_owned()),
-            namespace: "main".to_owned(),
-            session_key: "s1".to_owned(),
-            observation_id: "obs-1".to_owned(),
-            verdict: "held".to_owned(),
-            content: Some("a turn".to_owned()),
-            buffered: Some(1),
-            never_store: Vec::new(),
-        });
-        let entries = vec![buffer.clone(), observed.clone()];
-        let filter = LogMatch {
-            stage: Some("buffer".to_owned()),
-            limit: 200,
-            ..LogMatch::default()
-        };
-        assert_eq!(select_log_entries(&entries, &filter), vec![buffer.clone()]);
-        let filter = LogMatch {
-            verdict: Some("held".to_owned()),
-            limit: 200,
-            ..LogMatch::default()
-        };
-        assert_eq!(select_log_entries(&entries, &filter), vec![buffer]);
-        let filter = LogMatch {
-            token_id: Some("google:abc".to_owned()),
-            limit: 200,
-            ..LogMatch::default()
-        };
-        assert_eq!(select_log_entries(&entries, &filter), entries);
-        let filter = LogMatch {
-            token_id: Some("someone-else".to_owned()),
-            limit: 200,
-            ..LogMatch::default()
-        };
-        assert!(select_log_entries(&entries, &filter).is_empty());
     }
 }

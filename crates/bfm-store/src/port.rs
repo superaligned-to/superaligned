@@ -383,36 +383,6 @@ pub trait StorageLike: Send + Sync {
         }
     }
 
-    fn read_stats(
-        &self,
-        namespace: &str,
-    ) -> impl Future<Output = Result<Option<bfm_core::stats::MemoryStats>, StoreError>> + Send {
-        let _ = namespace;
-        std::future::ready(Ok(None))
-    }
-
-    fn write_stats(
-        &self,
-        namespace: &str,
-        row: &bfm_core::stats::MemoryStats,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send {
-        let _ = (namespace, row);
-        std::future::ready(Ok(()))
-    }
-
-    fn rebuild_stats(
-        &self,
-        namespace: &str,
-        now: f64,
-    ) -> impl Future<Output = Result<bfm_core::stats::MemoryStats, StoreError>> + Send {
-        async move {
-            let files = self.read_all_memories(Some(namespace)).await?;
-            let row = bfm_core::stats::MemoryStats::rebuild(&files, now);
-            self.write_stats(namespace, &row).await?;
-            Ok(row)
-        }
-    }
-
     /// Changes whenever `read_all_memories` could answer differently, except
     /// for the use counters `record_access` and `record_recurrence` bump. `None`
     /// means the backend cannot tell, and a caller must not cache a projection.

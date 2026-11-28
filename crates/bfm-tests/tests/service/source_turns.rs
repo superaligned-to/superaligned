@@ -216,21 +216,12 @@ async fn a_turn_cited_by_two_memories_stays_until_both_are_forgotten() {
 }
 
 #[tokio::test]
-async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
-    let dir = temp_dir("memory-source-purge-");
+async fn erasing_a_memory_removes_the_turn_only_it_cited() {
+    let dir = temp_dir("memory-source-erase-");
     let bench = open(dir.path()).await;
     say_all(&bench).await;
     let hangar = turn_id_of(&bench, "zeppelin hangar").await;
     let id = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
-    let mut patch = bfm_store::port::MemoryPatch::new();
-    patch.set("status", "forgotten");
-    patch.set("forgottenAt", "2025-01-01T00:00:00.000Z");
-    patch.set("confirmedAt", "2025-01-02T00:00:00.000Z");
-    bench
-        .storage
-        .update_memory(&id, &patch, &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         recall(&bench, "zeppelin hangar", None)
             .await
@@ -240,46 +231,12 @@ async fn purging_a_removed_memory_removes_the_turn_only_it_cited() {
     let access = bench.access();
     let graph = bench.graph();
     let erase = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
-    for (expect, want) in [
-        (None, "apply needs expect"),
-        (Some(2.0), "expect does not match"),
-    ] {
-        let refused = bench
-            .svc
-            .purge(
-                erase,
-                &bfm_service::service::PurgeRequest {
-                    window_days: Some(30.0),
-                    apply: true,
-                    expect,
-                },
-            )
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("an apply with expect {expect:?} must be refused"));
-        assert!(refused.message().starts_with(want), "{}", refused.message());
-    }
-    assert!(
-        bench
-            .storage
-            .get_memory_by_id(&id, None)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .is_some()
-    );
-    let report = bench
+    let erased = bench
         .svc
-        .purge(
-            erase,
-            &bfm_service::service::PurgeRequest {
-                window_days: Some(30.0),
-                apply: true,
-                expect: Some(1.0),
-            },
-        )
+        .erase_node(erase, &id)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
-    assert_eq!(report.purged.len(), 1);
+    assert!(erased);
     let after = recall(&bench, "zeppelin hangar", None).await;
     assert!(!after.contains("zeppelin hangar"), "{after:?}");
     assert!(

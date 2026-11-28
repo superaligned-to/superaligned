@@ -1310,29 +1310,6 @@ impl StorageLike for PostgresStorage {
         self.current_stats_memory_ids(namespace, ids, now_ms).await
     }
 
-    async fn read_stats(
-        &self,
-        namespace: &str,
-    ) -> Result<Option<bfm_core::stats::MemoryStats>, StoreError> {
-        self.read_memory_stats(namespace).await
-    }
-
-    async fn write_stats(
-        &self,
-        namespace: &str,
-        stats: &bfm_core::stats::MemoryStats,
-    ) -> Result<(), StoreError> {
-        self.write_memory_stats(namespace, stats).await
-    }
-
-    async fn rebuild_stats(
-        &self,
-        namespace: &str,
-        now: f64,
-    ) -> Result<bfm_core::stats::MemoryStats, StoreError> {
-        self.rebuild_memory_stats(namespace, now).await
-    }
-
     async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
         self.backend.read_revision(true).await.map(Some)
     }

@@ -25,7 +25,6 @@ pub mod postgres_vectors;
 pub mod queue_any;
 pub mod registry;
 pub mod schema;
-pub mod stats;
 pub mod testing;
 pub mod upgrade;
 pub mod vectors;
