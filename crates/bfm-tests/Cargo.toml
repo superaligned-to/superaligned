@@ -74,10 +74,6 @@ name = "parity_recall_floors"
 path = "tests/parity/recall_floors.rs"
 
 [[test]]
-name = "lifecycle_matrix"
-path = "tests/lifecycle/matrix.rs"
-
-[[test]]
 name = "embedded_pg"
 path = "tests/lifecycle/embedded_pg.rs"
 

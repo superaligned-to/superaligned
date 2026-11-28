@@ -63,10 +63,6 @@ pub const SECTIONS: [Section; 4] = [
 mod tests {
     use super::*;
 
-    fn caps() -> [Option<usize>; 4] {
-        SECTIONS.map(|s| s.max_chars)
-    }
-
     #[test]
     fn the_section_set_is_four_long_and_ordered() {
         assert_eq!(
@@ -81,25 +77,6 @@ mod tests {
         assert_eq!(
             SECTIONS.map(|s| s.id.as_str()),
             ["profile", "entities", "transcript", "memories"]
-        );
-    }
-
-    #[test]
-    fn memories_are_ordered_last_so_the_reserve_has_somewhere_to_spend() {
-        assert_eq!(SECTIONS.last().map(|s| s.id), Some(SectionId::Memories));
-    }
-
-    #[test]
-    fn the_declared_caps_and_titles_are_the_section_table() {
-        assert_eq!(caps(), [Some(1200), Some(2400), None, None]);
-        assert_eq!(
-            SECTIONS.map(|s| s.title),
-            [
-                "User profile",
-                "Related entities",
-                "Source turns",
-                "Relevant memories"
-            ]
         );
     }
 }

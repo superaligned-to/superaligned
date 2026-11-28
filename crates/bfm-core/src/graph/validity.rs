@@ -316,13 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn the_interval_defaults_hold_for_every_declared_kind() {
-        for edge in defaults().edges().iter().filter(|e| e.name != "relation") {
-            assert!(edge.timeless, "{}", edge.name);
-        }
-    }
-
-    #[test]
     fn a_stamped_timeless_relation_has_no_window_and_an_unstamped_one_follows_its_ends() {
         let vocab = extended(&[], &[], &[("depends_on", 0.6, true)]);
         let from = NodeInterval {

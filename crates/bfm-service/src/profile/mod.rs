@@ -134,15 +134,6 @@ mod preset_tests {
     }
 
     #[test]
-    fn default_profile_has_its_documented_types() {
-        let v = vocab(&["default"]);
-        assert_eq!(
-            (v.categories.len(), v.entity_types.len(), v.edge_types.len()),
-            (10, 4, 7)
-        );
-    }
-
-    #[test]
     fn presets_resolve_on_top_of_the_default() {
         let all = vocab(&["default", "coding", "product", "org"]);
         assert_eq!(

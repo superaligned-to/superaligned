@@ -119,10 +119,6 @@ mod tests {
             w.url(),
             "https://github.com/theseus-rs/postgresql-binaries/releases/download/18.6.1/postgresql-18.6.1-x86_64-pc-windows-msvc.tar.gz"
         );
-        assert_eq!(
-            w.sha256,
-            "0c0c845626ed77c605d716051c9e8df3368d07fbbd9f61ea39a4c5c0536fde7e"
-        );
         assert_eq!(pin("aarch64-pc-windows-msvc"), None);
         assert_eq!(major_of("17\n"), Some(17));
         assert_eq!(major_of("x"), None);

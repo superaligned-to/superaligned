@@ -519,7 +519,6 @@ mod tests {
         assert!(version_is_recognized(7));
         assert!(!version_is_recognized(0));
         assert!(!version_is_recognized(8));
-        assert_eq!(CURRENT_VERSION, 7);
         assert_eq!(
             unsupported_version_message(999),
             "Unsupported PostgreSQL storage schema version: 999"

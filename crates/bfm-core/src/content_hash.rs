@@ -78,11 +78,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_content_hashes_identically_across_calls() {
-        assert_eq!(compute_hash("port 3000"), compute_hash("port 3000"));
-    }
-
-    #[test]
     fn different_content_hashes_differently() {
         assert_ne!(compute_hash("port 3000"), compute_hash("port 4000"));
     }

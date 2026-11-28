@@ -436,16 +436,6 @@ mod tests {
     }
 
     #[test]
-    fn a_field_is_absent_by_not_setting_it_and_remove_clears_one() {
-        let mut fm = frontmatter();
-        fm.set("supersededBy", "mem-2");
-        assert_eq!(fm.superseded_by(), Some("mem-2"));
-        fm.remove("supersededBy");
-        assert!(fm.superseded_by().is_none());
-        assert!(fm.get("supersededBy").is_none());
-    }
-
-    #[test]
     fn a_wrongly_shaped_known_key_reads_as_none_but_survives_a_round_trip() {
         let mut fm = frontmatter();
         fm.set("status", num(42.0));

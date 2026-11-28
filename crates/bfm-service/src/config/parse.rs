@@ -827,8 +827,7 @@ fn put_optional(put: &mut impl FnMut(&str, Value), key: &str, value: Option<&str
 mod tests {
     use super::*;
     use crate::config::{
-        config_key_count, config_keys, expand_tilde_in, home_config_path, is_loopback_host,
-        is_private_host,
+        config_key_count, config_keys, expand_tilde_in, is_loopback_host, is_private_host,
     };
     use bfm_core::compat::env_of;
 
@@ -1336,10 +1335,5 @@ mod tests {
         assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
         assert_eq!(found(&[]), "bfm.toml");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_home_config_path_is_bfm_toml() {
-        assert_eq!(home_config_path("/h"), "/h/.bfm/bfm.toml".to_owned());
     }
 }

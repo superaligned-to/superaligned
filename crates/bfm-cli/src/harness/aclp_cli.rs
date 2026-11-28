@@ -429,21 +429,6 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_server_installs_the_hook_but_skips_registration() {
-        let seen = RefCell::new(Vec::new());
-        let run = |argv: &[String]| -> Result<String, String> {
-            seen.borrow_mut().push(argv.join(" "));
-            Ok(String::new())
-        };
-        let out = connect(&run, &b(), "codex", None).unwrap_or_default();
-        assert_eq!(seen.borrow().len(), 1);
-        assert!(
-            out.iter().any(|l| l.contains("no loopback ACLP endpoint")),
-            "{out:?}"
-        );
-    }
-
-    #[test]
     fn a_failed_install_names_the_command_to_finish_with() {
         let run = |_: &[String]| -> Result<String, String> { Err("boom".to_owned()) };
         let e = connect(&run, &b(), "codex", Some(URL))

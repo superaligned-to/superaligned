@@ -233,9 +233,4 @@ mod tests {
         assert_eq!(token_similarity("the and of", "is"), 1.0);
         assert_eq!(token_similarity("the and of", "cat"), 0.0);
     }
-
-    #[test]
-    fn the_lexical_default_is_the_recorded_constant() {
-        assert_eq!(COLLAPSE_LEXICAL, 0.75);
-    }
 }

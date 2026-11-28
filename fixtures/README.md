@@ -10,7 +10,6 @@ Synthetic test corpora consumed by the Rust test suites. Commit only synthetic d
 | `curation/curation-cases.json` | `bfm-tests/tests/curation/ledgers.rs` |
 | `curation/import-cases.json` | `bfm-tests/tests/curation/import.rs` |
 | `curation/memory-ops-cases.json` | `bfm-tests/tests/curation/correction.rs` |
-| `lifecycle-matrix.json` | `bfm-tests/tests/lifecycle/matrix.rs` |
 | `parity/{baseline,queries,graph-queries,recall-vectors}.json` | `bfm-tests/tests/parity/recall_floors.rs` |
 | `recall/source-turns.json` | `bfm-tests/tests/parity/recall_sources.rs` |
 | `wire/http-transport-cases.json` | `bfm-tests/src/http_bridge.rs` |

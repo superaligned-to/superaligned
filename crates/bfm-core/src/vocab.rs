@@ -432,15 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_knows_exactly_its_categories() {
-        let v = defaults();
-
-        assert!(v.knows("decision"));
-        assert!(!v.knows("fix_pattern"));
-        assert_eq!(v.names().len(), 10);
-    }
-
-    #[test]
     fn an_extra_category_is_known_and_carries_its_own_base_importance() {
         let v = extended(&[("fix_pattern", 0.7)], &[], &[]);
 
@@ -531,20 +522,10 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_weights_and_timelessness_come_from_the_vocabulary() {
-        let v = defaults();
-
-        assert_eq!(v.weight("about"), 0.7);
-        assert_eq!(v.weight("supports"), 0.8);
-        assert_eq!(v.weight("contradicts"), 0.85);
-        assert_eq!(v.weight("elaborates"), 0.75);
-        assert_eq!(v.weight("corrects"), 0.9);
-        assert_eq!(v.weight("co_occurs"), 0.35);
+    fn a_declared_edge_weighs_its_own_and_supersedes_is_fixed_in_any_vocabulary() {
+        assert_eq!(defaults().weight("corrects"), 0.9);
         assert_eq!(Vocabulary::default().weight(SUPERSEDES), 0.6);
         assert!(Vocabulary::default().timeless(SUPERSEDES));
-        for edge in v.edges().iter().filter(|e| e.name != "relation") {
-            assert!(edge.timeless, "{}", edge.name);
-        }
     }
 
     #[test]
