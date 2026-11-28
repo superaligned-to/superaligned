@@ -13,12 +13,12 @@ Most read, search, query, projection, and graph-algorithm endpoints accept two o
 
 BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, vector spaces, projections, community runs, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
-| Method & Path               | Scope          | Purpose                                         |
-| --------------------------- | -------------- | ----------------------------------------------- |
-| `GET /v1/graphs`            | `admin`        | List all graphs in the catalog                  |
-| `POST /v1/graphs`           | `graph-create` | Create a named graph with an ontology binding   |
-| `GET /v1/graphs/{graph}`    | `read`         | Inspect a graph, its ontology, and `revision`   |
-| `DELETE /v1/graphs/{graph}` | `admin`        | Drop a graph and its PostgreSQL schema          |
+| Method & Path               | Scope          | Purpose                                       |
+| --------------------------- | -------------- | --------------------------------------------- |
+| `GET /v1/graphs`            | `admin`        | List all graphs in the catalog                |
+| `POST /v1/graphs`           | `graph-create` | Create a named graph with an ontology binding |
+| `GET /v1/graphs/{graph}`    | `read`         | Inspect a graph, its ontology, and `revision` |
+| `DELETE /v1/graphs/{graph}` | `admin`        | Drop a graph and its PostgreSQL schema        |
 
 `POST /v1/graphs` accepts `name` and an optional `ontology` binding: `"default"`, `"none"`, `"metamodel"`, or `{"graph": "<source_graph>", "revision": <n>}` to bind to another graph's ontology.
 
@@ -34,10 +34,10 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/orbit
 
 Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension in JSON or TOML. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
 
-| Method & Path                            | Scope            | Query params                       | Purpose                              |
-| ---------------------------------------- | ---------------- | ---------------------------------- | ------------------------------------ |
-| `GET /v1/graphs/{graph}/ontology`        | `read`           | `format=json\|toml`, `revision=<n>` | Export the graph's ontology document |
-| `POST /v1/graphs/{graph}/ontology/import`| `ontology-admin` | `format=json\|toml`                | Import a JSON or TOML ontology       |
+| Method & Path                             | Scope            | Query params                        | Purpose                              |
+| ----------------------------------------- | ---------------- | ----------------------------------- | ------------------------------------ |
+| `GET /v1/graphs/{graph}/ontology`         | `read`           | `format=json\|toml`, `revision=<n>` | Export the graph's ontology document |
+| `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` | `format=json\|toml`                 | Import a JSON or TOML ontology       |
 
 ```bash
 # Export as JSON (or ?format=toml)
@@ -64,18 +64,18 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import?format=
 
 Supported `operations` entries (`"op"` field):
 
-| `op`                | Key fields                                                                                                    | Behavior                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `op`                | Key fields                                                                                                                                                          | Behavior                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `write`             | `content`, `category`, `entity_ref?`, `subject?`, `structured_attributes?`, `tags?`, `valid_at?`, `observed_at?`, `confidence?`, `sources?`, `links?`, `condition?` | Write a memory node with optional `condition`: `"always"` (default), `"if_absent_by_hash"`, or `"supersede_by_key"` / `{"supersede_by_key": {"cause": "direct"\|"correction"\|"dependency"}}` |
-| `add_node`          | `type`, `ref_id?`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                   | Create a typed graph node. `ref_id` lets later `add_edge` ops in the same batch reference it  |
-| `set_node`          | `id`, `type`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                        | Create a new version of an open node                                                          |
-| `close_node`        | `id`                                                                                                          | Close an open node and its incident edges at this revision                                    |
-| `add_edge`          | `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                | Create a typed edge between existing node IDs or intra-batch `ref_id`s                        |
-| `set_edge`          | `id`, `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                          | Create a new version of an open edge                                                          |
-| `close_edge`        | `id`                                                                                                          | Close an open edge at this revision                                                           |
-| `retract`           | `target_id`, `cause?`, `reason?`, `session_key?`, `trigger?`                                                  | Retract a node (`cause`: `"direct"`, `"correction"`, or `"dependency"`)                       |
-| `add_links`         | `target_id`, `links`                                                                                          | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node |
-| `update_attributes` | `target_id`, `patch`                                                                                          | Merge keys into `structured_attributes` (`null` removes a key)                                |
+| `add_node`          | `type`, `ref_id?`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                         | Create a typed graph node. `ref_id` lets later `add_edge` ops in the same batch reference it                                                                                                  |
+| `set_node`          | `id`, `type`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                              | Create a new version of an open node                                                                                                                                                          |
+| `close_node`        | `id`                                                                                                                                                                | Close an open node and its incident edges at this revision                                                                                                                                    |
+| `add_edge`          | `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                      | Create a typed edge between existing node IDs or intra-batch `ref_id`s                                                                                                                        |
+| `set_edge`          | `id`, `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                | Create a new version of an open edge                                                                                                                                                          |
+| `close_edge`        | `id`                                                                                                                                                                | Close an open edge at this revision                                                                                                                                                           |
+| `retract`           | `target_id`, `cause?`, `reason?`, `session_key?`, `trigger?`                                                                                                        | Retract a node (`cause`: `"direct"`, `"correction"`, or `"dependency"`)                                                                                                                       |
+| `add_links`         | `target_id`, `links`                                                                                                                                                | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node                                                                                                |
+| `update_attributes` | `target_id`, `patch`                                                                                                                                                | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                |
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/mutate \
@@ -116,14 +116,14 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/mutate \
 
 ## Reading and erasing nodes and edges
 
-| Method & Path                         | Scope   | Query params                                      | Purpose                                                   |
-| ------------------------------------- | ------- | ------------------------------------------------- | --------------------------------------------------------- |
-| `GET /v1/graphs/{graph}/nodes`        | `read`  | `type`, `limit`, `revision`, `as_of`              | List nodes in a graph                                     |
-| `GET /v1/graphs/{graph}/nodes/{id}`   | `read`  | `revision`, `as_of`                               | Read a single node                                        |
-| `DELETE /v1/graphs/{graph}/nodes/{id}`| `erase` | —                                                 | Hard-erase a node, all its versions, vectors, and derived rows |
-| `GET /v1/graphs/{graph}/edges`        | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of`| List edges in a graph                                     |
-| `GET /v1/graphs/{graph}/edges/{id}`   | `read`  | `revision`, `as_of`                               | Read a single edge                                        |
-| `GET /v1/graph`                       | `read`  | `asOf`, `attributes`                              | Read the `default` graph snapshot (nodes and edges)       |
+| Method & Path                          | Scope   | Query params                                       | Purpose                                                        |
+| -------------------------------------- | ------- | -------------------------------------------------- | -------------------------------------------------------------- |
+| `GET /v1/graphs/{graph}/nodes`         | `read`  | `type`, `limit`, `revision`, `as_of`               | List nodes in a graph                                          |
+| `GET /v1/graphs/{graph}/nodes/{id}`    | `read`  | `revision`, `as_of`                                | Read a single node                                             |
+| `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | —                                                  | Hard-erase a node, all its versions, vectors, and derived rows |
+| `GET /v1/graphs/{graph}/edges`         | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of` | List edges in a graph                                          |
+| `GET /v1/graphs/{graph}/edges/{id}`    | `read`  | `revision`, `as_of`                                | Read a single edge                                             |
+| `GET /v1/graph`                        | `read`  | `asOf`, `attributes`                               | Read the `default` graph snapshot (nodes and edges)            |
 
 `DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node, its versions, and its vectors across all embedding spaces. Point-in-time backups taken before an erase remain immutable until those snapshots expire or are deleted.
 
@@ -223,14 +223,14 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
 
 Projections define reusable, versioned subgraph views over a graph's nodes, weighted edge types, and temporal window (`{"kind": "any"}`, `{"kind": "as_of", "at": "..."}`, or `{"kind": "within", "from": "...", "to": "..."}`).
 
-| Method & Path                                        | Scope            | Purpose                                           |
-| ---------------------------------------------------- | ---------------- | ------------------------------------------------- |
-| `GET /v1/graphs/{graph}/projections`                 | `read`           | List named projections                            |
-| `PUT /v1/graphs/{graph}/projections/{id}`            | `ontology-admin` | Create or publish a new version of a projection   |
-| `GET /v1/graphs/{graph}/projections/{id}`            | `read`           | Read a projection (optional `?version=<n>`)       |
-| `DELETE /v1/graphs/{graph}/projections/{id}`         | `ontology-admin` | Delete a projection                               |
-| `GET /v1/graphs/{graph}/projections/{id}/versions`   | `read`           | List all versions of a projection                 |
-| `GET /v1/graphs/{graph}/projections/{id}/resolve`    | `read`           | Resolve matching subgraph (`?version=<n>&revision=<r>`) |
+| Method & Path                                      | Scope            | Purpose                                                 |
+| -------------------------------------------------- | ---------------- | ------------------------------------------------------- |
+| `GET /v1/graphs/{graph}/projections`               | `read`           | List named projections                                  |
+| `PUT /v1/graphs/{graph}/projections/{id}`          | `ontology-admin` | Create or publish a new version of a projection         |
+| `GET /v1/graphs/{graph}/projections/{id}`          | `read`           | Read a projection (optional `?version=<n>`)             |
+| `DELETE /v1/graphs/{graph}/projections/{id}`       | `ontology-admin` | Delete a projection                                     |
+| `GET /v1/graphs/{graph}/projections/{id}/versions` | `read`           | List all versions of a projection                       |
+| `GET /v1/graphs/{graph}/projections/{id}/resolve`  | `read`           | Resolve matching subgraph (`?version=<n>&revision=<r>`) |
 
 ```bash
 curl -fsS -X PUT http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents \
@@ -250,16 +250,16 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents/resolve
 
 Community detection runs Leiden clustering over a graph revision (or over a named projection) and stores hierarchical levels and memberships as derived data without mutating canonical nodes or edges.
 
-| Method & Path                                                 | Scope   | Purpose                                                          |
-| ------------------------------------------------------------- | ------- | ---------------------------------------------------------------- |
-| `POST /v1/graphs/{graph}/communities/runs`                    | `read`  | Create or look up a Leiden run (`revision`, `projection`, `projection_version`, `resolution`, `max_iterations`, `max_nodes`, `max_edges`, `seed`) |
-| `GET /v1/graphs/{graph}/communities/runs`                     | `read`  | List stored community runs                                       |
-| `GET /v1/graphs/{graph}/communities/runs/{id}`                | `read`  | Inspect a run and its hierarchy level summaries                  |
-| `DELETE /v1/graphs/{graph}/communities/runs/{id}`             | `write` | Delete a stored run and its levels/memberships                   |
-| `POST /v1/graphs/{graph}/communities/runs/{id}/cancel`        | `read`  | Request cooperative cancellation of an in-flight run             |
-| `GET /v1/graphs/{graph}/communities/runs/{id}/levels`         | `read`  | Query hierarchy levels and parent-child community links          |
-| `GET /v1/graphs/{graph}/communities/runs/{id}/members`        | `read`  | Query node memberships (`?level=<n>&community=<c>`)              |
-| `GET /v1/graphs/{graph}/communities/evolution`                | `read`  | Compare two runs (`?from=<run_a>&to=<run_b>&level=<n>`): classifies `continued`, `split`, `merged`, `born`, `dissolved` |
+| Method & Path                                          | Scope   | Purpose                                                                                                                                           |
+| ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/graphs/{graph}/communities/runs`             | `read`  | Create or look up a Leiden run (`revision`, `projection`, `projection_version`, `resolution`, `max_iterations`, `max_nodes`, `max_edges`, `seed`) |
+| `GET /v1/graphs/{graph}/communities/runs`              | `read`  | List stored community runs                                                                                                                        |
+| `GET /v1/graphs/{graph}/communities/runs/{id}`         | `read`  | Inspect a run and its hierarchy level summaries                                                                                                   |
+| `DELETE /v1/graphs/{graph}/communities/runs/{id}`      | `write` | Delete a stored run and its levels/memberships                                                                                                    |
+| `POST /v1/graphs/{graph}/communities/runs/{id}/cancel` | `read`  | Request cooperative cancellation of an in-flight run                                                                                              |
+| `GET /v1/graphs/{graph}/communities/runs/{id}/levels`  | `read`  | Query hierarchy levels and parent-child community links                                                                                           |
+| `GET /v1/graphs/{graph}/communities/runs/{id}/members` | `read`  | Query node memberships (`?level=<n>&community=<c>`)                                                                                               |
+| `GET /v1/graphs/{graph}/communities/evolution`         | `read`  | Compare two runs (`?from=<run_a>&to=<run_b>&level=<n>`): classifies `continued`, `split`, `merged`, `born`, `dissolved`                           |
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \

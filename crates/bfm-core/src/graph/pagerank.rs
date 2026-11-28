@@ -41,8 +41,14 @@ pub struct PageRank {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageRankError {
-    TooManyNodes { nodes: usize, max: usize },
-    TooManyEdges { edges: usize, max: usize },
+    TooManyNodes {
+        nodes: usize,
+        max: usize,
+    },
+    TooManyEdges {
+        edges: usize,
+        max: usize,
+    },
     Damping,
     EdgeWeight(String),
     NoSeeds,

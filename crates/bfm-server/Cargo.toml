@@ -1,6 +1,6 @@
 [package]
 name = "bfm-server"
-description = "The HTTP and MCP surfaces for Memory: route table, guards, boot and exposure checks."
+description = "HTTP, MCP, and ACLP server for BFM: route table, per-graph auth guards, boot, and OpenAPI."
 version.workspace = true
 publish = false
 edition.workspace = true

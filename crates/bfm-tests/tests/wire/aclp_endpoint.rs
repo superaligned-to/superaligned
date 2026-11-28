@@ -363,8 +363,7 @@ async fn aclp_endpoint_serves_through_pipeline() {
     let task = tokio::spawn(bfm_server::aclp::serve(listener, server, async move {
         let _ = stopped.await;
     }));
-    let open =
-        Client::new(ClientOptions::new(url)).unwrap_or_else(|error| panic!("{error}"));
+    let open = Client::new(ClientOptions::new(url)).unwrap_or_else(|error| panic!("{error}"));
     let reply = open
         .request(&input("   "), &schema())
         .await

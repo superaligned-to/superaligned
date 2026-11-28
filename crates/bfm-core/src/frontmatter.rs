@@ -1,17 +1,5 @@
-//! Memory file frontmatter: `key: <JSON value>` inside `---` fences.
-//!
-//! JSON is a YAML subset, so the result is valid YAML that any reader can
-//! parse, while the writer avoids hand-rolling block sequences, quoting rules
-//! and escape handling — the three places a bespoke serialiser goes wrong.
-//! Keys are sorted so two records with the same fields serialise identically
-//! regardless of construction order, which is what makes the content hash
-//! stable.
-//!
-//! The byte contract with existing files is exact: same fence, one
-//! `key: <compact JSON>` line per field in key order, one blank line, the body
-//! with its trailing whitespace trimmed, one final newline.
-//! `fixtures/store/frontmatter-shapes.json` records the expected bytes and a
-//! lane compares against them.
+//! Record frontmatter: `key: <compact JSON>` inside `---` fences.
+//! Keys are sorted so content hashes stay deterministic across constructions.
 
 use crate::types::{MemoryFrontmatter, REQUIRED_FIELDS};
 use serde_json::Value;

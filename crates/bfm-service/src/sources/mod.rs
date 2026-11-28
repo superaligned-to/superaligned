@@ -1,6 +1,5 @@
-//! Source turns that memories cite: the per-namespace turn file and its backfill.
+//! Source turns cited by nodes: per-graph turn storage and linking.
 
-pub mod backfill;
 mod store;
 
 pub use store::{

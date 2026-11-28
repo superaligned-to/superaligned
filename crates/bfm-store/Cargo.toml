@@ -1,6 +1,6 @@
 [package]
 name = "bfm-store"
-description = "Persistence for Memory: the StorageLike/StateStore/Cache ports, and the PostgreSQL backend."
+description = "PostgreSQL storage backend for BFM: per-graph schemas, vector spaces, projections, and community runs."
 version.workspace = true
 publish = false
 edition.workspace = true

@@ -109,7 +109,17 @@ mod tests {
         let args = dump_schema_args(None);
         assert_eq!(
             args,
-            vec!["-Fc", "-Z", "6", "-n", "bfm", "-n", "bfm_g_*", "-n", "bfm_worker"]
+            vec![
+                "-Fc",
+                "-Z",
+                "6",
+                "-n",
+                "bfm",
+                "-n",
+                "bfm_g_*",
+                "-n",
+                "bfm_worker"
+            ]
         );
         let custom = dump_schema_args(Some("bfm_worker_custom"));
         assert_eq!(custom.last().map(String::as_str), Some("bfm_worker_custom"));

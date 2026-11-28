@@ -44,10 +44,9 @@ part of `check:all` or the root Cargo workspace. Run each check script from its 
 directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
 `scripts/check` for Rust and for Python. Add `--live` to the Python checks, or set
 `BFM_LIVE_BIN` for the other two, to run the live lane against a server built
-with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one
-contract: after a route change run `bfm openapi --write docs/openapi.json`,
-then `node scripts/sync-sdk-contracts.mjs`. `pnpm check:guards` fails when the
-SDK copies differ. See `sdks/README.md`.
+with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one contract: after a route change regenerate it from
+`bfm_server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
+`pnpm check:guards` fails when the SDK copies differ. See `sdks/README.md`.
 
 ## Releases
 

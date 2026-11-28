@@ -12,7 +12,3 @@ pub fn obj(items: Vec<(&str, Value)>) -> Value {
             .collect(),
     )
 }
-
-pub fn now_iso() -> String {
-    bfm_core::temporal::iso_instant(bfm_service::settings::now_epoch_ms()).unwrap_or_default()
-}

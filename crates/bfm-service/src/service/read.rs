@@ -237,8 +237,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             CommunityMode::Annotate => "annotate",
             CommunityMode::Filter(_) => "filter",
             CommunityMode::Expand => {
-                let mut seen: HashSet<String> =
-                    matched.iter().map(|n| n.id.clone()).collect();
+                let mut seen: HashSet<String> = matched.iter().map(|n| n.id.clone()).collect();
                 let seed_cids: BTreeSet<i32> = matched
                     .iter()
                     .filter_map(|n| map.community_of(&n.id))

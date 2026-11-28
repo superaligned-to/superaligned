@@ -1,39 +1,6 @@
-//! The PostgreSQL backend: schema v3, the migration ladder under the advisory
-//! lock, and the `StorageLike`/`StateStore` surface.
-//!
-//! Formats are frozen: a store written by an earlier build must keep reading.
-//! `with_lock` and every state mutation are one transaction holding a
-//! `pg_advisory_xact_lock` on `<identity>:state:<key>`, the shared
-//! `schema_version` row takes its revision bump *late* in the transaction
-//! (after all workflow locks, so no lock cycle can form), `write_memory`
-//! refuses a namespace conflict, patches serialize `for update`,
-//! `record_access`/`record_recurrence` bump in SQL so concurrent writers cannot
-//! lose an increment, and the row cache key is
-//! `memory:<identity>:<graph>:<version>:<url-encoded id>`.
-//!
-//! A memory is a node and each write of it a version: the write closes the
-//! version it replaces at the revision its transaction commits as and opens
-//! the next from that revision. The revision is only known at commit, so the
-//! transaction writes its versions as pending and stamps them there. The use
-//! counters sit beside the node and move without a version or a revision.
-//!
-//! A store handle is bound to one graph: its pool connects with the graph's
-//! schema as `search_path`, so every statement, the revision row and the
-//! migration ladder are that graph's own. [`Graphs`] maps names to handles.
-//!
-//! - **Nested transactions join the outer one.** Rust has no
-//!   `AsyncLocalStorage`; the active transaction lives in a tokio task-local
-//!   holding a *clone* of the connection's `Client`, and `tokio-postgres`
-//!   clones share the session, so a nested `write`/`append`/`recordAccess`
-//!   issues its statements on the same connection and transaction.
-//! - **A commit is earned.** `with_lock`'s work gets the Node promise shape
-//!   through [`PostgresStateStore::with_lock_result`]: an `Err` rolls the
-//!   transaction back. The infallible trait method has no error channel, so it
-//!   rolls back only on a panic, and a panicked transaction's connection is
-//!   retired rather than returned to the pool.
-//!
-//! Memory operations and shared transaction management live here; the private
-//! state adapter is exposed only as [`PostgresStateStore`].
+//! PostgreSQL storage backend (schema v7): per-graph schema isolation via
+//! `search_path`, advisory-locked migrations, revision-stamped node/edge
+//! versions, nested task-local transactions, and [`PostgresStateStore`].
 
 mod accounts;
 #[cfg(test)]
@@ -73,12 +40,12 @@ mod queue;
 mod queue_tests;
 mod record;
 mod state;
+pub use crate::port::StoredProjection;
 pub use accounts::Accounts;
 pub use aliases::{ALIAS, IMPORTED};
 pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
-pub use crate::port::StoredProjection;
 pub use state::PostgresStateStore;
 pub(crate) use state::{LIST_KEYS, READ_BODIES};
 

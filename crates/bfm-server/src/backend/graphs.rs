@@ -317,9 +317,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 let mut pairs = Vec::with_capacity(map.len());
                 for (k, v) in map {
                     let s = v.as_str().ok_or_else(|| {
-                        Fail::range(format!(
-                            "{ctx}: structured_attributes.{k} must be a string"
-                        ))
+                        Fail::range(format!("{ctx}: structured_attributes.{k} must be a string"))
                     })?;
                     pairs.push((k.clone(), s.to_owned()));
                 }

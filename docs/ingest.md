@@ -32,12 +32,12 @@ Harness hooks and the ACLP endpoint (`listen_port + 1`) use the same queue via `
 | `actor`      | no       | A label for who acted. Defaults to the token id.                                       |
 | `payload`    | yes      | An object, up to 256 KiB, shaped by the kind.                                          |
 
-| Kind       | Payload                                                            | What happens                                                                                      |
-| ---------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's signal buffer and is extracted with the session after the idle flush window.  |
-| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | `bfm-worker` writes it through `POST /v1/graphs/{graph}/mutate` (`write` op).                     |
-| `document` | `{text, title?, slug?, maxChunks?}`                                | `bfm-worker` chunks and imports the text. `path` and `url` sources are refused; send the text.    |
-| `event`    | `{text?, ...}`                                                     | Recorded in the ingest log and marked done in the queue. Never sent to extraction.                |
+| Kind       | Payload                                                            | What happens                                                                                     |
+| ---------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `turn`     | `{role: "user" or "assistant", content}`                           | Joins the session's signal buffer and is extracted with the session after the idle flush window. |
+| `fact`     | `{content, category, subject?, entityRef?, structuredAttributes?}` | `bfm-worker` writes it through `POST /v1/graphs/{graph}/mutate` (`write` op).                    |
+| `document` | `{text, title?, slug?, maxChunks?}`                                | `bfm-worker` chunks and imports the text. `path` and `url` sources are refused; send the text.   |
+| `event`    | `{text?, ...}`                                                     | Recorded in the ingest log and marked done in the queue. Never sent to extraction.               |
 
 ## Send a batch
 
@@ -126,35 +126,32 @@ bfm-worker \
 
 When `auth_mode = "tokens"` is active on the engine, give `bfm-worker` a non-admin service token with `delegate = true` and the required per-graph grants (`read`, `write`). The worker forwards `BFM-On-Behalf-Of` for origin-attributed writes.
 
-| Flag                              | Environment variable     | Default                 | Meaning                                                                             |
-| --------------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------- |
-| `--config <PATH>`                 | `BFM_WORKER_CONFIG`      | none                    | Worker JSON config file (loaded before env and CLI overrides)                       |
-| `--database-url <DSN>`            | `BFM_DATABASE_URL`       | required                | PostgreSQL connection URL                                                           |
-| `--server-url <URL>`              | `BFM_SERVER_URL`         | `http://127.0.0.1:8787` | BFM engine HTTP base URL                                                            |
-| `--token <TOKEN>`                 | `BFM_WORKER_TOKEN`       | none                    | Bearer token for the engine HTTP API                                                |
-| `--worker-schema <NAME>`          | `BFM_WORKER_SCHEMA`      | `bfm_worker`            | PostgreSQL schema owned by the worker                                               |
-| `--engine-schema <NAME>`          | `BFM_ENGINE_SCHEMA`      | `bfm`                   | Legacy engine schema to drain `ingest_queue` from                                   |
-| `--no-legacy-migrate`             | —                        | off                     | Skip migrating rows from the legacy engine `ingest_queue` table                     |
-| `--graph <NAME>`                  | `BFM_DEFAULT_GRAPH`      | `default`               | Default target graph for items without an explicit graph                            |
+| Flag                              | Environment variable     | Default                                                 | Meaning                                                                     |
+| --------------------------------- | ------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `--config <PATH>`                 | `BFM_WORKER_CONFIG`      | none                                                    | Worker JSON config file (loaded before env and CLI overrides)               |
+| `--database-url <DSN>`            | `BFM_DATABASE_URL`       | required                                                | PostgreSQL connection URL                                                   |
+| `--server-url <URL>`              | `BFM_SERVER_URL`         | `http://127.0.0.1:8787`                                 | BFM engine HTTP base URL                                                    |
+| `--token <TOKEN>`                 | `BFM_WORKER_TOKEN`       | none                                                    | Bearer token for the engine HTTP API                                        |
+| `--worker-schema <NAME>`          | `BFM_WORKER_SCHEMA`      | `bfm_worker`                                            | PostgreSQL schema owned by the worker                                       |
+| `--engine-schema <NAME>`          | `BFM_ENGINE_SCHEMA`      | `bfm`                                                   | Legacy engine schema to drain `ingest_queue` from                           |
+| `--no-legacy-migrate`             | —                        | off                                                     | Skip migrating rows from the legacy engine `ingest_queue` table             |
+| `--graph <NAME>`                  | `BFM_DEFAULT_GRAPH`      | `default`                                               | Default target graph for items without an explicit graph                    |
 | `--provider <NAME>`               | `BFM_WORKER_PROVIDER`    | `passthrough` (or `openai` if base URL + model are set) | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `agy`, or `pi` |
-| `--llm-base-url <URL>`            | `BFM_LLM_BASE_URL`       | none                    | OpenAI-compatible chat completions base URL                                         |
-| `--llm-model <MODEL>`             | `BFM_LLM_MODEL`          | none                    | Model name for OpenAI or harness provider                                           |
-| `--llm-api-key <KEY>`             | `BFM_LLM_API_KEY`        | none                    | API key for OpenAI-compatible provider                                              |
-| `--harness-bin <PATH>`            | `BFM_HARNESS_BIN`        | none                    | Override path for a harness CLI binary                                              |
-| `--graph-instructions <G>=<TEXT>` | `BFM_GRAPH_INSTRUCTIONS` | none                    | Per-graph extraction instructions (repeatable; JSON map in env)                     |
-| `--poll-ms <MS>`                  | —                        | `1000`                  | Queue poll interval in milliseconds                                                 |
-| `--idle-flush-ms <MS>`            | —                        | `30000`                 | Signal buffer idle flush interval in milliseconds                                   |
-| `--batch-size <N>`                | —                        | `32`                    | Maximum queue items claimed per tick                                                |
-| `--once`                          | —                        | off                     | Run one migration + drain + flush pass and exit                                     |
+| `--llm-base-url <URL>`            | `BFM_LLM_BASE_URL`       | none                                                    | OpenAI-compatible chat completions base URL                                 |
+| `--llm-model <MODEL>`             | `BFM_LLM_MODEL`          | none                                                    | Model name for OpenAI or harness provider                                   |
+| `--llm-api-key <KEY>`             | `BFM_LLM_API_KEY`        | none                                                    | API key for OpenAI-compatible provider                                      |
+| `--harness-bin <PATH>`            | `BFM_HARNESS_BIN`        | none                                                    | Override path for a harness CLI binary                                      |
+| `--graph-instructions <G>=<TEXT>` | `BFM_GRAPH_INSTRUCTIONS` | none                                                    | Per-graph extraction instructions (repeatable; JSON map in env)             |
+| `--poll-ms <MS>`                  | —                        | `1000`                                                  | Queue poll interval in milliseconds                                         |
+| `--idle-flush-ms <MS>`            | —                        | `30000`                                                 | Signal buffer idle flush interval in milliseconds                           |
+| `--batch-size <N>`                | —                        | `32`                                                    | Maximum queue items claimed per tick                                        |
+| `--once`                          | —                        | off                                                     | Run one migration + drain + flush pass and exit                             |
 
 ## From the command line and MCP
 
 ```bash
 bfm ingest --file items.ndjson --source billing --kind fact
 bfm ingest --file items.ndjson --stream
-bfm ingest-queue stats
-bfm ingest-queue --status failed
-bfm ingest-queue retry
 ```
 
 `bfm ingest` reads JSON (an array, `{"items": [...]}`, or one envelope) or NDJSON from `--file` or stdin, fills `source` and `kind` where missing, and posts batches to the running server. It exits non-zero if any item is rejected. The MCP tool `ingest` accepts the same `items`.

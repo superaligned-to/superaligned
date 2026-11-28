@@ -1,6 +1,6 @@
 [package]
 name = "bfm-cli"
-description = "The `bfm` binary: command table, serve/daemon, hook and mcp-bridge modes, harness install plans."
+description = "The `bfm` CLI: setup, daemon/service lifecycle, harness install, doctor, ingest, backup, and MCP stdio bridge."
 version.workspace = true
 publish = false
 edition.workspace = true

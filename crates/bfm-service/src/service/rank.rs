@@ -102,9 +102,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
         if req.community_weight.is_some_and(|w| w > 0.0) && req.community_run_id.is_none() {
-            return Err(Fault::range(
-                "community_weight requires community_run_id",
-            ));
+            return Err(Fault::range("community_weight requires community_run_id"));
         }
         let community_map = match req.community_run_id.as_deref() {
             Some(run_id) => {

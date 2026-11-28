@@ -196,7 +196,7 @@ pub fn owned_private_dir(p: &Path, uid: u32) -> Result<(), String> {
 
 #[must_use]
 pub fn not_installed() -> String {
-    "embedded PostgreSQL is not installed; run `bfm postgres install` (memory never downloads it while serving)".to_owned()
+    "embedded PostgreSQL is not installed; run `bfm doctor --fix` (bfm never downloads PostgreSQL while serving)".to_owned()
 }
 
 pub struct Running {
@@ -306,7 +306,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
         Plan::Same => {}
         Plan::Major { from, to } => {
             return Err(format!(
-                "the embedded cluster is PostgreSQL {from} but the installed binaries are {to}; run `bfm postgres upgrade`"
+                "the embedded cluster is PostgreSQL {from} but the installed binaries are {to}; run `bfm doctor --fix`"
             ));
         }
         Plan::Refuse(e) => return Err(e),
@@ -369,7 +369,7 @@ pub async fn install(
             }
         }
         Plan::Major { from, to } => out.push(format!(
-            "the embedded cluster is PostgreSQL {from}; run `bfm postgres upgrade` to move it to {to}"
+            "the embedded cluster is PostgreSQL {from}; run `bfm doctor --fix` to move it to {to}"
         )),
         Plan::Refuse(e) => return Err(e),
     }

@@ -156,7 +156,10 @@ mod tests {
             got.frontmatter.get("namespace").and_then(Value::as_str),
             Some(NAMESPACE)
         );
-        assert_eq!(state.read("default/aliases.jsonl").await.ok().flatten(), None);
+        assert_eq!(
+            state.read("default/aliases.jsonl").await.ok().flatten(),
+            None
+        );
         for (key, body) in [
             ("default/aliases.jsonl.imported", "{\"alias\":\"a\"}\n"),
             ("default/source-turns.jsonl", "{\"turn\":1}\n"),

@@ -194,7 +194,11 @@ pub(crate) async fn install(c: &Client) -> Result<(), StoreError> {
         .await
         .map_err(store_error)?
         .get(0);
-    let mode = if old { rekey(c).await? } else { create(c).await? };
+    let mode = if old {
+        rekey(c).await?
+    } else {
+        create(c).await?
+    };
     c.execute(SET_MODE, &[&mode.as_str()])
         .await
         .map_err(store_error)?;
@@ -465,11 +469,7 @@ impl PgVectors {
             return Ok(Vec::new());
         }
         if self.mode == VectorMode::Portable {
-            return Ok(top_unit(
-                query,
-                &self.loaded(owner, space_id).await?,
-                limit,
-            ));
+            return Ok(top_unit(query, &self.loaded(owner, space_id).await?, limit));
         }
         let col = owner.column();
         let op = format!(

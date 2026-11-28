@@ -6,7 +6,8 @@ use tokio_postgres::Client;
 use super::{Backend, INSERT_DOCUMENT, store_error};
 use crate::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead, resource_key};
 
-pub(crate) const READ_BODIES: &str = "select string_agg(body, ''::bytea order by sequence) as body from (
+pub(crate) const READ_BODIES: &str =
+    "select string_agg(body, ''::bytea order by sequence) as body from (
   select 0::bigint as sequence, body from documents where key = $1
   union all select sequence, body from stream_entries where key = $1
 ) bodies";

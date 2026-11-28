@@ -16,11 +16,10 @@ backup_driver = "none"                  # or "filesystem"
 
 ```bash
 bfm init                        # interactive setup, writes bfm.toml
-bfm serve                       # run engine + spawn bfm-worker
-bfm serve --no-worker           # run engine alone, no LLM required
+bfm start                       # run engine + embedded PostgreSQL + bfm-worker
+bfm serve --no-worker           # foreground engine alone, no LLM required
 bfm doctor                      # check config, models (--verify), hooks (--probe-hooks)
 bfm backup now                  # take a snapshot
-bfm ingest-queue stats          # inspect work waiting for bfm-worker
 ```
 
 Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), `~/.bfm/harness.toml` (where agent hosts reach the daemon), and optional custom ontology profile files in `~/.bfm/profiles/`. Settings live in `bfm.toml` and the environment only; a store that still holds a legacy settings document refuses to start and prints the lines to copy into `bfm.toml`.
@@ -120,7 +119,7 @@ Legacy 0.1 `namespaces` and `default_namespace` keys were removed; use named gra
 
 Local embeddings use an OpenAI-compatible endpoint such as Ollama (`http://127.0.0.1:11434/v1`). BFM never runs or downloads an embedding model in-process; pull it first (for example `ollama pull nomic-embed-text`). Set `embedding_driver = "none"` to disable server-side embedding calls (lexical search, structured queries, graph algorithms, and caller-supplied vectors via `PUT /v1/graphs/{graph}/nodes/{id}/vectors` all still work).
 
-Changing `embedding_model` or `embedding_dimensions` creates a new vector space. Run `bfm embeddings rebuild --dry-run` to inspect counts, then `bfm restart` and `bfm embeddings rebuild`. Reclaim old vectors later with `bfm embeddings rebuild --prune-old` while the server is stopped.
+Changing `embedding_model` or `embedding_dimensions` creates a new vector space; restart the server (`bfm restart`) so new writes index into the new space.
 
 ## Running without a worker or a model
 
@@ -186,11 +185,11 @@ When total estimated projection memory exceeds the budget, the least recently us
 
 ## Authentication
 
-| Key         | Default | Meaning                                                                                                  |
-| ----------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `auth_mode` | `none`  | `none` or `tokens`; read-only                                                                            |
-| `users`     | none    | Accounts in `tokens` mode, one `[[users]]` table each; read-only                                         |
-| `tokens`    | none    | Bearer tokens in `tokens` mode, one `[[tokens]]` table each; stored as SHA-256 hashes                    |
+| Key         | Default | Meaning                                                                               |
+| ----------- | ------- | ------------------------------------------------------------------------------------- |
+| `auth_mode` | `none`  | `none` or `tokens`; read-only                                                         |
+| `users`     | none    | Accounts in `tokens` mode, one `[[users]]` table each; read-only                      |
+| `tokens`    | none    | Bearer tokens in `tokens` mode, one `[[tokens]]` table each; stored as SHA-256 hashes |
 
 `auth_mode = "none"` admits every caller as the local administrator and is allowed only on loopback `listen_address` and loopback metrics addresses.
 
@@ -236,25 +235,25 @@ Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s 
 
 ## Ingest queue
 
-| Key                       | Default   | Meaning                                                          |
-| ------------------------- | --------- | ---------------------------------------------------------------- |
-| `ingest_queue_max_depth`  | `10000`   | Items waiting or claimed before new items return `429`           |
-| `ingest_max_batch`        | `500`     | Items in one `POST /v1/ingest` batch                             |
-| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                           |
-| `ingest_stream_idle_secs` | `60`      | Seconds without data before `/v1/ingest/stream` closes           |
-| `ingest_stream_max_items` | `1000000` | Items one stream may carry                                       |
+| Key                       | Default   | Meaning                                                |
+| ------------------------- | --------- | ------------------------------------------------------ |
+| `ingest_queue_max_depth`  | `10000`   | Items waiting or claimed before new items return `429` |
+| `ingest_max_batch`        | `500`     | Items in one `POST /v1/ingest` batch                   |
+| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                 |
+| `ingest_stream_idle_secs` | `60`      | Seconds without data before `/v1/ingest/stream` closes |
+| `ingest_stream_max_items` | `1000000` | Items one stream may carry                             |
 
-`bfm ingest-queue stats`, `bfm ingest-queue --status failed`, and `bfm ingest-queue retry` inspect and recover queued work.
+Use `GET /v1/ingest-queue` and `POST /v1/ingest-queue/retry` (admin scope) to inspect and recover queued work.
 
 ## Extraction
 
-| Key                      | Default        | Meaning                                                                    |
-| ------------------------ | -------------- | -------------------------------------------------------------------------- |
-| `signal_words`           | built-in lists | `[signal_words]` table with `high`, `medium`, and `low` regex lists        |
-| `extraction_instruction` | built-in       | Instruction passed to the extraction model                                 |
-| `judge_enabled`          | `true`         | Judge extracted facts for durability before writing                        |
-| `corrections_enabled`    | `true`         | Apply detected corrections to the records they name                        |
-| `never_store_patterns`   | `[]`           | Regex patterns a fact must not match to be written                         |
+| Key                      | Default        | Meaning                                                             |
+| ------------------------ | -------------- | ------------------------------------------------------------------- |
+| `signal_words`           | built-in lists | `[signal_words]` table with `high`, `medium`, and `low` regex lists |
+| `extraction_instruction` | built-in       | Instruction passed to the extraction model                          |
+| `judge_enabled`          | `true`         | Judge extracted facts for durability before writing                 |
+| `corrections_enabled`    | `true`         | Apply detected corrections to the records they name                 |
+| `never_store_patterns`   | `[]`           | Regex patterns a fact must not match to be written                  |
 
 `never_store_patterns` and `signal_words` use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) matched case-insensitively (Unicode `\w`/`\d`/`\s`/`\b`, no look-around or backreferences). An invalid regex stops startup with the field and index.
 

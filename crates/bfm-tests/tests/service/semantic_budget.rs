@@ -16,7 +16,6 @@ use bfm_memory::recall::Surface;
 use bfm_memory::service::{RecallIn, RecallOut, recall};
 use bfm_service::config::parse_config;
 use bfm_service::embeddings::vector_store::vector_store_for;
-use bfm_store::vectors::Owner;
 use bfm_service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
@@ -26,6 +25,7 @@ use bfm_service::http::TransportFuture;
 use bfm_service::service::{MemoryService, ServiceDeps};
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_store::postgres::PostgresStorage;
+use bfm_store::vectors::Owner;
 use bfm_tests::temp_dir;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;

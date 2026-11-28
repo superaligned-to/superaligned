@@ -284,11 +284,7 @@ async fn script<S: StorageLike>(storage: &S, dir: &Path) {
         (2, 0),
         "a second run finds nothing to do"
     );
-    assert_eq!(
-        old_rows(dir).await,
-        0,
-        "the complete space is pruned"
-    );
+    assert_eq!(old_rows(dir).await, 0, "the complete space is pruned");
 
     seed(storage, "prune", &five).await;
     put_old(dir, "prune", &five).await;

@@ -440,9 +440,9 @@ mod tests {
         assert_eq!(ev.removed_nodes, vec!["g"]);
 
         let has = |kind: CommunityEventKind, f: &[usize], t: &[usize]| {
-            ev.events.iter().any(|e| {
-                e.kind == kind && e.from_communities == f && e.to_communities == t
-            })
+            ev.events
+                .iter()
+                .any(|e| e.kind == kind && e.from_communities == f && e.to_communities == t)
         };
         assert!(has(CommunityEventKind::Continued, &[0], &[0]));
         assert!(has(CommunityEventKind::Split, &[1], &[1, 2]));

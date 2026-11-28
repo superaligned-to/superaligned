@@ -82,7 +82,7 @@ async fn embedded(home: &str, data_dir: &str, r: &mut Report) {
     let inst = match read_install(&l) {
         Ok(Some(i)) => i,
         Ok(None) => {
-            r.err.push("storage: postgres-embedded, but PostgreSQL is not installed; run `bfm doctor --fix` (or `bfm postgres install`)".to_owned());
+            r.err.push("storage: postgres-embedded, but PostgreSQL is not installed; run `bfm doctor --fix`".to_owned());
             return;
         }
         Err(e) => {

@@ -1,6 +1,6 @@
 [package]
 name = "bfm-tests"
-description = "Unpublished cross-crate test lanes: contract, lifecycle, parity floors, wire/MCP/CLI/harness goldens."
+description = "Cross-crate integration, contract, lifecycle, wire, MCP, and CLI test suites for BFM."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,24 +1,5 @@
-//! The in-process lexical search backend.
-//!
-//! The lexical index is per namespace set, so a query cannot reach another
-//! namespace's documents even before the caller filters. A multi-namespace
-//! read set gets one index over the union corpus rather than one per namespace:
-//! BM25 scores from two indexes are not comparable, since IDF uses each index's
-//! own document count.
-//!
-//! Two Node responsibilities stay with the service layer, because both are I/O:
-//!
-//! - the vector half. `search` here always answers `vector: []` with
-//!   `degraded: false`, which is exactly what the Node backend does when no
-//!   embeddings client is configured; the service arms it with the sidecar read
-//!   and the embed call;
-//! - the Postgres projection-revision purge, which Node performs when the
-//!   revision key changes. `invalidate_all` is that purge, exposed for the
-//!   caller that owns the revision key.
-//!
-//! `isIndexable` filters the corpus at index time — the interval check belongs
-//! on the read path where the caller's `asOf` instant is known, so a superseded
-//! record stays indexed and history stays reachable.
+//! In-process lexical search index scoped per graph/namespace set.
+//! Vector search and revision-based invalidation (`invalidate_all`) are driven by the service layer.
 
 use std::collections::BTreeMap;
 

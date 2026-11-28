@@ -937,8 +937,11 @@ mod tests {
         source.push(mem("peer", "staging note secondary", "team", &[]));
         source.push(mem("other", "staging note isolated", "team", &[]));
         let mut search = LocalSearchBackend::new(&source);
-        let communities =
-            CommunityMap::from_members([("top".into(), 0), ("peer".into(), 0), ("other".into(), 1)]);
+        let communities = CommunityMap::from_members([
+            ("top".into(), 0),
+            ("peer".into(), 0),
+            ("other".into(), 1),
+        ]);
         let seeded = SeedOutcome {
             lexical: vec![hit("top", 10.0), hit("other", 5.0), hit("peer", 4.0)],
             vector: Vec::new(),

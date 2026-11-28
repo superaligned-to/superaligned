@@ -357,10 +357,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a single node, optionally as of a revision or instant",
-    "query": [
-      { "name": "revision", "type": "integer" },
-      { "name": "as_of", "type": "string" }
-    ],
+    "query": [{ "name": "revision", "type": "integer" }, { "name": "as_of", "type": "string" }],
     "responses": { "200": { "ref": "GraphNodeRecord" } },
     "errors": [400, 401, 403, 404]
   },
@@ -393,10 +390,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read a single edge, optionally as of a revision or instant",
-    "query": [
-      { "name": "revision", "type": "integer" },
-      { "name": "as_of", "type": "string" }
-    ],
+    "query": [{ "name": "revision", "type": "integer" }, { "name": "as_of", "type": "string" }],
     "responses": { "200": { "ref": "GraphEdgeRecord" } },
     "errors": [400, 401, 403, 404]
   },
@@ -471,9 +465,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Import an ontology document (JSON or profile TOML) into an ontology graph",
-    "query": [
-      { "name": "format", "type": "string", "enum": ["json", "toml"] }
-    ],
+    "query": [{ "name": "format", "type": "string", "enum": ["json", "toml"] }],
     "body": { "ref": "OntologyImportRequest", "required": true },
     "responses": { "200": { "ref": "OntologyImportOutcome" } },
     "errors": [400, 401, 403, 404, 413]
@@ -513,9 +505,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read the live version or a numbered version of a projection definition",
-    "query": [
-      { "name": "version", "type": "integer" }
-    ],
+    "query": [{ "name": "version", "type": "integer" }],
     "responses": { "200": { "ref": "ProjectionRecord" } },
     "errors": [400, 401, 403, 404]
   },
@@ -540,10 +530,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
-    "query": [
-      { "name": "version", "type": "integer" },
-      { "name": "revision", "type": "integer" }
-    ],
+    "query": [{ "name": "version", "type": "integer" }, { "name": "revision", "type": "integer" }],
     "responses": { "200": { "ref": "ResolvedProjection" } },
     "errors": [400, 401, 403, 404]
   },
@@ -617,9 +604,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "Read the stored memory corpus, canonical entities, and alias log for extraction lookup",
-    "query": [
-      { "name": "include_superseded", "type": "boolean" }
-    ],
+    "query": [{ "name": "include_superseded", "type": "boolean" }],
     "responses": { "200": { "ref": "ExtractionSnapshotResponse" } },
     "errors": [400, 401, 403, 404]
   },
@@ -731,10 +716,7 @@
           "as_of": "2026-11-27T10:00:00.000Z",
           "iterations": 12,
           "converged": true,
-          "scores": [
-            { "id": "node_1", "score": 0.6 },
-            { "id": "node_2", "score": 0.4 }
-          ]
+          "scores": [{ "id": "node_1", "score": 0.6 }, { "id": "node_2", "score": 0.4 }]
         }
       }
     },
@@ -766,10 +748,7 @@
     "tag": "graphs",
     "coverage": "full",
     "summary": "List derived community runs of a graph",
-    "query": [
-      { "name": "limit", "type": "integer" },
-      { "name": "offset", "type": "integer" }
-    ],
+    "query": [{ "name": "limit", "type": "integer" }, { "name": "offset", "type": "integer" }],
     "responses": { "200": { "ref": "CommunityRunList" } },
     "errors": [400, 401, 403, 404]
   },

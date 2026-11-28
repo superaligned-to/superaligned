@@ -34,7 +34,10 @@ impl CommunityMap {
             {
                 set.remove(&node_id);
             }
-            by_community.entry(community_id).or_default().insert(node_id);
+            by_community
+                .entry(community_id)
+                .or_default()
+                .insert(node_id);
         }
         let community_to_nodes = by_community
             .into_iter()
@@ -154,10 +157,7 @@ pub fn community_seed_stats(
                     entry.second_score = Some(entry.top_score);
                     entry.top_score = hit.score;
                     entry.top_id = hit.id.clone();
-                } else if entry
-                    .second_score
-                    .is_none_or(|prev| hit.score > prev)
-                {
+                } else if entry.second_score.is_none_or(|prev| hit.score > prev) {
                     entry.second_score = Some(hit.score);
                 }
             }
@@ -357,7 +357,8 @@ mod tests {
         let seeds = vec![hit("a", 2.0)];
         // "c" is not visible (e.g. retracted); only "a" and "b" are visible in community 0.
         let visible: HashSet<&str> = ["a", "b", "d", "e"].into_iter().collect();
-        let out = apply_community_retrieval(&seeds, &visible, &map, &CommunityMode::Expand, None, 10);
+        let out =
+            apply_community_retrieval(&seeds, &visible, &map, &CommunityMode::Expand, None, 10);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].id, "a");
         assert!(!out[0].expanded);

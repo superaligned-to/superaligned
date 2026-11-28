@@ -788,7 +788,10 @@
     "properties": {
       "run_id": { "type": "string", "description": "Derived community run id in this graph." },
       "level": { "type": "integer", "minimum": 0, "description": "Hierarchy level within the run (defaults to 0)." },
-      "expand": { "type": "boolean", "description": "Expand seed hits to all visible nodes sharing their communities." },
+      "expand": {
+        "type": "boolean",
+        "description": "Expand seed hits to all visible nodes sharing their communities."
+      },
       "community_id": { "type": "integer", "minimum": 0, "description": "Restrict results to one community id." },
       "community_ids": {
         "type": "array",
@@ -796,7 +799,11 @@
         "items": { "type": "integer", "minimum": 0 },
         "description": "Restrict results to a set of community ids."
       },
-      "weight": { "type": "number", "minimum": 0, "description": "Optional community scoring weight boosting peers of top seeds and scoring expanded hits." }
+      "weight": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Optional community scoring weight boosting peers of top seeds and scoring expanded hits."
+      }
     },
     "additionalProperties": false
   },
@@ -806,7 +813,10 @@
     "properties": {
       "run_id": { "type": "string", "description": "Derived community run id in this graph." },
       "level": { "type": "integer", "minimum": 0, "description": "Hierarchy level within the run (defaults to 0)." },
-      "expand": { "type": "boolean", "description": "Expand matched seed nodes to all visible nodes sharing their communities." },
+      "expand": {
+        "type": "boolean",
+        "description": "Expand matched seed nodes to all visible nodes sharing their communities."
+      },
       "community_id": { "type": "integer", "minimum": 0, "description": "Restrict results to one community id." },
       "community_ids": {
         "type": "array",
@@ -858,7 +868,10 @@
   "VectorSearchRequest": {
     "type": "object",
     "properties": {
-      "text": { "type": "string", "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space." },
+      "text": {
+        "type": "string",
+        "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
+      },
       "space": { "type": "string", "description": "Vector space id when supplying an embedding." },
       "vector": {
         "type": "array",
@@ -1245,10 +1258,7 @@
       "duplicate": { "type": "boolean" },
       "filtered": { "type": "boolean" },
       "turn": {
-        "oneOf": [
-          { "$ref": "#/components/schemas/SourceTurn" },
-          { "type": "null" }
-        ]
+        "oneOf": [{ "$ref": "#/components/schemas/SourceTurn" }, { "type": "null" }]
       }
     },
     "additionalProperties": false
@@ -1797,16 +1807,7 @@
   },
   "CommunityEvolutionResponse": {
     "type": "object",
-    "required": [
-      "graph",
-      "from",
-      "to",
-      "shared_node_count",
-      "added_nodes",
-      "removed_nodes",
-      "overlaps",
-      "events"
-    ],
+    "required": ["graph", "from", "to", "shared_node_count", "added_nodes", "removed_nodes", "overlaps", "events"],
     "properties": {
       "graph": { "type": "string" },
       "from": { "$ref": "#/components/schemas/CommunityEvolutionRunRef" },

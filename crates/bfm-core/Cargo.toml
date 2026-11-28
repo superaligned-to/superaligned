@@ -1,6 +1,6 @@
 [package]
 name = "bfm-core"
-description = "Pure domain layer for Memory: types, formats, recall/search/graph math — no I/O, no async, no clock beyond an injected now."
+description = "Pure domain layer for BFM: graph types, ontology validation, search, ranking, and Leiden communities (no I/O, no async)."
 version.workspace = true
 publish = false
 edition.workspace = true

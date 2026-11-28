@@ -480,9 +480,7 @@ pub(super) async fn memory_search<B: McpBackend>(
     principal: &Ctx<'_>,
     a: &Args<'_>,
 ) -> McpResult {
-    let limit = a
-        .n("limit")
-        .map_or(20usize, |n| (n as usize).clamp(1, 100));
+    let limit = a.n("limit").map_or(20usize, |n| (n as usize).clamp(1, 100));
     let verbose = a.raw("verbose").and_then(Value::as_bool).unwrap_or(false);
     let scope_key = format!("{}:{}", backend.instance_id(), principal.graph.as_str());
 

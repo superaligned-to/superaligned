@@ -229,12 +229,7 @@ fn spawn_worker_binary(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Opt
                 "spawned standalone bfm-worker",
                 &[
                     ("binary", Value::String(bin.display().to_string())),
-                    (
-                        "pid",
-                        child
-                            .id()
-                            .map_or(Value::Null, |p| num(f64::from(p))),
-                    ),
+                    ("pid", child.id().map_or(Value::Null, |p| num(f64::from(p)))),
                 ],
             );
             Some(child)
@@ -283,11 +278,11 @@ mod tests {
         );
 
         let mut env = Env::new();
-        env.insert("BFM_WORKER_BIN".to_owned(), fake_worker.display().to_string());
-        assert_eq!(
-            locate_worker_binary(Some(&env), None),
-            Some(fake_worker)
+        env.insert(
+            "BFM_WORKER_BIN".to_owned(),
+            fake_worker.display().to_string(),
         );
+        assert_eq!(locate_worker_binary(Some(&env), None), Some(fake_worker));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -140,9 +140,7 @@ fn parse_weights(obj: &Map<String, Value>) -> Result<(f64, f64, Option<f64>), Fa
         Some(v) => Some(
             v.as_f64()
                 .filter(|w| w.is_finite() && *w >= 0.0)
-                .ok_or_else(|| {
-                    Fail::range("weights.community must be a non-negative number")
-                })?,
+                .ok_or_else(|| Fail::range("weights.community must be a non-negative number"))?,
         ),
     };
     Ok((
@@ -232,9 +230,7 @@ fn parse_community(
             Some(v) => Some(
                 v.as_f64()
                     .filter(|w| w.is_finite() && *w >= 0.0)
-                    .ok_or_else(|| {
-                        Fail::range("community.weight must be a non-negative number")
-                    })?,
+                    .ok_or_else(|| Fail::range("community.weight must be a non-negative number"))?,
             ),
         }
     } else {

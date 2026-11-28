@@ -331,10 +331,7 @@ impl Backend {
         let entities: Vec<&str> = entities.iter().map(String::as_str).collect();
         let mut old: HashMap<EdgeKey, Edge> = HashMap::new();
         let mut gone: Vec<String> = Vec::new();
-        for edge in self
-            .held_edges(&scope, thread, &members, &entities)
-            .await?
-        {
+        for edge in self.held_edges(&scope, thread, &members, &entities).await? {
             if let Some(twin) = old.insert(key_of(&edge), edge) {
                 gone.push(twin.id);
             }
@@ -367,11 +364,8 @@ impl Backend {
                     let row = Node {
                         id: uuid::Uuid::new_v4().to_string(),
                         kind,
-                        properties: std::iter::once((
-                            "name".to_owned(),
-                            Value::from(name.clone()),
-                        ))
-                        .collect(),
+                        properties: std::iter::once(("name".to_owned(), Value::from(name.clone())))
+                            .collect(),
                         provenance: provenance.clone(),
                         ..Node::default()
                     };

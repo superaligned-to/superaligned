@@ -274,7 +274,10 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
         "relations": [{ "type": "uses", "target": "Ann" }] });
     ok(storage.write_memory(memory("m3", third, "three")).await);
     check("a relation").await;
-    assert_eq!(held(&store).await.0, set(&["acme ", "ann ", "project:acme project"]));
+    assert_eq!(
+        held(&store).await.0,
+        set(&["acme ", "ann ", "project:acme project"])
+    );
 
     let merge = AliasEntry {
         from: "project:acme".to_owned(),
@@ -301,7 +304,11 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
     check("a record is archived").await;
     assert_eq!(held(&store).await.0, set(&["acme project"]));
     ok(storage
-        .update_memory("m3", &patch(json!({ "status": "active", "valid_at": AT })), &[])
+        .update_memory(
+            "m3",
+            &patch(json!({ "status": "active", "valid_at": AT })),
+            &[],
+        )
         .await);
     check("a record comes back").await;
     let moved = json!({ "entityRef": "Globex", "created": AT });
@@ -341,7 +348,10 @@ async fn rows_behind_their_records_are_derived_whole_at_the_next_start() {
     let vocab = vocab("about");
     let plain = open(&url, &schema).await;
     let fields = json!({ "entityRef": "Acme", "created": AT });
-    ok(plain.storage().write_memory(memory("m1", fields, "one")).await);
+    ok(plain
+        .storage()
+        .write_memory(memory("m1", fields, "one"))
+        .await);
     assert_eq!(held(&plain).await, (BTreeSet::new(), BTreeSet::new()));
 
     let store = open(&url, &schema).await;
@@ -350,11 +360,20 @@ async fn rows_behind_their_records_are_derived_whole_at_the_next_start() {
     assert!(in_step(&store).await);
 
     let other = json!({ "entityRef": "person:ann", "created": AT });
-    ok(plain.storage().write_memory(memory("m2", other, "two")).await);
+    ok(plain
+        .storage()
+        .write_memory(memory("m2", other, "two"))
+        .await);
     assert!(!in_step(&store).await);
     let own = json!({ "entityRef": "acme", "created": AT });
-    ok(store.storage().write_memory(memory("m3", own, "three")).await);
-    assert!(!in_step(&store).await, "a later write does not hide the gap");
+    ok(store
+        .storage()
+        .write_memory(memory("m3", own, "three"))
+        .await);
+    assert!(
+        !in_step(&store).await,
+        "a later write does not hide the gap"
+    );
 
     assert!(ok(store.storage().materialize(&vocab).await));
     let rows = held(&store).await;

@@ -157,7 +157,11 @@ export function createRuntime(deps: Deps): ProviderRuntime {
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
     const headers: Record<string, string> = { accept: "application/json" };
     if (init?.body !== undefined) headers["content-type"] = "application/json";
-    return doFetch(`${deps.apiUrl}${path}`, { ...init, signal, headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) } });
+    return doFetch(`${deps.apiUrl}${path}`, {
+      ...init,
+      signal,
+      headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+    });
   };
 
   return {

@@ -102,13 +102,9 @@ const committed = await runPromise(
 
 const rev = committed.revision;
 const hits = await runPromise(bfm.graphs.search.lexical("orbit", { text: "Orbit Coolify" }));
-const nodes = await runPromise(
-  bfm.graphs.nodes.list("orbit", { revision: rev, as_of: "2026-06-01T00:00:00Z" }),
-);
+const nodes = await runPromise(bfm.graphs.nodes.list("orbit", { revision: rev, as_of: "2026-06-01T00:00:00Z" }));
 if (nodes.nodes[0]) {
-  await runPromise(
-    bfm.graphs.traverse("orbit", { seeds: [nodes.nodes[0].id], max_hops: 2, revision: rev }),
-  );
+  await runPromise(bfm.graphs.traverse("orbit", { seeds: [nodes.nodes[0].id], max_hops: 2, revision: rev }));
 }
 console.log(`${hits.hits.length} lexical hits at revision ${rev}`);
 

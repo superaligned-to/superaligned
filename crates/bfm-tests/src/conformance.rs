@@ -7,9 +7,7 @@ use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_store::port::StateStore;
 use bfm_store::postgres::PostgresStorage;
 use bfm_store::testing::seed_nodes;
-use bfm_store::vectors::{
-    AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow,
-};
+use bfm_store::vectors::{AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow};
 
 pub fn ok<T, E: std::fmt::Display>(res: Result<T, E>, what: &str) -> T {
     match res {

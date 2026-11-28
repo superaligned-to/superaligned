@@ -160,7 +160,9 @@ async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
         "{text}"
     );
     assert!(
-        text.contains("bridge reachability: http://127.0.0.1:8081/v1/graphs/default/nodes answered 200"),
+        text.contains(
+            "bridge reachability: http://127.0.0.1:8081/v1/graphs/default/nodes answered 200"
+        ),
         "{text}"
     );
 }

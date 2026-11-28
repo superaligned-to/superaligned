@@ -260,15 +260,14 @@ fn finalize_ranked(
     let visible_ids: HashSet<&str> = visible_nodes.iter().map(|n| n.id.as_str()).collect();
     let node_by_id: HashMap<&str, &Node> =
         visible_nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let scored = apply_community_retrieval(&seed_hits, &visible_ids, map, &cr.mode, cr.weight, limit);
+    let scored =
+        apply_community_retrieval(&seed_hits, &visible_ids, map, &cr.mode, cr.weight, limit);
     scored
         .into_iter()
         .filter_map(|hit| {
             let node = (*node_by_id.get(hit.id.as_str())?).clone();
-            let (lexical_rank, vector_rank) = seed_ranks
-                .get(&hit.id)
-                .copied()
-                .unwrap_or((None, None));
+            let (lexical_rank, vector_rank) =
+                seed_ranks.get(&hit.id).copied().unwrap_or((None, None));
             let meta = hit.community_id.map(|community_id| CommunityHitMeta {
                 run_id: cr.run_id.clone(),
                 level: cr.level,

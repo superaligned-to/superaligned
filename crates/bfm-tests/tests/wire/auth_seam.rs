@@ -198,11 +198,7 @@ async fn auth_refuses_unauthenticated_and_denied_callers() {
     )
     .await;
     assert_eq!(denied.status, 403);
-    assert!(
-        denied.body.contains("forbidden"),
-        "{}",
-        denied.body
-    );
+    assert!(denied.body.contains("forbidden"), "{}", denied.body);
 
     let denied_rpc = request(
         live.port,

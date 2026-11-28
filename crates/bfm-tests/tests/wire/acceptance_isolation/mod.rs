@@ -364,14 +364,26 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 400, "beta must reject alpha's node type");
 
-    let (st, alpha_onto, _) =
-        req(port, "GET", "/v1/graphs/alpha/ontology", None, Some(ALPHA_TOK)).await;
+    let (st, alpha_onto, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/alpha/ontology",
+        None,
+        Some(ALPHA_TOK),
+    )
+    .await;
     assert_eq!(st, 200, "{alpha_onto}");
     assert!(alpha_onto.to_string().contains("researcher"));
     assert!(!alpha_onto.to_string().contains("incident"));
 
-    let (st, beta_onto, _) =
-        req(port, "GET", "/v1/graphs/beta/ontology", None, Some(BETA_TOK)).await;
+    let (st, beta_onto, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/beta/ontology",
+        None,
+        Some(BETA_TOK),
+    )
+    .await;
     assert_eq!(st, 200, "{beta_onto}");
     assert!(beta_onto.to_string().contains("service"));
     assert!(!beta_onto.to_string().contains("researcher"));
@@ -412,10 +424,22 @@ async fn two_graphs_two_ontologies_no_leaks() {
     )
     .await;
     assert_eq!(st, 200, "alpha mutate: {m_alpha}");
-    let alpha_n1 = m_alpha["results"][0]["id"].as_str().unwrap_or("").to_owned();
-    let alpha_n2 = m_alpha["results"][1]["id"].as_str().unwrap_or("").to_owned();
-    let alpha_e1 = m_alpha["results"][2]["id"].as_str().unwrap_or("").to_owned();
-    let alpha_mem = m_alpha["results"][3]["id"].as_str().unwrap_or("").to_owned();
+    let alpha_n1 = m_alpha["results"][0]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let alpha_n2 = m_alpha["results"][1]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let alpha_e1 = m_alpha["results"][2]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    let alpha_mem = m_alpha["results"][3]["id"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
 
     let (st, m_beta, _) = req(
         port,
@@ -582,8 +606,14 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 200, "{la}");
     let la_ids = hit_ids(&la);
-    assert!(la_ids.contains(&alpha_mem) || la_ids.contains(&alpha_n1), "{la}");
-    assert!(!la_ids.contains(&beta_mem) && !la_ids.contains(&beta_n1), "{la}");
+    assert!(
+        la_ids.contains(&alpha_mem) || la_ids.contains(&alpha_n1),
+        "{la}"
+    );
+    assert!(
+        !la_ids.contains(&beta_mem) && !la_ids.contains(&beta_n1),
+        "{la}"
+    );
 
     let (st, la_cross, _) = req(
         port,
@@ -594,7 +624,10 @@ async fn two_graphs_two_ontologies_no_leaks() {
     )
     .await;
     assert_eq!(st, 200, "{la_cross}");
-    assert!(hit_ids(&la_cross).is_empty(), "alpha lexical leaked beta: {la_cross}");
+    assert!(
+        hit_ids(&la_cross).is_empty(),
+        "alpha lexical leaked beta: {la_cross}"
+    );
 
     let (st, lb, _) = req(
         port,
@@ -606,8 +639,14 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 200, "{lb}");
     let lb_ids = hit_ids(&lb);
-    assert!(lb_ids.contains(&beta_mem) || lb_ids.contains(&beta_n1), "{lb}");
-    assert!(!lb_ids.contains(&alpha_mem) && !lb_ids.contains(&alpha_n1), "{lb}");
+    assert!(
+        lb_ids.contains(&beta_mem) || lb_ids.contains(&beta_n1),
+        "{lb}"
+    );
+    assert!(
+        !lb_ids.contains(&alpha_mem) && !lb_ids.contains(&alpha_n1),
+        "{lb}"
+    );
 
     let (st, lb_cross, _) = req(
         port,
@@ -618,7 +657,10 @@ async fn two_graphs_two_ontologies_no_leaks() {
     )
     .await;
     assert_eq!(st, 200, "{lb_cross}");
-    assert!(hit_ids(&lb_cross).is_empty(), "beta lexical leaked alpha: {lb_cross}");
+    assert!(
+        hit_ids(&lb_cross).is_empty(),
+        "beta lexical leaked alpha: {lb_cross}"
+    );
 
     // Vector search in shared_3d.
     let (st, va, _) = req(
@@ -670,7 +712,10 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 200, "alpha projection resolve: {pa}");
         let pa_s = pa.to_string();
         assert!(pa_s.contains(&alpha_n1), "{pa_s}");
-        assert!(!pa_s.contains(&beta_n1), "alpha projection cache leaked beta: {pa_s}");
+        assert!(
+            !pa_s.contains(&beta_n1),
+            "alpha projection cache leaked beta: {pa_s}"
+        );
 
         let (st, pb, _) = req(
             port,
@@ -683,7 +728,10 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 200, "beta projection resolve: {pb}");
         let pb_s = pb.to_string();
         assert!(pb_s.contains(&beta_n1), "{pb_s}");
-        assert!(!pb_s.contains(&alpha_n1), "beta projection cache leaked alpha: {pb_s}");
+        assert!(
+            !pb_s.contains(&alpha_n1),
+            "beta projection cache leaked alpha: {pb_s}"
+        );
     }
 
     // Warm row cache via repeated GETs and verify no cross-graph contamination.
@@ -723,7 +771,14 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert_eq!(st, 400, "alpha ontology cache must still reject beta types");
 
     // 9. Aliases, source turns, recall log, ingest log, activity, and stats.
-    let (st, al_a, _) = req(port, "GET", "/v1/graphs/alpha/aliases", None, Some(ALPHA_TOK)).await;
+    let (st, al_a, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/alpha/aliases",
+        None,
+        Some(ALPHA_TOK),
+    )
+    .await;
     assert_eq!(st, 200, "{al_a}");
     assert!(al_a.to_string().contains("alpha_nick"));
     assert!(!al_a.to_string().contains("beta_nick"));
@@ -733,19 +788,40 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(al_b.to_string().contains("beta_nick"));
     assert!(!al_b.to_string().contains("alpha_nick"));
 
-    let (st, st_a, _) =
-        req(port, "GET", "/v1/graphs/alpha/source-turns?ids=turn_alpha_1,turn_beta_1", None, Some(ALPHA_TOK)).await;
+    let (st, st_a, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/alpha/source-turns?ids=turn_alpha_1,turn_beta_1",
+        None,
+        Some(ALPHA_TOK),
+    )
+    .await;
     assert_eq!(st, 200, "{st_a}");
     assert!(st_a["turns"].to_string().contains("turn_alpha_1"), "{st_a}");
     assert!(!st_a["turns"].to_string().contains("turn_beta_1"), "{st_a}");
-    assert!(st_a["missing"].to_string().contains("turn_beta_1"), "{st_a}");
+    assert!(
+        st_a["missing"].to_string().contains("turn_beta_1"),
+        "{st_a}"
+    );
 
-    let (st, st_b, _) =
-        req(port, "GET", "/v1/graphs/beta/source-turns?ids=turn_alpha_1,turn_beta_1", None, Some(BETA_TOK)).await;
+    let (st, st_b, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/beta/source-turns?ids=turn_alpha_1,turn_beta_1",
+        None,
+        Some(BETA_TOK),
+    )
+    .await;
     assert_eq!(st, 200, "{st_b}");
     assert!(st_b["turns"].to_string().contains("turn_beta_1"), "{st_b}");
-    assert!(!st_b["turns"].to_string().contains("turn_alpha_1"), "{st_b}");
-    assert!(st_b["missing"].to_string().contains("turn_alpha_1"), "{st_b}");
+    assert!(
+        !st_b["turns"].to_string().contains("turn_alpha_1"),
+        "{st_b}"
+    );
+    assert!(
+        st_b["missing"].to_string().contains("turn_alpha_1"),
+        "{st_b}"
+    );
 
     // Trigger a recall on default and inspect recall log, ingest log, activity, and queue stats.
     let (st, rec, _) = req(
@@ -769,10 +845,22 @@ async fn two_graphs_two_ontologies_no_leaks() {
         let (st, body, _) = req(port, "GET", path, None, Some(ADMIN_TOK)).await;
         assert_eq!(st, 200, "{path}: {body}");
         let text = body.to_string();
-        assert!(!text.contains(&alpha_n1), "{path} leaked alpha node id: {text}");
-        assert!(!text.contains(&beta_n1), "{path} leaked beta node id: {text}");
-        assert!(!text.contains(&alpha_mem), "{path} leaked alpha mem id: {text}");
-        assert!(!text.contains(&beta_mem), "{path} leaked beta mem id: {text}");
+        assert!(
+            !text.contains(&alpha_n1),
+            "{path} leaked alpha node id: {text}"
+        );
+        assert!(
+            !text.contains(&beta_n1),
+            "{path} leaked beta node id: {text}"
+        );
+        assert!(
+            !text.contains(&alpha_mem),
+            "{path} leaked alpha mem id: {text}"
+        );
+        assert!(
+            !text.contains(&beta_mem),
+            "{path} leaked beta mem id: {text}"
+        );
     }
 
     // Graph stats / metadata isolation: mutating alpha advances only alpha's revision.
@@ -832,7 +920,10 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let alpha_side = Side::postgres("alpha", &dir.database_url(), Some(alpha_store.schema()))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let alpha_mems = alpha_side.memories().await.unwrap_or_else(|e| panic!("{e}"));
+    let alpha_mems = alpha_side
+        .memories()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         alpha_mems.iter().any(|m| m.content.contains("ALPHAZEBRA")),
         "alpha backup side missing alpha memory"
@@ -841,9 +932,15 @@ async fn two_graphs_two_ontologies_no_leaks() {
         alpha_mems.iter().all(|m| !m.content.contains("BETAQUARTZ")),
         "alpha backup side leaked beta memory"
     );
-    create_bundle("postgres", &alpha_side, None, &alpha_sink, 1_780_000_001_000.0)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    create_bundle(
+        "postgres",
+        &alpha_side,
+        None,
+        &alpha_sink,
+        1_780_000_001_000.0,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     alpha_side.close().await;
 
     let beta_side = Side::postgres("beta", &dir.database_url(), Some(beta_store.schema()))
@@ -858,9 +955,15 @@ async fn two_graphs_two_ontologies_no_leaks() {
         beta_mems.iter().all(|m| !m.content.contains("ALPHAZEBRA")),
         "beta backup side leaked alpha memory"
     );
-    create_bundle("postgres", &beta_side, None, &beta_sink, 1_780_000_002_000.0)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    create_bundle(
+        "postgres",
+        &beta_side,
+        None,
+        &beta_sink,
+        1_780_000_002_000.0,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     beta_side.close().await;
 
     let default_backup_dir = dir.path().join("backup-default");
@@ -868,26 +971,54 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let default_side = Side::postgres("default", &dir.database_url(), None)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    create_bundle("postgres", &default_side, None, &default_sink, 1_780_000_003_000.0)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    create_bundle(
+        "postgres",
+        &default_side,
+        None,
+        &default_sink,
+        1_780_000_003_000.0,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
     default_side.close().await;
 
     let alpha_dump = collect_files_text(&alpha_backup_dir);
     let beta_dump = collect_files_text(&beta_backup_dir);
     let default_dump = collect_files_text(&default_backup_dir);
 
-    assert!(!alpha_dump.contains("BETAQUARTZ"), "alpha backup leaked beta content");
-    assert!(!alpha_dump.contains(&beta_n1), "alpha backup leaked beta node id");
+    assert!(
+        !alpha_dump.contains("BETAQUARTZ"),
+        "alpha backup leaked beta content"
+    );
+    assert!(
+        !alpha_dump.contains(&beta_n1),
+        "alpha backup leaked beta node id"
+    );
     assert!(!alpha_dump.contains(ADMIN_TOK) && !alpha_dump.contains(ALPHA_TOK));
 
-    assert!(!beta_dump.contains("ALPHAZEBRA"), "beta backup leaked alpha content");
-    assert!(!beta_dump.contains(&alpha_n1), "beta backup leaked alpha node id");
+    assert!(
+        !beta_dump.contains("ALPHAZEBRA"),
+        "beta backup leaked alpha content"
+    );
+    assert!(
+        !beta_dump.contains(&alpha_n1),
+        "beta backup leaked alpha node id"
+    );
     assert!(!beta_dump.contains(ADMIN_TOK) && !beta_dump.contains(BETA_TOK));
 
-    assert!(!default_dump.contains("ALPHAZEBRA"), "default backup leaked alpha content");
-    assert!(!default_dump.contains("BETAQUARTZ"), "default backup leaked beta content");
-    assert!(!default_dump.contains(ADMIN_TOK) && !default_dump.contains(ALPHA_TOK) && !default_dump.contains(BETA_TOK));
+    assert!(
+        !default_dump.contains("ALPHAZEBRA"),
+        "default backup leaked alpha content"
+    );
+    assert!(
+        !default_dump.contains("BETAQUARTZ"),
+        "default backup leaked beta content"
+    );
+    assert!(
+        !default_dump.contains(ADMIN_TOK)
+            && !default_dump.contains(ALPHA_TOK)
+            && !default_dump.contains(BETA_TOK)
+    );
 
     live.stop().await;
 }
@@ -1102,7 +1233,9 @@ async fn read_at_revision_is_stable_across_updates_alias_merge_vector_search_and
         port,
         "POST",
         "/v1/graphs/alpha/vectors/search",
-        Some(&json!({"space": "hist_3d", "vector": [1.0, 0.0, 0.0], "revision": rev_r, "limit": 5})),
+        Some(
+            &json!({"space": "hist_3d", "vector": [1.0, 0.0, 0.0], "revision": rev_r, "limit": 5}),
+        ),
         Some(ALPHA_TOK),
     )
     .await;

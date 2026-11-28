@@ -386,9 +386,11 @@ mod tests {
         .await;
         match outcome {
             ProbeOutcome::Unreachable(message) => {
-                assert!(message.starts_with(
-                    "http://127.0.0.1:8787/v1/graphs/default/nodes is unreachable"
-                ));
+                assert!(
+                    message.starts_with(
+                        "http://127.0.0.1:8787/v1/graphs/default/nodes is unreachable"
+                    )
+                );
                 assert!(message.contains(SERVICE_DOWN), "{message}");
             }
             ProbeOutcome::Answered(_) => panic!("the fetch failed"),

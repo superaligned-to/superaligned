@@ -205,7 +205,9 @@ async fn community_runs_idempotent_hierarchy_evolution_erase_and_no_canonical_wr
     )
     .await;
     assert_eq!(st, 200, "{levels}");
-    let lvl_arr = levels["levels"].as_array().unwrap_or_else(|| panic!("{levels}"));
+    let lvl_arr = levels["levels"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{levels}"));
     assert!(!lvl_arr.is_empty());
 
     let (st, members, _) = req(
@@ -489,7 +491,9 @@ async fn community_quotas_and_cooperative_cancellation() {
 
     let access = Access::full("embedded");
     let graph = GraphName::default();
-    let read = access.permit::<Read>(&graph).unwrap_or_else(|e| panic!("{e}"));
+    let read = access
+        .permit::<Read>(&graph)
+        .unwrap_or_else(|e| panic!("{e}"));
 
     // 1. Cooperative cancellation via pre-signalled flag.
     let cancel = Arc::new(AtomicBool::new(true));
@@ -722,7 +726,9 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{lex_exp}");
-    let hits = lex_exp["hits"].as_array().unwrap_or_else(|| panic!("{lex_exp}"));
+    let hits = lex_exp["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{lex_exp}"));
     assert_eq!(hits.len(), 3, "{lex_exp}");
     assert_eq!(hits[0]["id"], a1);
     assert_eq!(hits[0]["community"]["expanded"], false);
@@ -755,7 +761,9 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{lex_flt}");
-    let flt_hits = lex_flt["hits"].as_array().unwrap_or_else(|| panic!("{lex_flt}"));
+    let flt_hits = lex_flt["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{lex_flt}"));
     assert_eq!(flt_hits.len(), 1, "{lex_flt}");
     assert_eq!(flt_hits[0]["id"], b1);
     assert_eq!(flt_hits[0]["community"]["community_id"], comm_b);
@@ -775,7 +783,11 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{lex_multi}");
-    assert_eq!(lex_multi["hits"].as_array().map(Vec::len), Some(2), "{lex_multi}");
+    assert_eq!(
+        lex_multi["hits"].as_array().map(Vec::len),
+        Some(2),
+        "{lex_multi}"
+    );
 
     // 4. Vector search: filter to comm_b drops comm_a nodes even though a1 is nearest.
     let (st, vec_flt, _) = req(
@@ -792,7 +804,9 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{vec_flt}");
-    let vhits = vec_flt["hits"].as_array().unwrap_or_else(|| panic!("{vec_flt}"));
+    let vhits = vec_flt["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{vec_flt}"));
     assert!(!vhits.is_empty());
     for h in vhits {
         assert_eq!(h["community"]["community_id"], comm_b, "{h}");
@@ -873,7 +887,9 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{hyb_exp}");
-    let hhits = hyb_exp["hits"].as_array().unwrap_or_else(|| panic!("{hyb_exp}"));
+    let hhits = hyb_exp["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{hyb_exp}"));
     assert_eq!(hhits.len(), 3, "{hyb_exp}");
     assert_eq!(hhits[0]["id"], a1);
     assert_eq!(hhits[0]["community"]["expanded"], false);
@@ -913,12 +929,11 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     )
     .await;
     assert_eq!(st, 200, "{q_flt}");
-    let q_nodes = q_flt["nodes"].as_array().unwrap_or_else(|| panic!("{q_flt}"));
+    let q_nodes = q_flt["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{q_flt}"));
     assert_eq!(q_nodes.len(), 3, "{q_flt}");
-    let q_ids: Vec<&str> = q_nodes
-        .iter()
-        .filter_map(|n| n["id"].as_str())
-        .collect();
+    let q_ids: Vec<&str> = q_nodes.iter().filter_map(|n| n["id"].as_str()).collect();
     assert!(q_ids.contains(&b1.as_str()));
     assert!(q_ids.contains(&b2.as_str()));
     assert!(q_ids.contains(&b3.as_str()));

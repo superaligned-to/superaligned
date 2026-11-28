@@ -7,15 +7,16 @@ Build both `bfm` (the CLI and graph engine) and `bfm-worker` (the ingestion work
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
 cd bfm
-cargo build --release --locked -p bfm-cli -p bfm-worker
-export PATH="$PWD/target/release:$PATH"
+cargo build --release --locked -p bfm-cli
+cargo build --release --manifest-path workers/bfm-worker/Cargo.toml
+export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
 
 bfm init
 bfm doctor
-bfm serve
+bfm start
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback, backed by an embedded PostgreSQL cluster managed by BFM under `~/.bfm/data/postgres` (binaries in `~/.bfm/postgres`, upgraded in place with `bfm postgres upgrade`). To run BFM in Docker against an external PostgreSQL instead, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback, backed by an embedded PostgreSQL cluster managed by BFM under `~/.bfm/data/postgres` (binaries in `~/.bfm/postgres`, installed and upgraded in place via `bfm doctor --fix`). To run BFM in Docker against an external PostgreSQL instead, see [self-hosting.md](self-hosting.md).
 
 ## Run without a worker or a model
 

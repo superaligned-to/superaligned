@@ -425,7 +425,10 @@ fn links_added_to_a_stored_memory_close_a_cycle_and_repeat_as_a_no_op() {
         )
         .await;
         assert_eq!(same.status, 200, "{}", same.body);
-        assert_eq!(same.body["results"][0]["changed"], false, "a link already held");
+        assert_eq!(
+            same.body["results"][0]["changed"], false,
+            "a link already held"
+        );
         let listed = tool(port, "memory_list", &json!({}))
             .await
             .unwrap_or_else(|e| panic!("{e}"));

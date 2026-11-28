@@ -178,7 +178,10 @@ timeless = true
     );
     write.entity_ref = Some("facility:marmot".to_owned());
     let saved = service
-        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &write)
+        .write(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &write,
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let recalled = recall(
@@ -197,19 +200,31 @@ timeless = true
     );
 
     let view = service
-        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
+        .graph_view(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            None,
+            false,
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(view["edges"][0]["kind"], "concerns");
     assert_eq!(view["edges"][0]["weight"], 0.2);
     profile(0.9);
     let still_open = service
-        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
+        .graph_view(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            None,
+            false,
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(still_open["edges"][0]["weight"], 0.2);
     let reopened = open()
-        .graph_view(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), None, false)
+        .graph_view(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            None,
+            false,
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reopened["edges"][0]["weight"], 0.9);

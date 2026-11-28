@@ -23,8 +23,7 @@ const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
 const RECORD_ONTOLOGY: &str =
     "update graphs set ontology = $2 where name = $1 and ontology is null";
 const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
-const SET_ONTOLOGY_BINDING: &str =
-    "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
+const SET_ONTOLOGY_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
 
 fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
     match binding {

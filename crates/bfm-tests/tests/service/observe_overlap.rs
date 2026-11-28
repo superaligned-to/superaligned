@@ -251,8 +251,13 @@ fn turn(session: &str, content: &str, flush: bool) -> ObserveRequest {
 }
 
 async fn observe(svc: &Svc, req: ObserveRequest) -> Result<usize, bfm_service::fault::Fault> {
-    svc.observe(who().permit(alpha_graph()).unwrap_or_else(|e| panic!("{e}")), &req)
-        .await
+    svc.observe(
+        who()
+            .permit(alpha_graph())
+            .unwrap_or_else(|e| panic!("{e}")),
+        &req,
+    )
+    .await
 }
 
 fn count(prompts: &[String], needle: &str) -> usize {

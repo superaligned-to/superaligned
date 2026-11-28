@@ -73,32 +73,32 @@ The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a val
 
 `bfm-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, `BFM_LLM_API_KEY`, and `BFM_EMBEDDING_API_KEY`.
 
-| Variable                   | Default             | Rule                                                                                      |
-| -------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| `BFM_DATABASE_URL`         | none                | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`  |
-| `BFM_LLM_API_KEY`          | none                | Optional. API key for extraction                                                          |
-| `BFM_LLM_BASE_URL`         | none                | OpenAI-compatible endpoint for extraction                                                 |
-| `BFM_MODEL_FAST`           | none                | Model for extraction                                                                      |
-| `BFM_MODEL_DEEP`           | none                | Model for deeper passes                                                                   |
-| `BFM_EMBEDDING_API_KEY`    | none                | Optional                                                                                  |
-| `BFM_EMBEDDING_DRIVER`     | `openai-compatible` | `openai-compatible` or `none`; `none` disables server-side embeddings                     |
-| `BFM_EMBEDDING_MODEL`      | none                | Embedding model name                                                                      |
-| `BFM_EMBEDDING_BASE_URL`   | none                | Must be a URL                                                                             |
-| `BFM_EMBEDDING_DIMENSIONS` | none                | Integer                                                                                   |
-| `BFM_LISTEN_ADDRESS`       | `0.0.0.0`           | An IP address; `localhost` is refused                                                     |
-| `BFM_LISTEN_PORT`          | `8787`              | The image sets `8787`                                                                     |
-| `BFM_AUTH_MODE`            | `none`              | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `BFM_LISTEN_ADDRESS`|
-| `BFM_ADMIN_TOKEN`          | none                | Required with `tokens`. Bearer token for `admin`, 32+ characters                          |
-| `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy) |
-| `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                        |
-| `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                         |
-| `BFM_PROJECTION_MEMORY_MB` | `4096`              | Megabytes of in-memory projections across all graphs, 1 to 1048576                        |
-| `BFM_DEFAULT_ONTOLOGY`     | `default`           | Bundled or custom profile ID, or `none` to start without a base ontology                  |
-| `BFM_DATA_DIR`             | `/data`             | Scratch state directory; declared as a volume in the image                                |
-| `BFM_STORAGE_DRIVER`       | `postgres`          | Only `postgres` is accepted by `bfm-server`; leave unset                                  |
-| `BFM_CACHE_DRIVER`         | `none`              | `none` or `memory`                                                                        |
-| `BFM_LOG_LEVEL`            | `info`              | `error`, `warn`, or `info`; see [Metrics and logs](#metrics-and-logs)                     |
-| `BFM_METRICS_LISTEN`       | none                | `host:port` for the Prometheus metrics listener; unset starts none                        |
+| Variable                   | Default             | Rule                                                                                       |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| `BFM_DATABASE_URL`         | none                | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`   |
+| `BFM_LLM_API_KEY`          | none                | Optional. API key for extraction                                                           |
+| `BFM_LLM_BASE_URL`         | none                | OpenAI-compatible endpoint for extraction                                                  |
+| `BFM_MODEL_FAST`           | none                | Model for extraction                                                                       |
+| `BFM_MODEL_DEEP`           | none                | Model for deeper passes                                                                    |
+| `BFM_EMBEDDING_API_KEY`    | none                | Optional                                                                                   |
+| `BFM_EMBEDDING_DRIVER`     | `openai-compatible` | `openai-compatible` or `none`; `none` disables server-side embeddings                      |
+| `BFM_EMBEDDING_MODEL`      | none                | Embedding model name                                                                       |
+| `BFM_EMBEDDING_BASE_URL`   | none                | Must be a URL                                                                              |
+| `BFM_EMBEDDING_DIMENSIONS` | none                | Integer                                                                                    |
+| `BFM_LISTEN_ADDRESS`       | `0.0.0.0`           | An IP address; `localhost` is refused                                                      |
+| `BFM_LISTEN_PORT`          | `8787`              | The image sets `8787`                                                                      |
+| `BFM_AUTH_MODE`            | `none`              | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `BFM_LISTEN_ADDRESS` |
+| `BFM_ADMIN_TOKEN`          | none                | Required with `tokens`. Bearer token for `admin`, 32+ characters                           |
+| `BFM_PUBLIC_URL`           | none                | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)  |
+| `BFM_PG_POOL_MAX`          | `10`                | Largest connection pool, 4 to 1000                                                         |
+| `BFM_HTTP_MAX_CONNECTIONS` | `64`                | Open HTTP connections, 1 to 65535                                                          |
+| `BFM_PROJECTION_MEMORY_MB` | `4096`              | Megabytes of in-memory projections across all graphs, 1 to 1048576                         |
+| `BFM_DEFAULT_ONTOLOGY`     | `default`           | Bundled or custom profile ID, or `none` to start without a base ontology                   |
+| `BFM_DATA_DIR`             | `/data`             | Scratch state directory; declared as a volume in the image                                 |
+| `BFM_STORAGE_DRIVER`       | `postgres`          | Only `postgres` is accepted by `bfm-server`; leave unset                                   |
+| `BFM_CACHE_DRIVER`         | `none`              | `none` or `memory`                                                                         |
+| `BFM_LOG_LEVEL`            | `info`              | `error`, `warn`, or `info`; see [Metrics and logs](#metrics-and-logs)                      |
+| `BFM_METRICS_LISTEN`       | none                | `host:port` for the Prometheus metrics listener; unset starts none                         |
 
 For a custom startup ontology profile, set `HOME` and mount the [profile file](configuration.md#ontologies-and-profiles) at `$HOME/.bfm/profiles/<id>.toml`, or import ontologies at runtime per graph via `POST /v1/graphs/{graph}/ontology/import`.
 

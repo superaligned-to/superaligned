@@ -37,9 +37,9 @@
 
 BFM separates deterministic graph storage and retrieval from model-driven ingestion:
 
-1. **Engine (`bfm serve` / `bfm-server`)** — A versioned, bitemporal graph database over PostgreSQL (embedded PostgreSQL with zero config locally, or your own PostgreSQL with optional `pgvector`). It serves HTTP and MCP, manages isolated named graphs, runs atomic mutation batches, and executes retrieval, traversal, projections, and community detection. The engine never calls an LLM; embeddings are optional. You can also embed the engine in-process as a Rust library (`bfm-service` / `bfm-store`).
-2. **Ontology** — Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON/TOML definitions through `/v1/graphs/{graph}/ontology`.
-3. **Worker (`bfm-worker`)** — Extraction, turn buffering, document chunking, and entity aliasing run outside the engine as an HTTP API consumer. `bfm-worker` owns its own PostgreSQL schema (`bfm_worker`) for queue state and writes to the engine through `/v1/graphs/{graph}/mutate`. `bfm serve` spawns `bfm-worker` automatically; pass `bfm serve --no-worker` to run the engine alone with no model keys.
+1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (embedded PostgreSQL with zero config locally, or external PostgreSQL with optional `pgvector`). Serves HTTP and MCP, manages isolated named graphs, runs atomic mutation batches, and executes retrieval, traversal, projections, and community detection. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
+2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON/TOML definitions through `/v1/graphs/{graph}/ontology`.
+3. **Worker (`bfm-worker`):** Extraction, turn buffering, document chunking, and entity aliasing run outside the engine as an HTTP API consumer. `bfm-worker` owns its own PostgreSQL schema (`bfm_worker`) for queue state and writes to the engine through `/v1/graphs/{graph}/mutate`. `bfm` spawns `bfm-worker` automatically; pass `bfm serve --no-worker` to run the engine alone with no model keys.
 
 ## What the engine provides
 
@@ -98,12 +98,13 @@ The injected lines are real output from a generated team store. The replies are 
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git && cd bfm
-cargo build --release --locked -p bfm-cli -p bfm-worker
-export PATH="$PWD/target/release:$PATH"
+cargo build --release --locked -p bfm-cli
+cargo build --release --manifest-path workers/bfm-worker/Cargo.toml
+export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
 
 bfm init
-bfm serve            # engine + embedded PostgreSQL + bfm-worker
-# or: bfm serve --no-worker   # engine only, no LLM required
+bfm start            # engine + embedded PostgreSQL + bfm-worker
+# or: bfm serve --no-worker   # foreground engine only, no LLM required
 ```
 
 `install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent hooks, and background services.

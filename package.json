@@ -2,7 +2,7 @@
   "name": "bfm",
   "private": true,
   "type": "module",
-  "description": "BFM (Blazingly Fast Memory) by superaligned: the personal memory engine and CLI.",
+  "description": "BFM by superaligned: ontology-agnostic knowledge graph engine, worker, and CLI.",
   "license": "MIT",
   "repository": {
     "type": "git",

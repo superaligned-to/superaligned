@@ -689,7 +689,8 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
             method: "POST",
             target: "/v1/graphs/default/mutate".to_owned(),
             kind: "application/json",
-            body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]}).to_string(),
+            body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]})
+                .to_string(),
         },
         Req {
             label: "DELETE /v1/graphs/default/nodes/{id}".to_owned(),
@@ -720,9 +721,13 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
 
     // 2. Read-only token on `default` can read, gets 403 on write/lifecycle/erase/admin.
     assert_eq!(
-        send(port, &get("/v1/graphs/default/nodes"), &bearer(read_only_secret))
-            .await
-            .status,
+        send(
+            port,
+            &get("/v1/graphs/default/nodes"),
+            &bearer(read_only_secret)
+        )
+        .await
+        .status,
         200
     );
     assert_eq!(
@@ -739,7 +744,9 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
                 method: "POST",
                 target: "/v1/graphs/default/mutate".to_owned(),
                 kind: "application/json",
-                body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]}).to_string(),
+                body:
+                    json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]})
+                        .to_string(),
             },
             &bearer(read_only_secret),
         )

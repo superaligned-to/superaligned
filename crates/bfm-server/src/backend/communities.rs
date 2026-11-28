@@ -326,10 +326,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let id = c.id.ok_or_else(|| Fail::range("run id is required"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 if !svc.delete_community_run(write, id).await.map_err(fault)? {
-                    return Err(Fail::new(
-                        404,
-                        format!("community run {id} does not exist"),
-                    ));
+                    return Err(Fail::new(404, format!("community run {id} does not exist")));
                 }
                 Ok(Out::Json(
                     json!({ "graph": graph_name, "id": id, "deleted": true }),

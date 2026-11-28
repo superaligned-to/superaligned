@@ -1,23 +1,5 @@
-//! Keyset pages.
-//!
-//! New items ahead of the cursor cannot duplicate earlier results: the cursor
-//! carries the last key, not an offset, and is bound to its filters by a
-//! fingerprint of the scope string, so reusing a cursor under different filters
-//! refuses rather than paging into a different result set.
-//!
-//! Two conventions are stated rather than implied:
-//!
-//! - **Collation.** Node sorts with `String.prototype.localeCompare`, which is
-//!   ICU collation, not code-unit order; the port compares code points. Every
-//!   key shape the routes build — `<created>:<id>`, `<at>:<zero-padded
-//!   sequence>`, lowercase namespace and id names — orders identically under
-//!   both (asserted against `fixtures/wire/pagination-vectors.json`, which also
-//!   records the two shapes where they differ: mixed case and punctuation
-//!   order). No route reaches either of those, and the fixture keeps the
-//!   difference visible if one ever appears.
-//! - **`limit` coercion.** The limit arrives from a URL query string or a JSON
-//!   body: a number or a numeric string (`"  50  "`, `"1e2"`) is accepted;
-//!   a boolean, null, or anything else is refused. See `json::to_num`.
+//! Keyset pagination with scope-bound cursors and code-point ordering.
+//! Limits accept numbers or numeric strings (see `json::to_num`).
 
 use crate::content_hash::compute_hash;
 use crate::json::to_num;

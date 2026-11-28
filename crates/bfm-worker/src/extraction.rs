@@ -1,18 +1,6 @@
-//! Extraction: one schema-constrained call per flush.
-//!
-//! The correction field is part of the schema from the outset: adding it later
-//! would mean a schema edit and a prompt edit after extraction is already
-//! running against real turns.
-//!
-//! The model supplies the corrected assertion. It does not decide whether a
-//! correction happened — the detector does that, and it keeps the
-//! anti-fixture guards that make destroying stored data safe.
-//!
-//! [`parse_extraction_output`] is the zod schema, issue for issue: `.nullish()`
-//! folds null and absent alike, unknown keys are stripped, attribute values
-//! flatten with `String(v)`, the subject keeps only the known vocabulary, and
-//! polarity aliases normalize before the enum check. The recorded cases in
-//! `fixtures/ingest/extraction-cases.json` pin every one of those behaviours.
+//! Schema-constrained extraction parsing and normalization.
+//! [`parse_extraction_output`] normalizes nullable fields, flattens attributes,
+//! validates vocabulary names, and separates candidate corrections for detection.
 
 use bfm_core::json::num;
 use bfm_core::temporal::{iso_instant, parse_instant};

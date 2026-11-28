@@ -288,37 +288,37 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut total = 0usize;
         let ns = p.graph().as_str();
         for file in self.storage.read_all_memories(Some(ns)).await? {
-                let fm = &file.frontmatter;
-                if !is_current(fm, now) {
+            let fm = &file.frontmatter;
+            if !is_current(fm, now) {
+                continue;
+            }
+            if category
+                .as_deref()
+                .is_some_and(|c| text_of(fm, "category").as_deref() != Some(c))
+            {
+                continue;
+            }
+            if entity_ref
+                .as_deref()
+                .is_some_and(|e| text_of(fm, "entityRef").as_deref() != Some(e))
+            {
+                continue;
+            }
+            if since_ms.is_some() || until_ms.is_some() {
+                let Some(at) = effective_instant(fm) else {
+                    continue;
+                };
+                if since_ms.is_some_and(|s| at < s) || until_ms.is_some_and(|u| at > u) {
                     continue;
                 }
-                if category
-                    .as_deref()
-                    .is_some_and(|c| text_of(fm, "category").as_deref() != Some(c))
-                {
+            }
+            total += 1;
+            for key in grouping_keys(&group, fm) {
+                if key.is_empty() {
                     continue;
                 }
-                if entity_ref
-                    .as_deref()
-                    .is_some_and(|e| text_of(fm, "entityRef").as_deref() != Some(e))
-                {
-                    continue;
-                }
-                if since_ms.is_some() || until_ms.is_some() {
-                    let Some(at) = effective_instant(fm) else {
-                        continue;
-                    };
-                    if since_ms.is_some_and(|s| at < s) || until_ms.is_some_and(|u| at > u) {
-                        continue;
-                    }
-                }
-                total += 1;
-                for key in grouping_keys(&group, fm) {
-                    if key.is_empty() {
-                        continue;
-                    }
-                    *counts.entry(key).or_insert(0) += 1;
-                }
+                *counts.entry(key).or_insert(0) += 1;
+            }
         }
         let mut groups: Vec<(String, usize)> = counts.into_iter().collect();
         groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

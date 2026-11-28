@@ -30,8 +30,8 @@ use serde_json::{Map, Value};
 
 use crate::agent_identity::AgentIdentity;
 use crate::audit::{AuditEntry, append_audit_strict};
-use crate::correction::correction_snapshot;
 use crate::correction::apply::{CORRECTION_BURST_LIMIT, count_applied_in};
+use crate::correction::correction_snapshot;
 use crate::correction::ledger::{
     CorrectionEvent, CorrectionRecord, correction_id, read_corrections, try_write_correction,
 };
@@ -542,7 +542,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                     let patch = parse_attribute_patch(&attr_op.patch)?;
                     let (_, changed) = self
-                        .patch_attributes(&attr_op.target_id, &patch, tag_of(attr_op.agent.as_ref()))
+                        .patch_attributes(
+                            &attr_op.target_id,
+                            &patch,
+                            tag_of(attr_op.agent.as_ref()),
+                        )
                         .await?;
                     if changed {
                         any_changed = true;
@@ -725,7 +729,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         {
             let edges = self.storage.edges_at(None).await?;
             for edge in &edges {
-                if touched_node_kinds.iter().any(|id| id == &edge.from || id == &edge.to)
+                if touched_node_kinds
+                    .iter()
+                    .any(|id| id == &edge.from || id == &edge.to)
                     && let (Some(fk), Some(tk)) =
                         (live_nodes.get(&edge.from), live_nodes.get(&edge.to))
                 {
@@ -743,8 +749,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             results,
         };
         if let Some(fp) = fingerprint {
-            let payload = serde_json::to_string(&outcome)
-                .map_err(|e| Fault::internal(e.to_string()))?;
+            let payload =
+                serde_json::to_string(&outcome).map_err(|e| Fault::internal(e.to_string()))?;
             record_fingerprint_payload(&self.data_dir, fp, &payload).await?;
         }
 
@@ -878,8 +884,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 };
                 for plan in contradictions {
                     if let Some(target_id) = plan.predecessor.frontmatter.id()
-                        && let Ok(val) =
-                            serde_json::to_value(MemoryLink::new(&def.name, target_id))
+                        && let Ok(val) = serde_json::to_value(MemoryLink::new(&def.name, target_id))
                     {
                         existing_links.push(val);
                     }
@@ -1039,12 +1044,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 op.target_id
             )));
         };
-        if target
-            .frontmatter
-            .get("namespace")
-            .and_then(Value::as_str)
-            != Some(namespace)
-        {
+        if target.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
             return Err(Fault::not_found(format!(
                 "no such memory: {}",
                 op.target_id
@@ -1255,17 +1255,10 @@ fn screen_opt(value: Option<&str>, rules: &[NeverStoreRule]) -> Result<(), Fault
 }
 
 fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {
-    ref_map
-        .get(id)
-        .cloned()
-        .unwrap_or_else(|| id.to_owned())
+    ref_map.get(id).cloned().unwrap_or_else(|| id.to_owned())
 }
 
-fn stamp_provenance(
-    binding: &GraphOntology,
-    actor: &Actor,
-    provenance: &mut Map<String, Value>,
-) {
+fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map<String, Value>) {
     if !provenance.contains_key("actor")
         && let Ok(val) = serde_json::to_value(actor)
     {
@@ -1314,9 +1307,7 @@ fn validate_and_screen_batch(
                         .as_deref()
                         .map(str::trim)
                         .is_none_or(str::is_empty)
-                        || w.structured_attributes
-                            .as_ref()
-                            .is_none_or(Vec::is_empty))
+                        || w.structured_attributes.as_ref().is_none_or(Vec::is_empty))
                 {
                     return Err(Fault::bad_request(
                         "supersede-by-key requires entityRef and structuredAttributes",
@@ -1368,9 +1359,7 @@ fn validate_and_screen_batch(
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
                 if r.cause == SupersessionCause::Dependency {
-                    return Err(Fault::bad_request(
-                        "retraction cause cannot be dependency",
-                    ));
+                    return Err(Fault::bad_request("retraction cause cannot be dependency"));
                 }
                 screen_opt(r.reason.as_deref(), rules)?;
                 screen_opt(r.session_key.as_deref(), rules)?;

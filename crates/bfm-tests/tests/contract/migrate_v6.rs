@@ -290,7 +290,10 @@ async fn recall_v6_baseline(
     let namespaces = vec![NAMESPACE.to_owned()];
     let (client, task) = connect_schema(url, schema).await;
     let mode: String = client
-        .query_one("select mode from vector_schema_version where singleton", &[])
+        .query_one(
+            "select mode from vector_schema_version where singleton",
+            &[],
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .get(0);
@@ -328,11 +331,23 @@ async fn recall_v6_baseline(
                         .zip(qv.iter())
                         .map(|(a, b)| f64::from(*a) * f64::from(*b))
                         .sum();
-                    let na: f64 = v.iter().map(|a| f64::from(*a) * f64::from(*a)).sum::<f64>().sqrt();
-                    let nb: f64 = qv.iter().map(|b| f64::from(*b) * f64::from(*b)).sum::<f64>().sqrt();
+                    let na: f64 = v
+                        .iter()
+                        .map(|a| f64::from(*a) * f64::from(*a))
+                        .sum::<f64>()
+                        .sqrt();
+                    let nb: f64 = qv
+                        .iter()
+                        .map(|b| f64::from(*b) * f64::from(*b))
+                        .sum::<f64>()
+                        .sqrt();
                     SearchHit {
                         id: id.clone(),
-                        score: if na > 0.0 && nb > 0.0 { dot / (na * nb) } else { 0.0 },
+                        score: if na > 0.0 && nb > 0.0 {
+                            dot / (na * nb)
+                        } else {
+                            0.0
+                        },
                     }
                 })
                 .collect();
@@ -496,7 +511,8 @@ async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
     // 2. Baseline recall before migration.
     let cfg = cfg_for(&url, &data_dir, &backup_dir);
     let queries = ["Acme PostgreSQL", "Beta Service mTLS", "Acme"];
-    let before = recall_v6_baseline(&url, &schema, &vocab, &files, &alias_log, &vecs, &queries).await;
+    let before =
+        recall_v6_baseline(&url, &schema, &vocab, &files, &alias_log, &vecs, &queries).await;
 
     // 3. Automatic backup + SQL migration + alias import.
     let store = open_postgres_for(
@@ -579,7 +595,10 @@ async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .get(0);
-    assert!(entity_nodes >= 2, "expected entity nodes, got {entity_nodes}");
+    assert!(
+        entity_nodes >= 2,
+        "expected entity nodes, got {entity_nodes}"
+    );
     for kind in ["about", "supersedes", "co_occurs"] {
         let n: i64 = client
             .query_one(
@@ -616,7 +635,12 @@ async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
     for (want, got) in files.iter().zip(got_files.iter()) {
         assert_eq!(got.locator, want.locator);
         assert_eq!(got.content, want.content);
-        assert_eq!(got.frontmatter, want.frontmatter, "frontmatter differs for {:?}", want.frontmatter.id());
+        assert_eq!(
+            got.frontmatter,
+            want.frontmatter,
+            "frontmatter differs for {:?}",
+            want.frontmatter.id()
+        );
     }
 
     // 5. Recall after migration equals baseline before migration.

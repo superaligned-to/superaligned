@@ -34,7 +34,10 @@ async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
     let graph = bench.graph();
     bench
         .svc
-        .observe(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &req)
+        .observe(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &req,
+        )
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }
@@ -44,11 +47,15 @@ async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     req.overrides.include_source = source;
     let access = bench.access();
     let graph = bench.graph();
-    bfm_memory::service::recall(&bench.svc, access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &req)
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.message()))
-        .result
-        .context
+    bfm_memory::service::recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &req,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{}", e.message()))
+    .result
+    .context
 }
 
 #[tokio::test]

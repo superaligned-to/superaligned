@@ -395,12 +395,7 @@ async fn run_server_init(target: &str, force: bool, sys: &Sys) -> Ask<CommandRes
         )]));
     }
     println!("wrote {target} (mode 600)");
-    if exists {
-        note(
-            "bfm embeddings rebuild",
-            "If the embedding model changed, re-embed the stored memories",
-        );
-    }
+    let _ = exists;
     restart_note(sys);
     offer_local_hooks(target)?;
     if offer_service()? {

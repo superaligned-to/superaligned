@@ -308,7 +308,7 @@ async fn a_previous_major_cluster_upgrades_with_pg_upgrade_and_keeps_a_backup() 
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        lines.iter().any(|x| x.contains("bfm postgres upgrade")),
+        lines.iter().any(|x| x.contains("bfm doctor --fix")),
         "{lines:?}"
     );
     assert_eq!(

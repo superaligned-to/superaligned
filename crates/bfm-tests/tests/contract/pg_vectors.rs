@@ -21,9 +21,7 @@ use bfm_store::schema::{
     VERSION_6_STATEMENTS,
 };
 use bfm_store::testing::seed_nodes;
-use bfm_store::vectors::{
-    AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow,
-};
+use bfm_store::vectors::{AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow};
 use bfm_tests::conformance::{self, ok, write_in};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -415,8 +413,14 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
     let vecs = vectors(&store).await;
     let storage = store.storage();
     let space = header("m@2", "m", 2);
-    let kept = ok(storage.write_memory(write_in("kept", "default")).await, "write");
-    let gone = ok(storage.write_memory(write_in("gone", "default")).await, "write");
+    let kept = ok(
+        storage.write_memory(write_in("kept", "default")).await,
+        "write",
+    );
+    let gone = ok(
+        storage.write_memory(write_in("gone", "default")).await,
+        "write",
+    );
 
     let orphan = vecs
         .upsert(
@@ -427,10 +431,7 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
             ],
         )
         .await;
-    assert!(
-        matches!(orphan, Err(VectorError::NoNode(_))),
-        "{orphan:?}"
-    );
+    assert!(matches!(orphan, Err(VectorError::NoNode(_))), "{orphan:?}");
     assert_eq!(ok(vecs.space("m@2").await, "space"), None);
     assert_eq!(
         ok(vecs.count(Owner::Node, "m@2").await, "count"),
@@ -468,7 +469,11 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
         "a turn is not the node that shares its id"
     );
     ok(storage.remove_memory_file(Path::new(&kept)).await, "remove");
-    assert!(nearest(&vecs, Owner::Node, "m@2", &[1.0, 0.0]).await.is_empty());
+    assert!(
+        nearest(&vecs, Owner::Node, "m@2", &[1.0, 0.0])
+            .await
+            .is_empty()
+    );
     finish(&url, &s, store).await;
 }
 
@@ -503,7 +508,10 @@ async fn two_graphs_hold_one_space_id_at_different_widths() {
             .await,
         "other",
     );
-    assert_eq!(ok(here.space("shared").await, "space"), Some(narrow.clone()));
+    assert_eq!(
+        ok(here.space("shared").await, "space"),
+        Some(narrow.clone())
+    );
     assert_eq!(ok(there.space("shared").await, "space"), Some(wide.clone()));
     assert_eq!(
         ranked(&nearest(&here, Owner::Node, "shared", &[1.0, 0.0]).await),
@@ -514,7 +522,10 @@ async fn two_graphs_hold_one_space_id_at_different_widths() {
         [("n2", 1000), ("n1", 0)]
     );
     let crossed = here
-        .upsert(&wide, vec![row(Owner::Node, "shared", "n1", &[0.0, 0.0, 1.0])])
+        .upsert(
+            &wide,
+            vec![row(Owner::Node, "shared", "n1", &[0.0, 0.0, 1.0])],
+        )
         .await;
     assert!(matches!(crossed, Err(VectorError::Space(_))), "{crossed:?}");
 
@@ -682,7 +693,12 @@ async fn a_version_six_store_keeps_its_vectors_and_its_neighbours() {
     );
     assert_eq!(
         ranked(&nearest(&vecs, Owner::Node, "m@3", &[1.0, 0.0, 0.0]).await),
-        [("mem-a", 1000), ("mem-b", 800), ("mem-d", 600), ("mem-c", 0)]
+        [
+            ("mem-a", 1000),
+            ("mem-b", 800),
+            ("mem-d", 600),
+            ("mem-c", 0)
+        ]
     );
     finish(&url, &s, store).await;
 }

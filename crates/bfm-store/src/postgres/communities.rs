@@ -27,8 +27,9 @@ fn stored_run(row: &tokio_postgres::Row) -> Result<StoredCommunityRun, StoreErro
         revision: row.get(2),
         projection_name: row.get(3),
         projection_version: row.get(4),
-        parameters: serde_json::from_str(&params_text)
-            .map_err(|e| StoreError::message(format!("stored community parameters not JSON: {e}")))?,
+        parameters: serde_json::from_str(&params_text).map_err(|e| {
+            StoreError::message(format!("stored community parameters not JSON: {e}"))
+        })?,
         seed: seed_raw as u64,
         node_count: row.get(7),
         edge_count: row.get(8),

@@ -781,10 +781,7 @@ async fn real_responses_match_their_documented_schemas() {
         Some(&json!({"seed": 1})),
     )
     .await;
-    let cm_id1 = cm_run1.body["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let cm_id1 = cm_run1.body["id"].as_str().unwrap_or_default().to_owned();
     run("POST /v1/graphs/{graph}/communities/runs", cm_run1, &d);
     let cm_run2 = call(
         port,
@@ -793,10 +790,7 @@ async fn real_responses_match_their_documented_schemas() {
         Some(&json!({"seed": 2})),
     )
     .await;
-    let cm_id2 = cm_run2.body["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let cm_id2 = cm_run2.body["id"].as_str().unwrap_or_default().to_owned();
     run(
         "GET /v1/graphs/{graph}/communities/runs",
         call(port, "GET", "/v1/graphs/data_oapi/communities/runs", None).await,
@@ -946,11 +940,7 @@ fn every_example_matches_its_schema() {
     }
     assert!(seen >= 8, "only {seen} examples");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    for key in [
-        "POST /v1/recalls",
-        "POST /v1/turns",
-        "POST /v1/ingest",
-    ] {
+    for key in ["POST /v1/recalls", "POST /v1/turns", "POST /v1/ingest"] {
         let (method, path) = key.split_once(' ').unwrap_or_else(|| panic!("{key}"));
         let op = &d["paths"][path][method.to_lowercase()];
         let has_req = op["requestBody"]["content"]["application/json"]

@@ -103,9 +103,7 @@ impl CommunityRuntime {
         if guard.len() >= max_concurrent && !guard.contains_key(&run_id) {
             return Err(Fault::service(
                 ServiceCode::RateLimited,
-                format!(
-                    "graph {graph} reached concurrent community run quota ({max_concurrent})"
-                ),
+                format!("graph {graph} reached concurrent community run quota ({max_concurrent})"),
             ));
         }
         let tracked = guard
@@ -354,8 +352,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         stored.name
                     )));
                 }
-                let def = ProjectionDefinition::parse(&stored.definition)
-                    .map_err(Fault::internal)?;
+                let def =
+                    ProjectionDefinition::parse(&stored.definition).map_err(Fault::internal)?;
                 Some((stored, def))
             }
             None => None,
@@ -403,9 +401,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         // Acquire per-graph concurrency slot with RAII cancellation on drop.
-        let mut guard = self
-            .communities
-            .acquire(self.graph().as_str(), run_id.clone(), external_cancel)?;
+        let mut guard =
+            self.communities
+                .acquire(self.graph().as_str(), run_id.clone(), external_cancel)?;
         let cancel_flag = Arc::clone(&guard.flag);
         if cancel_flag.load(Ordering::Acquire) {
             return Err(Fault::unavailable("community run cancelled"));
@@ -705,7 +703,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             limit: req.limit,
             offset: req.offset,
         };
-        let members = self.storage().get_community_members(&run.id, &filter).await?;
+        let members = self
+            .storage()
+            .get_community_members(&run.id, &filter)
+            .await?;
         Ok(CommunityMembersOutcome {
             graph: self.graph().as_str().to_owned(),
             run_id: run.id,

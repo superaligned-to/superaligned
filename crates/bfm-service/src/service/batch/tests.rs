@@ -131,7 +131,11 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     assert_eq!(fault_code(&err), Some(ServiceCode::NotFound));
 
     // Op 1 was rolled back and revision did not advance.
-    let all = svc.storage.read_all_memories(Some("default")).await.unwrap();
+    let all = svc
+        .storage
+        .read_all_memories(Some("default"))
+        .await
+        .unwrap();
     assert!(all.is_empty(), "rolled back write must not persist");
     assert_eq!(svc.storage.memory_revision().await.unwrap(), rev_before);
 
@@ -155,7 +159,11 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     assert_ne!(outcome.revision, rev_before);
     assert_eq!(outcome.results.len(), 2);
 
-    let all = svc.storage.read_all_memories(Some("default")).await.unwrap();
+    let all = svc
+        .storage
+        .read_all_memories(Some("default"))
+        .await
+        .unwrap();
     assert_eq!(all.len(), 2);
     // Provenance stamped from Permit's Actor.
     assert_eq!(
@@ -586,9 +594,7 @@ async fn correction_ledger_replay_and_burst_guards_hold_for_batch_callers() {
     // Retract 10 of them (up to CORRECTION_BURST_LIMIT) -> succeeds.
     let ten_retracts: Vec<BatchMutation> = ids[..10]
         .iter()
-        .map(|id| {
-            BatchMutation::Retract(BatchRetractOp::new(id, SupersessionCause::Correction))
-        })
+        .map(|id| BatchMutation::Retract(BatchRetractOp::new(id, SupersessionCause::Correction)))
         .collect();
     let out_10 = svc
         .mutate_batch(

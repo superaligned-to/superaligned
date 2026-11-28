@@ -12,8 +12,8 @@ use bfm_service::fault::Fault;
 use crate::buffer::Role;
 
 use super::observe::ObserveRequest;
-use super::{Worker, refused};
 use super::queue::join_all;
+use super::{Worker, refused};
 
 pub const IDLE_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 

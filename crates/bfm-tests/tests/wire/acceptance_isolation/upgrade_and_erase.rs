@@ -79,7 +79,10 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     let (st, meta, _) = req(port, "GET", "/v1/graphs/alpha", None, Some(ALPHA_TOK)).await;
     assert_eq!(st, 200, "{meta}");
     let erased_rev = meta["revision"].as_i64().unwrap_or(0);
-    assert!(erased_rev >= 4, "expected erased_rev >= 4, got {erased_rev}");
+    assert!(
+        erased_rev >= 4,
+        "expected erased_rev >= 4, got {erased_rev}"
+    );
 
     // Check every revision 0..=erased_rev: erased node and content must be absent everywhere.
     for rev in 0..=erased_rev {
@@ -102,8 +105,14 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         )
         .await;
         assert_eq!(st, 200, "list at rev {rev}: {list}");
-        assert!(!list.to_string().contains(&target_id), "list leaked target_id at rev {rev}");
-        assert!(!list.to_string().contains("ERASE_TARGET"), "list leaked content at rev {rev}");
+        assert!(
+            !list.to_string().contains(&target_id),
+            "list leaked target_id at rev {rev}"
+        );
+        assert!(
+            !list.to_string().contains("ERASE_TARGET"),
+            "list leaked content at rev {rev}"
+        );
 
         let (st, q, _) = req(
             port,
@@ -114,7 +123,10 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         )
         .await;
         assert_eq!(st, 200, "query at rev {rev}: {q}");
-        assert!(!node_ids(&q).contains(&target_id), "query leaked target_id at rev {rev}");
+        assert!(
+            !node_ids(&q).contains(&target_id),
+            "query leaked target_id at rev {rev}"
+        );
 
         let (st, lex, _) = req(
             port,
@@ -125,7 +137,10 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         )
         .await;
         assert_eq!(st, 200, "lexical at rev {rev}: {lex}");
-        assert!(hit_ids(&lex).is_empty(), "lexical leaked erased content at rev {rev}: {lex}");
+        assert!(
+            hit_ids(&lex).is_empty(),
+            "lexical leaked erased content at rev {rev}: {lex}"
+        );
     }
 
     // Vector search must also return 0 hits for the erased node.
@@ -138,7 +153,10 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     )
     .await;
     assert_eq!(st, 200, "{vs}");
-    assert!(!hit_ids(&vs).contains(&target_id), "vector search leaked erased node: {vs}");
+    assert!(
+        !hit_ids(&vs).contains(&target_id),
+        "vector search leaked erased node: {vs}"
+    );
 
     // Survivor node is untouched.
     let (st, keep, _) = req(
@@ -251,7 +269,10 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
         Some(ALPHA_TOK),
     )
     .await;
-    assert_eq!(st, 400, "mutate write with credential must be refused: {resp}");
+    assert_eq!(
+        st, 400,
+        "mutate write with credential must be refused: {resp}"
+    );
 
     // 2. Credential in POST /v1/graphs/alpha/mutate (add_node op properties) -> refused.
     let (st, resp, _) = req(
@@ -266,7 +287,10 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
         Some(ALPHA_TOK),
     )
     .await;
-    assert_eq!(st, 400, "mutate add_node with credential must be refused: {resp}");
+    assert_eq!(
+        st, 400,
+        "mutate add_node with credential must be refused: {resp}"
+    );
 
     // 3. Credential in POST /v1/graphs/default/mutate write -> refused.
     let (st, resp, _) = req(
@@ -283,7 +307,10 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
         Some(ADMIN_TOK),
     )
     .await;
-    assert_eq!(st, 400, "POST /v1/graphs/default/mutate write with credential must be refused: {resp}");
+    assert_eq!(
+        st, 400,
+        "POST /v1/graphs/default/mutate write with credential must be refused: {resp}"
+    );
 
     // Mock embedding endpoint must have received ZERO requests for all refused writes.
     assert_eq!(
@@ -307,7 +334,10 @@ async fn credential_in_direct_write_refused_and_never_sent_to_embedding_endpoint
         Some(ADMIN_TOK),
     )
     .await;
-    assert!(st == 200 || st == 201, "clean write must succeed: {st} {ok_resp}");
+    assert!(
+        st == 200 || st == 201,
+        "clean write must succeed: {st} {ok_resp}"
+    );
     let (st, vs_resp, _) = req(
         port,
         "POST",
@@ -571,7 +601,10 @@ async fn recall_v6_baseline(
     let namespaces = vec![NAMESPACE.to_owned()];
     let (client, task) = connect_schema(url, schema).await;
     let mode: String = client
-        .query_one("select mode from vector_schema_version where singleton", &[])
+        .query_one(
+            "select mode from vector_schema_version where singleton",
+            &[],
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .get(0);
@@ -730,8 +763,10 @@ async fn v6_migrated_store_passes_recall_equality_on_default_profile() {
     let (files, alias_log, vecs) = create_v6_store(&base_url, &schema).await;
     let vocab = compile(default_profile()).unwrap_or_else(|e| panic!("{e}"));
     let queries = ["Helios PostgreSQL", "Orion Gateway TLS", "Helios"];
-    let before =
-        recall_v6_baseline(&base_url, &schema, &vocab, &files, &alias_log, &vecs, &queries).await;
+    let before = recall_v6_baseline(
+        &base_url, &schema, &vocab, &files, &alias_log, &vecs, &queries,
+    )
+    .await;
 
     // Boot a real BFM HTTP server against the v6 schema so boot performs
     // automatic backup, SQL migration to v7, alias import, and materialization.
@@ -764,7 +799,11 @@ async fn v6_migrated_store_passes_recall_equality_on_default_profile() {
     let snaps = list_snapshots(&sink)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(snaps.len(), 1, "automatic v6 pre-migration backup must exist");
+    assert_eq!(
+        snaps.len(),
+        1,
+        "automatic v6 pre-migration backup must exist"
+    );
 
     // HTTP recall endpoint serves the migrated default graph cleanly.
     let (st, http_recall, _) = req(
