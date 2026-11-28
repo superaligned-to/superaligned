@@ -17,7 +17,6 @@ bfm-core = { workspace = true }
 bfm-store = { workspace = true }
 bfm-service = { workspace = true }
 bfm-memory = { workspace = true }
-bfm-worker = { workspace = true }
 bfm-server = { workspace = true }
 bfm-cli = { workspace = true }
 http-body-util = { workspace = true }
@@ -119,10 +118,6 @@ name = "curation_ledgers"
 path = "tests/curation/ledgers.rs"
 
 [[test]]
-name = "curation_import"
-path = "tests/curation/import.rs"
-
-[[test]]
 name = "curation_correction"
 path = "tests/curation/correction.rs"
 
@@ -185,10 +180,6 @@ path = "tests/wire/recall_budget.rs"
 [[test]]
 name = "cli_smoke"
 path = "tests/cli/smoke.rs"
-
-[[test]]
-name = "service_observe_overlap"
-path = "tests/service/observe_overlap.rs"
 
 [[test]]
 name = "wire_openapi_responses"

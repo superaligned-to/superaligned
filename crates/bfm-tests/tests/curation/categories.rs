@@ -1,11 +1,10 @@
 use bfm_core::vocab::Vocabulary as Compiled;
 use bfm_service::persist::{
-    PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
+    ExtractedFact, PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
 };
 use bfm_service::profile::{Category, compile, default_profile};
 use bfm_store::port::StorageLike;
 use bfm_tests::temp_dir;
-use bfm_worker::extraction::ExtractedFact;
 use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";

@@ -1,40 +1,82 @@
 use bfm_core::access::{Origin, Permit, Write};
-use bfm_core::json::num;
-use bfm_core::log;
 use bfm_core::source_turn::SourceTurn;
 use bfm_core::temporal::{iso_instant, parse_instant};
 use bfm_store::ingest_queue::{
-    Claim, Enqueued, IngestQueueStore, Item, NewItem, Status as ItemStatus,
+    EnqueueError, Enqueued, IngestQueueStore as _, NewItem, Status as ItemStatus,
 };
 use bfm_store::locator::sha256_hex;
 use bfm_store::port::StorageLike;
 use bfm_store::queue_any::queue_store;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use bfm_service::admin::eff::{n, obj, s};
-use bfm_service::agent_identity::AgentIdentity;
-use bfm_service::fault::{Fault, ServiceCode};
-use bfm_service::ingest_log::{ObservedInput, observed_entry};
-use bfm_service::sanitize::screen_content;
-use bfm_service::sources;
+use crate::admin::eff::{n, obj, s};
+use crate::agent_identity::AgentIdentity;
+use crate::fault::{Fault, ServiceCode};
+use crate::ingest_log::{ObservedInput, observed_entry};
+use crate::sanitize::screen_content;
+use crate::sources;
 
-use super::imports::StartImport;
-use super::queue::{KIND_TURN, MAX_ATTEMPTS, TurnPayload, origin_of};
-use super::{Worker, refused};
-use bfm_service::service::WriteRequest;
+use super::MemoryService;
 
-pub(super) const KIND_DOCUMENT: &str = "document";
-pub(super) const KIND_FACT: &str = "fact";
-pub(super) const KIND_EVENT: &str = "event";
+const SOURCE_OBSERVE: &str = "observe";
+const KIND_TURN: &str = "turn";
+const KIND_DOCUMENT: &str = "document";
+const KIND_FACT: &str = "fact";
+const KIND_EVENT: &str = "event";
 
 const SOURCE_MAX: usize = 128;
 const EXTERNAL_ID_MAX: usize = 256;
 const PAYLOAD_MAX: usize = 262_144;
 const FUTURE_SKEW_MS: f64 = 86_400_000.0;
-const WORK_BATCH: usize = 50;
-const WORK_ROUNDS: usize = 20;
 const EVENT_TEXT_MAX: usize = 2_000;
+
+/// Who said a turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+    System,
+    Tool,
+}
+
+impl Role {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::System => "system",
+            Self::Tool => "tool",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "user" => Some(Self::User),
+            "assistant" => Some(Self::Assistant),
+            "system" => Some(Self::System),
+            "tool" => Some(Self::Tool),
+            _ => None,
+        }
+    }
+}
+
+/// Request to record a conversation turn and enqueue it for asynchronous extraction.
+#[derive(Clone, Debug)]
+pub struct ObserveRequest {
+    pub session_key: String,
+    pub role: Role,
+    pub content: String,
+    pub flush: bool,
+    pub agent: Option<AgentIdentity>,
+    pub observed_at: Option<String>,
+    pub turn_id: Option<String>,
+    /// The repository or directory the session works in; memories drawn
+    /// from the turn carry it.
+    pub workspace: Option<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -155,6 +197,39 @@ impl IngestOut {
     }
 }
 
+fn origin_of<'de, D: Deserializer<'de>>(de: D) -> Result<Origin, D::Error> {
+    #[derive(Deserialize)]
+    struct Stored {
+        #[serde(default)]
+        principal: String,
+        #[serde(alias = "tokenId")]
+        token: String,
+    }
+    let stored = Stored::deserialize(de)?;
+    Ok(Origin {
+        principal: stored.principal,
+        token: stored.token,
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnPayload {
+    session_key: String,
+    observation_id: String,
+    role: String,
+    content: String,
+    at: String,
+    #[serde(alias = "access", deserialize_with = "origin_of")]
+    origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<AgentIdentity>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Work {
     #[serde(alias = "access", deserialize_with = "origin_of")]
@@ -175,7 +250,6 @@ struct Prepared {
     item: NewItem,
     observed: Option<ObservedInput>,
     turn: Option<SourceTurn>,
-    wake: bool,
 }
 
 fn text_of<'a>(body: &'a Value, key: &str) -> Option<&'a str> {
@@ -198,31 +272,6 @@ fn pairs_of(body: &Value) -> Result<Option<Vec<(String, String)>>, Reject> {
             .map(Some),
         Some(_) => Err(Reject::StructuredAttributesInvalid),
     }
-}
-
-fn fact_request(
-    body: &Value,
-    key: Option<String>,
-    agent: Option<AgentIdentity>,
-) -> Option<WriteRequest> {
-    Some(WriteRequest {
-        content: text_of(body, "content")?.to_owned(),
-        category: text_of(body, "category")?.to_owned(),
-        subject: body
-            .get("subject")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        session_key: None,
-        entity_ref: body
-            .get("entityRef")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        structured_attributes: pairs_of(body).ok()?,
-        sources: None,
-        links: None,
-        idempotency_key: key,
-        agent,
-    })
 }
 
 fn event_text(body: &Value) -> String {
@@ -325,7 +374,7 @@ fn prepare(
     agent: Option<&AgentIdentity>,
     raw: &Value,
     now: f64,
-    never_store: &[bfm_service::sanitize::NeverStoreRule],
+    never_store: &[crate::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
     let c = common(raw, now)?;
     let base = NewItem {
@@ -340,7 +389,7 @@ fn prepare(
             pairs_of(c.body)?;
             text_of(c.body, "content").ok_or(Reject::ContentMissing)?;
             text_of(c.body, "category").ok_or(Reject::CategoryMissing)?;
-            if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+            if !crate::sanitize::screen_value(c.body, never_store).store {
                 return Err(Reject::NeverStore);
             }
             Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
@@ -353,7 +402,7 @@ fn prepare(
                 return Err(Reject::DocumentSourceUnsupported);
             }
             text_of(c.body, "text").ok_or(Reject::TextMissing)?;
-            if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+            if !crate::sanitize::screen_value(c.body, never_store).store {
                 return Err(Reject::NeverStore);
             }
             Ok(deferred(base, work_payload(ctx.origin, agent, &c)?))
@@ -368,7 +417,6 @@ fn deferred(base: NewItem, payload: String) -> Prepared {
         item: NewItem { payload, ..base },
         observed: None,
         turn: None,
-        wake: true,
     }
 }
 
@@ -377,7 +425,7 @@ fn prepare_turn(
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
-    never_store: &[bfm_service::sanitize::NeverStoreRule],
+    never_store: &[crate::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
     let namespace = ctx.namespace;
     let session = c.session.ok_or(Reject::SessionMissing)?;
@@ -434,7 +482,6 @@ fn prepare_turn(
             at: c.at,
             text: content.to_owned(),
         }),
-        wake: false,
     })
 }
 
@@ -443,9 +490,9 @@ fn prepare_event(
     agent: Option<&AgentIdentity>,
     c: Common<'_>,
     base: NewItem,
-    never_store: &[bfm_service::sanitize::NeverStoreRule],
+    never_store: &[crate::sanitize::NeverStoreRule],
 ) -> Result<Prepared, Reject> {
-    if !bfm_service::sanitize::screen_value(c.body, never_store).store {
+    if !crate::sanitize::screen_value(c.body, never_store).store {
         return Err(Reject::NeverStore);
     }
     let id = c
@@ -470,11 +517,139 @@ fn prepare_event(
             token_id: Some(ctx.origin.token.clone()),
         }),
         turn: None,
-        wake: false,
     })
 }
 
-impl<S: StorageLike + 'static> Worker<S> {
+fn full_error(err: EnqueueError) -> Fault {
+    match err {
+        EnqueueError::Full { depth, max } => Fault::service(
+            ServiceCode::RateLimited,
+            format!("the ingest queue holds {depth} items and its limit is {max}; retry later"),
+        ),
+        EnqueueError::Store(e) => Fault::from(e),
+    }
+}
+
+fn observation_id_of(namespace: &str, req: &ObserveRequest, now: &str) -> String {
+    let id = match &req.turn_id {
+        Some(t) => format!("{namespace}\0{}\0id\0{t}", req.session_key),
+        None => format!(
+            "{namespace}\0{}\0{}\0{}\0{}",
+            req.session_key,
+            req.role.as_str(),
+            req.observed_at.as_deref().unwrap_or(now),
+            req.content
+        ),
+    };
+    let hex = crate::random::sha256_hex(&id);
+    uuid::Uuid::parse_str(&hex[..32])
+        .map(|u| u.to_string())
+        .unwrap_or(hex)
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    async fn enqueue_items(&self, items: &[NewItem]) -> Result<Vec<Enqueued>, Fault> {
+        let store = queue_store(self.data_dir())?;
+        store
+            .enqueue(
+                items,
+                Some(u64::from(self.cfg().ingest_queue_max_depth)),
+                self.now_ms(),
+            )
+            .await
+            .map_err(full_error)
+    }
+
+    /// Validates `req`, records its source turn and `observed` log entry, and
+    /// enqueues a `kind = "turn"` item for asynchronous extraction by the
+    /// standalone worker.
+    pub async fn observe(
+        &self,
+        p: Permit<'_, Write>,
+        req: &ObserveRequest,
+    ) -> Result<Value, Fault> {
+        if let Some(at) = &req.observed_at
+            && parse_instant(at).is_none()
+        {
+            return Err(Fault::bad_request(
+                "observedAt must be an ISO 8601 timestamp",
+            ));
+        }
+        if req.session_key.trim().is_empty() {
+            return Err(Fault::bad_request("sessionKey must not be empty"));
+        }
+        if req.content.trim().is_empty() {
+            return Ok(obj(vec![("extracted", n(0.0))]));
+        }
+
+        let origin = p.actor().origin();
+        let namespace = p.graph().as_str().to_owned();
+        let policy = self.ingest_policy()?;
+        let at = self.now();
+        let turn_at = req.observed_at.clone().unwrap_or_else(|| at.clone());
+        let observation_id = observation_id_of(&namespace, req, &at);
+
+        let dup = self.has_turn(p, &observation_id).await;
+        if dup {
+            return Ok(obj(vec![("extracted", n(0.0))]));
+        }
+
+        self.log_entry(observed_entry(&ObservedInput {
+            at: Some(at),
+            namespace: namespace.clone(),
+            session_key: req.session_key.clone(),
+            observation_id: observation_id.clone(),
+            role: Some(req.role.as_str().to_owned()),
+            content: Some(req.content.clone()),
+            never_store: policy.never_store.clone(),
+            token_id: Some(origin.token.clone()),
+        }))
+        .await;
+        self.record_turn(
+            p,
+            SourceTurn {
+                id: sources::turn_id(&observation_id),
+                namespace,
+                session_key: req.session_key.clone(),
+                pos: 0,
+                role: req.role.as_str().to_owned(),
+                at: turn_at.clone(),
+                text: req.content.clone(),
+            },
+            &policy.never_store,
+        )
+        .await;
+
+        if !screen_content(&req.content, &policy.never_store).store {
+            return Ok(obj(vec![("extracted", n(0.0))]));
+        }
+
+        let payload = TurnPayload {
+            session_key: req.session_key.clone(),
+            observation_id: observation_id.clone(),
+            role: req.role.as_str().to_owned(),
+            content: req.content.clone(),
+            at: turn_at.clone(),
+            origin,
+            label: None,
+            workspace: req.workspace.clone(),
+            agent: req.agent.clone(),
+        };
+        let item = NewItem {
+            external_id: Some(observation_id),
+            session: Some(req.session_key.clone()),
+            actor: Some(p.actor().principal.clone()),
+            ..NewItem::queued(
+                SOURCE_OBSERVE,
+                KIND_TURN,
+                &turn_at,
+                serde_json::to_string(&payload).map_err(|e| Fault::internal(e.to_string()))?,
+            )
+        };
+        let _ = self.enqueue_items(&[item]).await?;
+        Ok(obj(vec![("extracted", n(0.0))]))
+    }
+
     /// Queues `items` for the permit's graph. Each row is stamped with the
     /// caller's account and token; an item's own `actor` is kept as a label.
     pub async fn ingest(
@@ -514,12 +689,10 @@ impl<S: StorageLike + 'static> Worker<S> {
         if !prepared.is_empty() {
             let rows: Vec<NewItem> = prepared.iter().map(|(_, p)| p.item.clone()).collect();
             let out = self.enqueue_items(&rows).await?;
-            let mut wake = false;
             let mut effects = Vec::new();
             for ((index, p), outcome) in prepared.into_iter().zip(out) {
                 match outcome {
                     Enqueued::Accepted(id) => {
-                        wake |= p.wake;
                         effects.push((p.observed, p.turn));
                         results[index] = Some(IngestResult {
                             index,
@@ -546,9 +719,6 @@ impl<S: StorageLike + 'static> Worker<S> {
                     self.record_turn(p, turn, &policy.never_store).await;
                 }
             }
-            if wake {
-                self.wake.notify_one();
-            }
         }
         let store = queue_store(self.data_dir())?;
         let stats = store.stats().await?;
@@ -560,126 +730,6 @@ impl<S: StorageLike + 'static> Worker<S> {
             credit: room.min(u64::from(self.cfg().ingest_max_batch)),
         })
     }
-
-    pub async fn wait_work(&self) {
-        self.wake.notified().await;
-    }
-
-    pub async fn drain_work(&self, now_ms: f64) -> usize {
-        let Ok(store) = queue_store(self.data_dir()) else {
-            return 0;
-        };
-        let (_, lease, _) = self.queue_limits();
-        let mut handled = 0;
-        for kind in [KIND_FACT, KIND_DOCUMENT] {
-            for _ in 0..WORK_ROUNDS {
-                let claim = Claim {
-                    kind: Some(kind),
-                    ..Claim::default()
-                };
-                let items = match store
-                    .claim(claim, WORK_BATCH, &self.worker, lease, now_ms as i64)
-                    .await
-                {
-                    Ok(items) => items,
-                    Err(e) => {
-                        log::warn(
-                            "service",
-                            "ingest queue claim failed",
-                            &[("error", Value::String(e.to_string()))],
-                        );
-                        break;
-                    }
-                };
-                if items.is_empty() {
-                    break;
-                }
-                for item in &items {
-                    self.work_item(&store, item).await;
-                    handled += 1;
-                }
-            }
-        }
-        handled
-    }
-
-    async fn work_item(&self, store: &bfm_store::registry::AnyStateStore, item: &Item) {
-        let outcome = self.run_work(item).await;
-        let now = self.now_ms();
-        let ids = [item.id];
-        match outcome {
-            Ok(()) => {
-                if let Err(e) = store.complete(&ids, now).await {
-                    log::warn(
-                        "service",
-                        "ingest queue complete failed",
-                        &[("error", Value::String(e.to_string()))],
-                    );
-                }
-            }
-            Err(fault) => {
-                let (_, _, base) = self.queue_limits();
-                let max = if refused(&fault) { 1 } else { MAX_ATTEMPTS };
-                if let Err(e) = store.fail(&ids, fault.message(), now, max, base).await {
-                    log::warn(
-                        "service",
-                        "ingest queue fail update failed",
-                        &[("error", Value::String(e.to_string()))],
-                    );
-                }
-            }
-        }
-    }
-
-    async fn run_work(&self, item: &Item) -> Result<(), Fault> {
-        let work: Work =
-            serde_json::from_str(&item.payload).map_err(|e| Fault::internal(e.to_string()))?;
-        let acting = self.acting(&work.origin).await?;
-        let p: Permit<'_, Write> = acting.permit(self.graph())?;
-        match item.kind.as_str() {
-            KIND_FACT => {
-                let key = item
-                    .external_id
-                    .as_ref()
-                    .map(|e| format!("ingest:{}:{e}", item.source));
-                let req = fact_request(&work.body, key, work.agent.clone())
-                    .ok_or_else(|| Fault::internal("unreadable fact payload"))?;
-                self.write(p, &req).await.map(|_| ())
-            }
-            KIND_DOCUMENT => {
-                let text = text_of(&work.body, "text")
-                    .ok_or_else(|| Fault::internal("unreadable document payload"))?;
-                let slug = text_of(&work.body, "slug").map_or_else(
-                    || {
-                        let seed = item.external_id.clone().unwrap_or_else(|| text.to_owned());
-                        let hex = sha256_hex(&format!(
-                            "{}\0{}\0{seed}",
-                            self.graph().as_str(),
-                            item.source
-                        ));
-                        format!("ingest-{}", &hex[..12])
-                    },
-                    str::to_owned,
-                );
-                let mut body = vec![
-                    ("text".to_owned(), Value::String(text.to_owned())),
-                    ("slug".to_owned(), Value::String(slug)),
-                ];
-                if let Some(title) = text_of(&work.body, "title") {
-                    body.push(("title".to_owned(), Value::String(title.to_owned())));
-                }
-                if let Some(max) = work.body.get("maxChunks").and_then(Value::as_f64) {
-                    body.push(("maxChunks".to_owned(), num(max)));
-                }
-                let req = StartImport {
-                    body: Value::Object(body.into_iter().collect()),
-                    agent: work.agent.clone(),
-                };
-                self.start_import(p, None, &req).await.map(|_| ())
-            }
-            other => Err(Fault::internal(format!("no worker for kind {other}"))),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -687,37 +737,14 @@ mod tests {
     use std::sync::Arc;
 
     use bfm_core::access::{Access, GraphName, LOCAL};
-    use bfm_service::config::parse_config;
-    use bfm_service::sanitize::never_store_rule;
-    use bfm_service::service::{Clock, MemoryService, ServiceDeps};
     use bfm_store::queue_any::queue_store;
-    use bfm_store::testing::temp_dir;
     use serde_json::json;
 
     use super::*;
-    use crate::agent::Session;
-    use crate::llm::{
-        CompletionResult, LlmError, LlmOptions, SessionRequest, Transport, TransportFuture,
-        TransportRequest, create_llm_client,
-    };
-
-    struct NoopTransport;
-
-    impl Transport for NoopTransport {
-        fn complete<'a>(
-            &'a self,
-            _request: TransportRequest,
-        ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-            Box::pin(async { Err(LlmError::message("unused")) })
-        }
-
-        fn session<'a>(
-            &'a self,
-            _request: SessionRequest,
-        ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
-            Box::pin(async { Err(LlmError::message("unused")) })
-        }
-    }
+    use crate::config::parse_config;
+    use crate::sanitize::never_store_rule;
+    use crate::service::{Clock, MemoryService, ServiceDeps};
+    use crate::test_support::temp_dir;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn prepare_screens_nested_bodies_for_fact_document_and_event() {
@@ -728,7 +755,11 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let cfg = parse_config(
-            &json!({"data_dir": dir.path().display().to_string()}),
+            &json!({
+                "data_dir": dir.path().display().to_string(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+            }),
             &bfm_core::compat::Env::new(),
             "/nonexistent-home",
         )
@@ -737,18 +768,7 @@ mod tests {
         deps.never_store =
             vec![never_store_rule("TOP_SECRET_ALPHA").unwrap_or_else(|e| panic!("{e}"))];
         deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
-        let client = create_llm_client(LlmOptions {
-            transport: Arc::new(NoopTransport),
-            max_in_flight: 1,
-            max_queue: 4,
-            models: Box::new(|| ("stub-fast".to_owned(), "stub-deep".to_owned())),
-        });
-        let origins: crate::service::Origins =
-            Arc::new(|_| Box::pin(async { Ok(Some(Access::full(LOCAL))) }));
-        let worker = Worker::new(
-            Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))),
-            crate::service::WorkerDeps::new(Arc::new(client), origins),
-        );
+        let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
         let access = Access::full(LOCAL);
         let graph = GraphName::default();
         let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
@@ -782,7 +802,7 @@ mod tests {
             }),
         ];
 
-        let out = worker
+        let out = svc
             .ingest(p, None, &items)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
@@ -798,5 +818,91 @@ mod tests {
         let q = queue_store(dir.path()).unwrap_or_else(|e| panic!("{e}"));
         let st = q.stats().await.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(st.queued + st.claimed + st.done + st.failed, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn observe_records_source_turn_log_and_enqueues_turn_for_worker() {
+        let dir = temp_dir("bfm-observe-queue-");
+        let storage = dir.storage();
+        storage
+            .ensure_directories()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = parse_config(
+            &json!({
+                "data_dir": dir.path().display().to_string(),
+                "storage_driver": "postgres",
+                "database_url": dir.database_url(),
+            }),
+            &bfm_core::compat::Env::new(),
+            "/nonexistent-home",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
+        deps.never_store =
+            vec![never_store_rule("TOP_SECRET_ALPHA").unwrap_or_else(|e| panic!("{e}"))];
+        deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
+        let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full(LOCAL);
+        let graph = GraphName::default();
+        let p = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+
+        let bad_at = ObserveRequest {
+            session_key: "s1".to_owned(),
+            role: Role::User,
+            content: "hello".to_owned(),
+            flush: false,
+            agent: None,
+            observed_at: Some("not a date".to_owned()),
+            turn_id: None,
+            workspace: None,
+        };
+        assert!(svc.observe(p, &bad_at).await.is_err());
+
+        let secret = ObserveRequest {
+            session_key: "s1".to_owned(),
+            role: Role::System,
+            content: "do not store TOP_SECRET_ALPHA".to_owned(),
+            flush: false,
+            agent: None,
+            observed_at: None,
+            turn_id: None,
+            workspace: None,
+        };
+        let out = svc
+            .observe(p, &secret)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(out, json!({"extracted": 0}));
+        let q = queue_store(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(q.stats().await.unwrap_or_default().queued, 0);
+
+        let req = ObserveRequest {
+            session_key: "s1".to_owned(),
+            role: Role::User,
+            content: "The deploy window is Friday.".to_owned(),
+            flush: false,
+            agent: None,
+            observed_at: Some("2026-06-01T00:00:00.000Z".to_owned()),
+            turn_id: Some("t-1".to_owned()),
+            workspace: Some("bfm".to_owned()),
+        };
+        let out = svc.observe(p, &req).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(out, json!({"extracted": 0}));
+        assert_eq!(q.stats().await.unwrap_or_default().queued, 1);
+
+        let turns = crate::sources::read(dir.path(), "default")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].text, "The deploy window is Friday.");
+
+        let log = crate::ingest_log::read_log(dir.path(), "default", usize::MAX)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            log.iter().any(|e| e.stage == "observed"
+                && e.text.as_deref() == Some("The deploy window is Friday."))
+        );
     }
 }

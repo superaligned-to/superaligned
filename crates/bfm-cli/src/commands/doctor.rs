@@ -1,3 +1,7 @@
+use crate::llm::select::{
+    describe_provider, keyless_public_endpoint, provider_version, select_transport,
+};
+use crate::llm::{CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message};
 use bfm_core::compat::Env;
 use bfm_service::config::Config;
 use bfm_service::doctor::{
@@ -5,12 +9,6 @@ use bfm_service::doctor::{
     is_throttle_message, probe_once, refusal,
 };
 use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
-use bfm_worker::llm::select::{
-    describe_provider, keyless_public_endpoint, provider_version, select_transport,
-};
-use bfm_worker::llm::{
-    CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
-};
 use serde_json::Value;
 use url::Url;
 

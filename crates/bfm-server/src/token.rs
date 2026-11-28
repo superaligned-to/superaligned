@@ -1,13 +1,9 @@
 //! The token auth: every request carries the bearer token of a stored account.
 
-use std::sync::Arc;
-
 use bfm_core::access::{Access, Caller, token_hash};
 use bfm_core::log;
-use bfm_service::fault::Fault;
 use bfm_store::port::StoreError;
 use bfm_store::postgres::Accounts;
-use bfm_worker::service::Origins;
 use serde_json::Value;
 
 use crate::pipeline::Head;
@@ -28,19 +24,6 @@ impl TokenAuth {
     pub fn new(accounts: Accounts) -> Self {
         Self { accounts }
     }
-}
-
-/// Resolves the origin of queued work to what its token holds now.
-#[must_use]
-pub fn origins(accounts: Accounts) -> Origins {
-    let accounts = Arc::new(accounts);
-    Arc::new(move |id| {
-        let accounts = Arc::clone(&accounts);
-        Box::pin(async move {
-            let caller = accounts.resolve(&id).await.map_err(Fault::from)?;
-            Ok(caller.map(|caller| caller.access()))
-        })
-    })
 }
 
 fn bearer(head: &Head) -> Option<&str> {

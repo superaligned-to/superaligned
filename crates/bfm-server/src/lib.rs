@@ -23,6 +23,5 @@ pub use token::TokenAuth;
 
 pub mod backend;
 pub mod boot;
-mod boot_llm;
 mod boot_observe;
 pub mod mcp;

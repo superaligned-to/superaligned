@@ -20,7 +20,6 @@ workspace = true
 bfm-core = { workspace = true }
 bfm-memory = { workspace = true }
 bfm-service = { workspace = true }
-bfm-worker = { workspace = true }
 bfm-store = { workspace = true }
 url = { workspace = true }
 serde = { workspace = true }

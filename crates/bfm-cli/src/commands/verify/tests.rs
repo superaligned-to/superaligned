@@ -3,13 +3,13 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bfm_core::compat::Env;
-use bfm_service::config::parse_config;
-use bfm_service::embeddings::{EmbeddingError, EmbeddingSpace};
-use bfm_worker::llm::{
+use crate::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,
 };
+use bfm_core::compat::Env;
+use bfm_service::config::parse_config;
+use bfm_service::embeddings::{EmbeddingError, EmbeddingSpace};
 
 use super::*;
 

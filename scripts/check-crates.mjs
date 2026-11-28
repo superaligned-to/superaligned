@@ -120,15 +120,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = [
-  "bfm-core",
-  "bfm-store",
-  "bfm-service",
-  "bfm-memory",
-  "bfm-worker",
-  "bfm-server",
-  "bfm-cli",
-];
+export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-memory", "bfm-server", "bfm-cli"];
 
 export const TOOL_CRATES = ["bfm-tests"];
 

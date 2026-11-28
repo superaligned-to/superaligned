@@ -135,8 +135,6 @@ mod tests {
     }
 
     fn config_with(base_url: &str) -> Config {
-        // A minimal config object, built the way the parser builds one, so the
-        // test keeps working if the parser grows a field.
         let mut raw = serde_json::Value::Object(vec![].into_iter().collect());
         if let serde_json::Value::Object(entries) = &mut raw {
             entries.insert(

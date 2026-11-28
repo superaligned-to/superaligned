@@ -21,21 +21,17 @@ use bfm_core::json::{obj, s};
 use bfm_service::config::Config;
 use bfm_service::embeddings::Embeddings;
 use bfm_service::fault::Fault;
-use bfm_service::service::{Clock, GraphServices};
+use bfm_service::service::{Clock, GraphServices, MemoryService};
 use bfm_store::port::StorageLike;
-use bfm_worker::llm::LlmClient;
-use bfm_worker::service::Worker;
 use serde_json::Value;
 
 pub struct ServiceBackend<S: StorageLike + 'static> {
-    pub svc: Arc<Worker<S>>,
+    pub svc: Arc<MemoryService<S>>,
     pub graphs: Arc<GraphServices>,
     pub cfg: Config,
-    pub client: Arc<LlmClient>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub clock: Clock,
     pub env: Env,
-    pub models: crate::boot_llm::ModelCell,
     pub worker: bool,
 }
 
@@ -45,11 +41,9 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
             svc: Arc::clone(&self.svc),
             graphs: Arc::clone(&self.graphs),
             cfg: self.cfg.clone(),
-            client: Arc::clone(&self.client),
             embeddings: self.embeddings.clone(),
             clock: self.clock.clone(),
             env: self.env.clone(),
-            models: self.models.clone(),
             worker: self.worker,
         }
     }

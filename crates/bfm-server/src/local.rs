@@ -1,9 +1,6 @@
 //! The local auth: every request on the loopback service is the local operator.
 
-use std::sync::Arc;
-
 use bfm_core::access::{Access, LOCAL, UserKind};
-use bfm_worker::service::Origins;
 
 use crate::pipeline::Head;
 use crate::reply::Reply;
@@ -20,20 +17,6 @@ impl LocalAuth {
     pub fn new() -> Self {
         Self
     }
-}
-
-/// Resolves every origin of queued work to the local operator.
-#[must_use]
-pub fn origins() -> Origins {
-    Arc::new(|token| {
-        Box::pin(async move {
-            let mut access = Access::full(LOCAL);
-            if !token.is_empty() {
-                access.actor.token = token;
-            }
-            Ok(Some(access))
-        })
-    })
 }
 
 impl Identity for () {

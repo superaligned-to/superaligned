@@ -1,8 +1,7 @@
 use bfm_memory::service::diagnose_recall;
 use bfm_service::fault::Fault;
-use bfm_service::service::RecallLogIn;
+use bfm_service::service::{RecallLogIn, Verdict};
 use bfm_store::port::StorageLike;
-use bfm_worker::service::Verdict;
 use serde_json::Value;
 
 use super::agent::recall_in;

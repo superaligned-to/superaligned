@@ -10,7 +10,7 @@ use bfm_service::config::{AuthMode, CacheDriver, Config, StorageDriver};
 use bfm_service::embeddings::vector_store::import_pg_sidecars;
 use bfm_service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use bfm_service::sanitize::{NeverStoreRule, parse_never_store};
-use bfm_service::service::{Clock, GraphServices, ServiceDeps};
+use bfm_service::service::{Clock, GraphServices, MemoryService, ServiceDeps};
 use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use bfm_store::port::StorageLike;
 use bfm_store::postgres::{Accounts, Graphs, PostgresOptions, PostgresStorage};
@@ -18,16 +18,12 @@ use bfm_store::postgres_vectors::ensure_vector_schema;
 use bfm_store::registry::{AnyStateStore, bind_state_store};
 use bfm_store::schema::DEFAULT_GRAPH;
 use bfm_store::vectors::AnyVectorStore;
-use bfm_worker::llm::Transport;
-use bfm_worker::llm::select::keyless_public_endpoint;
-use bfm_worker::service::{IDLE_FLUSH_INTERVAL, Worker, WorkerDeps};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::backend::ServiceBackend;
-use crate::boot_llm::{build_client, models_cell};
 use crate::boot_observe;
 use crate::local::LocalAuth;
 use crate::pipeline::{Rpc, Server, ServerCfg};
@@ -65,9 +61,6 @@ pub struct BootOpts {
     pub quiet: bool,
     /// The ACLP callback port; unset follows `aclp_listen_port`, then the HTTP port plus one.
     pub aclp_port: Option<u16>,
-    /// A host-supplied model transport used instead of the one `llm_base_url` selects. The
-    /// job's model is still resolved from settings and passed in each request.
-    pub transport: Option<Arc<dyn Transport>>,
     /// Host-supplied embeddings used instead of the configured embedding driver.
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub no_worker: bool,
@@ -363,14 +356,6 @@ async fn assemble(
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
-    if opts.transport.is_none()
-        && !opts.no_worker
-        && let Some(note) = keyless_public_endpoint(&cfg)
-    {
-        log::warn("server", &note, &[]);
-    }
-    let cell = models_cell(&cfg);
-    let client = build_client(&cfg, &cell, opts.transport.clone());
     let embeddings = match &opts.embeddings {
         Some(e) => Some(Arc::clone(e)),
         None => embeddings_of(&cfg)?,
@@ -387,15 +372,7 @@ async fn assemble(
     deps.clock = clock.clone();
     let graphs = Arc::new(GraphServices::new(catalog, deps));
     graphs.ensure_default_ontology(&cfg).await.map_err(fail)?;
-    let engine = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
-    let origins = match &accounts {
-        None => crate::local::origins(),
-        Some(accounts) => crate::token::origins(accounts.clone()),
-    };
-    let svc = Arc::new(Worker::new(
-        engine,
-        WorkerDeps::new(Arc::clone(&client), origins),
-    ));
+    let svc: Arc<MemoryService<PostgresStorage>> = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
     svc.begin_warm();
     phase("service", &mut at);
 
@@ -440,11 +417,9 @@ async fn assemble(
         svc: Arc::clone(&svc),
         graphs,
         cfg: cfg.clone(),
-        client,
         embeddings,
         clock,
         env,
-        models: cell.clone(),
         worker: !opts.no_worker,
     };
     let (stop, rx) = watch::channel(false);
@@ -495,15 +470,6 @@ async fn assemble(
             !opts.container,
             rx.clone(),
         ));
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64);
-        if !opts.no_worker {
-            svc.import_pending(now_ms).await;
-            svc.queue_tick(now_ms).await;
-            tasks.push(spawn_ingest_work(Arc::clone(&svc), rx.clone()));
-            tasks.push(spawn_idle_flush(Arc::clone(&svc), rx));
-        }
     }
     {
         let svc = Arc::clone(&svc);
@@ -566,48 +532,6 @@ fn spawn_observability(
             tokio::select! {
                 () = stopped(&mut rx) => return,
                 _ = tick.tick() => boot_observe::pass(&cfg, scheduled).await,
-            }
-        }
-    })
-}
-
-fn spawn_ingest_work<S: StorageLike + 'static>(
-    svc: Arc<Worker<S>>,
-    mut rx: watch::Receiver<bool>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0.0, |d| d.as_millis() as f64);
-            svc.drain_work(now_ms).await;
-            tokio::select! {
-                () = stopped(&mut rx) => return,
-                () = svc.wait_work() => {}
-                () = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
-            }
-        }
-    })
-}
-
-fn spawn_idle_flush<S: StorageLike + 'static>(
-    svc: Arc<Worker<S>>,
-    mut rx: watch::Receiver<bool>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(IDLE_FLUSH_INTERVAL);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        tick.tick().await;
-        loop {
-            tokio::select! {
-                () = stopped(&mut rx) => return,
-                _ = tick.tick() => {
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0.0, |d| d.as_millis() as f64);
-                    svc.queue_tick(now_ms).await;
-                    svc.flush_idle(now_ms).await;
-                }
             }
         }
     })

@@ -3,7 +3,6 @@ use bfm_service::admin::eff::Eff;
 use bfm_service::config::Entries;
 use bfm_service::config::ingest::model_for;
 use bfm_service::settings::SettingsView;
-use bfm_worker::llm::Job;
 use serde_json::Value;
 
 use bfm_core::json::{obj, s};
@@ -101,14 +100,14 @@ pub(super) fn alerts(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Value {
 }
 
 fn routes(entries: &Entries) -> Value {
-    obj([Job::Extraction, Job::Judge]
+    obj(["extraction", "judge"]
         .into_iter()
-        .map(|j| {
+        .map(|job| {
             let v = obj(vec![
                 ("provider", s("openai")),
-                ("model", s(&model_for(entries, j.as_str()))),
+                ("model", s(&model_for(entries, job))),
             ]);
-            (j.as_str(), v)
+            (job, v)
         })
         .collect())
 }

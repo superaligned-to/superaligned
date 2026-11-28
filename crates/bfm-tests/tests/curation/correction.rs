@@ -24,10 +24,11 @@ use bfm_service::correction::apply::{
     apply_detected_correction, undo_correction,
 };
 use bfm_service::correction::ledger::{CorrectionSnapshot, read_corrections};
-use bfm_service::correction::{ApplyRequest, CorrectionDeps, apply_correction};
+use bfm_service::correction::{
+    ApplyRequest, CorrectionDeps, ExtractedCorrection, apply_correction,
+};
+use bfm_service::http::TransportFuture;
 use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_worker::extraction::ExtractedCorrection;
-use bfm_worker::llm::TransportFuture;
 use common::{
     array, canonical, entries_of, field, file_bytes, fixture, flag, num_of, ok, open_store,
     opt_text, put_file, seed_all, snapshot_namespaces, text, to_json,

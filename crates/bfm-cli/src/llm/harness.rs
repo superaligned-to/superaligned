@@ -1,21 +1,5 @@
 //! Harness CLIs as inference: `claude`, `codex`, `opencode`, `agy` and `pi`,
 //! each run headless, one process per completion, with its own tools off.
-//!
-//! [`SPECS`] is the one table of what differs between them. Every call gets the
-//! prompt on stdin, a fresh empty working directory that is removed afterwards,
-//! and the parent environment without BFM's secrets. `PWD` names that directory
-//! too, because OpenCode starts in `PWD` rather than where it was spawned.
-//! `ACLP_CONFIG_DIR` points there as well, so BFM's own capture hooks inside
-//! the harness find no server and the extraction prompt is never observed as a
-//! new turn.
-//!
-//! Tool calls ride a JSON turn protocol. The prompt carries the tools and the
-//! conversation in Chat Completions shape and asks for the next assistant
-//! message as one JSON object; [`ChatSession`] maps it to the same events an
-//! HTTP endpoint produces, so the tool loop still runs in BFM.
-//!
-//! Conversation text reaches a local agent CLI here. Nothing goes through a
-//! shell and no permission-skipping or auto-approve flag is ever passed.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -31,13 +15,10 @@ use bfm_core::json::{obj, s};
 use bfm_core::scrub::scrub_text;
 use bfm_service::config::SECRET_ENV;
 
-use super::openai::{Turn, read_turn};
 use super::{
-    ChatMessage, ChatRole, CompletionResult, CompletionUsage, LlmError, SessionRequest, Transport,
-    TransportFuture, TransportRequest, extract_json,
+    ChatMessage, ChatRole, CompletionResult, CompletionUsage, LlmError, Transport, TransportFuture,
+    TransportRequest,
 };
-use crate::agent::backend::chat::{ChatSession, TurnRequest, TurnSource, tool_json};
-use crate::agent::{Session, ToolSpec, cancelled, sum};
 
 const OUTPUT_CAP: usize = 8 * 1024 * 1024;
 const DETAIL_CHARS: usize = 600;
@@ -47,17 +28,11 @@ const NO_ANSWER: &str = "printed no answer";
 const OPENCODE_DENY: &str = r#"{"permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#;
 const AGY_DENY: &str = r#"{"toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","mcp(*)"]}}"#;
 
-const TURN_SCHEMA: &str = r#"{"type":"object","properties":{"content":{"type":"string"},"tool_calls":{"type":"array","items":{"type":"object","properties":{"function":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}},"required":["function"]}}}}"#;
-const TOOLS: &str = "You cannot run tools yourself. These are the only tools, in OpenAI function format. The caller runs the ones you ask for and sends back their results:";
-const HISTORY: &str = "The conversation so far, one OpenAI chat message per line:";
-const REPLY: &str = "Reply with exactly one JSON object and nothing else: the next assistant message. To call tools: {\"tool_calls\":[{\"function\":{\"name\":\"<tool name>\",\"arguments\":{}}}]}. To finish: {\"content\":\"<final text>\"}.";
-
 pub struct Spec {
     pub provider: &'static str,
     pub bin: &'static str,
     pub args: &'static [&'static str],
     pub model: &'static str,
-    pub schema: Option<&'static str>,
     pub env: &'static [(&'static str, &'static str)],
     pub stdin: fn(&str) -> String,
     pub read: fn(&str) -> Result<CompletionResult, String>,
@@ -79,7 +54,6 @@ pub static SPECS: [Spec; 5] = [
             "--no-session-persistence",
         ],
         model: "--model",
-        schema: Some("--json-schema"),
         env: &[],
         stdin: plain,
         read: read_claude,
@@ -112,7 +86,6 @@ pub static SPECS: [Spec; 5] = [
             "web_search=\"disabled\"",
         ],
         model: "--model",
-        schema: None,
         env: &[],
         stdin: plain,
         read: read_codex,
@@ -122,7 +95,6 @@ pub static SPECS: [Spec; 5] = [
         bin: "opencode",
         args: &["run", "--standalone", "--format", "json", "--archived"],
         model: "--model",
-        schema: None,
         env: &[("OPENCODE_CONFIG_CONTENT", OPENCODE_DENY)],
         stdin: plain,
         read: read_opencode,
@@ -140,7 +112,6 @@ pub static SPECS: [Spec; 5] = [
             AGY_DENY,
         ],
         model: "--model",
-        schema: Some("--json-schema"),
         env: &[],
         stdin: agy_message,
         read: read_agy,
@@ -159,7 +130,6 @@ pub static SPECS: [Spec; 5] = [
             "--no-context-files",
         ],
         model: "--model",
-        schema: None,
         env: &[],
         stdin: plain,
         read: read_pi,
@@ -202,6 +172,36 @@ fn usage(v: Option<&Value>, input: &[&str], output: &str) -> Option<CompletionUs
         input_tokens: (!read.is_empty()).then(|| read.iter().sum()),
         output_tokens: n(output),
     })
+}
+
+fn plus(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (None, None) => None,
+        (x, y) => Some(x.unwrap_or(0.0) + y.unwrap_or(0.0)),
+    }
+}
+
+fn sum(a: &CompletionUsage, b: &CompletionUsage) -> CompletionUsage {
+    CompletionUsage {
+        input_tokens: plus(a.input_tokens, b.input_tokens),
+        output_tokens: plus(a.output_tokens, b.output_tokens),
+    }
+}
+
+async fn cancelled(signal: Option<watch::Receiver<bool>>) {
+    let Some(mut rx) = signal else {
+        std::future::pending::<()>().await;
+        return;
+    };
+
+    loop {
+        if *rx.borrow_and_update() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 fn answer(text: &str, usage: Option<CompletionUsage>) -> Result<CompletionResult, String> {
@@ -310,10 +310,6 @@ fn read_pi(out: &str) -> Result<CompletionResult, String> {
     answer(out, None)
 }
 
-fn role(msg: &Value) -> &str {
-    text_at(msg, "/role")
-}
-
 fn prompt_of(msgs: &[ChatMessage]) -> String {
     let system = msgs
         .iter()
@@ -325,51 +321,6 @@ fn prompt_of(msgs: &[ChatMessage]) -> String {
         .map(|m| format!("{}: {}", m.role.as_str().to_uppercase(), m.content));
 
     system.chain(rest).collect::<Vec<String>>().join("\n\n")
-}
-
-fn turn_prompt(msgs: &[Value], tools: &[ToolSpec]) -> String {
-    let lines = |vals: Vec<String>| vals.join("\n");
-    let mut parts: Vec<String> = msgs
-        .iter()
-        .filter(|m| role(m) == "system")
-        .map(|m| text_at(m, "/content").to_owned())
-        .collect();
-
-    parts.push(format!(
-        "{TOOLS}\n{}",
-        lines(tools.iter().map(|t| tool_json(t).to_string()).collect())
-    ));
-    parts.push(format!(
-        "{HISTORY}\n{}",
-        lines(
-            msgs.iter()
-                .filter(|m| role(m) != "system")
-                .map(Value::to_string)
-                .collect()
-        )
-    ));
-    parts.push(REPLY.to_owned());
-
-    parts.join("\n\n")
-}
-
-fn read_answer(content: &str, made: usize) -> Result<Turn, LlmError> {
-    let msg = extract_json(content).map_err(|e| LlmError::message(e.message))?;
-
-    if msg.get("tool_calls").is_none() && msg.get("content").is_none() {
-        return Err(LlmError::message(
-            "the answer was neither tool calls nor content",
-        ));
-    }
-
-    let choice = obj(vec![("message", msg)]);
-    let mut turn = read_turn(&obj(vec![("choices", Value::Array(vec![choice]))]))?;
-
-    for (i, call) in turn.calls.iter_mut().enumerate() {
-        call.id = format!("call_{}", made + i + 1);
-    }
-
-    Ok(turn)
 }
 
 fn on_path(bin: &str) -> Option<PathBuf> {
@@ -505,17 +456,13 @@ impl HarnessTransport {
         }
     }
 
-    fn command(&self, bin: &Path, dir: &Path, model: &str, schema: Option<&str>) -> Command {
+    fn command(&self, bin: &Path, dir: &Path, model: &str) -> Command {
         let mut cmd = Command::new(bin);
 
         cmd.args(self.spec.args);
 
         if !model.is_empty() {
             cmd.args([self.spec.model, model]);
-        }
-
-        if let (Some(flag), Some(schema)) = (self.spec.schema, schema) {
-            cmd.args([flag, schema]);
         }
 
         for secret in &SECRET_ENV {
@@ -544,7 +491,6 @@ impl HarnessTransport {
         &self,
         model: &str,
         prompt: &str,
-        schema: Option<&str>,
         timeout_ms: u64,
         signal: Option<watch::Receiver<bool>>,
     ) -> Result<CompletionResult, LlmError> {
@@ -556,7 +502,7 @@ impl HarnessTransport {
         let bin = self.bin()?;
         let dir = Workdir::new()?;
         let mut child = self
-            .command(&bin, &dir.0, model, schema)
+            .command(&bin, &dir.0, model)
             .spawn()
             .map_err(|e| LlmError::message(format!("could not start {}: {e}", bin.display())))?;
         let (stdin, stdout, stderr) =
@@ -612,36 +558,8 @@ impl Transport for HarnessTransport {
         Box::pin(async move {
             let prompt = prompt_of(&req.messages);
 
-            self.run(&req.model, &prompt, None, req.timeout_ms, req.signal)
+            self.run(&req.model, &prompt, req.timeout_ms, req.signal)
                 .await
-        })
-    }
-
-    fn session<'a>(
-        &'a self,
-        req: SessionRequest,
-    ) -> TransportFuture<'a, Result<Box<dyn Session>, LlmError>> {
-        Box::pin(async move {
-            let ses = ChatSession::new(req.spec, Arc::new(self.clone()), req.model, req.timeout_ms);
-
-            Ok(Box::new(ses) as Box<dyn Session>)
-        })
-    }
-}
-
-impl TurnSource for HarnessTransport {
-    fn turn<'a>(
-        &'a self,
-        req: TurnRequest<'a>,
-    ) -> TransportFuture<'a, Result<(Turn, Option<CompletionUsage>), LlmError>> {
-        Box::pin(async move {
-            let prompt = turn_prompt(req.msgs, req.tools);
-            let res = self
-                .run(req.model, &prompt, Some(TURN_SCHEMA), req.timeout_ms, None)
-                .await?;
-            let made = req.msgs.iter().filter(|m| role(m) == "tool").count();
-
-            Ok((read_answer(&res.content, made)?, res.usage))
         })
     }
 }
@@ -650,9 +568,6 @@ impl TurnSource for HarnessTransport {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use crate::agent::{
-        Event, Failure, Limits, Outcome, SessionSpec, Tool, ToolReply, ToolSet, run,
-    };
     use crate::llm::{system_message, user_message};
 
     use super::*;
@@ -864,7 +779,7 @@ JSON"#
     fn the_child_loses_the_bfm_secrets_and_gains_the_spec_environment() {
         let fake = Fake::new("");
         let t = fake.transport("opencode");
-        let cmd = t.command(Path::new("opencode"), Path::new("/w"), "", Some("{}"));
+        let cmd = t.command(Path::new("opencode"), Path::new("/w"), "");
         let envs: Vec<(String, Option<String>)> = cmd
             .as_std()
             .get_envs()
@@ -1026,150 +941,6 @@ JSON"#
         );
         assert_eq!(read_pi(" pong\n"), ok("pong", None));
         assert_eq!(read_pi("\n"), Err(NO_ANSWER.to_owned()));
-    }
-
-    fn add_tool() -> ToolSpec {
-        ToolSpec {
-            name: "add".to_owned(),
-            desc: "add a note".to_owned(),
-            schema: serde_json::from_str::<Value>(
-                r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}"#,
-            )
-            .unwrap_or(Value::Null),
-        }
-    }
-
-    async fn session(fake: &Fake) -> Box<dyn Session> {
-        fake.transport("claude-code")
-            .session(SessionRequest {
-                spec: SessionSpec {
-                    system: "extract".to_owned(),
-                    tools: vec![add_tool()],
-                },
-                model: String::new(),
-                job: None,
-                timeout_ms: 5000,
-            })
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-    }
-
-    #[tokio::test]
-    async fn a_tool_turn_then_a_text_turn_yields_the_chat_session_events() {
-        let calls = claude_result(
-            r#""result":"","structured_output":{"tool_calls":[{"id":"x","function":{"name":"add","arguments":{"text":"a"}}},{"function":{"name":"add","arguments":"{\"text\":\"b\"}"}}]}"#,
-        );
-        let text = claude_result(r#""result":"```json\n{\"content\":\"all done\"}\n```""#);
-        let fake = Fake::new(&format!(
-            "if [ \"$n\" = 0 ]; then\n{calls}\nelse\n{text}\nfi"
-        ));
-        let mut ses = session(&fake).await;
-        let mut events = Vec::new();
-
-        ses.send("hello".to_owned())
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-
-        for _ in 0..3 {
-            events.push(ses.next().await.unwrap_or_else(|e| panic!("{e}")));
-        }
-
-        for id in ["call_1", "call_2"] {
-            let res = ToolReply {
-                ok: id == "call_1",
-                text: format!("r-{id}"),
-            };
-
-            ses.reply(id, res).await.unwrap_or_else(|e| panic!("{e}"));
-        }
-
-        for _ in 0..3 {
-            events.push(ses.next().await.unwrap_or_else(|e| panic!("{e}")));
-        }
-
-        let usage = Event::Usage(CompletionUsage {
-            input_tokens: Some(10.0),
-            output_tokens: Some(3.0),
-        });
-        let call = |id: &str, text: &str| Event::ToolCall {
-            id: id.to_owned(),
-            name: "add".to_owned(),
-            args: obj(vec![("text", s(text))]),
-        };
-
-        assert_eq!(
-            events,
-            [
-                usage.clone(),
-                call("call_1", "a"),
-                call("call_2", "b"),
-                usage,
-                Event::Text("all done".to_owned()),
-                Event::Done
-            ]
-        );
-
-        let argv = fake.argv();
-
-        assert_eq!(argv[argv.len() - 2..], ["--json-schema", TURN_SCHEMA]);
-
-        let first = fake.read("stdin0");
-        let second = fake.read("stdin1");
-
-        assert!(first.starts_with("extract\n\n"), "{first}");
-        assert!(first.contains(r#""name":"add","description":"add a note""#));
-        assert!(first.contains(r#"{"role":"user","content":"hello"}"#));
-        assert!(first.ends_with(REPLY));
-        assert!(
-            second.contains(r#""tool_calls":[{"id":"call_1""#),
-            "{second}"
-        );
-        assert!(second.contains(r#"{"role":"tool","tool_call_id":"call_1","content":"r-call_1"}"#));
-        assert!(
-            second
-                .contains(r#"{"role":"tool","tool_call_id":"call_2","content":"error: r-call_2"}"#)
-        );
-    }
-
-    #[tokio::test]
-    async fn a_malformed_answer_reaches_the_loop_as_a_backend_failure() {
-        let fake = Fake::new(&claude_result(r#""result":"I will not answer in JSON""#));
-        let mut ses = session(&fake).await;
-        let tools: ToolSet<Vec<String>> = ToolSet::new(vec![Tool::new(
-            add_tool(),
-            false,
-            |_: &mut Vec<String>, _: &Value| Ok("added".to_owned()),
-        )]);
-        let limits = Limits {
-            max_steps: 4,
-            deadline_ms: 5000,
-            max_consecutive_errors: 2,
-        };
-        let out = run(
-            &mut *ses,
-            &tools,
-            Vec::new(),
-            "go".to_owned(),
-            &limits,
-            None,
-        )
-        .await;
-
-        assert!(matches!(
-            out,
-            Outcome::Failed { reason: Failure::Backend(ref m), .. }
-                if m == "model response contained no parseable JSON"
-        ));
-        assert_eq!(
-            read_answer(r#"{"note":"x"}"#, 0).err().map(|e| e.message),
-            Some("the answer was neither tool calls nor content".to_owned())
-        );
-        assert_eq!(
-            read_answer(r#"{"tool_calls":[{"name":"add"}]}"#, 0)
-                .err()
-                .map(|e| e.message),
-            Some("tool call carried no function".to_owned())
-        );
     }
 
     #[test]

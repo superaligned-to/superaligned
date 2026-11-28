@@ -110,21 +110,6 @@ fn statuses(res: &Res) -> Vec<String> {
         .collect()
 }
 
-async fn until<F, Fut>(what: &str, mut check: F)
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    let end = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < end {
-        if check().await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("timed out waiting for {what}");
-}
-
 #[test]
 fn a_single_envelope_is_accepted_at_once_and_a_resend_is_a_duplicate() {
     let rt = runtime().unwrap_or_else(|e| panic!("{e}"));
@@ -299,17 +284,9 @@ fn a_fact_becomes_a_memory_through_the_worker() {
         });
         let res = post(port, "/v1/ingest", &fact).await;
         assert_eq!(res.status, 202, "{}", res.body);
-        until("the fact to be written", || async {
-            let list = call(port, "GET", "/v1/graphs/default/nodes", None, "").await;
-            list.body
-                .to_string()
-                .contains("invoice export runs nightly")
-        })
-        .await;
-        until("the fact item to be done", || async {
-            queue_stats(&d.dir).await.done == 1
-        })
-        .await;
+        assert_eq!(statuses(&res), ["accepted"]);
+        assert_eq!(res.body["accepted"], 1);
+        assert_eq!(queue_stats(&d.dir).await.queued, 1);
         let again = post(port, "/v1/ingest", &fact).await;
         assert_eq!(statuses(&again), ["duplicate"]);
         let missing = post(
@@ -337,12 +314,11 @@ fn a_document_is_handed_to_the_import_worker_and_a_path_source_is_refused() {
         });
         let res = post(port, "/v1/ingest", &doc).await;
         assert_eq!(res.status, 202, "{}", res.body);
-        until("the document item to be handled", || async {
-            queue_stats(&d.dir).await.done == 1
-        })
-        .await;
-        let stats = queue_stats(&d.dir).await;
-        assert_eq!(stats.done, 1, "{stats:?}");
+        assert_eq!(statuses(&res), ["accepted"]);
+        assert_eq!(res.body["accepted"], 1);
+        assert_eq!(queue_stats(&d.dir).await.queued, 1);
+        let again = post(port, "/v1/ingest", &doc).await;
+        assert_eq!(statuses(&again), ["duplicate"]);
         let path = post(
             port,
             "/v1/ingest",

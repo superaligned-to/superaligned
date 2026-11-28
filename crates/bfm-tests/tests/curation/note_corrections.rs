@@ -1,6 +1,5 @@
 #![recursion_limit = "256"]
 
-use bfm_core::entity_alias::build_alias_table;
 use bfm_core::search::port::{SearchBackend, SearchOk, SearchOutcome, SearchQuery};
 use bfm_core::temporal::{is_current, parse_instant};
 use bfm_core::types::MemoryFile;
@@ -11,12 +10,10 @@ use bfm_service::correction::apply::{
 };
 use bfm_service::correction::ledger::read_corrections;
 use bfm_service::http::TransportFuture;
-use bfm_service::persist::{PersistDeps, PersistRequest, Provenance, persist_facts};
+use bfm_service::persist::{ExtractedFact, PersistDeps, PersistRequest, Provenance, persist_facts};
 use bfm_service::profile::{Category, compile, default_profile};
 use bfm_store::port::{StorageLike, StoreError};
 use bfm_tests::temp_dir;
-use bfm_worker::agent::extract::lookup::{Lookup, Snapshot};
-use bfm_worker::extraction::ExtractedFact;
 use serde_json::Value;
 
 const AT: &str = "2026-03-01T10:00:00.000Z";
@@ -343,47 +340,4 @@ async fn a_second_correction_of_the_same_id_is_not_applied() {
     assert_eq!(first, CorrectionApplyOutcome::Applied);
     assert_eq!(second, CorrectionApplyOutcome::Unresolved);
     assert!(successor.is_none());
-}
-
-#[tokio::test]
-async fn the_corrected_target_reads_as_replaced_and_the_successor_as_current() {
-    let (dir, storage) = store().await;
-    let old = put(&storage, "main", OLD).await;
-    let id = id_of(&old);
-
-    let (_, successor) = correct(dir.path(), &storage, "main", &id, Some(NEW)).await;
-    let successor = successor.unwrap_or_else(|| panic!("no successor"));
-
-    let files = storage
-        .read_all_memories(Some("main"))
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    let snap = Snapshot::build(
-        &files,
-        build_alias_table(&[]),
-        parse_instant(LATER).unwrap_or(f64::NAN),
-        "main",
-        &bfm_tests::vocab(),
-    );
-    let mut left = 0usize;
-    let view = snap
-        .recall(
-            "module:auth",
-            1,
-            false,
-            &mut left,
-            &mut std::collections::HashSet::new(),
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-
-    let line_of = |needle: &str| {
-        view.lines()
-            .find(|l| l.starts_with(needle))
-            .unwrap_or_default()
-            .to_owned()
-    };
-    assert!(line_of(&id).contains("replaced"), "{view}");
-    assert!(line_of(&id_of(&successor)).contains("current"), "{view}");
-    assert!(snap.corrigible(&id).is_err());
-    assert!(snap.corrigible(&id_of(&successor)).is_ok());
 }

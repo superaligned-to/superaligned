@@ -1,24 +1,9 @@
 //! Chat Completions over HTTP, which is the endpoint every OpenAI-compatible
-//! runtime implements: OpenAI itself, Azure's compatible route, together.ai,
-//! Groq, OpenRouter, and the local servers, llama.cpp, vLLM, Ollama, LM Studio,
-//! LocalAI. The Responses API is richer and only OpenAI answers it, so using it
-//! here would rule out every local model this transport exists to reach.
-//!
-//!
-//!
-//! The request carries a model, messages and nothing else. `response_format`,
-//! `temperature` and the rest are all optional in the spec and inconsistently
-//! implemented, and a local server that rejects an unknown field fails the
-//! whole call. Schema compliance comes from the prompt and the one retry in
-//! the client's `parse_with_schema`, which every transport shares.
-//!
-//! Content reaching this transport is arbitrary conversational text, and the
-//! endpoint is operator-configured. Nothing executes locally; the trust
-//! boundary is the URL, and choosing it is the operator's decision.
+//! runtime implements.
 
-use serde_json::Map;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use bfm_core::json::{obj, s};
 use bfm_service::http::{describe_failure, http_client};
 
 use super::{
@@ -35,8 +20,7 @@ pub fn chat_completions_url(base_url: &str) -> Result<String, LlmError> {
 }
 
 /// `buildHeaders`: content-type always, authorization when the trimmed key is
-/// non-empty (`""` and `"  "` are omitted entirely, since local servers
-/// usually want no auth).
+/// non-empty.
 #[must_use]
 pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
@@ -47,9 +31,7 @@ pub fn build_headers(api_key: Option<&str>) -> Vec<(String, String)> {
     headers
 }
 
-/// `readContent`: the assistant text, tolerating the two shapes local servers
-/// actually emit — a plain string, and the content-parts array some runtimes
-/// copied from the vision spec.
+/// `readContent`: the assistant text, tolerating plain string and content-parts array.
 pub fn read_content(payload: &Value) -> Result<String, LlmError> {
     let Some(choices) = payload.get("choices").and_then(Value::as_array) else {
         return Err(LlmError::message("response carried no choices"));
@@ -163,16 +145,57 @@ fn read_call(idx: usize, item: &Value) -> Result<RawCall, LlmError> {
     Ok(RawCall { id, name, args })
 }
 
-#[must_use]
-pub fn refused_credentials(message: &str) -> bool {
-    message.contains("refused the call: HTTP 401") || message.contains("refused the call: HTTP 403")
+pub struct Probe {
+    pub called: bool,
+}
+
+/// Sends a minimal tool-calling probe (`ping`) to verify the endpoint accepts `tools`.
+pub async fn probe_chat_tools(
+    transport: &OpenAiTransport,
+    model: &str,
+    timeout_ms: u64,
+) -> Result<Probe, LlmError> {
+    let tool = obj(vec![
+        ("type", s("function")),
+        (
+            "function",
+            obj(vec![
+                ("name", s("ping")),
+                ("description", s("Reply to a connectivity check.")),
+                (
+                    "parameters",
+                    obj(vec![
+                        ("type", s("object")),
+                        ("properties", obj(Vec::new())),
+                        ("additionalProperties", Value::Bool(false)),
+                    ]),
+                ),
+            ]),
+        ),
+    ]);
+    let body = obj(vec![
+        ("model", s(model)),
+        (
+            "messages",
+            Value::Array(vec![obj(vec![
+                ("role", s("user")),
+                ("content", s("Call the ping tool.")),
+            ])]),
+        ),
+        ("tools", Value::Array(vec![tool])),
+        ("tool_choice", s("auto")),
+    ]);
+    let payload = transport.post_json(body, timeout_ms, None).await?;
+    let turn = read_turn(&payload)?;
+
+    Ok(Probe {
+        called: !turn.calls.is_empty(),
+    })
 }
 
 pub struct OpenAiTransportOptions {
     pub base_url: String,
     pub api_key: Option<String>,
-    /// The HTTP client; tests substitute a stub (the fixture records the
-    /// request it receives).
     pub client: reqwest::Client,
 }
 
@@ -193,8 +216,6 @@ impl OpenAiTransport {
         })
     }
 
-    /// The production constructor: the workspace's HTTP client (rustls is the
-    /// installed provider) plus the URL/header derivation above.
     pub fn connect(base_url: &str, api_key: Option<String>) -> Result<Self, LlmError> {
         Self::new(OpenAiTransportOptions {
             base_url: base_url.to_owned(),
@@ -208,7 +229,6 @@ impl OpenAiTransport {
         &self.url
     }
 
-    /// The request body, exactly the two fields the call sites rely on.
     #[must_use]
     pub fn request_body(request: &TransportRequest) -> Value {
         Value::Object(
@@ -247,22 +267,6 @@ impl OpenAiTransport {
 }
 
 impl Transport for OpenAiTransport {
-    fn session<'a>(
-        &'a self,
-        request: super::SessionRequest,
-    ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
-        Box::pin(async move {
-            let session = crate::agent::backend::chat::ChatSession::new(
-                request.spec,
-                std::sync::Arc::new(self.clone()),
-                request.model,
-                request.timeout_ms,
-            );
-
-            Ok(Box::new(session) as Box<dyn crate::agent::Session>)
-        })
-    }
-
     fn complete<'a>(
         &'a self,
         request: TransportRequest,
@@ -401,8 +405,14 @@ pub fn redact_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
     use bfm_core::json::num;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
 
     fn object(entries: Vec<(&str, Value)>) -> Value {
         Value::Object(
@@ -595,17 +605,135 @@ mod tests {
         );
     }
 
-    #[test]
-    fn credential_refusals_are_the_401_and_403_descriptions() {
-        let refused = |status| {
-            format!(
-                "extraction failed: https://x/v1 refused the call: {}",
-                describe_failure(status, "no")
-            )
-        };
-        assert!(refused_credentials(&refused(401)));
-        assert!(refused_credentials(&refused(403)));
-        assert!(!refused_credentials(&refused(429)));
-        assert!(!refused_credentials(&refused(500)));
+    struct Scripted {
+        status: u16,
+        body: String,
+    }
+
+    fn ok(body: &str) -> Scripted {
+        Scripted {
+            status: 200,
+            body: body.to_owned(),
+        }
+    }
+
+    fn call_turn(calls: &[(&str, &str, &str)]) -> String {
+        let items: Vec<String> = calls
+            .iter()
+            .map(|(id, name, args)| {
+                let args = args.replace('\\', "\\\\").replace('"', "\\\"");
+
+                format!(
+                    r#"{{"id":"{id}","type":"function","function":{{"name":"{name}","arguments":"{args}"}}}}"#
+                )
+            })
+            .collect();
+
+        format!(
+            r#"{{"choices":[{{"message":{{"role":"assistant","content":null,"tool_calls":[{}]}}}}],"usage":{{"prompt_tokens":10,"completion_tokens":4}}}}"#,
+            items.join(",")
+        )
+    }
+
+    fn text_turn(text: &str) -> String {
+        format!(
+            r#"{{"choices":[{{"message":{{"role":"assistant","content":"{text}"}}}}],"usage":{{"prompt_tokens":6,"completion_tokens":2}}}}"#
+        )
+    }
+
+    async fn serve(script: Vec<Scripted>) -> String {
+        bfm_service::tls::install_crypto_provider();
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let script = Arc::new(Mutex::new(VecDeque::from(script)));
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let script = Arc::clone(&script);
+
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+
+                    loop {
+                        let Ok(n) = sock.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        let text = String::from_utf8_lossy(&buf).into_owned();
+                        if let Some(i) = text.find("\r\n\r\n") {
+                            let len = text[..i]
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .and_then(|v| v.trim().parse::<usize>().ok())
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= i + 4 + len {
+                                break;
+                            }
+                        }
+                    }
+
+                    let next = script.lock().ok().and_then(|mut g| g.pop_front());
+                    let Some(next) = next else {
+                        return;
+                    };
+
+                    let res = format!(
+                        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        next.status,
+                        next.body.len(),
+                        next.body
+                    );
+
+                    let _ = sock.write_all(res.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[tokio::test]
+    async fn the_probe_reports_whether_the_model_called_the_tool() {
+        let url = serve(vec![
+            ok(&call_turn(&[("c1", "ping", "{}")])),
+            ok(&text_turn("pong")),
+            Scripted {
+                status: 400,
+                body: r#"{"error":"no tools here"}"#.to_owned(),
+            },
+        ])
+        .await;
+        let transport = OpenAiTransport::connect(&url, None).unwrap_or_else(|e| panic!("{e}"));
+
+        assert!(matches!(
+            probe_chat_tools(&transport, "m1", 5000).await,
+            Ok(Probe { called: true })
+        ));
+        assert!(matches!(
+            probe_chat_tools(&transport, "m1", 5000).await,
+            Ok(Probe { called: false })
+        ));
+
+        let msg = probe_chat_tools(&transport, "m1", 5000)
+            .await
+            .err()
+            .map(|e| e.message)
+            .unwrap_or_default();
+
+        assert!(msg.contains("HTTP 400: no tools here"), "{msg}");
     }
 }

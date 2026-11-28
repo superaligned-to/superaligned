@@ -1,14 +1,9 @@
-//! The LLM seam: one client, one transport, two tiers.
+//! Minimal LLM client and provider probe for `bfm doctor`.
 //!
-//! Call sites ask for `fast` or `deep` and never name a model. The in-flight
-//! cap lives here rather than in the transport because the observe operation
-//! is caller-driven: an agent looping on observe would otherwise start one
-//! request per flush.
-//!
+//! Call sites ask for `fast` or `deep` and never name a model.
 //! The transport is [`openai`] (Chat Completions over HTTP) or [`harness`] (a
-//! coding harness CLI run headless); [`select`] is the one place that turns
-//! configuration into a transport, so `serve` and `doctor` cannot disagree
-//! about the provider in use.
+//! coding harness CLI run headless); [`select`] turns configuration into a
+//! transport.
 
 pub mod harness;
 pub mod openai;
@@ -120,9 +115,7 @@ pub struct TransportRequest {
     pub signal: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
-/// The failure shape shared by the client and its transports. Callers either
-/// act on the message (observe queues it) or retry by policy
-/// (embeddings); the message is what they surface, so the variants stay coarse.
+/// The failure shape shared by the client and its transports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlmError {
     pub message: String,
@@ -221,25 +214,9 @@ pub trait Transport: Send + Sync {
         &'a self,
         request: TransportRequest,
     ) -> TransportFuture<'a, Result<CompletionResult, LlmError>>;
-
-    fn session<'a>(
-        &'a self,
-        _request: SessionRequest,
-    ) -> TransportFuture<'a, Result<Box<dyn crate::agent::Session>, LlmError>> {
-        Box::pin(async { Err(LlmError::message("this transport cannot run tool calls")) })
-    }
 }
 
-pub struct SessionRequest {
-    pub spec: crate::agent::SessionSpec,
-    pub model: String,
-    pub job: Option<Job>,
-    pub timeout_ms: u64,
-}
-
-/// A validator the client runs over a parsed answer. `parse` returns the
-/// output as JSON (typed structs are the callers' business) or the joined
-/// zod-shaped issue text.
+/// A validator the client runs over a parsed answer.
 pub trait Schema: Send + Sync {
     fn parse(&self, value: &Value) -> Result<Value, String>;
 }
@@ -370,25 +347,6 @@ impl LlmClient {
         result
     }
 
-    pub async fn open_session(
-        &self,
-        job: Job,
-        spec: crate::agent::SessionSpec,
-        timeout_ms: u64,
-    ) -> Result<Box<dyn crate::agent::Session>, LlmError> {
-        let model = (self.options.models)().0;
-
-        self.options
-            .transport
-            .session(SessionRequest {
-                spec,
-                model,
-                job: Some(job),
-                timeout_ms,
-            })
-            .await
-    }
-
     async fn acquire(&self) -> Result<SemaphoreGuard<'_>, LlmError> {
         loop {
             let notified = self.semaphore.notify.notified();
@@ -414,13 +372,7 @@ impl LlmClient {
         }
     }
 
-    /// `parseWithSchema`: one retry, then raise. A model that fails a schema
-    /// twice is not going to succeed on the third attempt, and silently
-    /// returning a default would let malformed extraction reach the write path.
-    ///
-    /// The failure is a plain [`LlmError`] whose message is Node's
-    /// `SchemaValidationError` text: callers surface `err.message`, so the
-    /// message is the contract.
+    /// `parseWithSchema`: one retry, then raise.
     pub async fn parse_with_schema(
         &self,
         request: &CompleteRequest,
@@ -574,7 +526,6 @@ mod tests {
         assert_eq!(value.to_string(), "{\"ok\":true}");
         assert_eq!(transport.calls.load(Ordering::SeqCst), 2, "one retry");
 
-        // Twice bad raises with the recorded sentence and the last issue text.
         let transport = ScriptedTransport::new(vec![answer("{\"a\":1}"), answer("{\"a\":2}")]);
         let client = client_with(transport.clone(), 2, 8);
         struct NeverOk;
@@ -616,7 +567,6 @@ mod tests {
             let request = request.clone();
             tokio::spawn(async move { client.complete(&request).await })
         };
-        // Wait until the first call is in flight.
         while client.in_flight() == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }

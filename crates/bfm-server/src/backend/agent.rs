@@ -2,13 +2,12 @@ use bfm_core::access::{Admin, CatalogPermit};
 use bfm_memory::recall::Surface;
 use bfm_memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_service::config::Entries;
+use bfm_service::service::{ObserveRequest, Role};
 use bfm_store::port::StorageLike;
-use bfm_worker::buffer::Role;
-use bfm_worker::service::ObserveRequest;
 use serde_json::Value;
 
 use super::admin_views::alerts;
-use super::agent_conv::{bflag, bnum, braw, bstr, n, obj, qstr};
+use super::agent_conv::{bflag, bnum, braw, bstr, qstr};
 use super::{ServiceBackend, fail_of};
 use crate::seam::{Call, Fail, Out};
 
@@ -71,6 +70,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let p = c.permit()?;
                 let role = bstr(body, "role")
                     .and_then(|r| Role::parse(r.as_str()))
+                    .filter(|r| matches!(r, Role::User | Role::Assistant))
                     .ok_or_else(|| Fail::new(400, "role must be user or assistant"))?;
                 let req = ObserveRequest {
                     workspace: bstr(body, "workspace"),
@@ -82,8 +82,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     observed_at: bstr(body, "observedAt"),
                     turn_id: bstr(body, "turnId"),
                 };
-                let extracted = svc.observe(p, &req).await.map_err(|f| fail_of(&f))?;
-                Ok(Out::Json(obj(vec![("extracted", n(extracted as f64))])))
+                let out = svc.observe(p, &req).await.map_err(|f| fail_of(&f))?;
+                Ok(Out::Json(out))
             }
             .await
         }

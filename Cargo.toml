@@ -18,7 +18,6 @@ members = [
   "crates/bfm-store",
   "crates/bfm-service",
   "crates/bfm-memory",
-  "crates/bfm-worker",
   "crates/bfm-server",
   "crates/bfm-cli",
   "crates/bfm-tests",
@@ -55,7 +54,6 @@ bfm-core = { path = "crates/bfm-core", version = "0.2.0" }
 bfm-store = { path = "crates/bfm-store", version = "0.2.0" }
 bfm-service = { path = "crates/bfm-service", version = "0.2.0" }
 bfm-memory = { path = "crates/bfm-memory", version = "0.2.0" }
-bfm-worker = { path = "crates/bfm-worker", version = "0.2.0" }
 bfm-server = { path = "crates/bfm-server", version = "0.2.0" }
 bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
 bfm-beam = { path = "libs/bfm-beam", version = "0.1.0" }
