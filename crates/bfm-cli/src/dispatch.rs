@@ -12,7 +12,6 @@ pub fn usage() -> Vec<String> {
         "usage: bfm <command> [options]",
         "",
         "  init                 write default ~/.bfm/bfm.toml (--path, --force)",
-        "  start|stop|restart   manage background server",
         "  status               check server health",
         "  service <action>     manage launchd/systemd agent (install|uninstall|restart|status)",
         "  install <harness>    register BFM and hook with an agent harness",
@@ -115,9 +114,7 @@ async fn run_bound(
     match command {
         "install" => install::run_install(Some(cfg), rest, sys),
         "serve" => serve::run_serve(cfg, &serve_opts(rest, config_path, sys)).await,
-        "start" | "stop" | "restart" | "status" => {
-            crate::daemon::run_daemon_command(cfg, command, config_path, sys).await
-        }
+        "status" => crate::daemon::run_status(cfg).await,
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "ingest" => ingest::run_ingest(cfg, rest).await,
         "backup" => crate::commands::backup::run_backup(cfg, rest, sys).await,

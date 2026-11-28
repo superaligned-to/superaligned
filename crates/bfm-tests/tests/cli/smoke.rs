@@ -243,8 +243,6 @@ async fn a_stopped_daemon_reports_itself_and_init_writes_config() {
     let status = ws.run(&["status", "--config", &cfg]).await;
     assert_eq!(status.exit_code, 1);
     assert!(joined(&status.out).contains("BFM is not running"));
-    let stop = ws.run(&["stop", "--config", &cfg]).await;
-    assert_eq!(stop.exit_code, 0);
     let init_cfg = ws.dir.path().join("init-out.toml");
     let init = ws
         .run(&["init", "--path", &init_cfg.to_string_lossy(), "--no-postgres"])
@@ -370,37 +368,7 @@ async fn healthz_server(body: &'static str) -> (u16, tokio::task::JoinHandle<()>
 
 #[cfg(unix)]
 #[tokio::test]
-async fn status_reports_running_and_stop_refuses_when_foreground_serve_holds_lock() {
-    let (port, handle) = healthz_server(r#"{"ok":true,"product":"bfm"}"#).await;
-    let ws = workspace_with_port(port);
-    let cfg = ws.cfg();
-    let lock_path = bfm_cli::server_guard::serve_lock_path(&ws.home.path().to_string_lossy());
-    let _lock = match bfm_cli::server_guard::hold_serve_lock(&lock_path) {
-        Ok(Some(f)) => f,
-        Ok(None) => panic!("expected shared serve.lock"),
-        Err(e) => panic!("{e}"),
-    };
-
-    let status = ws.run(&["status", "--config", &cfg]).await;
-    assert_eq!(status.exit_code, 0, "{:?}", status.err);
-    let out = joined(&status.out);
-    assert!(out.contains("BFM is running and answering"), "{out}");
-    assert!(out.contains("mode: foreground (serve)"), "{out}");
-
-    let stop = ws.run(&["stop", "--config", &cfg]).await;
-    assert_eq!(stop.exit_code, 1);
-    assert!(joined(&stop.err).contains("Ctrl-C"), "{:?}", stop.err);
-
-    let start = ws.run(&["start", "--config", &cfg]).await;
-    assert_eq!(start.exit_code, 1);
-    assert!(joined(&start.err).contains("Ctrl-C"), "{:?}", start.err);
-
-    handle.abort();
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn status_reports_running_when_untracked_bfm_answers_without_serve_lock() {
+async fn status_reports_running_when_bfm_answers_healthz() {
     let (port, handle) = healthz_server(r#"{"ok":true,"product":"bfm"}"#).await;
     let ws = workspace_with_port(port);
     let cfg = ws.cfg();
@@ -409,15 +377,6 @@ async fn status_reports_running_when_untracked_bfm_answers_without_serve_lock() 
     assert_eq!(status.exit_code, 0, "{:?}", status.err);
     let out = joined(&status.out);
     assert!(out.contains("BFM is running and answering"), "{out}");
-    assert!(out.contains("mode: external"), "{out}");
-
-    let stop = ws.run(&["stop", "--config", &cfg]).await;
-    assert_eq!(stop.exit_code, 1);
-    assert!(
-        joined(&stop.err).contains("not managed by `bfm start` or a service"),
-        "{:?}",
-        stop.err
-    );
 
     handle.abort();
 }
@@ -433,15 +392,7 @@ async fn status_reports_foreign_listener_when_non_bfm_answers_port() {
     assert_eq!(status.exit_code, 1);
     let out = joined(&status.out);
     assert!(out.contains("BFM is not running"), "{out}");
-    assert!(out.contains("did not identify as BFM"), "{out}");
-
-    let start = ws.run(&["start", "--config", &cfg]).await;
-    assert_eq!(start.exit_code, 1);
-    assert!(
-        joined(&start.err).contains("did not identify as BFM"),
-        "{:?}",
-        start.err
-    );
+    assert!(out.contains("another program is answering"), "{out}");
 
     handle.abort();
 }

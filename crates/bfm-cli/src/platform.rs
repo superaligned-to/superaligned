@@ -1,7 +1,7 @@
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Command;
 
 #[cfg(unix)]
 use std::os::unix::fs::{
@@ -124,22 +124,6 @@ fn with_exts(cmd: &str, pathext: &str) -> Vec<String> {
         .filter(|e| !e.is_empty())
         .map(|e| format!("{cmd}{e}"))
         .collect()
-}
-
-pub(crate) fn spawn_detached(cmd: &mut Command) -> io::Result<Child> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    cmd.spawn()
 }
 
 #[cfg(unix)]
