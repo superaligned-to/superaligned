@@ -2,17 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, boot};
-use bfm_server::routes::ROUTES;
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, boot};
+use bfm_engine::server::routes::ROUTES;
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;
 use serde_json::json;
 
 fn doc() -> Value {
-    serde_json::from_str(bfm_server::openapi::COMMITTED).unwrap_or_else(|e| panic!("{e}"))
+    serde_json::from_str(bfm_engine::server::openapi::COMMITTED).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn resolve<'a>(doc: &'a Value, schema: &'a Value) -> &'a Value {
@@ -144,7 +144,7 @@ async fn call(port: u16, method: &str, target: &str, body: Option<&Value>) -> Se
     }
 }
 
-async fn start() -> (bfm_server::boot::Booted, bfm_tests::TempDir) {
+async fn start() -> (bfm_engine::server::boot::Booted, bfm_tests::TempDir) {
     let dir = temp_dir("openapi-rec-");
     let cfg = json!({
         "data_dir": dir.path().to_string_lossy(),

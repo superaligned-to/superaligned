@@ -7,9 +7,9 @@ use crate::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,
 };
-use bfm_core::compat::Env;
-use bfm_service::config::parse_config;
-use bfm_service::embeddings::{EmbeddingError, EmbeddingSpace};
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::embeddings::{EmbeddingError, EmbeddingSpace};
 
 use super::*;
 
@@ -113,7 +113,7 @@ fn cfg(extra: &str) -> Config {
     let raw = format!(
         "data_dir = \"/tmp/nm-verify-none\"\nllm_api_key = \"k\"\n{driver}model_fast = \"m-a\"\nmodel_deep = \"m-a\"\n{extra}"
     );
-    let v = bfm_core::toml_json::parse(&raw).unwrap_or(Value::Null);
+    let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
@@ -313,7 +313,7 @@ fn the_disclosure_names_destination_billing_and_makes_no_call() {
 async fn a_harness_provider_is_verified_with_one_call_and_no_tools_probe() {
     let rig = Rig::new(Ok(FACTS));
     let raw = "data_dir = \"/tmp/nm-verify-none\"\nembedding_driver = \"none\"\nllm_provider = \"claude-code\"\n";
-    let v = bfm_core::toml_json::parse(raw).unwrap_or(Value::Null);
+    let v = bfm_engine::core::toml_json::parse(raw).unwrap_or(Value::Null);
     let c = parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
     let lines = disclose(&c, &items(&c), false, &DoctorOpts::default());
     assert_eq!(

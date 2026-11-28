@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, boot, runtime};
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, boot, runtime};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;

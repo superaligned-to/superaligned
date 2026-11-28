@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use bfm_service::config::{Config, StorageDriver};
-use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
-use bfm_store::postgres_vectors::ensure_vector_schema;
+use bfm_engine::service::config::{Config, StorageDriver};
+use bfm_engine::store::postgres::{PostgresOptions, open_postgres_storage};
+use bfm_engine::store::postgres_vectors::ensure_vector_schema;
 
 use crate::commands::backup::side::redact;
 use crate::pg_embedded::{Layout, cluster, dist, pins, read_install, target};

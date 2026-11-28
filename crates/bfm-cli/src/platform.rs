@@ -1,14 +1,10 @@
-use std::fs::{DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::process::Command;
 
 #[cfg(unix)]
-use std::os::unix::fs::{
-    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-};
-
-pub(crate) const UNIX_SOCKETS: bool = cfg!(unix);
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
 #[must_use]
 pub(crate) fn opts(mode: u32) -> OpenOptions {
@@ -61,30 +57,11 @@ pub(crate) fn chown(p: &Path, uid: Option<u32>, gid: Option<u32>) -> io::Result<
     }
 }
 
-pub(crate) fn create_private_dir(p: &Path) -> io::Result<()> {
-    let mut b = DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    b.mode(0o700);
-    b.create(p)
-}
-
 /// The owner's user id, or `None` where the platform has no Unix uid.
 #[must_use]
 pub fn uid(m: &Metadata) -> Option<u32> {
     #[cfg(unix)]
     return Some(m.uid());
-    #[cfg(not(unix))]
-    {
-        let _ = m;
-        None
-    }
-}
-
-#[must_use]
-pub(crate) fn is_owner_only_dir(m: &Metadata) -> Option<bool> {
-    #[cfg(unix)]
-    return Some(m.permissions().mode() & 0o777 == 0o700);
     #[cfg(not(unix))]
     {
         let _ = m;
@@ -231,13 +208,14 @@ mod tests {
     #[test]
     fn owner_only_modes_apply_on_unix() {
         let d = std::env::temp_dir().join(format!("nm-plat-{}", uuid::Uuid::new_v4()));
-        assert!(create_private_dir(&d).is_ok());
+        assert!(std::fs::create_dir_all(&d).is_ok());
+        assert!(set_mode(&d, 0o700).is_ok());
         let m = std::fs::symlink_metadata(&d).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(is_owner_only_dir(&m), Some(true));
+        assert_eq!(m.permissions().mode() & 0o777, 0o700);
         assert!(uid(&m).is_some());
         assert!(set_mode(&d, 0o755).is_ok());
         let m = std::fs::symlink_metadata(&d).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(is_owner_only_dir(&m), Some(false));
+        assert_eq!(m.permissions().mode() & 0o777, 0o755);
         let f = d.join("x");
         assert!(set_mode(&d, 0o700).is_ok());
         assert!(private_opts().write(true).create_new(true).open(&f).is_ok());
@@ -253,9 +231,8 @@ mod tests {
 
     #[cfg(not(unix))]
     #[test]
-    fn non_unix_reports_no_uid_or_mode() {
+    fn non_unix_reports_no_uid() {
         let m = std::fs::metadata(std::env::temp_dir()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(uid(&m), None);
-        assert_eq!(is_owner_only_dir(&m), None);
     }
 }

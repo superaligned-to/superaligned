@@ -9,15 +9,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::store::port::{MemoryPatch, StorageLike, StoreError};
+use bfm_engine::store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use serde_json::Value;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    bfm_core::compat::env_var("BFM_TEST_DATABASE_URL")
+    bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 fn unique_suffix() -> String {

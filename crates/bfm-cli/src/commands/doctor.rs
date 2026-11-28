@@ -2,13 +2,13 @@ use crate::llm::select::{
     describe_provider, keyless_public_endpoint, provider_version, select_transport,
 };
 use crate::llm::{CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message};
-use bfm_core::compat::Env;
-use bfm_service::config::Config;
-use bfm_service::doctor::{
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::Config;
+use bfm_engine::service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
     is_throttle_message, probe_once, refusal,
 };
-use bfm_service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
+use bfm_engine::service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
 use serde_json::Value;
 use url::Url;
 
@@ -43,7 +43,7 @@ pub fn real_harness_probe(
     home: &str,
     env: &Env,
 ) -> Result<HarnessProbe<ReqwestProbeFetch>, String> {
-    bfm_service::tls::install_crypto_provider();
+    bfm_engine::service::tls::install_crypto_provider();
     let fetch = ReqwestProbeFetch::new().map_err(|e| e.message)?;
     let path = env.get("PATH").cloned().unwrap_or_default();
     let run_home = home.to_owned();
@@ -277,8 +277,8 @@ pub async fn run_doctor_with<F: ProbeFetch>(
     if let Some(k) = keyless_public_endpoint(cfg) {
         out.push(format!("warning: {k}"));
     }
-    out.extend(bfm_service::config::ingest::describe_routes(
-        &bfm_service::config::effective(cfg),
+    out.extend(bfm_engine::service::config::ingest::describe_routes(
+        &bfm_engine::service::config::effective(cfg),
     ));
     let run = verify::Run::pending(cfg);
     run.report(&mut out, &mut err);
@@ -313,13 +313,13 @@ pub fn embedding_config(cfg: &Config) -> EmbeddingConfig {
         model: cfg.embedding_model.clone(),
         dimensions: cfg.embedding_dimensions,
         timeout_ms: u64::from(cfg.embedding_timeout_ms),
-        max_retries: bfm_service::embeddings::MAX_RETRIES,
+        max_retries: bfm_engine::service::embeddings::MAX_RETRIES,
         client: None,
     }
 }
 
 pub fn build_client(cfg: &Config) -> Result<LlmClient, String> {
-    bfm_service::tls::install_crypto_provider();
+    bfm_engine::service::tls::install_crypto_provider();
     let transport = select_transport(cfg, None).map_err(|e| e.message)?;
     let (fast, deep) = (cfg.model_fast.clone(), cfg.model_deep.clone());
     Ok(create_llm_client(LlmOptions {
@@ -387,7 +387,8 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
             }
         }
     }
-    let embedded = cfg.storage_driver == bfm_service::config::StorageDriver::PostgresEmbedded;
+    let embedded =
+        cfg.storage_driver == bfm_engine::service::config::StorageDriver::PostgresEmbedded;
     if embedded && argv.iter().any(|a| a == "--fix") {
         match ensure_dist(&sys.home, &cfg.data_dir).await {
             Ok(lines) => res.out.extend(lines),

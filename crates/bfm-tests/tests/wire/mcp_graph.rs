@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use bfm_core::access::token_hash;
-use bfm_core::compat::{Env, env_of};
-use bfm_server::boot::{BootOpts, Booted, boot};
-use bfm_service::config::parse_config;
+use bfm_engine::core::access::token_hash;
+use bfm_engine::core::compat::{Env, env_of};
+use bfm_engine::server::boot::{BootOpts, Booted, boot};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};

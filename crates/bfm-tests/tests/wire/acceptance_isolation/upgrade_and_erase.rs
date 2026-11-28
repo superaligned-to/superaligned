@@ -521,7 +521,7 @@ async fn create_v6_store(
         ))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let space_id = bfm_service::embeddings::make_space(V6_MODEL, f64::from(V6_DIMS), None)
+    let space_id = bfm_engine::service::embeddings::make_space(V6_MODEL, f64::from(V6_DIMS), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     client
@@ -532,7 +532,7 @@ async fn create_v6_store(
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     for (id, v) in &vecs {
-        let hash = bfm_core::content_hash::compute_hash(id);
+        let hash = bfm_engine::core::content_hash::compute_hash(id);
         client
             .execute(
                 &format!(
@@ -608,7 +608,7 @@ async fn recall_v6_baseline(
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .get(0);
-    let space_id = bfm_service::embeddings::make_space(V6_MODEL, f64::from(V6_DIMS), None)
+    let space_id = bfm_engine::service::embeddings::make_space(V6_MODEL, f64::from(V6_DIMS), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     let sw = seed_width(limit, settings.budget_tokens as i64).max(0) as usize;
@@ -686,7 +686,7 @@ async fn recall_v6_baseline(
 async fn recall_v7_migrated(
     vocab: &Vocabulary,
     data_dir: &Path,
-    storage: &bfm_store::postgres::PostgresStorage,
+    storage: &bfm_engine::store::postgres::PostgresStorage,
     queries: &[&str],
 ) -> Vec<RecallResult> {
     let emb_impl = HashEmbeddings::new(V6_MODEL, V6_DIMS as u32).unwrap_or_else(|e| panic!("{e}"));

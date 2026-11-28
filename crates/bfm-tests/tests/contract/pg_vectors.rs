@@ -10,24 +10,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_store::port::{StateStore, StorageLike, StoreError};
-use bfm_store::postgres::{
+use bfm_engine::store::port::{StateStore, StorageLike, StoreError};
+use bfm_engine::store::postgres::{
     Graphs, PostgresOptions, PostgresStore, open_postgres_storage, open_postgres_storage_backed,
 };
-use bfm_store::postgres_vectors::{VectorMode, ensure_vector_schema};
-use bfm_store::schema::{
+use bfm_engine::store::postgres_vectors::{VectorMode, ensure_vector_schema};
+use bfm_engine::store::schema::{
     CREATE_SCHEMA_VERSION_TABLE, CURRENT_VERSION, INSERT_SCHEMA_VERSION, VERSION_1_STATEMENTS,
     VERSION_2_STATEMENTS, VERSION_3_STATEMENTS, VERSION_4_STATEMENTS, VERSION_5_STATEMENTS,
     VERSION_6_STATEMENTS,
 };
-use bfm_store::testing::seed_nodes;
-use bfm_store::vectors::{AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow};
+use bfm_engine::store::testing::seed_nodes;
+use bfm_engine::store::vectors::{
+    AnyVectorStore, Owner, ScoredRow, SpaceHeader, VectorError, VectorRow,
+};
 use bfm_tests::conformance::{self, ok, write_in};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    let url = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL");
+    let url = bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL");
     if url.is_none() {
         eprintln!("note: PostgreSQL vector lane skipped (set BFM_TEST_DATABASE_URL)");
     }
@@ -81,7 +83,7 @@ async fn finish(url: &str, schema: &str, store: PostgresStore) {
 }
 
 fn expected_mode() -> Option<VectorMode> {
-    match bfm_core::compat::env_var("BFM_TEST_PG_VECTOR_MODE")?.as_str() {
+    match bfm_engine::core::compat::env_var("BFM_TEST_PG_VECTOR_MODE")?.as_str() {
         "native" => Some(VectorMode::Native),
         "portable" => Some(VectorMode::Portable),
         other => panic!("BFM_TEST_PG_VECTOR_MODE={other}"),
@@ -593,11 +595,11 @@ async fn a_version_six_store_keeps_its_vectors_and_its_neighbours() {
     drop(client);
 
     struct NoopBackup;
-    impl bfm_store::upgrade::Backup for NoopBackup {
+    impl bfm_engine::store::upgrade::Backup for NoopBackup {
         fn take<'a>(
             &'a self,
-            _old: &'a bfm_store::upgrade::Old,
-        ) -> bfm_store::backup::BoxFut<'a, Result<String, StoreError>> {
+            _old: &'a bfm_engine::store::upgrade::Old,
+        ) -> bfm_engine::store::backup::BoxFut<'a, Result<String, StoreError>> {
             Box::pin(async { Ok("test-noop".to_owned()) })
         }
     }

@@ -1,19 +1,25 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bfm_core::access::{Access, GraphName};
-use bfm_core::compat::Env;
-use bfm_core::graph::store::GraphStore;
-use bfm_memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
-use bfm_memory::service::{RecallIn, RecallOverrides, graph_options_of, recall_settings};
-use bfm_service::config::parse_config;
-use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
-use bfm_service::entity_alias::read_alias_table_for_namespaces;
-use bfm_service::http::TransportFuture;
-use bfm_service::service::{ArmedSearch, Clock, MemoryService, ServiceDeps, arm_one, snapshot};
-use bfm_store::port::StorageLike;
-use bfm_store::postgres::PostgresStorage;
-use bfm_store::testing::store_at;
+use bfm_engine::core::access::{Access, GraphName};
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::graph::store::GraphStore;
+use bfm_engine::memory::recall::{
+    RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
+};
+use bfm_engine::memory::service::{RecallIn, RecallOverrides, graph_options_of, recall_settings};
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::embeddings::{
+    EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
+};
+use bfm_engine::service::entity_alias::read_alias_table_for_namespaces;
+use bfm_engine::service::http::TransportFuture;
+use bfm_engine::service::service::{
+    ArmedSearch, Clock, MemoryService, ServiceDeps, arm_one, snapshot,
+};
+use bfm_engine::store::port::StorageLike;
+use bfm_engine::store::postgres::PostgresStorage;
+use bfm_engine::store::testing::store_at;
 use serde_json::Value;
 
 pub struct HashEmbeddings {
@@ -126,7 +132,7 @@ pub async fn open_service<S: StorageLike + 'static>(
 impl Bench {
     #[must_use]
     pub fn access(&self) -> Access {
-        Access::full(bfm_core::access::LOCAL)
+        Access::full(bfm_engine::core::access::LOCAL)
     }
 
     #[must_use]

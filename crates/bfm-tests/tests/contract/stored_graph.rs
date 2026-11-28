@@ -1,6 +1,6 @@
 //! The stored graph matches its oracle on PostgreSQL.
 
-use bfm_store::postgres::{PostgresOptions, open_postgres_storage};
+use bfm_engine::store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_tests::stored_graph::run;
 
 const SEEDS: [u64; 4] = [1, 7, 42, 20_261_107];
@@ -8,7 +8,7 @@ const STEPS: usize = 120;
 
 #[tokio::test]
 async fn postgres_keeps_its_graph_rows_in_step_with_the_records() {
-    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+    let Some(url) = bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };

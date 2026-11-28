@@ -15,7 +15,7 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
 
 ## Packages
 
-Publishable packages version on their own: the crates in `libs/` and the SDKs.
+Publishable packages version on their own: `bfm-engine` and the SDKs.
 Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
 `sdk-py-v` for an SDK.
 
@@ -25,15 +25,12 @@ Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
 3. Commit `chore(release): prepare <name> X.Y.Z`.
 4. Tag `<prefix>X.Y.Z`.
 
-| Package       | Path               | Tag prefix      |
-| ------------- | ------------------ | --------------- |
-| `bfm-reldate` | `libs/bfm-reldate` | `bfm-reldate-v` |
-| `bfm-beam`    | `libs/bfm-beam`    | `bfm-beam-v`    |
-| `bfm-ctxpack` | `libs/bfm-ctxpack` | `bfm-ctxpack-v` |
-| `bfm`         | `sdks/rust`        | `sdk-rs-v`      |
+| Package      | Path                | Tag prefix     |
+| ------------ | ------------------- | -------------- |
+| `bfm-engine` | `crates/bfm-engine` | `bfm-engine-v` |
+| `bfm`        | `sdks/rust`         | `sdk-rs-v`     |
 
 ## Internal crates
 
-`bfm-core`, `bfm-store`, `bfm-service`, `bfm-memory`, `bfm-worker`, `bfm-server`,
-`bfm-cli` and `bfm-tests` set `publish = false` and keep the workspace version. They are
-never published.
+`bfm-cli` and `bfm-tests` set `publish = false` and keep the workspace version.
+They are never published.

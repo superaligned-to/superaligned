@@ -1,11 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use bfm_core::compat::{Env, env_value};
-use bfm_core::json::num;
-use bfm_server::boot::{BootOpts, boot};
-use bfm_service::config::Config;
-use bfm_store::schema::{DEFAULT_SCHEMA, schema_name_is_valid};
+use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::json::num;
+use bfm_engine::server::boot::{BootOpts, boot};
+use bfm_engine::service::config::Config;
+use bfm_engine::store::schema::{DEFAULT_SCHEMA, schema_name_is_valid};
 use serde_json::Value;
 use tokio::process::{Child, Command};
 
@@ -32,8 +32,9 @@ pub struct ServeOpts {
 }
 
 pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
-    bfm_core::log::set_level(
-        bfm_core::log::Level::parse(cfg.log_level.as_str()).unwrap_or(bfm_core::log::Level::Info),
+    bfm_engine::core::log::set_level(
+        bfm_engine::core::log::Level::parse(cfg.log_level.as_str())
+            .unwrap_or(bfm_engine::core::log::Level::Info),
     );
     let _lock = match opts.serve_lock.as_deref().map(hold_serve_lock) {
         Some(Ok(Some(f))) => Some(f),
@@ -43,7 +44,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
             ]);
         }
         Some(Err(e)) => {
-            bfm_core::log::warn(
+            bfm_engine::core::log::warn(
                 "cli",
                 "serve.lock is unavailable, so a home migration cannot see this server",
                 &[("error", Value::String(e.to_string()))],
@@ -62,7 +63,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
         None => None,
     };
     if pg.is_some() {
-        bfm_core::log::info(
+        bfm_engine::core::log::info(
             "cli",
             "startup phase",
             &[
@@ -85,7 +86,7 @@ pub async fn run_serve(cfg: &Config, opts: &ServeOpts) -> CommandResult {
     if let Some(r) = pg
         && let Err(e) = r.stop_if_started().await
     {
-        bfm_core::log::warn(
+        bfm_engine::core::log::warn(
             "cli",
             "could not stop the embedded PostgreSQL",
             &[("error", Value::String(e))],
@@ -216,7 +217,7 @@ fn worker_spawn_args(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Optio
 fn spawn_worker_binary(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Option<Child> {
     let exe = std::env::current_exe().ok();
     let Some(bin) = locate_worker_binary(env, exe.as_deref()) else {
-        bfm_core::log::info(
+        bfm_engine::core::log::info(
             "cli",
             "standalone bfm-worker binary not found beside bfm or on PATH",
             &[],
@@ -238,7 +239,7 @@ fn spawn_worker_binary(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Opt
     }
     match cmd.spawn() {
         Ok(child) => {
-            bfm_core::log::info(
+            bfm_engine::core::log::info(
                 "cli",
                 "spawned standalone bfm-worker",
                 &[
@@ -249,7 +250,7 @@ fn spawn_worker_binary(cfg: &Config, addr: SocketAddr, env: Option<&Env>) -> Opt
             Some(child)
         }
         Err(e) => {
-            bfm_core::log::warn(
+            bfm_engine::core::log::warn(
                 "cli",
                 "could not spawn standalone bfm-worker",
                 &[
@@ -303,7 +304,7 @@ mod tests {
 
     #[test]
     fn worker_spawn_args_forwards_provider_and_harness_bin() {
-        let cfg = bfm_service::config::parse_config(
+        let cfg = bfm_engine::service::config::parse_config(
             &serde_json::json!({
                 "database_url": "postgres://u:p@127.0.0.1:5432/bfm",
                 "llm_provider": "claude-code",
@@ -327,7 +328,7 @@ mod tests {
             "args: {args:?}"
         );
 
-        let openai_cfg = bfm_service::config::parse_config(
+        let openai_cfg = bfm_engine::service::config::parse_config(
             &serde_json::json!({
                 "database_url": "postgres://u:p@127.0.0.1:5432/bfm"
             }),

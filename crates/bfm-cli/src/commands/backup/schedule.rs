@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use bfm_service::backup::{default_zone, due, last_backup_ms, local_day, open_sink};
-use bfm_service::config::{BackupDriver, Config};
+use bfm_engine::service::backup::{default_zone, due, last_backup_ms, local_day, open_sink};
+use bfm_engine::service::config::{BackupDriver, Config};
 
 const TICK: Duration = Duration::from_secs(60);
 const RETRY_MS: f64 = 3_600_000.0;

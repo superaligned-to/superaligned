@@ -1,11 +1,11 @@
 use std::path::Path;
 
-pub use bfm_service::backup::bundle::{
+pub use bfm_engine::service::backup::bundle::{
     FORMAT, MANIFEST_MAX, Manifest, PG_DUMP, Part, Sums, TmpDir, create_bundle, delete, fetch,
     fetch_dump, manifest, restore_into,
 };
-use bfm_service::config::{Config, StorageDriver};
-use bfm_store::backup::SharedSink;
+use bfm_engine::service::config::{Config, StorageDriver};
+use bfm_engine::store::backup::SharedSink;
 
 use super::side::{Side, open_side, source_of};
 use crate::pg_embedded::{Running, dump_into};
@@ -30,15 +30,15 @@ async fn pg_dump(cfg: &Config, run: Option<&Running>, out: &Path) -> Result<bool
 fn dump_schema_args(worker_schema_env: Option<&str>) -> Vec<String> {
     let worker_schema = worker_schema_env
         .map(str::trim)
-        .filter(|s| bfm_store::schema::schema_name_is_valid(s))
+        .filter(|s| bfm_engine::store::schema::schema_name_is_valid(s))
         .unwrap_or(crate::commands::serve::WORKER_SCHEMA);
-    let graph_glob = format!("{}_g_*", bfm_store::schema::DEFAULT_SCHEMA);
+    let graph_glob = format!("{}_g_*", bfm_engine::store::schema::DEFAULT_SCHEMA);
     vec![
         "-Fc".to_owned(),
         "-Z".to_owned(),
         "6".to_owned(),
         "-n".to_owned(),
-        bfm_store::schema::DEFAULT_SCHEMA.to_owned(),
+        bfm_engine::store::schema::DEFAULT_SCHEMA.to_owned(),
         "-n".to_owned(),
         graph_glob,
         "-n".to_owned(),

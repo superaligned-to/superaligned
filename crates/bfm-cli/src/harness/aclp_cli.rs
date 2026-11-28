@@ -1,4 +1,4 @@
-use bfm_core::compat::Env;
+use bfm_engine::core::compat::Env;
 use serde_json::Value;
 
 use super::install::Run;
@@ -363,7 +363,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("memory-aclp-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let env = |p: &str| bfm_core::compat::env_of([("PATH", p)]);
+        let env = |p: &str| bfm_engine::core::compat::env_of([("PATH", p)]);
         let path = dir.to_string_lossy().into_owned();
         assert!(base(&env(&path)).is_err());
         std::fs::write(dir.join("node"), "").unwrap_or_else(|e| panic!("{e}"));

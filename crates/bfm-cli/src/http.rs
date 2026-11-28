@@ -1,5 +1,5 @@
 pub fn client() -> Result<reqwest::Client, String> {
-    bfm_service::tls::install_crypto_provider();
+    bfm_engine::service::tls::install_crypto_provider();
     reqwest::Client::builder()
         .build()
         .map_err(|e| e.to_string())

@@ -7,18 +7,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::graph::build::GraphFacts;
-use bfm_core::graph::store::{
+use bfm_engine::core::graph::build::GraphFacts;
+use bfm_engine::core::graph::store::{
     build_view, corpus_as_of, facts_as_of, facts_view, live_corpus, live_facts, source_facts,
 };
-use bfm_core::json::num;
-use bfm_core::search::bm25::Bm25Index;
-use bfm_core::source::MapSource;
-use bfm_core::source::MemorySource;
-use bfm_core::temporal::is_indexable;
-use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_service::service::projection::{Budget, Projections};
-use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_engine::core::json::num;
+use bfm_engine::core::search::bm25::Bm25Index;
+use bfm_engine::core::source::MapSource;
+use bfm_engine::core::source::MemorySource;
+use bfm_engine::core::temporal::is_indexable;
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::service::service::projection::{Budget, Projections};
+use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use serde_json::Value;
 
 const NAMESPACES: [&str; 2] = ["alpha", "beta"];
@@ -207,7 +207,7 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
         got.unwrap_or_else(|e| panic!("{step}: {e}")),
         want.unwrap_or_else(|e| panic!("{step}: {e}")),
     );
-    let unused = |files: &[bfm_core::types::MemoryFile]| -> Vec<bfm_core::types::MemoryFile> {
+    let unused = |files: &[bfm_engine::core::types::MemoryFile]| -> Vec<bfm_engine::core::types::MemoryFile> {
         files
             .iter()
             .cloned()

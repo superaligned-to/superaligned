@@ -1,0 +1,46 @@
+[package]
+name = "bfm-engine"
+description = "Embeddable BFM memory and knowledge-graph engine: core graph, PostgreSQL storage, recall, optional LLM client, HTTP/MCP server, and embedded PostgreSQL lifecycle."
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["bfm", "memory", "knowledge-graph", "agents", "postgres"]
+categories = ["database", "asynchronous"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["llm", "server", "postgres-embedded"]
+llm = []
+server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:aclp"]
+postgres-embedded = ["dep:form_urlencoded"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml_edit = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
+tokio = { workspace = true }
+tokio-postgres = { workspace = true }
+tokio-postgres-rustls = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+uuid = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
+
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+aclp = { workspace = true, optional = true }
+form_urlencoded = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio-postgres = { workspace = true }

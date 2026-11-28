@@ -8,24 +8,24 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bfm_core::access::{Access, GraphName, Permit, Read};
-use bfm_core::compat::Env;
-use bfm_core::json::num;
-use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
-use bfm_memory::recall::Surface;
-use bfm_memory::service::{RecallIn, RecallOut, recall};
-use bfm_service::config::parse_config;
-use bfm_service::embeddings::vector_store::vector_store_for;
-use bfm_service::embeddings::{
+use bfm_engine::core::access::{Access, GraphName, Permit, Read};
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::json::num;
+use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
+use bfm_engine::memory::recall::Surface;
+use bfm_engine::memory::service::{RecallIn, RecallOut, recall};
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::embeddings::vector_store::vector_store_for;
+use bfm_engine::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
 };
-use bfm_service::fault::Fault;
-use bfm_service::http::TransportFuture;
-use bfm_service::service::{MemoryService, ServiceDeps};
-use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_store::postgres::PostgresStorage;
-use bfm_store::vectors::Owner;
+use bfm_engine::service::fault::Fault;
+use bfm_engine::service::http::TransportFuture;
+use bfm_engine::service::service::{MemoryService, ServiceDeps};
+use bfm_engine::store::port::{MemoryPatch, StorageLike, StoreError};
+use bfm_engine::store::postgres::PostgresStorage;
+use bfm_engine::store::vectors::Owner;
 use bfm_tests::temp_dir;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;

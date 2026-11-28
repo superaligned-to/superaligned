@@ -1,4 +1,4 @@
-use bfm_service::config::Config;
+use bfm_engine::service::config::Config;
 use url::Url;
 
 pub fn hook_binary_path() -> String {
@@ -57,13 +57,13 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use bfm_core::compat::Env;
-    use bfm_service::config::parse_config;
+    use bfm_engine::core::compat::Env;
+    use bfm_engine::service::config::parse_config;
 
     use super::*;
 
     fn cfg(raw: &str) -> Config {
-        let raw = bfm_core::toml_json::parse(raw).unwrap_or_else(|e| panic!("{e}"));
+        let raw = bfm_engine::core::toml_json::parse(raw).unwrap_or_else(|e| panic!("{e}"));
         parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"))
     }
 

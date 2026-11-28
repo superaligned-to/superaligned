@@ -8,10 +8,10 @@ use aclp::events::{
     ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams, WorkspaceRef,
 };
 use aclp::{Client, ClientError, ClientOptions, DiscoverOptions, discover};
-use bfm_core::compat::Env;
-use bfm_server::aclp::context_schema;
-use bfm_server::boot::{BootOpts, Booted, boot, runtime};
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::aclp::context_schema;
+use bfm_engine::server::boot::{BootOpts, Booted, boot, runtime};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -41,7 +41,7 @@ async fn start(dir: &Path) -> Booted {
         &json!({
             "data_dir": dir.to_string_lossy(),
             "storage_driver": "postgres",
-            "database_url": bfm_store::testing::url_at(dir),
+            "database_url": bfm_engine::store::testing::url_at(dir),
             "embedding_driver": "none",
             "listen_address": "127.0.0.1",
         })
@@ -63,7 +63,7 @@ async fn start(dir: &Path) -> Booted {
     .unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn schema() -> aclp::ResultSchema<bfm_server::aclp::ContextReply> {
+fn schema() -> aclp::ResultSchema<bfm_engine::server::aclp::ContextReply> {
     context_schema().unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -103,7 +103,7 @@ fn tool_call(name: &str, outcome: ToolCompletion) -> ToolFinishedParams {
 
 async fn observed(dir: &Path, want: impl Fn(&str) -> bool) -> bool {
     for _ in 0..100 {
-        let queue = bfm_service::ingest_log::read_log(dir, "default", usize::MAX)
+        let queue = bfm_engine::service::ingest_log::read_log(dir, "default", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         if queue
@@ -186,7 +186,7 @@ fn prompts_recall_context_and_events_are_captured_over_aclp() {
                 })
                 .await
             );
-            let queue = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
+            let queue = bfm_engine::service::ingest_log::read_log(dir.path(), "default", usize::MAX)
                 .await
                 .unwrap_or_else(|error| panic!("{error}"));
             assert!(
@@ -240,7 +240,7 @@ fn a_follow_up_recalls_from_the_last_prompt_and_the_workspace_is_accepted() {
             )
             .await;
             let client = client(&live);
-            let has = |reply: &bfm_server::aclp::ContextReply| {
+            let has = |reply: &bfm_engine::server::aclp::ContextReply| {
                 reply.context.iter().any(|item| item.content == MEMORY)
             };
 
@@ -322,23 +322,24 @@ fn discovery_advertises_the_endpoint_its_events_and_input_submitted_as_a_request
 
 struct NoTools;
 
-impl bfm_server::Backend for NoTools {
-    fn routes(&self) -> &[bfm_server::routes::Route] {
+impl bfm_engine::server::Backend for NoTools {
+    fn routes(&self) -> &[bfm_engine::server::routes::Route] {
         &[]
     }
 
     fn call<'a>(
         &'a self,
-        _call: &'a bfm_server::Call<'a>,
-    ) -> bfm_server::Fut<'a, Result<bfm_server::Out, bfm_server::Fail>> {
-        Box::pin(async { Err(bfm_server::Fail::other("unused")) })
+        _call: &'a bfm_engine::server::Call<'a>,
+    ) -> bfm_engine::server::Fut<'a, Result<bfm_engine::server::Out, bfm_engine::server::Fail>>
+    {
+        Box::pin(async { Err(bfm_engine::server::Fail::other("unused")) })
     }
 
     fn mcp<'a>(
         &'a self,
-        _call: &'a bfm_server::McpCall<'a>,
-    ) -> bfm_server::Fut<'a, Result<Value, bfm_server::Fail>> {
-        Box::pin(async { Err(bfm_server::Fail::other("unused")) })
+        _call: &'a bfm_engine::server::McpCall<'a>,
+    ) -> bfm_engine::server::Fut<'a, Result<Value, bfm_engine::server::Fail>> {
+        Box::pin(async { Err(bfm_engine::server::Fail::other("unused")) })
     }
 }
 
@@ -354,15 +355,19 @@ async fn aclp_endpoint_serves_through_pipeline() {
             .unwrap_or_else(|error| panic!("{error}"))
     );
     let doc = bfm_tests::http_bridge::fixture();
-    let server = std::sync::Arc::new(bfm_server::Server::new(
-        bfm_server::LocalAuth::new(),
+    let server = std::sync::Arc::new(bfm_engine::server::Server::new(
+        bfm_engine::server::LocalAuth::new(),
         std::sync::Arc::new(NoTools),
         bfm_tests::http_bridge::server_cfg(&doc),
     ));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let task = tokio::spawn(bfm_server::aclp::serve(listener, server, async move {
-        let _ = stopped.await;
-    }));
+    let task = tokio::spawn(bfm_engine::server::aclp::serve(
+        listener,
+        server,
+        async move {
+            let _ = stopped.await;
+        },
+    ));
     let open = Client::new(ClientOptions::new(url)).unwrap_or_else(|error| panic!("{error}"));
     let reply = open
         .request(&input("   "), &schema())

@@ -2,8 +2,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_core::json::num;
-use bfm_service::config::Config;
+use bfm_engine::core::json::num;
+use bfm_engine::service::config::Config;
 use serde_json::Value;
 
 use crate::private_file::write_private;
@@ -160,8 +160,8 @@ impl Ops for RealOps {
                 .ok()
                 .and_then(|v| v.get("product").and_then(Value::as_str).map(str::to_owned));
             let ours = product.as_deref().is_some_and(|p| {
-                p == bfm_server::routes::HEALTHZ_PRODUCT
-                    || p == bfm_server::routes::OLD_HEALTHZ_PRODUCT
+                p == bfm_engine::server::routes::HEALTHZ_PRODUCT
+                    || p == bfm_engine::server::routes::OLD_HEALTHZ_PRODUCT
             });
             if status == 200 && ours {
                 Health::Answering

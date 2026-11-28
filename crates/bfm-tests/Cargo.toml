@@ -13,11 +13,7 @@ workspace = true
 
 [dependencies]
 # The lanes exercise the shipped crates.
-bfm-core = { workspace = true }
-bfm-store = { workspace = true }
-bfm-service = { workspace = true }
-bfm-memory = { workspace = true }
-bfm-server = { workspace = true }
+bfm-engine = { workspace = true }
 bfm-cli = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
@@ -114,16 +110,8 @@ name = "curation_ledgers"
 path = "tests/curation/ledgers.rs"
 
 [[test]]
-name = "curation_correction"
-path = "tests/curation/correction.rs"
-
-[[test]]
 name = "curation_categories"
 path = "tests/curation/categories.rs"
-
-[[test]]
-name = "curation_note_corrections"
-path = "tests/curation/note_corrections.rs"
 
 [[test]]
 name = "contract_pg_move"

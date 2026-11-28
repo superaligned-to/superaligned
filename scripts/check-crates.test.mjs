@@ -8,9 +8,12 @@ import {
   MAX_PROC_MACRO_CRATES,
   MAX_RUNTIME_CRATES,
   PROC_MACRO_ALLOWLIST,
+  PUBLISHABLE_CRATES,
   SHIPPED_CRATES,
   TOOL_CRATES,
 } from "./check-crates.mjs";
+
+const publishable = new Set(PUBLISHABLE_CRATES);
 
 function graph(count = 0, { direct = count, target } = {}) {
   const packages = [...SHIPPED_CRATES, ...TOOL_CRATES].map((name) => ({
@@ -18,7 +21,7 @@ function graph(count = 0, { direct = count, target } = {}) {
     name,
     dependencies: [],
     targets: [],
-    publish: [],
+    publish: publishable.has(name) ? null : [],
   }));
   const workspace_members = packages.map((pkg) => pkg.id);
   const nodes = packages.map((pkg) => ({ id: pkg.id, deps: [] }));
@@ -154,8 +157,12 @@ function withLib(manifest) {
 
 test("an internal crate without publish = false fails", () => {
   const metadata = graph();
-  metadata.packages[0].publish = null;
-  assert.match(result(metadata).errors.join("\n"), /bfm-core is internal and must set publish = false/);
+  const internal = metadata.packages.find((pkg) => !publishable.has(pkg.name));
+  internal.publish = null;
+  assert.match(
+    result(metadata).errors.join("\n"),
+    new RegExp(`${internal.name} is internal and must set publish = false`),
+  );
 });
 
 test("a publishable member must not inherit the workspace version", () => {

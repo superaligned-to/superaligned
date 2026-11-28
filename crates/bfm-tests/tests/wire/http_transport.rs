@@ -181,12 +181,12 @@ async fn a_browser_origin_passes_only_when_it_is_the_server_itself() {
 
 #[tokio::test]
 async fn a_panic_in_a_handler_answers_the_same_500_shape() {
-    use bfm_server::{Backend, Call, Fail, Fut, McpCall, Out};
+    use bfm_engine::server::{Backend, Call, Fail, Fut, McpCall, Out};
     use serde_json::Value;
 
     struct Panics(Stub);
     impl Backend for Panics {
-        fn routes(&self) -> &[bfm_server::routes::Route] {
+        fn routes(&self) -> &[bfm_engine::server::routes::Route] {
             self.0.routes()
         }
         fn call<'a>(&'a self, _call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
@@ -203,7 +203,7 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
             g.push(line.to_owned());
         }
     }
-    bfm_core::log::set_sink(Some(sink));
+    bfm_engine::core::log::set_sink(Some(sink));
 
     let doc = fixture();
     let backend = Arc::new(Panics(Stub));
@@ -246,5 +246,5 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
             .iter()
             .any(|l| l.contains(r#""msg":"request failed""#))
     );
-    bfm_core::log::set_sink(None);
+    bfm_engine::core::log::set_sink(None);
 }

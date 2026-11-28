@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use bfm_core::compat::Env;
-use bfm_service::config::Config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::Config;
 
 use crate::daemon::{Health, Ops, RealOps, await_answer, daemon_running, server_log_path};
 use crate::result::CommandResult;
@@ -993,11 +993,11 @@ mod tests {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_or(0, |a| a.port());
-        let raw = bfm_core::toml_json::parse(&format!(
+        let raw = bfm_engine::core::toml_json::parse(&format!(
             "storage_driver = \"postgres\"\ndatabase_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\ndata_dir = \"{home}/data\"\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-        bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), home)
+        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new(), home)
             .unwrap_or_else(|e| panic!("{}", e.text()))
     }
 

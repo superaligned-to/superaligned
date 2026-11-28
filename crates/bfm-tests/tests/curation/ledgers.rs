@@ -14,15 +14,15 @@
 
 #![recursion_limit = "256"]
 
-use bfm_service::correction::ledger::{
+use bfm_engine::service::correction::ledger::{
     CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
     read_corrections, read_dropped_correction_appends, sweep_corrections, write_correction,
 };
-use bfm_service::recall::feedback::{
+use bfm_engine::service::recall::feedback::{
     RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
     erase_recall_feedback_for, read_recall_feedback, recall_feedback_path, sweep_recall_feedback,
 };
-use bfm_service::recall::log::{
+use bfm_engine::service::recall::log::{
     RecallInput, RecallLogEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
     decode_cursor, page_recall_log, read_recall_log, recall_log_path_for, sweep_recall_logs,
     without_prompt,
@@ -66,7 +66,7 @@ fn canonical(value: &Value) -> Value {
             sorted.sort_by(|left, right| left.0.cmp(&right.0));
             Value::Object(sorted.into_iter().collect())
         }
-        Value::Number(n) => bfm_core::json::num(n.as_f64().unwrap_or_default()),
+        Value::Number(n) => bfm_engine::core::json::num(n.as_f64().unwrap_or_default()),
         other => other.clone(),
     }
 }
@@ -97,14 +97,14 @@ fn event_of(value: &Value) -> CorrectionEvent {
 }
 
 async fn read(path: &std::path::Path) -> String {
-    bfm_store::registry::read_state(path)
+    bfm_engine::store::registry::read_state(path)
         .await
         .unwrap_or_else(|error| panic!("{error}"))
         .unwrap_or_else(|| panic!("{} is missing", path.display()))
 }
 
 async fn write_state(path: &std::path::Path, body: &str) {
-    bfm_store::registry::write_state_file(path, body)
+    bfm_engine::store::registry::write_state_file(path, body)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
 }
@@ -157,15 +157,16 @@ async fn the_recorded_correction_ledger_replays() {
 
     // The sweep: one old line loses its text, one undateable line goes.
     let sweep_dir = temp_dir("memory-curation-corrections-sweep-");
-    let now_ms = bfm_core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
+    let now_ms =
+        bfm_engine::core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
     let day = 86_400_000.0;
     let old_line = format!(
         r#"{{"id":"cor_old","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"old hint","proposal":"old proposal"}}"#,
-        bfm_core::iso_instant(now_ms - 40.0 * day).unwrap_or_default()
+        bfm_engine::core::iso_instant(now_ms - 40.0 * day).unwrap_or_default()
     );
     let fresh_line = format!(
         r#"{{"id":"cor_fresh","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"fresh hint"}}"#,
-        bfm_core::iso_instant(now_ms - day).unwrap_or_default()
+        bfm_engine::core::iso_instant(now_ms - day).unwrap_or_default()
     );
     write_state(
         &corrections_path(sweep_dir.path()),
@@ -211,7 +212,7 @@ async fn the_recorded_recall_log_replays() {
     let case = field(field(&fixture, "ledgers"), "recallLog");
     // The screening: a credential-shaped prompt keeps its hash and loses its
     // text; the context survives.
-    let screened = bfm_service::recall::log::recall_entry(&RecallInput {
+    let screened = bfm_engine::service::recall::log::recall_entry(&RecallInput {
         at: "2026-06-15T00:00:00.000Z".to_owned(),
         token_id: "google:abc".to_owned(),
         namespace: "main".to_owned(),
@@ -240,11 +241,12 @@ async fn the_recorded_recall_log_replays() {
 
     // The file: append the recorded rows, read newest first, page by keyset.
     let dir = temp_dir("memory-curation-recall-log-");
-    let now_ms = bfm_core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
+    let now_ms =
+        bfm_engine::core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
     let day = 86_400_000.0;
     let params = params_of(field(field(case, "screenedFields"), "params"));
     let entry_a = RecallLogEntry {
-        at: bfm_core::iso_instant(now_ms - 40.0 * day).unwrap_or_default(),
+        at: bfm_engine::core::iso_instant(now_ms - 40.0 * day).unwrap_or_default(),
         seq: 1,
         token_id: "google:abc".to_owned(),
         namespace: "main".to_owned(),
@@ -282,7 +284,7 @@ async fn the_recorded_recall_log_replays() {
         latency_ms: 1.0,
     };
     let entry_c = RecallLogEntry {
-        at: bfm_core::iso_instant(now_ms - 500.0 * day).unwrap_or_default(),
+        at: bfm_engine::core::iso_instant(now_ms - 500.0 * day).unwrap_or_default(),
         seq: 3,
         token_id: "google:abc".to_owned(),
         namespace: "main".to_owned(),
@@ -389,9 +391,10 @@ async fn the_recorded_recall_feedback_replays() {
 
     // The whole-line sweep: the 400-day row goes, the fresh one stays.
     let sweep_dir = temp_dir("memory-curation-feedback-sweep-");
-    let now_ms = bfm_core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
+    let now_ms =
+        bfm_engine::core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
     let old = RecallFeedbackEntry {
-        at: bfm_core::iso_instant(now_ms - 400.0 * 86_400_000.0).unwrap_or_default(),
+        at: bfm_engine::core::iso_instant(now_ms - 400.0 * 86_400_000.0).unwrap_or_default(),
         ..entries[0].clone()
     };
     write_state(

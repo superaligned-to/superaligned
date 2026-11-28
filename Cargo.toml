@@ -1,10 +1,10 @@
 # Memory — the Rust workspace.
 #
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
-# `apps/*` never sees `crates/`). Seven shipped crates in dependency order —
-# `core` <- `store` <- `service` <- `memory`, `worker` <- `server` <- `cli` — plus one
-# unpublished tool crate, and the independently versioned publishable crates in `libs/`.
-# One lockfile, one `target/`, one toolchain pin.
+# `apps/*` never sees `crates/`). Two shipped crates — `bfm-engine` (the
+# publishable embeddable runtime: core, store, service, memory, llm, server,
+# pg) and `bfm-cli` (the `bfm` and `bfm-server` binaries) — plus one unpublished
+# tool crate (`bfm-tests`). One lockfile, one `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry
 # names the crate that consumes it, with its reason and rejected alternative
@@ -14,14 +14,9 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/bfm-core",
-  "crates/bfm-store",
-  "crates/bfm-service",
-  "crates/bfm-memory",
-  "crates/bfm-server",
+  "crates/bfm-engine",
   "crates/bfm-cli",
   "crates/bfm-tests",
-  "libs/*",
 ]
 
 [workspace.package]
@@ -50,15 +45,8 @@ expect_used = "warn"
 # The workspace's own crates, declared once: a path dependency carries a
 # version so it is not a wildcard requirement (cargo-deny), and
 # the dependency direction stays in one place.
-bfm-core = { path = "crates/bfm-core", version = "0.2.0" }
-bfm-store = { path = "crates/bfm-store", version = "0.2.0" }
-bfm-service = { path = "crates/bfm-service", version = "0.2.0" }
-bfm-memory = { path = "crates/bfm-memory", version = "0.2.0" }
-bfm-server = { path = "crates/bfm-server", version = "0.2.0" }
+bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
 bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
-bfm-beam = { path = "libs/bfm-beam", version = "0.1.0" }
-bfm-ctxpack = { path = "libs/bfm-ctxpack", version = "0.1.0" }
-bfm-reldate = { path = "libs/bfm-reldate", version = "0.1.0" }
 # ACLP over loopback HTTP: the callback server `bfm serve` hosts.
 # Loopback HTTP only, so the `tls` feature is off.
 aclp = { version = "0.1", default-features = false }
@@ -106,9 +94,6 @@ rustls = { version = "0.23", default-features = false, features = [
 rustls-native-certs = "0.8"
 # SHA-256 content hashes.
 sha2 = "0.11"
-# OS randomness (`OsRng`) for keys, ids and lock names; the full `rand`
-# generator suite is not needed.
-getrandom = { version = "0.4", features = ["std"] }
 base64 = "0.23"
 # Installation identity and run ids.
 uuid = { version = "1.28", features = ["v4", "serde"] }

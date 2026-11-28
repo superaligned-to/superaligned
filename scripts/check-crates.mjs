@@ -120,7 +120,9 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
 export const MAX_PROC_MACRO_CRATES = 23;
 
-export const SHIPPED_CRATES = ["bfm-core", "bfm-store", "bfm-service", "bfm-memory", "bfm-server", "bfm-cli"];
+export const SHIPPED_CRATES = ["bfm-engine", "bfm-cli"];
+
+export const PUBLISHABLE_CRATES = ["bfm-engine"];
 
 export const TOOL_CRATES = ["bfm-tests"];
 
@@ -131,7 +133,6 @@ export const BUILD_SCRIPT_ALLOWLIST = {
     "serde's cfg-probe build script; the `derive` feature is enabled deliberately and its proc macro is allowlisted separately.",
   serde_json: "the serde family's build script; JSON is the wire and frontmatter format.",
   rustls: "provider/feature detection for the TLS engine used by PostgreSQL DSNs and outbound HTTPS.",
-  getrandom: "OS-backend detection for `OsRng`; the full `rand` suite was rejected as unneeded.",
   libc: "feature-detection script; reached through tokio.",
   ring: "the TLS crypto provider this workspace pins; its C/asm build is the reason aws-lc-rs (cmake toolchain) and native-tls (system OpenSSL) were rejected.",
 };
@@ -202,11 +203,12 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     }
   }
 
-  // Internal crates are never published; every other member is a publishable
-  // package and versions on its own, so it must not inherit the product version.
+  // Internal crates are never published; publishable crates version on their
+  // own and must not inherit the workspace product version.
+  const publishable = new Set(PUBLISHABLE_CRATES);
   for (const pkg of packages) {
     if (!members.has(pkg.id)) continue;
-    if (memberNames.has(pkg.name)) {
+    if (memberNames.has(pkg.name) && !publishable.has(pkg.name)) {
       if (!Array.isArray(pkg.publish) || pkg.publish.length > 0) {
         errors.push(`${pkg.name} is internal and must set publish = false`);
       }

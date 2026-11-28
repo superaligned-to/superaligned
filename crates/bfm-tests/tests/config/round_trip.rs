@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use bfm_core::compat::Env;
-use bfm_service::config::{
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::{
     self, expand_tilde_in, home_config_path, is_loopback_host, is_private_host, load_config_file,
     parse_config,
 };
@@ -99,7 +99,7 @@ fn a_rust_written_config_reads_back_identically() {
     let file = dir.path().join("bfm.toml");
     std::fs::write(
         &file,
-        bfm_core::toml_json::to_string(&config.to_json_value()),
+        bfm_engine::core::toml_json::to_string(&config.to_json_value()),
     )
     .unwrap_or_else(|error| panic!("{error}"));
     set_mode(&file, 0o600);

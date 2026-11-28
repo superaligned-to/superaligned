@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, boot, runtime};
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, boot, runtime};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::{Value, json};
@@ -135,7 +135,7 @@ fn a_started_server_records_the_ontology_its_default_graph_resolved() {
     let rt = runtime().unwrap_or_else(|e| panic!("{e}"));
     rt.block_on(async {
         let dir = temp_dir("memory-default-ontology-");
-        let graphs = bfm_store::postgres::Graphs::new(dir.store().clone());
+        let graphs = bfm_engine::store::postgres::Graphs::new(dir.store().clone());
         let recorded = || async {
             let listed = graphs.list().await.unwrap_or_else(|e| panic!("{e}"));
             let default = listed

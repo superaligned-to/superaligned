@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use bfm_service::doctor::{
+use bfm_engine::service::doctor::{
     self, ProbeError, ProbeFetch, ProbeOutcome, ProbeRequest, ProbeResponse, RateSample,
     SERVICE_DOWN,
 };

@@ -207,9 +207,12 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
     }
     InstallTarget {
         path: opts.settings_file.clone().unwrap_or_else(|| {
-            path_join(&[&bfm_core::compat::state_dir(&opts.home), "harness.toml"])
+            path_join(&[
+                &bfm_engine::core::compat::state_dir(&opts.home),
+                "harness.toml",
+            ])
         }),
-        contents: bfm_core::toml_json::to_string(&obj(entries)),
+        contents: bfm_engine::core::toml_json::to_string(&obj(entries)),
         mode: 0o600,
         merge: Merge::Replace,
     }
@@ -243,12 +246,12 @@ fn notes(items: &[&str]) -> Vec<String> {
 }
 
 pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
-    plan_for_env(opts, &bfm_core::compat::Env::default())
+    plan_for_env(opts, &bfm_engine::core::compat::Env::default())
 }
 
 pub fn plan_for_env(
     opts: &InstallOpts,
-    env: &bfm_core::compat::Env,
+    env: &bfm_engine::core::compat::Env,
 ) -> Result<InstallPlan, InstallError> {
     validate(opts)?;
     if super::aclp::IDS.contains(&opts.harness.as_str()) {
@@ -336,7 +339,7 @@ mod tests {
             ..InstallOpts::default()
         };
 
-        let body = bfm_core::toml_json::parse(&secret_target(&opts).contents)
+        let body = bfm_engine::core::toml_json::parse(&secret_target(&opts).contents)
             .unwrap_or_else(|e| panic!("{e}"));
 
         assert_eq!(
@@ -349,7 +352,7 @@ mod tests {
             ..opts
         };
 
-        let body = bfm_core::toml_json::parse(&secret_target(&remote).contents)
+        let body = bfm_engine::core::toml_json::parse(&secret_target(&remote).contents)
             .unwrap_or_else(|e| panic!("{e}"));
 
         assert!(body.get("aclp_url").is_none());

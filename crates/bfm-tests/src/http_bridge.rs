@@ -1,18 +1,20 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bfm_core::compat::Env;
-use bfm_server::backend::agent_conv::list_response;
-use bfm_server::transport::guard_policy_for;
-use bfm_server::{Auth, Backend, Call, Fail, Fut, LocalAuth, McpCall, Out, Server, ServerCfg};
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::backend::agent_conv::list_response;
+use bfm_engine::server::transport::guard_policy_for;
+use bfm_engine::server::{
+    Auth, Backend, Call, Fail, Fut, LocalAuth, McpCall, Out, Server, ServerCfg,
+};
+use bfm_engine::service::config::parse_config;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use crate::repo_root;
-use bfm_core::json::{obj, s};
+use bfm_engine::core::json::{obj, s};
 
 pub struct Stub;
 
@@ -31,8 +33,8 @@ fn failure_for(id: &str) -> Option<Fail> {
 }
 
 impl Backend for Stub {
-    fn routes(&self) -> &[bfm_server::routes::Route] {
-        &bfm_server::routes::ROUTES
+    fn routes(&self) -> &[bfm_engine::server::routes::Route] {
+        &bfm_engine::server::routes::ROUTES
     }
 
     fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {
@@ -94,7 +96,7 @@ pub fn server_cfg(doc: &Value) -> ServerCfg {
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {
         policy: guard_policy_for(&cfg),
-        ingest: bfm_server::IngestLimits::of(&cfg),
+        ingest: bfm_engine::server::IngestLimits::of(&cfg),
     }
 }
 
@@ -127,7 +129,7 @@ pub async fn boot<G: Auth>(
         .local_addr()
         .unwrap_or_else(|err| panic!("{err}"))
         .port();
-    let task = tokio::spawn(bfm_server::serve(
+    let task = tokio::spawn(bfm_engine::server::serve(
         listener,
         Arc::new(server),
         std::future::pending(),

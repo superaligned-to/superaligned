@@ -1,4 +1,4 @@
-use bfm_service::config::Config;
+use bfm_engine::service::config::Config;
 
 use crate::args::read_flag;
 use crate::harness::aclp_cli;
@@ -211,7 +211,7 @@ fn install_inner(
 #[cfg(test)]
 mod tests {
 
-    use bfm_core::compat::Env;
+    use bfm_engine::core::compat::Env;
 
     use super::*;
 
@@ -227,7 +227,7 @@ mod tests {
         Sys {
             home: h.clone(),
             cwd: h.clone(),
-            env: bfm_core::compat::env_of([("PATH", format!("{h}/bin").as_str())]),
+            env: bfm_engine::core::compat::env_of([("PATH", format!("{h}/bin").as_str())]),
         }
     }
 

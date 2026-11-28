@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use bfm_service::config::{Config, load_config_file, read_config_path};
+use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::commands::{doctor, ingest, init, install, serve, service};
 use crate::result::CommandResult;

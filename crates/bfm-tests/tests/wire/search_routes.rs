@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::time::Duration;
 
-use bfm_core::access::token_hash;
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, Booted, boot};
-use bfm_service::config::parse_config;
+use bfm_engine::core::access::token_hash;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, Booted, boot};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
@@ -657,11 +657,11 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
     .await;
     assert_eq!(st, 409, "configured embedding space must reject PUT: {pv}");
 
-    let emb_space =
-        bfm_service::embeddings::make_space("m-embed", 3.0, None).unwrap_or_else(|e| panic!("{e}"));
-    let graph_vectors = bfm_service::embeddings::vector_store::vector_store_for(
+    let emb_space = bfm_engine::service::embeddings::make_space("m-embed", 3.0, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let graph_vectors = bfm_engine::service::embeddings::vector_store::vector_store_for(
         &dir.path().join("graphs").join("g_embed"),
-        bfm_store::vectors::Owner::Node,
+        bfm_engine::store::vectors::Owner::Node,
         &emb_space,
     );
     graph_vectors

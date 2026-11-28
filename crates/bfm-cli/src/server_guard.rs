@@ -62,7 +62,7 @@ impl Busy {
 }
 
 pub fn serve_lock_path(home: &str) -> PathBuf {
-    Path::new(&bfm_core::compat::state_dir(home)).join(SERVE_LOCK)
+    Path::new(&bfm_engine::core::compat::state_dir(home)).join(SERVE_LOCK)
 }
 
 pub fn hold_serve_lock(path: &Path) -> std::io::Result<Option<File>> {

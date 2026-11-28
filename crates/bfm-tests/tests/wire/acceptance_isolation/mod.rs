@@ -19,36 +19,38 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bfm_core::access::token_hash;
-use bfm_core::compat::Env;
-use bfm_core::entity_alias::{build_alias_table, parse_alias_entries};
-use bfm_core::graph::store::GraphStore;
-use bfm_core::namespaces::NAMESPACE;
-use bfm_core::search::port::SearchHit;
-use bfm_core::source::MapSource;
-use bfm_core::types::{MemoryFile, MemoryFrontmatter};
-use bfm_core::vocab::Vocabulary;
-use bfm_memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
-use bfm_memory::service::{RecallOverrides, graph_options_of, recall_settings};
-use bfm_server::boot::{BootOpts, Booted, boot};
-use bfm_service::backup::bundle::create_bundle;
-use bfm_service::backup::list_snapshots;
-use bfm_service::backup::side::Side;
-use bfm_service::config::{Config, parse_config};
-use bfm_service::embeddings::Embeddings;
-use bfm_service::entity_alias::read_alias_table_for_namespaces;
-use bfm_service::profile::{compile, default_profile};
-use bfm_service::service::{ArmedSearch, arm_one, snapshot};
-use bfm_store::backup::{FsSink, SharedSink};
-use bfm_store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
-use bfm_store::postgres_vectors::ensure_vector_schema;
-use bfm_store::registry::{AnyStateStore, bind_state_store};
-use bfm_store::schema::{
+use bfm_engine::core::access::token_hash;
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::entity_alias::{build_alias_table, parse_alias_entries};
+use bfm_engine::core::graph::store::GraphStore;
+use bfm_engine::core::namespaces::NAMESPACE;
+use bfm_engine::core::search::port::SearchHit;
+use bfm_engine::core::source::MapSource;
+use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter};
+use bfm_engine::core::vocab::Vocabulary;
+use bfm_engine::memory::recall::{
+    RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
+};
+use bfm_engine::memory::service::{RecallOverrides, graph_options_of, recall_settings};
+use bfm_engine::server::boot::{BootOpts, Booted, boot};
+use bfm_engine::service::backup::bundle::create_bundle;
+use bfm_engine::service::backup::list_snapshots;
+use bfm_engine::service::backup::side::Side;
+use bfm_engine::service::config::{Config, parse_config};
+use bfm_engine::service::embeddings::Embeddings;
+use bfm_engine::service::entity_alias::read_alias_table_for_namespaces;
+use bfm_engine::service::profile::{compile, default_profile};
+use bfm_engine::service::service::{ArmedSearch, arm_one, snapshot};
+use bfm_engine::store::backup::{FsSink, SharedSink};
+use bfm_engine::store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
+use bfm_engine::store::postgres_vectors::ensure_vector_schema;
+use bfm_engine::store::registry::{AnyStateStore, bind_state_store};
+use bfm_engine::store::schema::{
     CREATE_SCHEMA_VERSION_TABLE, INSERT_SCHEMA_VERSION, VERSION_1_STATEMENTS, VERSION_2_STATEMENTS,
     VERSION_3_STATEMENTS, VERSION_4_STATEMENTS, VERSION_5_STATEMENTS, VERSION_6_STATEMENTS,
 };
-use bfm_store::testing::{database_url, url_in};
-use bfm_store::vectors::AnyVectorStore;
+use bfm_engine::store::testing::{database_url, url_in};
+use bfm_engine::store::vectors::AnyVectorStore;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
 use bfm_tests::recall_bench::{HashEmbeddings, hash_vector};
 use bfm_tests::{TempDir, temp_dir};

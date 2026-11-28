@@ -8,9 +8,9 @@ pub mod dispatch;
 pub mod harness;
 pub mod http;
 pub mod install_paths;
-pub mod llm;
+pub use bfm_engine::llm;
 pub mod mcp_bridge;
-pub mod pg_embedded;
+pub use bfm_engine::pg as pg_embedded;
 pub mod platform;
 pub mod private_file;
 pub mod result;
@@ -22,7 +22,7 @@ use std::io::Write as _;
 use result::CommandResult;
 
 pub async fn run(argv: &[String]) -> i32 {
-    bfm_service::tls::install_crypto_provider();
+    bfm_engine::service::tls::install_crypto_provider();
     let sys = sys::Sys::process();
     if argv.first().map(String::as_str) == Some("mcp-bridge") {
         let mut stderr = std::io::stderr().lock();

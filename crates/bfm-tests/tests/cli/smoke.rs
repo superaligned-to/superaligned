@@ -5,7 +5,7 @@ use std::path::Path;
 use bfm_cli::dispatch::main_fn;
 use bfm_cli::result::CommandResult;
 use bfm_cli::sys::Sys;
-use bfm_core::compat::Env;
+use bfm_engine::core::compat::Env;
 use bfm_tests::{TempDir, temp_dir};
 #[cfg(unix)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -314,7 +314,7 @@ fn write_cfg(file: &Path, data: &Path) {
     let raw = format!(
         "data_dir = \"{}\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{}\"\nembedding_api_key = \"sk-test\"\n",
         data.display(),
-        bfm_store::testing::fresh_url()
+        bfm_engine::store::testing::fresh_url()
     );
     let _ = std::fs::write(file, raw);
     let _ = bfm_cli::platform::set_mode(file, 0o600);

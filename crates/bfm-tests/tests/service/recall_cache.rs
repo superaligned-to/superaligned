@@ -2,16 +2,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::access::{Access, GraphName};
-use bfm_core::compat::Env;
-use bfm_core::entity_alias::{AliasEntry, Verdict};
-use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_memory::recall::RecallResult;
-use bfm_memory::service::{RecallIn, RecallOverrides, recall};
-use bfm_service::config::parse_config;
-use bfm_service::entity_alias::append_alias_entries;
-use bfm_service::service::{Clock, MemoryService, ServiceDeps, WriteRequest};
-use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_engine::core::access::{Access, GraphName};
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::entity_alias::{AliasEntry, Verdict};
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::memory::recall::RecallResult;
+use bfm_engine::memory::service::{RecallIn, RecallOverrides, recall};
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::entity_alias::append_alias_entries;
+use bfm_engine::service::service::{Clock, MemoryService, ServiceDeps, WriteRequest};
+use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -63,7 +63,7 @@ fn prompt(text: &str) -> Prompt {
 }
 
 async fn open(dir: &Path) -> Bench {
-    let iso = bfm_core::temporal::iso_instant(NOW_MS).unwrap_or_default();
+    let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
     open_bench(dir, NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
@@ -158,7 +158,7 @@ timeless = true
     let raw = serde_json::json!({"data_dir": dir.path(), "default_ontology": "catalog"});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
-    let storage = Arc::new(bfm_store::testing::store_at(dir.path()));
+    let storage = Arc::new(bfm_engine::store::testing::store_at(dir.path()));
     storage
         .ensure_directories()
         .await

@@ -3,14 +3,14 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use bfm_core::access::{
+use bfm_engine::core::access::{
     CatalogScope, CatalogScopes, Grants, Scope, Scopes, Token, User, UserKind, token_hash,
 };
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, Booted, boot};
-use bfm_server::routes::ROUTES;
-use bfm_service::config::parse_config;
-use bfm_store::postgres::Accounts;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, Booted, boot};
+use bfm_engine::server::routes::ROUTES;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::store::postgres::Accounts;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
@@ -126,7 +126,7 @@ fn auth_config() -> Value {
 }
 
 async fn start(extra: Value) -> (Booted, TempDir) {
-    bfm_core::log::set_sink(Some(collect));
+    bfm_engine::core::log::set_sink(Some(collect));
     let dir = temp_dir("token-auth-");
     let mut raw = json!({
         "data_dir": dir.path().to_string_lossy(),
@@ -216,7 +216,7 @@ fn requests() -> Vec<Req> {
     for method in ["initialize", "tools/list", "ping"] {
         out.push(rpc(method, method, json!({})));
     }
-    let tools = bfm_server::mcp::tools();
+    let tools = bfm_engine::server::mcp::tools();
     assert!(tools.len() >= 20, "only {} MCP tools", tools.len());
     for tool in tools {
         let name = tool["name"].as_str().unwrap_or_else(|| panic!("{tool}"));
@@ -526,7 +526,11 @@ async fn a_failed_token_lookup_admits_no_one() {
     let (live, dir) = start(auth_config()).await;
     let port = live.port();
     assert_eq!(me(port, ADMIN).await.0, 200);
-    bfm_store::testing::drop_schema(&bfm_store::testing::database_url(), dir.schema()).await;
+    bfm_engine::store::testing::drop_schema(
+        &bfm_engine::store::testing::database_url(),
+        dir.schema(),
+    )
+    .await;
     let res = send(port, &get("/v1/me"), &bearer(ADMIN)).await;
     assert_eq!(res.status, 503, "{}", res.body);
     let body: Value = serde_json::from_str(&res.body).unwrap_or(Value::Null);
@@ -578,7 +582,7 @@ async fn a_metrics_address_off_loopback_is_refused_without_auth() {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(bfm_core::compat::env_of([(
+            env: Some(bfm_engine::core::compat::env_of([(
                 "BFM_METRICS_LISTEN",
                 "0.0.0.0:0",
             )])),
@@ -811,7 +815,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     .await;
     assert_eq!(erase_res.status, 200, "{}", erase_res.body);
 
-    let audit = bfm_service::audit::read_audit_tail(&dir.path().to_string_lossy(), 10)
+    let audit = bfm_engine::service::audit::read_audit_tail(&dir.path().to_string_lossy(), 10)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!audit.is_empty(), "{audit:?}");

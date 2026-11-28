@@ -1,5 +1,5 @@
-use bfm_service::config::Config;
-use bfm_service::profile::{default_profile, directory, load_configured};
+use bfm_engine::service::config::Config;
+use bfm_engine::service::profile::{default_profile, directory, load_configured};
 
 pub const TYPES_WARN_ABOVE: usize = 10;
 
@@ -63,8 +63,8 @@ pub fn check(cfg: &Config, home: &str, out: &mut Vec<String>, err: &mut Vec<Stri
 mod tests {
     use std::path::Path;
 
-    use bfm_core::compat::Env;
-    use bfm_service::config::parse_config;
+    use bfm_engine::core::compat::Env;
+    use bfm_engine::service::config::parse_config;
     use serde_json::Value;
 
     use super::*;

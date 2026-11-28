@@ -1,4 +1,4 @@
-pub use bfm_service::doctor::CommandResult;
+pub use bfm_engine::service::doctor::CommandResult;
 
 pub fn ok(out: Vec<String>) -> CommandResult {
     CommandResult::ok(out)

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use bfm_service::config::{load_config_file, parse_config, read_config_path};
+use bfm_engine::service::config::{load_config_file, parse_config, read_config_path};
 
 use crate::args::{has, index_of};
 use crate::pg_embedded::{Layout, read_install, run_install};

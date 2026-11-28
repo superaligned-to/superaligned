@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, Booted, boot, runtime};
-use bfm_service::config::parse_config;
-use bfm_store::ingest_queue::IngestQueueStore as _;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, Booted, boot, runtime};
+use bfm_engine::service::config::parse_config;
+use bfm_engine::store::ingest_queue::IngestQueueStore as _;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -83,8 +83,8 @@ async fn post(port: u16, target: &str, body: &Value) -> Res {
     .await
 }
 
-async fn queue_stats(dir: &bfm_tests::TempDir) -> bfm_store::ingest_queue::Stats {
-    bfm_store::queue_any::queue_store(dir.path())
+async fn queue_stats(dir: &bfm_tests::TempDir) -> bfm_engine::store::ingest_queue::Stats {
+    bfm_engine::store::queue_any::queue_store(dir.path())
         .unwrap_or_else(|e| panic!("{e}"))
         .stats()
         .await
@@ -348,7 +348,7 @@ fn an_event_enters_the_ingest_log_and_is_never_extracted() {
         let stats = queue_stats(&d.dir).await;
         assert_eq!((stats.queued, stats.claimed), (0, 0));
         assert_eq!(stats.done, 1, "{stats:?}");
-        let log = bfm_service::ingest_log::read_log(d.dir.path(), "default", usize::MAX)
+        let log = bfm_engine::service::ingest_log::read_log(d.dir.path(), "default", usize::MAX)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(

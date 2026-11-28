@@ -24,14 +24,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bfm_core::graph::build::{GraphFacts, graph_facts};
-use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
-use bfm_store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
-use bfm_store::postgres::{
+use bfm_engine::core::graph::build::{GraphFacts, graph_facts};
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
+use bfm_engine::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
+use bfm_engine::store::postgres::{
     PostgresOptions, PostgresStore, open_postgres_storage, open_postgres_storage_backed,
 };
-use bfm_store::registry::{
+use bfm_engine::store::registry::{
     AnyStateStore, bind_state_store, list_state_files, read_state, write_state_file,
 };
 use serde_json::Value;
@@ -39,7 +39,7 @@ use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
 
 fn database_url() -> Option<String> {
-    bfm_core::compat::env_var("BFM_TEST_DATABASE_URL")
+    bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
 /// A unique schema suffix: time plus a process-local counter, lowercase hex,
@@ -155,11 +155,12 @@ fn revision_number(value: &str) -> u64 {
 
 struct NoopBackup;
 
-impl bfm_store::upgrade::Backup for NoopBackup {
+impl bfm_engine::store::upgrade::Backup for NoopBackup {
     fn take<'a>(
         &'a self,
-        _old: &'a bfm_store::upgrade::Old,
-    ) -> bfm_store::backup::BoxFut<'a, Result<String, bfm_store::port::StoreError>> {
+        _old: &'a bfm_engine::store::upgrade::Old,
+    ) -> bfm_engine::store::backup::BoxFut<'a, Result<String, bfm_engine::store::port::StoreError>>
+    {
         Box::pin(async { Ok("test-noop".to_owned()) })
     }
 }
@@ -771,7 +772,10 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
         .query_one(&format!("select version from {schema}.schema_version"), &[])
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(version.get::<_, i32>(0), bfm_store::schema::CURRENT_VERSION);
+    assert_eq!(
+        version.get::<_, i32>(0),
+        bfm_engine::store::schema::CURRENT_VERSION
+    );
     ok(store.close().await, "close backfilled");
 
     admin
@@ -894,7 +898,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     );
     let queue = root.join("state").join("ingest-log.jsonl");
     assert!(
-        bfm_store::ledger::read_jsonl_window::<Value>(&queue, 10)
+        bfm_engine::store::ledger::read_jsonl_window::<Value>(&queue, 10)
             .await
             .is_err(),
         "a closed database must not read as an empty queue"
@@ -1056,8 +1060,9 @@ async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
         .state()
         .with_lock_result("outer", || async {
             a.state().write("outer", "rolled back").await?;
-            bfm_store::postgres::detached(a.state().write("costs/started-at", "committed")).await?;
-            bfm_store::postgres::detached(async {
+            bfm_engine::store::postgres::detached(a.state().write("costs/started-at", "committed"))
+                .await?;
+            bfm_engine::store::postgres::detached(async {
                 assert_eq!(
                     b.state().read("costs/started-at").await?.as_deref(),
                     Some("committed")

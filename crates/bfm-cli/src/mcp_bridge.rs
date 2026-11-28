@@ -2,7 +2,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bfm_core::compat::Env;
+use bfm_engine::core::compat::Env;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
@@ -241,7 +241,7 @@ where
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use bfm_core::compat::{Env, env_of};
+    use bfm_engine::core::compat::{Env, env_of};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

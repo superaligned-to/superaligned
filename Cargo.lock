@@ -102,17 +102,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bfm-beam"
-version = "0.1.1"
-
-[[package]]
 name = "bfm-cli"
 version = "0.2.0"
 dependencies = [
- "bfm-core",
- "bfm-server",
- "bfm-service",
- "bfm-store",
+ "bfm-engine",
  "chrono",
  "form_urlencoded",
  "reqwest",
@@ -126,88 +119,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "bfm-core"
-version = "0.2.0"
-dependencies = [
- "base64 0.23.1",
- "bfm-beam",
- "chrono",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "toml_edit",
-]
-
-[[package]]
-name = "bfm-ctxpack"
-version = "0.1.1"
-
-[[package]]
-name = "bfm-memory"
-version = "0.2.0"
-dependencies = [
- "bfm-core",
- "bfm-ctxpack",
- "bfm-reldate",
- "bfm-service",
- "bfm-store",
- "chrono",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bfm-reldate"
-version = "0.1.1"
-dependencies = [
- "chrono",
-]
-
-[[package]]
-name = "bfm-server"
+name = "bfm-engine"
 version = "0.2.0"
 dependencies = [
  "aclp",
- "bfm-core",
- "bfm-memory",
- "bfm-service",
- "bfm-store",
+ "base64 0.23.1",
+ "chrono",
+ "form_urlencoded",
  "http-body-util",
  "hyper",
  "hyper-util",
- "serde",
- "serde_json",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "bfm-service"
-version = "0.2.0"
-dependencies = [
- "bfm-core",
- "bfm-store",
- "chrono",
- "getrandom 0.4.3",
  "regex",
  "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-postgres",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "bfm-store"
-version = "0.2.0"
-dependencies = [
- "bfm-core",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -216,6 +139,8 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
+ "toml_edit",
+ "url",
  "uuid",
 ]
 
@@ -225,11 +150,7 @@ version = "0.2.0"
 dependencies = [
  "aclp",
  "bfm-cli",
- "bfm-core",
- "bfm-memory",
- "bfm-server",
- "bfm-service",
- "bfm-store",
+ "bfm-engine",
  "http-body-util",
  "hyper",
  "hyper-util",

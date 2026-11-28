@@ -9,8 +9,8 @@ use bfm_cli::pg_embedded::{
     Layout, cluster, dist, ensure_running, install, read_install, resolve, upgrade,
 };
 use bfm_cli::sys::Sys;
-use bfm_core::compat::Env;
-use bfm_service::config::{Config, StorageDriver, parse_config};
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::{Config, StorageDriver, parse_config};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::Value;
 use tokio_postgres::NoTls;
@@ -47,8 +47,8 @@ const PG17: [(&str, &str); 7] = [
 ];
 
 fn enabled() -> bool {
-    if bfm_core::compat::env_var("BFM_TEST_EMBEDDED_PG").as_deref() == Some("1") {
-        bfm_service::tls::install_crypto_provider();
+    if bfm_engine::core::compat::env_var("BFM_TEST_EMBEDDED_PG").as_deref() == Some("1") {
+        bfm_engine::service::tls::install_crypto_provider();
         return true;
     }
     eprintln!("skipped: set BFM_TEST_EMBEDDED_PG=1 to download PostgreSQL and run this lane");
@@ -187,12 +187,14 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
         }
     }
 
-    let store = bfm_store::postgres::open_postgres_storage(bfm_store::postgres::PostgresOptions {
-        url: first.dsn.clone(),
-        schema: Some("stored_graph".to_owned()),
-        cache: None,
-        pool_max: None,
-    })
+    let store = bfm_engine::store::postgres::open_postgres_storage(
+        bfm_engine::store::postgres::PostgresOptions {
+            url: first.dsn.clone(),
+            schema: Some("stored_graph".to_owned()),
+            cache: None,
+            pool_max: None,
+        },
+    )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
     bfm_tests::stored_graph::run(&store.storage(), 3, 60).await;
@@ -253,7 +255,7 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
 
     let cfg_file = Path::new(&home).join("bfm.toml");
     let body = config(&home, "postgres-embedded").to_json_value();
-    std::fs::write(&cfg_file, bfm_core::toml_json::to_string(&body))
+    std::fs::write(&cfg_file, bfm_engine::core::toml_json::to_string(&body))
         .unwrap_or_else(|e| panic!("{e}"));
     bfm_cli::platform::set_mode(&cfg_file, 0o600).unwrap_or_else(|e| panic!("{e}"));
     let sys = Sys {

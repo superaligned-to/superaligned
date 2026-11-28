@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use bfm_core::log;
-use bfm_server::{Backend, Call, Fail, Fut, McpCall, Out};
+use bfm_engine::core::log;
+use bfm_engine::server::{Backend, Call, Fail, Fut, McpCall, Out};
 use bfm_tests::http_bridge::{Stub, boot, exchange, fixture, local_auth, parse, server_cfg, wire};
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ fn take() -> Vec<serde_json::Value> {
 struct Logs(Stub);
 
 impl Backend for Logs {
-    fn routes(&self) -> &[bfm_server::routes::Route] {
+    fn routes(&self) -> &[bfm_engine::server::routes::Route] {
         self.0.routes()
     }
     fn call<'a>(&'a self, call: &'a Call<'a>) -> Fut<'a, Result<Out, Fail>> {

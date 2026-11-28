@@ -53,9 +53,9 @@ with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one contract
 `node scripts/release-prepare.mjs X.Y.Z` bumps the one workspace version in
 `Cargo.toml`, refreshes `Cargo.lock` and commits `chore(release): prepare
 X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that equals the workspace
-version runs `release.yml` and `image.yml`; both fail on a mismatch. The
-publishable packages in `libs/` and the SDKs version on their own with
-`<name>-v` tags, such as `sdk-ts-v`. See [RELEASING.md](RELEASING.md).
+version runs `release.yml` and `image.yml`; both fail on a mismatch. `bfm-engine`
+and the SDKs version on their own with `<name>-v` tags, such as `bfm-engine-v` or
+`sdk-ts-v`. See [RELEASING.md](RELEASING.md).
 
 ## Changelog
 
@@ -67,7 +67,7 @@ Cargo workspace or `package.json`.
 
 ## Adding a setting
 
-`crates/bfm-service/src/config/schema.rs` owns every key. Add one `Field`
+`crates/bfm-engine/src/service/config/schema.rs` owns every key. Add one `Field`
 entry there with its default, validator and mutability order, and the config
 file, the settings view, the secret and read-only registries and the editable
 list all follow. A typed key also needs its struct field, its `from_object`

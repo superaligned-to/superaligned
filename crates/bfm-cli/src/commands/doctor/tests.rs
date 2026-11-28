@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bfm_service::config::{Config, parse_config};
-use bfm_service::doctor::{ProbeError, ProbeRequest, ProbeResponse};
+use bfm_engine::service::config::{Config, parse_config};
+use bfm_engine::service::doctor::{ProbeError, ProbeRequest, ProbeResponse};
 use serde_json::Value;
 
 use super::*;
@@ -15,7 +15,7 @@ fn cfg(extra: &str) -> Config {
     let raw = format!(
         "data_dir = \"/tmp/nm-doctor-none\"\nembedding_api_key = \"sk\"\nllm_api_key = \"k\"\nembedding_driver = \"none\"\n{extra}"
     );
-    let v = bfm_core::toml_json::parse(&raw).unwrap_or(Value::Null);
+    let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
@@ -170,7 +170,7 @@ async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
 #[tokio::test]
 async fn a_keyless_public_endpoint_warns() {
     let raw = "data_dir = \"/tmp/nm-doctor-none\"\nembedding_api_key = \"sk\"\nembedding_driver = \"none\"\n";
-    let v = bfm_core::toml_json::parse(raw).unwrap_or(Value::Null);
+    let v = bfm_engine::core::toml_json::parse(raw).unwrap_or(Value::Null);
     let c = match parse_config(&v, &Env::new(), "/home/x") {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),

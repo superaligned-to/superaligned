@@ -1,13 +1,13 @@
 use std::time::Instant;
 
-use bfm_core::content_hash::compute_hash;
-use bfm_core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_memory::service::{RecallIn, recall};
-use bfm_service::service::Clock;
-use bfm_store::port::StorageLike;
-use bfm_store::registry::vector_store_at;
-use bfm_store::testing::temp_dir;
-use bfm_store::vectors::{Owner, SpaceHeader, VectorRow};
+use bfm_engine::core::content_hash::compute_hash;
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::memory::service::{RecallIn, recall};
+use bfm_engine::service::service::Clock;
+use bfm_engine::store::port::StorageLike;
+use bfm_engine::store::registry::vector_store_at;
+use bfm_engine::store::testing::temp_dir;
+use bfm_engine::store::vectors::{Owner, SpaceHeader, VectorRow};
 use bfm_tests::recall_bench::{hash_vector, open_bench};
 
 const NS: &str = "latency";

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ROOTS = ["crates/bfm-service/src", "crates/bfm-memory/src", "crates/bfm-store/src"];
+export const ROOTS = ["crates/bfm-engine/src/service", "crates/bfm-engine/src/memory", "crates/bfm-engine/src/store"];
 
 const blank = (s) => s.replace(/[^\n]/g, " ");
 

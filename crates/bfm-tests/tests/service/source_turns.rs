@@ -1,8 +1,8 @@
 #![recursion_limit = "256"]
 
-use bfm_memory::service::RecallIn;
-use bfm_service::service::{Clock, ObserveRequest, Role};
-use bfm_store::port::StorageLike;
+use bfm_engine::memory::service::RecallIn;
+use bfm_engine::service::service::{Clock, ObserveRequest, Role};
+use bfm_engine::store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -11,7 +11,7 @@ const NOW_MS: f64 = 1_790_000_000_000.0;
 const NS: &str = "team";
 
 async fn open(dir: &std::path::Path) -> Bench {
-    let iso = bfm_core::temporal::iso_instant(NOW_MS).unwrap_or_default();
+    let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
     open_bench(dir, NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
@@ -45,7 +45,7 @@ async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     req.overrides.include_source = source;
     let access = bench.access();
     let graph = bench.graph();
-    bfm_memory::service::recall(
+    bfm_engine::memory::service::recall(
         &bench.svc,
         access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
         &req,
@@ -99,7 +99,7 @@ async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request
 }
 
 async fn turn_id_of(bench: &Bench, needle: &str) -> String {
-    bfm_service::sources::read(&bench.data_dir, NS)
+    bfm_engine::service::sources::read(&bench.data_dir, NS)
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .into_iter()
@@ -115,12 +115,12 @@ async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
         .svc
         .write(
             access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &bfm_service::service::WriteRequest::new(content, "fact"),
+            &bfm_engine::service::service::WriteRequest::new(content, "fact"),
         )
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()))
         .id;
-    let mut patch = bfm_store::port::MemoryPatch::new();
+    let mut patch = bfm_engine::store::port::MemoryPatch::new();
     patch.set(
         "sourceTurnIds",
         Value::Array(
@@ -187,7 +187,7 @@ async fn forgetting_the_only_memory_that_cites_a_turn_removes_the_turn() {
     let again = open(dir.path()).await;
     let after = recall(&again, "zeppelin hangar", None).await;
     assert!(!after.contains("zeppelin hangar"), "{after:?}");
-    let on_disk = bfm_service::sources::read(dir.path(), NS)
+    let on_disk = bfm_engine::service::sources::read(dir.path(), NS)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(on_disk.iter().all(|t| !t.text.contains("zeppelin")));

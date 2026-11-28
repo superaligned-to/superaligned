@@ -13,16 +13,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bfm_cli::commands::backup::bundle::{create_from, manifest, restore_into};
 use bfm_cli::commands::backup::side::Side;
 use bfm_cli::sys::Sys;
-use bfm_core::compat::Env;
-use bfm_core::json::num;
-use bfm_service::backup::tree;
-use bfm_service::backup::units::{Opts, copy, preflight};
-use bfm_service::backup::verify::{Digest, compare, digest};
-use bfm_service::config::{Config, parse_config};
-use bfm_service::ingest_log::sweep::sweep_logs;
-use bfm_service::settings::SECRET_KEYS;
-use bfm_store::backup::{BackupSink as _, FsSink, SharedSink};
-use bfm_store::testing::fresh_url;
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::json::num;
+use bfm_engine::service::backup::tree;
+use bfm_engine::service::backup::units::{Opts, copy, preflight};
+use bfm_engine::service::backup::verify::{Digest, compare, digest};
+use bfm_engine::service::config::{Config, parse_config};
+use bfm_engine::service::ingest_log::sweep::sweep_logs;
+use bfm_engine::service::settings::SECRET_KEYS;
+use bfm_engine::store::backup::{BackupSink as _, FsSink, SharedSink};
+use bfm_engine::store::testing::fresh_url;
 use bfm_tests::conformance::write_in;
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -50,7 +50,9 @@ fn secret(k: &str) -> String {
 /// Every secret settings key at the top and nested, a token store, and an
 /// `llmBaseUrl` the restore tests follow.
 fn as_toml(json: &str) -> String {
-    bfm_core::toml_json::to_string(&serde_json::from_str::<Value>(json).unwrap_or(Value::Null))
+    bfm_engine::core::toml_json::to_string(
+        &serde_json::from_str::<Value>(json).unwrap_or(Value::Null),
+    )
 }
 
 fn settings_with_secrets() -> String {
@@ -147,7 +149,7 @@ fn config(home: &Path, name: &str, data: &Path, url: &str, backups: &Path) -> St
     put(
         home,
         name,
-        &bfm_core::toml_json::to_string(&raw_config(data, url, backups)),
+        &bfm_engine::core::toml_json::to_string(&raw_config(data, url, backups)),
     );
     let _ = bfm_cli::platform::set_mode(&path, 0o600);
     path.to_string_lossy().into_owned()
@@ -279,7 +281,7 @@ async fn backups_are_off_until_configured() {
     put(
         home.path(),
         "bfm.toml",
-        &bfm_core::toml_json::to_string(&Value::Object(
+        &bfm_engine::core::toml_json::to_string(&Value::Object(
             vec![
                 (
                     "data_dir".into(),
@@ -305,7 +307,7 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
     let home = temp_dir("memory-backup-secrets-");
     let (data, backups) = (home.path().join("data"), home.path().join("backups"));
     fixture(&data, true);
-    let old = bfm_core::iso_instant(T0 - 400.0 * 86_400_000.0).unwrap_or_default();
+    let old = bfm_engine::core::iso_instant(T0 - 400.0 * 86_400_000.0).unwrap_or_default();
     let swept: String = (0..3)
         .map(|i| format!("{{\"at\":\"{old}\",\"stage\":\"observed\",\"observationId\":\"s{i}\",\"text\":\"old {i}\"}}\n"))
         .collect();
@@ -320,15 +322,17 @@ async fn no_secret_reaches_a_backup_or_the_queue_archive() {
         )],
     )
     .await;
-    let db = bfm_store::postgres::open_postgres_storage(bfm_store::postgres::PostgresOptions {
-        url: from.clone(),
-        ..Default::default()
-    })
+    let db = bfm_engine::store::postgres::open_postgres_storage(
+        bfm_engine::store::postgres::PostgresOptions {
+            url: from.clone(),
+            ..Default::default()
+        },
+    )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    let bound = bfm_store::registry::bind_state_store(
+    let bound = bfm_engine::store::registry::bind_state_store(
         &data,
-        bfm_store::registry::AnyStateStore::Postgres(db.state()),
+        bfm_engine::store::registry::AnyStateStore::Postgres(db.state()),
         None,
     );
     let sink = FsSink::new(&backups);
@@ -475,7 +479,7 @@ fn schema() -> String {
 
 #[tokio::test]
 async fn a_tree_backup_restores_into_postgres_and_back() {
-    let url = bfm_store::testing::database_url();
+    let url = bfm_engine::store::testing::database_url();
     let root = temp_dir("memory-backup-pg-");
     let (data, back) = (root.path().join("data"), root.path().join("back"));
     let backups = root.path().join("backups");

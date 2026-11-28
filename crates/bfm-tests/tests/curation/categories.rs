@@ -1,9 +1,9 @@
-use bfm_core::vocab::Vocabulary as Compiled;
-use bfm_service::persist::{
+use bfm_engine::core::vocab::Vocabulary as Compiled;
+use bfm_engine::service::persist::{
     ExtractedFact, PersistDeps, PersistOutcome, PersistRequest, Provenance, persist_facts,
 };
-use bfm_service::profile::{Category, compile, default_profile};
-use bfm_store::port::StorageLike;
+use bfm_engine::service::profile::{Category, compile, default_profile};
+use bfm_engine::store::port::StorageLike;
 use bfm_tests::temp_dir;
 use serde_json::Value;
 
@@ -38,7 +38,7 @@ fn fact(content: &str, category: &str) -> ExtractedFact {
     }
 }
 
-fn score_of(file: &bfm_core::types::MemoryFile) -> f64 {
+fn score_of(file: &bfm_engine::core::types::MemoryFile) -> f64 {
     file.frontmatter
         .get("importance")
         .and_then(|value| value.get("score"))
@@ -57,14 +57,9 @@ async fn persist_one<S: StorageLike>(
     persist_facts(
         &PersistDeps {
             vocab,
-            judge_fragment: None,
             storage,
-            vectors: None,
-            embeddings: None,
             never_store: Vec::new(),
-            semantic_dedup_threshold: 0.92,
             importance_threshold: None,
-            judge: None,
             now: &now,
         },
         &PersistRequest {
@@ -82,7 +77,6 @@ async fn persist_one<S: StorageLike>(
             actor: None,
             turns: Vec::new(),
         },
-        &mut |_| {},
     )
     .await
 }
@@ -185,14 +179,9 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
     let outcome = persist_facts(
         &PersistDeps {
             vocab: &bfm_tests::vocab(),
-            judge_fragment: None,
             storage: &storage,
-            vectors: None,
-            embeddings: None,
             never_store: Vec::new(),
-            semantic_dedup_threshold: 0.92,
             importance_threshold: None,
-            judge: None,
             now: &now,
         },
         &PersistRequest {
@@ -210,7 +199,6 @@ async fn relations_and_links_of_a_fact_are_stored_with_the_note() {
             actor: None,
             turns: Vec::new(),
         },
-        &mut |_| {},
     )
     .await
     .unwrap_or_else(|error| panic!("{error}"));

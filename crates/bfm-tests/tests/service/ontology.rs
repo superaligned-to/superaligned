@@ -8,20 +8,20 @@
 
 use std::sync::Arc;
 
-use bfm_core::access::{Access, Actor, CatalogScopes, Grants, GraphName, Scopes, Write};
-use bfm_core::compat::Env;
-use bfm_core::ontology::{
+use bfm_engine::core::access::{Access, Actor, CatalogScopes, Grants, GraphName, Scopes, Write};
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::ontology::{
     CreateGraphOntology, GraphOntology, MAX_EDGE_TYPES, MAX_INHERITANCE_DEPTH, MAX_NODE_TYPES,
     MAX_PROPERTIES, META_EXTENDS, META_NODE_TYPE, OntologyDocument, OntologyRef,
 };
-use bfm_service::config::parse_config;
-use bfm_service::profile::OntologyFormat;
-use bfm_service::sanitize::never_store_rule;
-use bfm_service::service::{
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::profile::OntologyFormat;
+use bfm_engine::service::sanitize::never_store_rule;
+use bfm_engine::service::service::{
     BatchAddEdgeOp, BatchAddNodeOp, BatchMutation, BatchOpResult, BatchWriteOp, GraphServices,
     MutationBatchRequest, ServiceDeps, default_ontology_graph_name,
 };
-use bfm_store::postgres::Graphs;
+use bfm_engine::store::postgres::Graphs;
 use bfm_tests::temp_dir;
 use serde_json::{Map, Value, json};
 
@@ -559,7 +559,7 @@ desc = "Contains TOP_SECRET_MARKER in description"
 
 #[tokio::test]
 async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
-    use bfm_core::access::Erase;
+    use bfm_engine::core::access::Erase;
 
     let dir = temp_dir("bfm-ontology-erase-cache-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));

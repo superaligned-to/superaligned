@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use bfm_service::config::Config;
+use bfm_engine::service::config::Config;
 
 use super::service::Exec;
 use crate::daemon::{Health, Ops, await_answer, daemon_running, server_log_path};
@@ -409,12 +409,16 @@ mod tests {
     async fn install_boot_enables_linger_instead_of_printing_the_note() {
         let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
         let home = home.to_string_lossy().into_owned();
-        let raw = bfm_core::toml_json::parse(&format!(
+        let raw = bfm_engine::core::toml_json::parse(&format!(
             "storage_driver = \"postgres\"\ndatabase_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\ndata_dir = \"{home}/data\"\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-        let cfg = bfm_service::config::parse_config(&raw, &bfm_core::compat::Env::new(), &home)
-            .unwrap_or_else(|e| panic!("{}", e.text()));
+        let cfg = bfm_engine::service::config::parse_config(
+            &raw,
+            &bfm_engine::core::compat::Env::new(),
+            &home,
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()));
         let seen = std::sync::Mutex::new(Vec::<String>::new());
         let fake = |p: &str, a: &[&str]| {
             seen.lock()

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const TARGETS = [{ dir: "crates/bfm-server/src", allow: ["crates/bfm-server/src/local.rs"] }];
+const TARGETS = [{ dir: "crates/bfm-engine/src/server", allow: ["crates/bfm-engine/src/server/local.rs"] }];
 
 function walk(dir, acc) {
   for (const entry of readdirSync(dir)) {

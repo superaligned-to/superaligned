@@ -6,11 +6,10 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates crates
-COPY libs libs
 COPY docs/openapi.json docs/openapi.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p bfm-server \
+    cargo build --release --locked -p bfm-cli --bin bfm-server \
     && install -D target/release/bfm-server /out/bfm-server \
     && mkdir /empty
 

@@ -1,8 +1,8 @@
 #![recursion_limit = "256"]
 
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, boot, runtime};
-use bfm_service::config::parse_config;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, boot, runtime};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -61,7 +61,7 @@ fn stored_settings_refuse_the_start_and_print_what_to_copy() {
         });
         let cfg = parse_config(&raw, &Env::new(), "/home/test")
             .unwrap_or_else(|error| panic!("{error:?}"));
-        bfm_store::registry::write_state_file(
+        bfm_engine::store::registry::write_state_file(
             &dir.path().join("state").join("settings.toml"),
             "model_fast = \"m-stored\"\nllm_api_key = \"sk-stored\"\n",
         )
@@ -260,7 +260,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             .await,
         );
         assert_eq!(observed, json!({"extracted": 0}));
-        let logged = bfm_service::ingest_log::read_log(dir.path(), "default", usize::MAX)
+        let logged = bfm_engine::service::ingest_log::read_log(dir.path(), "default", usize::MAX)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(

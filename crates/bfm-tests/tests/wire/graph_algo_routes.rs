@@ -1,9 +1,9 @@
 #![recursion_limit = "256"]
 
-use bfm_core::access::token_hash;
-use bfm_core::compat::Env;
-use bfm_server::boot::{BootOpts, Booted, boot};
-use bfm_service::config::parse_config;
+use bfm_engine::core::access::token_hash;
+use bfm_engine::core::compat::Env;
+use bfm_engine::server::boot::{BootOpts, Booted, boot};
+use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};

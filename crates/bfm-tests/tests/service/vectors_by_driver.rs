@@ -6,20 +6,22 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_core::compat::Env;
-use bfm_core::graph::types::Node;
-use bfm_service::config::parse_config;
-use bfm_service::embeddings::vector_store::{
+use bfm_engine::core::compat::Env;
+use bfm_engine::core::graph::types::Node;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::embeddings::vector_store::{
     ScoredId, VectorStore, import_pg_sidecars, vector_store_for,
 };
-use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space};
-use bfm_service::http::TransportFuture;
-use bfm_service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
-use bfm_store::port::{StateStore as _, StorageLike as _};
-use bfm_store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
-use bfm_store::postgres_vectors::ensure_vector_schema;
-use bfm_store::testing::seed_nodes;
-use bfm_store::vectors::Owner;
+use bfm_engine::service::embeddings::{
+    EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
+};
+use bfm_engine::service::http::TransportFuture;
+use bfm_engine::service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
+use bfm_engine::store::port::{StateStore as _, StorageLike as _};
+use bfm_engine::store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
+use bfm_engine::store::postgres_vectors::ensure_vector_schema;
+use bfm_engine::store::testing::seed_nodes;
+use bfm_engine::store::vectors::Owner;
 use bfm_tests::temp_dir;
 use tokio_postgres::NoTls;
 
@@ -223,16 +225,16 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
-    let access = bfm_core::access::Access::full("test");
-    let graph = bfm_core::access::GraphName::default();
+    let access = bfm_engine::core::access::Access::full("test");
+    let graph = bfm_engine::core::access::GraphName::default();
     let wp = || {
         access
-            .permit::<bfm_core::access::Write>(&graph)
+            .permit::<bfm_engine::core::access::Write>(&graph)
             .unwrap_or_else(|e| panic!("{e}"))
     };
     let rp = || {
         access
-            .permit::<bfm_core::access::Read>(&graph)
+            .permit::<bfm_engine::core::access::Read>(&graph)
             .unwrap_or_else(|e| panic!("{e}"))
     };
     let space = supplied("app-space", "app-model", 3);
@@ -327,7 +329,7 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
-    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+    let Some(url) = bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
@@ -436,16 +438,16 @@ impl Embeddings for FixedSpaceEmbeddings {
 
 #[tokio::test]
 async fn put_vector_rejects_configured_embedding_space_id_but_allows_other_spaces() {
-    let access = bfm_core::access::Access::full("test");
-    let graph = bfm_core::access::GraphName::default();
+    let access = bfm_engine::core::access::Access::full("test");
+    let graph = bfm_engine::core::access::GraphName::default();
     let wp = || {
         access
-            .permit::<bfm_core::access::Write>(&graph)
+            .permit::<bfm_engine::core::access::Write>(&graph)
             .unwrap_or_else(|e| panic!("{e}"))
     };
     let rp = || {
         access
-            .permit::<bfm_core::access::Read>(&graph)
+            .permit::<bfm_engine::core::access::Read>(&graph)
             .unwrap_or_else(|e| panic!("{e}"))
     };
 

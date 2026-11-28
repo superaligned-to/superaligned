@@ -1,8 +1,8 @@
 use std::fs;
 
-use bfm_core::compat::{Env, env_value};
-use bfm_core::json::to_num;
-use bfm_core::toml_json;
+use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::json::to_num;
+use bfm_engine::core::toml_json;
 use serde_json::{Map, Value};
 
 use super::plan::path_join;
@@ -19,7 +19,7 @@ pub struct HarnessSettings {
 
 pub fn settings_path(env: &Env, home: &str) -> String {
     env_value(env, "BFM_HARNESS_CONFIG")
-        .unwrap_or_else(|| path_join(&[&bfm_core::compat::state_dir(home), "harness.toml"]))
+        .unwrap_or_else(|| path_join(&[&bfm_engine::core::compat::state_dir(home), "harness.toml"]))
 }
 
 #[must_use]

@@ -2,11 +2,11 @@ use std::net::IpAddr;
 
 use crate::llm::openai::{OpenAiTransport, probe_chat_tools};
 use crate::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
-use bfm_core::scrub::scrub_text;
-use bfm_service::config::Config;
-use bfm_service::config::ingest::model_for;
-use bfm_service::doctor::{is_throttle_message, sustained_rate_line};
-use bfm_service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};
+use bfm_engine::core::scrub::scrub_text;
+use bfm_engine::service::config::Config;
+use bfm_engine::service::config::ingest::model_for;
+use bfm_engine::service::doctor::{is_throttle_message, sustained_rate_line};
+use bfm_engine::service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};
 use serde_json::Value;
 use url::Url;
 
@@ -93,7 +93,7 @@ pub struct Deps<'a> {
 }
 
 pub fn items(cfg: &Config) -> Vec<Item> {
-    let base = bfm_service::config::effective(cfg);
+    let base = bfm_engine::service::config::effective(cfg);
     let mut out: Vec<Item> = Vec::new();
     for job in [Job::Extraction, Job::Judge] {
         let target = Target::Text {
@@ -335,7 +335,7 @@ async fn text_route(cfg: &Config, i: &Item, model: &str, deps: &Deps<'_>) -> Out
     }
     let mut said = "answered the structured task".to_owned();
     if probes_tools(i) {
-        bfm_service::tls::install_crypto_provider();
+        bfm_engine::service::tls::install_crypto_provider();
         let t = match OpenAiTransport::connect(&c.llm_base_url, c.llm_api_key.clone()) {
             Ok(t) => t,
             Err(e) => return fail(Kind::Config, &e.message),

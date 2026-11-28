@@ -1,7 +1,7 @@
 use std::io::Read as _;
 use std::time::Duration;
 
-use bfm_service::config::Config;
+use bfm_engine::service::config::Config;
 use serde_json::{Value, json};
 
 use crate::args::{last_of, parse_long};

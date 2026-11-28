@@ -1,8 +1,8 @@
-use bfm_service::backup::{
+use bfm_engine::service::backup::{
     default_zone, expired, expired_archive, list_snapshots, open_sink, orphans,
 };
-use bfm_service::config::{Config, load_config_file};
-use bfm_store::backup::SharedSink;
+use bfm_engine::service::config::{Config, load_config_file};
+use bfm_engine::store::backup::SharedSink;
 
 use crate::args::{last_of, parse_long};
 use crate::commands::service::{installed, old_plist_path};
@@ -15,7 +15,7 @@ pub mod bundle;
 pub mod schedule;
 pub mod side;
 
-use bfm_service::backup::verify::{compare, digest};
+use bfm_engine::service::backup::verify::{compare, digest};
 use bundle::{Manifest, TmpDir, fetch, fetch_dump, manifest};
 use side::{Side, open_side, source_of};
 
@@ -169,9 +169,9 @@ pub async fn prune(
     }
     let mut archive = Vec::new();
     for prefix in [
-        bfm_service::backup::INGEST_LOG,
-        bfm_service::backup::EARLIER_ARCHIVE[0],
-        bfm_service::backup::EARLIER_ARCHIVE[1],
+        bfm_engine::service::backup::INGEST_LOG,
+        bfm_engine::service::backup::EARLIER_ARCHIVE[0],
+        bfm_engine::service::backup::EARLIER_ARCHIVE[1],
     ] {
         archive.extend(
             sink.list(&format!("{prefix}/"))

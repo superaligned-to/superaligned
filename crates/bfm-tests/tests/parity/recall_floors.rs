@@ -20,12 +20,12 @@
 //! to every candidate and the instant the run is pinned to cannot move the
 //! ranking; the lane pins the recorded instant anyway.
 
-use bfm_core::graph::store::{build_view, live_corpus};
-use bfm_core::graph::traverse::TraversalOptions;
-use bfm_core::search::local::LocalSearchBackend;
-use bfm_core::source::MapSource;
-use bfm_core::types::{MemoryFile, MemoryFrontmatter};
-use bfm_memory::recall::{RecallDeps, RecallRequest, recall};
+use bfm_engine::core::graph::store::{build_view, live_corpus};
+use bfm_engine::core::graph::traverse::TraversalOptions;
+use bfm_engine::core::search::local::LocalSearchBackend;
+use bfm_engine::core::source::MapSource;
+use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter};
+use bfm_engine::memory::recall::{RecallDeps, RecallRequest, recall};
 use serde_json::Value;
 
 const QUERIES: &str = include_str!("../../../../fixtures/parity/queries.json");
@@ -166,7 +166,7 @@ struct QueryOutcome {
 fn run_query(
     source: &MapSource,
     query: &str,
-    graph: Option<&bfm_core::graph::traverse::GraphView>,
+    graph: Option<&bfm_engine::core::graph::traverse::GraphView>,
     graph_options: Option<&TraversalOptions>,
 ) -> QueryOutcome {
     let mut search = LocalSearchBackend::new(source);

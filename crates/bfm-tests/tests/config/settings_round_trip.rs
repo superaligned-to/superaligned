@@ -1,8 +1,8 @@
 //! The settings description never shows a secret.
 
-use bfm_core::compat::Env;
-use bfm_service::config::parse_config;
-use bfm_service::settings::describe_settings;
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::settings::describe_settings;
 use bfm_tests::temp_dir;
 use serde_json::Value;
 
@@ -27,7 +27,7 @@ async fn settings_description_masks_secrets() {
     );
     let config =
         parse_config(&raw, &Env::new(), FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
-    let access = bfm_core::access::Access::full("test");
+    let access = bfm_engine::core::access::Access::full("test");
     let permit = access.catalog_permit().unwrap_or_else(|e| panic!("{e}"));
     let view = describe_settings(permit, &config)
         .await

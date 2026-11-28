@@ -1,11 +1,13 @@
 #![recursion_limit = "256"]
 
-use bfm_core::access::{Access, Actor, CatalogScopes, Erase, Grants, GraphName, Scope, Scopes};
-use bfm_core::temporal::iso_instant;
-use bfm_service::audit::{AUDIT_TAIL, read_audit_tail};
-use bfm_service::correction::ledger::{CorrectionEvent, write_correction};
-use bfm_service::service::{Clock, WriteRequest};
-use bfm_store::port::{MemoryPatch, StorageLike};
+use bfm_engine::core::access::{
+    Access, Actor, CatalogScopes, Erase, Grants, GraphName, Scope, Scopes,
+};
+use bfm_engine::core::temporal::iso_instant;
+use bfm_engine::service::audit::{AUDIT_TAIL, read_audit_tail};
+use bfm_engine::service::correction::ledger::{CorrectionEvent, write_correction};
+use bfm_engine::service::service::{Clock, WriteRequest};
+use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::open_bench;
 use bfm_tests::temp_dir;
 use serde_json::{Value, json};
@@ -118,20 +120,20 @@ async fn memory_service_erase_node_requires_erase_scope_leaves_tombstone_and_wri
 async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
     use std::sync::Arc;
 
-    use bfm_core::compat::Env;
-    use bfm_core::search::port::SearchHit;
-    use bfm_core::source_turn::SourceTurn;
-    use bfm_service::audit::{AuditEntry, append_audit_strict};
-    use bfm_service::config::parse_config;
-    use bfm_service::correction::ledger::{CorrectionSnapshot, read_corrections};
-    use bfm_service::ingest_log::{LogEntry, append_log_entry, read_log};
-    use bfm_service::recall::log::{
+    use bfm_engine::core::compat::Env;
+    use bfm_engine::core::search::port::SearchHit;
+    use bfm_engine::core::source_turn::SourceTurn;
+    use bfm_engine::service::audit::{AuditEntry, append_audit_strict};
+    use bfm_engine::service::config::parse_config;
+    use bfm_engine::service::correction::ledger::{CorrectionSnapshot, read_corrections};
+    use bfm_engine::service::ingest_log::{LogEntry, append_log_entry, read_log};
+    use bfm_engine::service::recall::log::{
         RecallLogEntry, RecallParams, RecordedWalk, append_recall_entry, read_recall_log,
     };
-    use bfm_service::service::{MemoryService, ServiceDeps};
-    use bfm_service::sources;
-    use bfm_store::registry::vector_store_at;
-    use bfm_store::vectors::{Owner, SpaceHeader as DbSpace, VectorRow};
+    use bfm_engine::service::service::{MemoryService, ServiceDeps};
+    use bfm_engine::service::sources;
+    use bfm_engine::store::registry::vector_store_at;
+    use bfm_engine::store::vectors::{Owner, SpaceHeader as DbSpace, VectorRow};
 
     let dir = temp_dir("memory-service-erase-complete-");
     let storage = Arc::new(dir.storage());

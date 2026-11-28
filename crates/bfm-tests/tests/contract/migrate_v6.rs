@@ -6,32 +6,36 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bfm_core::entity_alias::{build_alias_table, parse_alias_entries};
-use bfm_core::graph::store::GraphStore;
-use bfm_core::namespaces::NAMESPACE;
-use bfm_core::search::port::SearchHit;
-use bfm_core::source::MapSource;
-use bfm_core::types::{MemoryFile, MemoryFrontmatter};
-use bfm_core::vocab::Vocabulary;
-use bfm_memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width};
-use bfm_memory::service::{RecallOverrides, graph_options_of, recall_settings};
-use bfm_service::backup::{list_snapshots, open_postgres_for};
-use bfm_service::config::{Config, parse_config};
-use bfm_service::embeddings::Embeddings;
-use bfm_service::entity_alias::{read_alias_log, read_alias_table_for_namespaces};
-use bfm_service::profile::{compile, default_profile};
-use bfm_service::service::{ArmedSearch, Clock, GraphServices, ServiceDeps, arm_one, snapshot};
-use bfm_store::backup::{FsSink, SharedSink};
-use bfm_store::port::{StateStore as _, StorageLike as _};
-use bfm_store::postgres::{Graphs, PostgresOptions};
-use bfm_store::postgres_vectors::ensure_vector_schema;
-use bfm_store::registry::{AnyStateStore, bind_state_store};
-use bfm_store::schema::{
+use bfm_engine::core::entity_alias::{build_alias_table, parse_alias_entries};
+use bfm_engine::core::graph::store::GraphStore;
+use bfm_engine::core::namespaces::NAMESPACE;
+use bfm_engine::core::search::port::SearchHit;
+use bfm_engine::core::source::MapSource;
+use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter};
+use bfm_engine::core::vocab::Vocabulary;
+use bfm_engine::memory::recall::{
+    RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
+};
+use bfm_engine::memory::service::{RecallOverrides, graph_options_of, recall_settings};
+use bfm_engine::service::backup::{list_snapshots, open_postgres_for};
+use bfm_engine::service::config::{Config, parse_config};
+use bfm_engine::service::embeddings::Embeddings;
+use bfm_engine::service::entity_alias::{read_alias_log, read_alias_table_for_namespaces};
+use bfm_engine::service::profile::{compile, default_profile};
+use bfm_engine::service::service::{
+    ArmedSearch, Clock, GraphServices, ServiceDeps, arm_one, snapshot,
+};
+use bfm_engine::store::backup::{FsSink, SharedSink};
+use bfm_engine::store::port::{StateStore as _, StorageLike as _};
+use bfm_engine::store::postgres::{Graphs, PostgresOptions};
+use bfm_engine::store::postgres_vectors::ensure_vector_schema;
+use bfm_engine::store::registry::{AnyStateStore, bind_state_store};
+use bfm_engine::store::schema::{
     CREATE_SCHEMA_VERSION_TABLE, DEFAULT_GRAPH, INSERT_SCHEMA_VERSION, VERSION_1_STATEMENTS,
     VERSION_2_STATEMENTS, VERSION_3_STATEMENTS, VERSION_4_STATEMENTS, VERSION_5_STATEMENTS,
     VERSION_6_STATEMENTS,
 };
-use bfm_store::vectors::AnyVectorStore;
+use bfm_engine::store::vectors::AnyVectorStore;
 use bfm_tests::recall_bench::{HashEmbeddings, hash_vector};
 use serde_json::{Map, Value, json};
 
@@ -43,11 +47,11 @@ const NOW_MS: f64 = 1_781_492_400_000.0;
 fn cfg_for(url: &str, data_dir: &Path, backup_dir: &Path) -> Config {
     let mut cfg = parse_config(
         &Value::Object(Map::new()),
-        &bfm_core::compat::Env::new(),
+        &bfm_engine::core::compat::Env::new(),
         "/home/x",
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    cfg.storage_driver = bfm_service::config::StorageDriver::Postgres;
+    cfg.storage_driver = bfm_engine::service::config::StorageDriver::Postgres;
     cfg.database_url = Some(url.to_owned());
     cfg.data_dir = data_dir.to_string_lossy().into_owned();
     cfg.backup_dir = Some(backup_dir.to_string_lossy().into_owned());
@@ -245,7 +249,7 @@ async fn create_v6_fixture(
         ))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let space_id = bfm_service::embeddings::make_space(MODEL, f64::from(DIMS), None)
+    let space_id = bfm_engine::service::embeddings::make_space(MODEL, f64::from(DIMS), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     client
@@ -297,7 +301,7 @@ async fn recall_v6_baseline(
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .get(0);
-    let space_id = bfm_service::embeddings::make_space(MODEL, f64::from(DIMS), None)
+    let space_id = bfm_engine::service::embeddings::make_space(MODEL, f64::from(DIMS), None)
         .unwrap_or_else(|e| panic!("{e}"))
         .id;
     let sw = seed_width(limit, settings.budget_tokens as i64).max(0) as usize;
@@ -398,7 +402,7 @@ async fn recall_v6_baseline(
 async fn recall_v7_migrated(
     vocab: &Vocabulary,
     data_dir: &Path,
-    storage: &bfm_store::postgres::PostgresStorage,
+    storage: &bfm_engine::store::postgres::PostgresStorage,
     queries: &[&str],
 ) -> Vec<RecallResult> {
     let emb_impl = HashEmbeddings::new(MODEL, DIMS as u32).unwrap_or_else(|e| panic!("{e}"));
@@ -459,7 +463,7 @@ async fn recall_v7_migrated(
 
 #[tokio::test]
 async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
-    let Some(url) = bfm_core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+    let Some(url) = bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };

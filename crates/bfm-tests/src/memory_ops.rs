@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::{TempDir, memory_frontmatter_entries, temp_dir};
-use bfm_core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
-use bfm_store::port::{MemoryPatch, StorageLike, StoreError};
-use bfm_store::postgres::PostgresStorage;
+use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
+use bfm_engine::store::port::{MemoryPatch, StorageLike, StoreError};
+use bfm_engine::store::postgres::PostgresStorage;
 use serde_json::Value;
 
 pub const FIXTURE: &str = include_str!("../../../fixtures/curation/memory-ops-cases.json");
@@ -56,7 +56,7 @@ pub fn canonical(val: &Value) -> Value {
             sorted.sort_by(|a, b| a.0.cmp(&b.0));
             Value::Object(sorted.into_iter().collect())
         }
-        Value::Number(n) => bfm_core::json::num(n.as_f64().unwrap_or_default()),
+        Value::Number(n) => bfm_engine::core::json::num(n.as_f64().unwrap_or_default()),
         other => other.clone(),
     }
 }
@@ -103,13 +103,13 @@ pub async fn seed_all<S: StorageLike>(storage: &S, seeds: &[Value]) {
 }
 
 pub async fn put_file(dir: &Path, rel: &str, body: &str) {
-    bfm_store::registry::write_state_file(&dir.join(rel), body)
+    bfm_engine::store::registry::write_state_file(&dir.join(rel), body)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
 pub async fn file_bytes(dir: &Path, rel: &str) -> Value {
-    match bfm_store::registry::read_state(&dir.join(rel)).await {
+    match bfm_engine::store::registry::read_state(&dir.join(rel)).await {
         Ok(Some(body)) => Value::String(body),
         _ => Value::Null,
     }

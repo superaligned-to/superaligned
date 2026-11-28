@@ -2,13 +2,15 @@
 
 use std::sync::Arc;
 
-use bfm_core::access::{Access, GraphName, LOCAL};
-use bfm_core::compat::Env;
-use bfm_service::agent_identity::AgentIdentity;
-use bfm_service::config::parse_config;
-use bfm_service::sanitize::never_store_rule;
-use bfm_service::service::{Clock, Fault, MemoryService, ServiceCode, ServiceDeps, WriteRequest};
-use bfm_store::port::StorageLike;
+use bfm_engine::core::access::{Access, GraphName, LOCAL};
+use bfm_engine::core::compat::Env;
+use bfm_engine::service::agent_identity::AgentIdentity;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::service::sanitize::never_store_rule;
+use bfm_engine::service::service::{
+    Clock, Fault, MemoryService, ServiceCode, ServiceDeps, WriteRequest,
+};
+use bfm_engine::store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
 use serde_json::{Value, json};
@@ -43,7 +45,7 @@ async fn links_of(bench: &Bench, id: &str) -> Value {
 #[tokio::test]
 async fn added_links_close_a_cycle_in_the_stored_graph_and_repeat_as_a_no_op() {
     let dir = temp_dir("memory-add-links-");
-    let iso = bfm_core::temporal::iso_instant(NOW_MS).unwrap_or_default();
+    let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
     let bench = open_bench(dir.path(), NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"));

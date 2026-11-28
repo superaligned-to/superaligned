@@ -3,10 +3,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ENGINE_CRATES = ["bfm-core", "bfm-store", "bfm-service"];
+export const ENGINE_MODS = [
+  "crates/bfm-engine/src/core",
+  "crates/bfm-engine/src/store",
+  "crates/bfm-engine/src/service",
+];
 
 export const FORBIDDEN = [
   /\bbfm_worker\b/,
+  /\bcrate::llm\b/,
   /\bLlmClient\b/,
   /\bcreate_llm_client\b/,
   /\bmod\s+llm\b/,
@@ -33,14 +38,9 @@ function walk(dir, acc) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const hits = ENGINE_CRATES.flatMap((name) => {
-    const dir = join(root, "crates", name);
-    const manifest = join(dir, "Cargo.toml");
-    return [
-      ...findManifestDeps(relative(root, manifest), readFileSync(manifest, "utf8")),
-      ...walk(dir, []).flatMap((f) => findImports(relative(root, f), readFileSync(f, "utf8"))),
-    ];
-  });
+  const hits = ENGINE_MODS.flatMap((dir) =>
+    walk(join(root, dir), []).flatMap((f) => findImports(relative(root, f), readFileSync(f, "utf8"))),
+  );
   if (hits.length > 0) {
     for (const h of hits) console.error(`check:engine-imports  ${h} reaches the worker or the LLM client`);
     process.exit(1);
