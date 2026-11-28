@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::connectors::{ConnectorUnit, Origin, SourceConnector, deserialize_origin};
+use crate::connectors::{
+    ConnectorUnit, Origin, SourceConnector, deserialize_origin, merge_origin, resolve_at,
+    unwrap_work_body,
+};
 use crate::queue::QueueItem;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -71,22 +74,18 @@ impl SourceConnector for AgentSessionConnector {
 
     fn decode(&self, item: &QueueItem) -> Result<Vec<ConnectorUnit>, String> {
         if item.kind == "session" {
-            let parsed: SessionPayload = serde_json::from_str(&item.payload)
-                .map_err(|e| format!("invalid session payload JSON: {e}"))?;
+            let (parsed, top_origin, top_at) =
+                unwrap_work_body::<SessionPayload>(&item.payload, "session")?;
             if parsed.turns.is_empty() {
                 return Ok(Vec::new());
             }
             let session_key = resolve_session_key(&parsed.session_key, item.session.as_deref());
-            let origin = resolve_origin(parsed.origin, item.actor.as_deref());
+            let origin = merge_origin(parsed.origin, top_origin, item.actor.as_deref());
             let base_id = item
                 .external_id
                 .clone()
                 .unwrap_or_else(|| format!("q-{}", item.id));
-            let fallback_at = if parsed.at.is_empty() {
-                item.at.clone()
-            } else {
-                parsed.at
-            };
+            let fallback_at = resolve_at(parsed.at, top_at, &item.at);
 
             let mut units = Vec::with_capacity(parsed.turns.len());
             for (idx, turn) in parsed.turns.into_iter().enumerate() {
@@ -120,19 +119,17 @@ impl SourceConnector for AgentSessionConnector {
             return Ok(units);
         }
 
-        let mut payload: TurnPayload = serde_json::from_str(&item.payload)
-            .map_err(|e| format!("invalid queue payload JSON: {e}"))?;
+        let (mut payload, top_origin, top_at) =
+            unwrap_work_body::<TurnPayload>(&item.payload, "turn")?;
         payload.session_key = resolve_session_key(&payload.session_key, item.session.as_deref());
-        if payload.at.is_empty() {
-            payload.at = item.at.clone();
-        }
+        payload.at = resolve_at(payload.at, top_at, &item.at);
         if payload.observation_id.is_empty() {
             payload.observation_id = item
                 .external_id
                 .clone()
                 .unwrap_or_else(|| format!("q-{}", item.id));
         }
-        payload.origin = resolve_origin(payload.origin, item.actor.as_deref());
+        payload.origin = merge_origin(payload.origin, top_origin, item.actor.as_deref());
 
         let mut provenance = BTreeMap::new();
         provenance.insert("source".to_owned(), json!("agent-session"));
@@ -164,15 +161,6 @@ fn resolve_session_key(payload_session: &str, item_session: Option<&str>) -> Str
         return s.to_owned();
     }
     "default".to_owned()
-}
-
-fn resolve_origin(mut origin: Origin, item_actor: Option<&str>) -> Origin {
-    if origin.token.is_empty()
-        && let Some(actor) = item_actor
-    {
-        origin.token = actor.to_owned();
-    }
-    origin
 }
 
 #[cfg(test)]
@@ -224,5 +212,31 @@ mod tests {
         assert_eq!(units[1].observation_id, "ext-42:t1");
         assert!(units[0].record_source_turn);
         assert_eq!(units[0].origin.token, "tok-ada");
+    }
+
+    #[test]
+    fn decodes_wrapped_turn_payload_with_top_origin_and_at() {
+        let item = sample_item(
+            "turn",
+            json!({
+                "origin": { "principal": "ada", "token": "tok-ada" },
+                "at": "2026-11-28T10:15:00Z",
+                "body": {
+                    "sessionKey": "sess-wrapped",
+                    "role": "user",
+                    "content": "Ship the release checklist"
+                }
+            }),
+        );
+        let units = AgentSessionConnector
+            .decode(&item)
+            .unwrap_or_else(|e| panic!("decode wrapped turn: {e}"));
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].session_key, "sess-wrapped");
+        assert_eq!(units[0].content, "Ship the release checklist");
+        assert_eq!(units[0].at, "2026-11-28T10:15:00Z");
+        assert_eq!(units[0].origin.token, "tok-ada");
+        assert_eq!(units[0].origin.principal, "ada");
+        assert!(units[0].record_source_turn);
     }
 }

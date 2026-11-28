@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
-use bfm_tests::http_bridge::{Stub, boot, exchange, fixture, local_auth, parse, server_cfg, wire};
+use bfm_tests::http_bridge::{Stub, boot, exchange, local_auth, parse, server_cfg, wire};
 
 #[tokio::test]
 async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
-    let doc = fixture();
-    let live = boot(local_auth(), Arc::new(Stub), server_cfg(&doc)).await;
+    let live = boot(local_auth(), Arc::new(Stub), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let foreign_host = serde_json::json!({
@@ -84,8 +83,7 @@ async fn host_content_type_json_and_non_api_path_guards_are_preserved() {
 
 #[tokio::test]
 async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
-    let doc = fixture();
-    let live = boot(local_auth(), Arc::new(Stub), server_cfg(&doc)).await;
+    let live = boot(local_auth(), Arc::new(Stub), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let bodiless_delete = serde_json::json!({
@@ -131,8 +129,7 @@ async fn a_content_type_is_required_only_when_a_request_carries_a_body() {
 
 #[tokio::test]
 async fn a_browser_origin_passes_only_when_it_is_the_server_itself() {
-    let doc = fixture();
-    let live = boot(local_auth(), Arc::new(Stub), server_cfg(&doc)).await;
+    let live = boot(local_auth(), Arc::new(Stub), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
     let from = |origin: &str| {
         serde_json::json!({
@@ -205,9 +202,8 @@ async fn a_panic_in_a_handler_answers_the_same_500_shape() {
     }
     bfm_engine::core::log::set_sink(Some(sink));
 
-    let doc = fixture();
     let backend = Arc::new(Panics(Stub));
-    let live = boot(local_auth(), backend, server_cfg(&doc)).await;
+    let live = boot(local_auth(), backend, server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
     let spec = serde_json::json!({
         "method": "GET", "target": "/v1/health", "headers": [["Host", "{host}"]]

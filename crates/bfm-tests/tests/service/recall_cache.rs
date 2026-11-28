@@ -58,7 +58,6 @@ fn prompt(text: &str) -> Prompt {
     Prompt {
         text: text.to_owned(),
         overrides: RecallOverrides::default(),
-        selected: Vec::new(),
     }
 }
 

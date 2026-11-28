@@ -354,11 +354,10 @@ async fn aclp_endpoint_serves_through_pipeline() {
             .local_addr()
             .unwrap_or_else(|error| panic!("{error}"))
     );
-    let doc = bfm_tests::http_bridge::fixture();
     let server = std::sync::Arc::new(bfm_engine::server::Server::new(
         bfm_engine::server::LocalAuth::new(),
         std::sync::Arc::new(NoTools),
-        bfm_tests::http_bridge::server_cfg(&doc),
+        bfm_tests::http_bridge::server_cfg(),
     ));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(bfm_engine::server::aclp::serve(

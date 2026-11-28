@@ -12,7 +12,6 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
-use crate::repo_root;
 use bfm_engine::core::json::{obj, s};
 
 pub struct Stub;
@@ -70,18 +69,12 @@ impl Backend for Stub {
     }
 }
 
-pub fn fixture() -> Value {
-    let path = repo_root().join("fixtures/wire/http-transport-cases.json");
-    let text =
-        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
-}
-
-pub fn server_cfg(doc: &Value) -> ServerCfg {
+#[must_use]
+pub fn server_cfg() -> ServerCfg {
     let raw = obj(vec![
         ("data_dir", s("/tmp/memory-http-bridge")),
         ("auth_mode", s("tokens")),
-        ("public_url", doc["publicUrl"].clone()),
+        ("public_url", s("http://memory.test:8787")),
     ]);
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {

@@ -3,7 +3,6 @@ use crate::core::access::{Access, CatalogScope, Denied, GraphName, Scope};
 pub const MAX_BODY: usize = 1_000_000;
 
 pub const HEALTHZ_PRODUCT: &str = "bfm";
-pub const OLD_HEALTHZ_PRODUCT: &str = "memory";
 
 /// What a caller must hold for a route or an MCP tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

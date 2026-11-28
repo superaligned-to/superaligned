@@ -11,12 +11,9 @@ pub const EVENTS: [&str; 4] = [
     "tool.finished",
 ];
 pub const SERVER: &str = "bfm";
-pub const OLD_SERVER: &str = "memory";
 
 pub fn ours(rows: &[Row]) -> Option<&Row> {
-    rows.iter()
-        .find(|r| r.name == SERVER)
-        .or_else(|| rows.iter().find(|r| r.name == OLD_SERVER))
+    rows.iter().find(|r| r.name == SERVER)
 }
 
 const NEED: &str = "ACLP hooks need Node.js 22+ and either the aclp CLI (npm i -g @superaligned/aclp) or npx on PATH";
@@ -174,10 +171,6 @@ pub fn probe(
     }
 }
 
-pub fn remove_argv(base: &[String]) -> Vec<String> {
-    cmd(base, &["server", "remove", OLD_SERVER])
-}
-
 pub fn add_argv(
     base: &[String],
     cur: Option<&Row>,
@@ -277,7 +270,6 @@ pub fn connect(
     let listed = run(&list_argv(base)).map_err(|e| format!("aclp server list failed: {e}"))?;
     let rows = servers(&listed).ok_or("aclp server list gave no JSON")?;
     let cur = ours(&rows);
-    let legacy = rows.iter().any(|r| r.name == OLD_SERVER);
     match add_argv(base, cur, harness, url) {
         None => out.push(format!(
             "BFM is already registered with aclp for {harness} at {url}"
@@ -290,15 +282,6 @@ pub fn connect(
                 )
             })?;
             out.push(format!("registered BFM with aclp for {harness} at {url}"));
-        }
-    }
-    if legacy {
-        match run(&remove_argv(base)) {
-            Ok(_) => out.push(format!("removed the earlier {OLD_SERVER} registration")),
-            Err(e) => out.push(format!(
-                "the earlier {OLD_SERVER} registration is still there ({e}); remove it with: {}",
-                shown(&remove_argv(base))
-            )),
         }
     }
     Ok(out)
@@ -401,31 +384,6 @@ mod tests {
             out.iter()
                 .any(|l| l.contains("registered BFM with aclp for codex"))
         );
-    }
-
-    #[test]
-    fn an_earlier_memory_registration_is_re_registered_as_bfm_and_removed() {
-        let legacy = LIST.replace("\"bfm\"", "\"memory\"");
-        let seen = RefCell::new(Vec::new());
-        let run = |argv: &[String]| -> Result<String, String> {
-            seen.borrow_mut().push(argv.join(" "));
-            Ok(if argv.contains(&"list".to_owned()) {
-                legacy.clone()
-            } else {
-                String::new()
-            })
-        };
-        let out = connect(&run, &b(), "codex", Some(URL)).unwrap_or_default();
-        let seen = seen.borrow();
-        assert_eq!(seen.len(), 4, "{seen:?}");
-        assert_eq!(
-            seen[2],
-            "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex --events session.started"
-        );
-        assert_eq!(seen[3], "aclp server remove memory");
-        assert!(out.iter().any(|l| l.contains("removed the earlier memory")));
-        let rows = servers(&legacy).unwrap_or_default();
-        assert_eq!(ours(&rows).map(|r| r.name.as_str()), Some("memory"));
     }
 
     #[test]

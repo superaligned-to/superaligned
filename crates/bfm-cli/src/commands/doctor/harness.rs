@@ -8,7 +8,6 @@ pub struct Install<'a> {
     pub home: &'a str,
     pub env: &'a Env,
     pub read: &'a dyn Fn(&str) -> Option<String>,
-    pub executable: &'a dyn Fn(&str) -> bool,
 }
 
 const OPENCLAW_FILES: [&str; 3] = ["index.mjs", "package.json", "openclaw.plugin.json"];
@@ -115,8 +114,4 @@ fn check_aclp(i: &Install, hs: &[&&str], out: &mut Vec<String>, err: &mut Vec<St
             }
         }
     }
-}
-
-pub fn is_executable(p: &str) -> bool {
-    crate::platform::is_executable(std::path::Path::new(p))
 }

@@ -51,7 +51,7 @@ fn status_for(hs: &[&str]) -> String {
     let rows: Vec<String> = hs
         .iter()
         .map(|h| {
-            format!(r#"{{"harness":"{h}","installed":true,"partial":false,"servers":["memory"]}}"#)
+            format!(r#"{{"harness":"{h}","installed":true,"partial":false,"servers":["bfm"]}}"#)
         })
         .collect();
     format!("[{}]", rows.join(","))
@@ -61,7 +61,7 @@ fn list_for(hs: &[&str], events: &[&str]) -> String {
     let h: Vec<String> = hs.iter().map(|x| format!("\"{x}\"")).collect();
     let e: Vec<String> = events.iter().map(|x| format!("\"{x}\"")).collect();
     format!(
-        r#"[{{"name":"memory","endpoint":"http://127.0.0.1:8788/aclp","harnesses":[{}],"events":[{}],"requests":[],"auth":{{"type":"none"}}}}]"#,
+        r#"[{{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":[{}],"events":[{}],"requests":[],"auth":{{"type":"none"}}}}]"#,
         h.join(","),
         e.join(",")
     )
@@ -84,15 +84,14 @@ fn set_aclp(deps: &mut HarnessProbe<Fake>, status: String, list: String) {
     });
 }
 
-const STATUS: &str = "┌  aclp\n[{\"harness\":\"claude-code\",\"installed\":true,\"partial\":false,\"servers\":[\"memory\"]},{\"harness\":\"codex\",\"installed\":false,\"partial\":false,\"servers\":[]}]\n└  Done\n";
-const LIST: &str = "[{\"name\":\"memory\",\"endpoint\":\"http://127.0.0.1:8788/aclp\",\"harnesses\":[\"claude-code\"],\"events\":[\"session.started\",\"session.ended\",\"input.submitted\",\"tool.finished\"],\"requests\":[\"input.submitted\"],\"auth\":{\"type\":\"none\"}}]";
+const STATUS: &str = "┌  aclp\n[{\"harness\":\"claude-code\",\"installed\":true,\"partial\":false,\"servers\":[\"bfm\"]},{\"harness\":\"codex\",\"installed\":false,\"partial\":false,\"servers\":[]}]\n└  Done\n";
+const LIST: &str = "[{\"name\":\"bfm\",\"endpoint\":\"http://127.0.0.1:8788/aclp\",\"harnesses\":[\"claude-code\"],\"events\":[\"session.started\",\"session.ended\",\"input.submitted\",\"tool.finished\"],\"requests\":[\"input.submitted\"],\"auth\":{\"type\":\"none\"}}]";
 
 fn probe(files: BTreeMap<String, String>, answer: Answer) -> HarnessProbe<Fake> {
     HarnessProbe {
         home: HOME.to_owned(),
         env: Env::new(),
         read_text: Box::new(move |p| files.get(p).cloned()),
-        executable: Box::new(|p| p == "/opt/memory/bin/memory"),
         aclp_base: Ok(vec!["aclp".to_owned()]),
         aclp_run: Box::new(|a| {
             Ok(if a.iter().any(|x| x == "status") {
@@ -305,7 +304,7 @@ async fn a_fresh_install_reports_its_aclp_hook_and_server() {
         "{text}"
     );
     assert!(
-        text.contains("aclp server (claude-code): memory at http://127.0.0.1:8788/aclp"),
+        text.contains("aclp server (claude-code): bfm at http://127.0.0.1:8788/aclp"),
         "{text}"
     );
 }
@@ -375,7 +374,7 @@ async fn a_registration_for_other_harnesses_does_not_cover_this_one() {
     assert!(
         r.err
             .iter()
-            .any(|l| l.contains("memory is not registered for claude-code")
+            .any(|l| l.contains("bfm is not registered for claude-code")
                 && l.contains("aclp server:")),
         "{:?}",
         r.err
@@ -393,7 +392,9 @@ async fn events_the_user_turned_off_are_a_warning_not_a_failure() {
     let r = run_harness_doctor_with(&deps).await;
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     assert!(
-        r.out.iter().any(|l| l.starts_with("warning: aclp server: memory is not shared session.ended, input.submitted, tool.finished")),
+        r.out.iter().any(|l| l.starts_with(
+            "warning: aclp server: bfm is not shared session.ended, input.submitted, tool.finished"
+        )),
         "{:?}",
         r.out
     );
@@ -433,16 +434,4 @@ async fn missing_aclp_tooling_is_a_warning() {
         "{:?}",
         r.out
     );
-}
-
-#[tokio::test]
-async fn a_legacy_harness_json_is_still_read_until_install_converts_it() {
-    let mut files = installed_files();
-    files.remove(&format!("{HOME}/.bfm/harness.toml"));
-    files.insert(
-        format!("{HOME}/.bfm/harness.json"),
-        r#"{"version":2,"url":"http://127.0.0.1:8081"}"#.to_owned(),
-    );
-    let r = run_harness_doctor_with(&probe(files, ok_answer())).await;
-    assert!(!r.err.join("\n").contains("carries no url"), "{:?}", r.err);
 }

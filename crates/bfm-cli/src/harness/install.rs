@@ -200,13 +200,6 @@ fn merge_mcp_servers(
             }
         }
         servers.insert(target, entry.clone());
-        if name == super::plan::MCP_NAME
-            && servers
-                .get(super::plan::OLD_MCP_NAME)
-                .is_some_and(is_current_mcp_client)
-        {
-            servers.shift_remove(super::plan::OLD_MCP_NAME);
-        }
     }
     Ok(write_path(
         existing.unwrap_or(&Map::new()),
@@ -274,24 +267,10 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
     }
 }
 
-fn retire_legacy_settings(path: &str) -> Result<Option<String>, InstallError> {
-    let Some(old) = super::settings::legacy_of(path) else {
-        return Ok(None);
-    };
-    if !Path::new(&old).exists() {
-        return Ok(None);
-    }
-    let kept = format!("{old}.migrated");
-    fs::rename(&old, &kept).map_err(|e| io_err(&old, e))?;
-    Ok(Some(format!(
-        "converted {old} to {path}; the old file is kept as {kept}"
-    )))
-}
-
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     if t.merge == Merge::Replace {
         write_atomic(&t.path, &t.contents, t.mode)?;
-        return retire_legacy_settings(&t.path);
+        return Ok(None);
     }
     let (existing, jsonc) = read_json_object(&t.path)?;
     let incoming = match serde_json::from_str::<Value>(&t.contents) {
@@ -325,11 +304,11 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     Ok(note)
 }
 
-pub fn apply(plan: &InstallPlan, home: &str, path: &str) -> Result<ApplyResult, InstallError> {
-    apply_with(plan, &|argv| run_command(argv, home, path))
+pub fn apply(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
+    apply_with(plan)
 }
 
-pub fn apply_with(plan: &InstallPlan, _run: Run) -> Result<ApplyResult, InstallError> {
+pub fn apply_with(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
@@ -426,28 +405,6 @@ mod tests {
             .into_iter()
             .collect(),
         )
-    }
-
-    #[test]
-    fn the_bfm_entry_replaces_the_earlier_memory_entry_it_owns() {
-        let foreign = server_entry("/usr/bin/other", &["mcp"]);
-        let existing = mcp_config(vec![
-            ("memory", bridge("/opt/memory/bin/memory")),
-            ("other", foreign.clone()),
-        ]);
-        let incoming = mcp_config(vec![("bfm", bridge("/opt/memory/bin/bfm"))]);
-        let merged =
-            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        let servers = merged
-            .get("mcpServers")
-            .and_then(Value::as_object)
-            .unwrap_or_else(|| panic!("no mcpServers"));
-        assert_eq!(servers.get("bfm"), Some(&bridge("/opt/memory/bin/bfm")));
-        assert_eq!(servers.get("memory"), None);
-        assert_eq!(servers.get("other"), Some(&foreign));
-        let again =
-            merge_mcp_servers(Some(&merged), &incoming).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(again, merged);
     }
 
     #[test]

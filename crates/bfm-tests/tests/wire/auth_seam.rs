@@ -5,7 +5,7 @@ use bfm_engine::server::reply::err_reply;
 use bfm_engine::server::routes::{Need, Route};
 use bfm_engine::server::transport::ParsedUrl;
 use bfm_engine::server::{Admitted, Auth, Backend, Call, Fail, Fut, Head, McpCall, Out, Reply};
-use bfm_tests::http_bridge::{boot, exchange, fixture, parse, server_cfg, wire};
+use bfm_tests::http_bridge::{boot, exchange, parse, server_cfg, wire};
 use serde_json::Value;
 
 const EXTRA_ROUTES: [Route; 3] = [
@@ -147,8 +147,7 @@ async fn request(port: u16, host: &str, spec: serde_json::Value) -> bfm_tests::h
 
 #[tokio::test]
 async fn auth_serves_its_claimed_paths_before_authentication() {
-    let doc = fixture();
-    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let status = request(
@@ -171,8 +170,7 @@ async fn auth_serves_its_claimed_paths_before_authentication() {
 
 #[tokio::test]
 async fn auth_refuses_unauthenticated_and_denied_callers() {
-    let doc = fixture();
-    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let anonymous = request(
@@ -217,8 +215,7 @@ async fn auth_refuses_unauthenticated_and_denied_callers() {
 
 #[tokio::test]
 async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
-    let doc = fixture();
-    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let live = boot(BearerAuth, Arc::new(WhoAmI), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
 
     let whoami = request(
@@ -288,8 +285,7 @@ async fn a_backend_serves_its_own_routes_with_the_admitted_principal() {
 
 #[tokio::test]
 async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
-    let doc = fixture();
-    let cold = boot(BearerAuth, Arc::new(Cold), server_cfg(&doc)).await;
+    let cold = boot(BearerAuth, Arc::new(Cold), server_cfg()).await;
     let host = format!("127.0.0.1:{}", cold.port);
     let get = |t: &'static str| serde_json::json!({"method": "GET", "target": t, "headers": [["Host", "{host}"]]});
 
@@ -299,7 +295,7 @@ async fn readyz_answers_without_a_credential_and_healthz_ignores_it() {
     let health = request(cold.port, &host, get("/healthz")).await;
     assert_eq!(health.status, 200);
 
-    let warm = boot(BearerAuth, Arc::new(WhoAmI), server_cfg(&doc)).await;
+    let warm = boot(BearerAuth, Arc::new(WhoAmI), server_cfg()).await;
     let host = format!("127.0.0.1:{}", warm.port);
     let res = request(warm.port, &host, get("/readyz")).await;
     assert_eq!(res.status, 200);

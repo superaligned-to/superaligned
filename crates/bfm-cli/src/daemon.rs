@@ -70,10 +70,7 @@ impl Ops for RealOps {
             let product = serde_json::from_str::<Value>(&body)
                 .ok()
                 .and_then(|v| v.get("product").and_then(Value::as_str).map(str::to_owned));
-            let ours = product.as_deref().is_some_and(|p| {
-                p == bfm_engine::server::routes::HEALTHZ_PRODUCT
-                    || p == bfm_engine::server::routes::OLD_HEALTHZ_PRODUCT
-            });
+            let ours = product.as_deref() == Some(bfm_engine::server::routes::HEALTHZ_PRODUCT);
             if status == 200 && ours {
                 Health::Answering
             } else {

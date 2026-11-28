@@ -3,11 +3,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::llm::{
+use bfm_engine::core::compat::Env;
+use bfm_engine::llm::{
     CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
     create_llm_client,
 };
-use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::embeddings::{EmbeddingError, EmbeddingSpace};
 

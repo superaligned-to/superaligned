@@ -8,7 +8,6 @@ pub mod dispatch;
 pub mod harness;
 pub mod http;
 pub mod install_paths;
-pub use bfm_engine::llm;
 pub mod mcp_bridge;
 pub use bfm_engine::pg as pg_embedded;
 pub mod platform;

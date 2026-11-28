@@ -21,16 +21,6 @@ pub enum Status {
 
 impl Status {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Claimed => "claimed",
-            Self::Done => "done",
-            Self::Failed => "failed",
-        }
-    }
-
-    #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "queued" => Some(Self::Queued),
@@ -183,11 +173,6 @@ impl WorkerStore {
             client,
             worker_schema: worker_schema.to_owned(),
         })
-    }
-
-    #[must_use]
-    pub fn worker_schema(&self) -> &str {
-        &self.worker_schema
     }
 
     /// Migrates pre-existing rows from `<engine_schema>.ingest_queue` into this

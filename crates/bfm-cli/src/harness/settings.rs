@@ -22,16 +22,6 @@ pub fn settings_path(env: &Env, home: &str) -> String {
         .unwrap_or_else(|| path_join(&[&bfm_engine::core::compat::state_dir(home), "harness.toml"]))
 }
 
-#[must_use]
-pub fn legacy_of(path: &str) -> Option<String> {
-    path.strip_suffix("harness.toml")
-        .map(|dir| format!("{dir}harness.json"))
-}
-
-pub fn read_text_or_legacy(path: &str, read: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    read(path).or_else(|| legacy_of(path).and_then(|old| read(&old)))
-}
-
 fn as_object(raw: Option<&str>) -> Map<String, Value> {
     let Some(raw) = raw else {
         return Map::new();
@@ -63,10 +53,6 @@ fn str_of(file: &Map<String, Value>, k: &str) -> Option<String> {
     }
 }
 
-pub fn parse_settings(env: &Env, raw: Option<&str>) -> HarnessSettings {
-    parse_settings_with(env, raw)
-}
-
 pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     let file = as_object(raw);
     let timeout = match env_value(env, "BFM_TIMEOUT_MS") {
@@ -89,12 +75,9 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
 }
 
 pub fn read_settings(env: &Env, home: &str) -> HarnessSettings {
-    let read = |p: &str| {
-        fs::read(p)
-            .ok()
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-    };
-    let raw = read_text_or_legacy(&settings_path(env, home), &read);
+    let raw = fs::read(settings_path(env, home))
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
     parse_settings_with(env, raw.as_deref())
 }
 
@@ -108,7 +91,7 @@ mod tests {
             Some("url = \"http://127.0.0.1:8787\"\naclp_url = \"http://127.0.0.1:8788/aclp\"\n");
 
         assert_eq!(
-            parse_settings(&Env::new(), raw).aclp_url.as_deref(),
+            parse_settings_with(&Env::new(), raw).aclp_url.as_deref(),
             Some("http://127.0.0.1:8788/aclp")
         );
 
@@ -119,49 +102,28 @@ mod tests {
             "http://127.0.0.1:9/aclp".to_owned(),
         );
         assert_eq!(
-            parse_settings(&env, raw).aclp_url.as_deref(),
+            parse_settings_with(&env, raw).aclp_url.as_deref(),
             Some("http://127.0.0.1:9/aclp")
         );
-        assert_eq!(parse_settings(&Env::new(), Some("")).aclp_url, None);
-    }
-
-    #[test]
-    fn a_legacy_json_file_still_parses() {
-        let raw = Some(
-            r#"{"url":"http://127.0.0.1:8787","aclpUrl":"http://127.0.0.1:8788/aclp","timeoutMs":5000}"#,
-        );
-        let parsed = parse_settings(&Env::new(), raw);
-
-        assert_eq!(
-            parsed.aclp_url.as_deref(),
-            Some("http://127.0.0.1:8788/aclp")
-        );
-        assert_eq!(parsed.timeout_ms, 5000);
-        assert_eq!(parsed.url.as_deref(), Some("http://127.0.0.1:8787"));
-    }
-
-    #[test]
-    fn the_legacy_path_sits_next_to_the_toml_one() {
-        assert_eq!(
-            legacy_of("/h/.bfm/harness.toml").as_deref(),
-            Some("/h/.bfm/harness.json")
-        );
-        assert_eq!(legacy_of("/custom/file.cfg"), None);
+        assert_eq!(parse_settings_with(&Env::new(), Some("")).aclp_url, None);
     }
 
     #[test]
     fn token_comes_from_file_unless_bfm_token_overrides_it() {
         let raw = Some("url = \"http://127.0.0.1:8787\"\ntoken = \"tok-file\"\n");
         assert_eq!(
-            parse_settings(&Env::new(), raw).token.as_deref(),
+            parse_settings_with(&Env::new(), raw).token.as_deref(),
             Some("tok-file")
         );
 
         let mut env = Env::new();
         env.insert("BFM_TOKEN".to_owned(), "  tok-env  ".to_owned());
-        assert_eq!(parse_settings(&env, raw).token.as_deref(), Some("tok-env"));
+        assert_eq!(
+            parse_settings_with(&env, raw).token.as_deref(),
+            Some("tok-env")
+        );
 
         env.insert("BFM_TOKEN".to_owned(), "   ".to_owned());
-        assert_eq!(parse_settings(&env, raw).token, None);
+        assert_eq!(parse_settings_with(&env, raw).token, None);
     }
 }

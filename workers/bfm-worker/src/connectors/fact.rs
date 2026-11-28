@@ -5,10 +5,7 @@
 //! directly in the queue as flat JSON objects. They bypass the LLM extractor
 //! and commit directly via `POST /v1/graphs/{graph}/mutate` (`BatchWrite`).
 
-use std::collections::BTreeMap;
-
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::connectors::{
     ConnectorUnit, Origin, SourceConnector, deserialize_origin, merge_origin, resolve_at,
@@ -136,34 +133,15 @@ impl SourceConnector for FactConnector {
         kind == "fact"
     }
 
-    fn decode(&self, item: &QueueItem) -> Result<Vec<ConnectorUnit>, String> {
-        let fact = Self::decode_fact(item)?;
-        let mut provenance = BTreeMap::new();
-        provenance.insert("source".to_owned(), json!("fact"));
-        provenance.insert("category".to_owned(), json!(fact.category));
-        if let Some(ref entity_ref) = fact.entity_ref {
-            provenance.insert("entity_ref".to_owned(), json!(entity_ref));
-        }
-        if let Some(importance) = fact.importance {
-            provenance.insert("importance".to_owned(), json!(importance));
-        }
-        Ok(vec![ConnectorUnit {
-            session_key: fact.session_key,
-            observation_id: fact.observation_id,
-            role: "fact".to_owned(),
-            content: fact.content,
-            at: fact.observed_at,
-            origin: fact.origin,
-            record_source_turn: false,
-            buffer_only: false,
-            document_ref: None,
-            provenance,
-        }])
+    fn decode(&self, _item: &QueueItem) -> Result<Vec<ConnectorUnit>, String> {
+        Err("fact items bypass extraction and must be decoded with FactConnector::decode_fact".to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::queue::Status;
 

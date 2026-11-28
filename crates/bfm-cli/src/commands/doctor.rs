@@ -1,8 +1,10 @@
-use crate::llm::select::{
+use bfm_engine::core::compat::Env;
+use bfm_engine::llm::select::{
     describe_provider, keyless_public_endpoint, provider_version, select_transport,
 };
-use crate::llm::{CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message};
-use bfm_engine::core::compat::Env;
+use bfm_engine::llm::{
+    CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
+};
 use bfm_engine::service::config::Config;
 use bfm_engine::service::doctor::{
     ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
@@ -12,7 +14,7 @@ use bfm_engine::service::embeddings::{EmbeddingConfig, create_embeddings, descri
 use serde_json::Value;
 use url::Url;
 
-use crate::harness::settings::{parse_settings, read_text_or_legacy, settings_path};
+use crate::harness::settings::{parse_settings_with, settings_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 use crate::sys::now_ms;
@@ -22,17 +24,15 @@ pub mod profiles;
 pub mod storage;
 
 use super::verify;
-use harness::{Install, check_install, is_executable};
+use harness::{Install, check_install};
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
-type Exists = Box<dyn Fn(&str) -> bool + Send + Sync>;
 type AclpRun = Box<dyn Fn(&[String]) -> Result<String, String> + Send + Sync>;
 
 pub struct HarnessProbe<F> {
     pub home: String,
     pub env: Env,
     pub read_text: Reader,
-    pub executable: Exists,
     pub aclp_base: Result<Vec<String>, String>,
     pub aclp_run: AclpRun,
     pub fetch: F,
@@ -51,7 +51,6 @@ pub fn real_harness_probe(
         home: home.to_owned(),
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
-        executable: Box::new(is_executable),
         aclp_base: crate::harness::aclp_cli::base(env),
         aclp_run: Box::new(move |a| crate::harness::install::run_command(a, &run_home, &path)),
         fetch,
@@ -104,7 +103,6 @@ pub async fn check_harness<F: ProbeFetch>(
         home: &deps.home,
         env: &deps.env,
         read: &read,
-        executable: &*deps.executable,
         aclp: &aclp,
     };
     let Some(mut failed) = check_install(&install, out, err) else {
@@ -114,10 +112,7 @@ pub async fn check_harness<F: ProbeFetch>(
     let selected = harness::installed(&install)
         .iter()
         .all(|h| crate::harness::aclp::IDS.contains(h));
-    let files = vec![(default, selected)];
-    for (configured, selected) in files {
-        failed |= check_bridge(deps, &configured, selected, out, err).await;
-    }
+    failed |= check_bridge(deps, &default, selected, out, err).await;
     failed
 }
 
@@ -134,10 +129,7 @@ async fn check_bridge<F: ProbeFetch>(
         env
     });
     let env = isolated_env.as_ref().unwrap_or(&deps.env);
-    let settings = parse_settings(
-        env,
-        read_text_or_legacy(configured, &|p| (deps.read_text)(p)).as_deref(),
-    );
+    let settings = parse_settings_with(env, (deps.read_text)(configured).as_deref());
     let Some(base) = settings.url.clone() else {
         err.push(format!(
             "bridge reachability: {configured} carries no url, so the bridge has nothing to call"

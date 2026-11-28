@@ -7,7 +7,6 @@ use crate::daemon::{Health, Ops, await_answer, server_log_path};
 use crate::result::CommandResult;
 
 pub const UNIT: &str = "bfm.service";
-pub const OLD_UNIT: &str = "memory.service";
 
 const START_TIMEOUT_MS: f64 = 30_000.0;
 
@@ -20,28 +19,12 @@ pub struct Linux<'a, O: Ops> {
     pub ops: &'a O,
 }
 
-pub fn unit_of(home: &str, unit: &str) -> String {
+pub fn unit_path(home: &str) -> String {
     Path::new(home)
         .join(".config/systemd/user")
-        .join(unit)
+        .join(UNIT)
         .to_string_lossy()
         .into_owned()
-}
-
-pub fn unit_path(home: &str) -> String {
-    unit_of(home, UNIT)
-}
-
-pub fn old_unit_path(home: &str) -> String {
-    unit_of(home, OLD_UNIT)
-}
-
-pub fn live_unit<O: Ops>(c: &Linux<'_, O>) -> &'static str {
-    if !Path::new(&unit_path(&c.home)).exists() && Path::new(&old_unit_path(&c.home)).exists() {
-        OLD_UNIT
-    } else {
-        UNIT
-    }
 }
 
 // systemd expands `%` specifiers everywhere and C escapes inside quotes.
@@ -174,11 +157,6 @@ async fn install<O: Ops>(
 
     let wrote = vec![format!("wrote {unit}")];
 
-    if Path::new(&old_unit_path(&c.home)).exists() {
-        let _ = systemctl(c, &["disable", "--now", OLD_UNIT]);
-        let _ = std::fs::remove_file(old_unit_path(&c.home));
-    }
-
     for step in [
         &["daemon-reload"][..],
         &["enable", UNIT],
@@ -222,10 +200,9 @@ async fn install<O: Ops>(
 }
 
 fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
-    let disabled = systemctl(c, &["disable", "--now", live_unit(c)]);
+    let disabled = systemctl(c, &["disable", "--now", UNIT]);
     let unit = unit_path(&c.home);
     let _ = std::fs::remove_file(&unit);
-    let _ = std::fs::remove_file(old_unit_path(&c.home));
     let _ = systemctl(c, &["daemon-reload"]);
 
     if disabled.status != Some(0) {
@@ -244,15 +221,13 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
 }
 
 async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    let unit = live_unit(c);
-
-    if !Path::new(&unit_of(&c.home, unit)).exists() {
+    if !Path::new(&unit_path(&c.home)).exists() {
         let msg = format!("{UNIT} is not installed. Run `bfm service install` first.");
 
         return res(1, Vec::new(), vec![msg]);
     }
 
-    let done = systemctl(c, &["restart", unit]);
+    let done = systemctl(c, &["restart", UNIT]);
 
     if done.status != Some(0) {
         return res(1, Vec::new(), vec![failed("restart", &done)]);
@@ -261,7 +236,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     if await_answer(cfg, c.ops, START_TIMEOUT_MS).await == Health::Answering {
         return res(
             0,
-            vec![format!("restarted {unit}"), listening(cfg)],
+            vec![format!("restarted {UNIT}"), listening(cfg)],
             Vec::new(),
         );
     }
@@ -273,12 +248,11 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         server_log_path(&cfg.data_dir)
     );
 
-    res(1, vec![format!("restarted {unit}")], vec![msg])
+    res(1, vec![format!("restarted {UNIT}")], vec![msg])
 }
 
 async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    let name = live_unit(c);
-    let unit = unit_of(&c.home, name);
+    let unit = unit_path(&c.home);
 
     if !Path::new(&unit).exists() {
         return res(
@@ -288,10 +262,10 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         );
     }
 
-    let active = systemctl(c, &["is-active", name]);
+    let active = systemctl(c, &["is-active", UNIT]);
     let state = active.stdout.trim().to_owned();
 
-    let pid = systemctl(c, &["show", name, "--property=MainPID", "--value"]);
+    let pid = systemctl(c, &["show", UNIT, "--property=MainPID", "--value"]);
     let pid = pid.stdout.trim().parse::<u64>().ok().filter(|p| *p > 0);
     let up = c
         .ops
@@ -299,9 +273,9 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         .await
         == Health::Answering;
     let headline = if up {
-        format!("{name} is running and answering")
+        format!("{UNIT} is running and answering")
     } else {
-        format!("{name} is not answering")
+        format!("{UNIT} is not answering")
     };
 
     let mut out = vec![

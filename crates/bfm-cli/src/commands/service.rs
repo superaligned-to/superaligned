@@ -8,7 +8,6 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub const LABEL: &str = "com.superaligned.bfm.server";
-pub const OLD_LABEL: &str = "com.superaligned.memory.server";
 pub const DAEMONS: &str = "/Library/LaunchDaemons";
 pub const BOOT_NOTE: &str = "BFM runs until the next reboot, then starts again when you log in to the desktop; run `sudo bfm service install --boot` to start it at boot";
 const POLL_MS: u64 = 100;
@@ -161,10 +160,6 @@ pub fn plist_path(home: &str) -> String {
     plist_of(home, LABEL)
 }
 
-pub fn old_plist_path(home: &str) -> String {
-    plist_of(home, OLD_LABEL)
-}
-
 pub fn daemon_path(dir: &str) -> String {
     Path::new(dir)
         .join(format!("{LABEL}.plist"))
@@ -302,12 +297,8 @@ pub fn locate(
 ) -> Option<(String, &'static str)> {
     ["system".to_owned(), gui(uid), user_domain(uid)]
         .into_iter()
-        .find_map(|d| {
-            [LABEL, OLD_LABEL]
-                .into_iter()
-                .find(|l| ok(&printed(run, &format!("{d}/{l}"))))
-                .map(|l| (d.clone(), l))
-        })
+        .find(|d| ok(&printed(run, &format!("{d}/{LABEL}"))))
+        .map(|d| (d, LABEL))
 }
 
 pub fn find<O: Ops>(c: &SvcCtx<'_, O>) -> Option<(String, &'static str)> {
@@ -341,10 +332,8 @@ pub async fn bootout_label<O: Ops>(c: &SvcCtx<'_, O>, domain: &str, label: &str)
 async fn bootout_agents<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
     let mut gone = true;
     for d in [gui(&c.uid), user_domain(&c.uid)] {
-        for l in [LABEL, OLD_LABEL] {
-            if loaded(c, &d, l) {
-                gone &= bootout_label(c, &d, l).await;
-            }
+        if loaded(c, &d, LABEL) {
+            gone &= bootout_label(c, &d, LABEL).await;
         }
     }
     gone
@@ -426,7 +415,6 @@ async fn install<O: Ops>(
             vec![format!("the previous {LABEL} did not unload in time")],
         );
     }
-    let _ = std::fs::remove_file(old_plist_path(&c.home));
     let domain = agent_domain(c);
     let boot = (c.run)(&["bootstrap".to_owned(), domain.clone(), plist.clone()]);
     if !ok(&boot) {
@@ -504,9 +492,7 @@ async fn install_boot<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>
             vec![format!("the agent {LABEL} did not unload in time")],
         );
     }
-    for p in [plist_path(&c.home), old_plist_path(&c.home)] {
-        let _ = std::fs::remove_file(p);
-    }
+    let _ = std::fs::remove_file(plist_path(&c.home));
     if loaded(c, "system", LABEL) && !bootout_label(c, "system", LABEL).await {
         return res(
             1,
@@ -565,7 +551,7 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
         gone &= bootout_label(c, "system", LABEL).await;
     }
     let plist = plist_path(&c.home);
-    for p in [&plist, &old_plist_path(&c.home), &daemon] {
+    for p in [&plist, &daemon] {
         let _ = std::fs::remove_file(p);
     }
     if !gone {
@@ -1149,26 +1135,6 @@ mod tests {
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!fake.has(&format!("system/{LABEL}")));
         assert!(!Path::new(&daemon_path(&root.daemons)).exists());
-        let _ = std::fs::remove_dir_all(&h);
-    }
-
-    #[tokio::test]
-    async fn status_restart_and_uninstall_follow_an_agent_still_loaded_under_the_old_label() {
-        let h = temp();
-        let _ = std::fs::write(old_plist_path(&h), "x");
-        let fake = Fake::new(true, &[format!("gui/501/{OLD_LABEL}")]);
-        let run = |a: &[String]| fake.call(a);
-        let ops = NoOps::default();
-        let c = ctx(&h, false, "rob", &run, &ops);
-        let st = run_service_with(&cfg(&h), &argv(&["status"]), "/x.toml", &c).await;
-        assert!(st.out[0].contains(OLD_LABEL), "{:?}", st.out);
-        let rs = run_service_with(&cfg(&h), &argv(&["restart"]), "/x.toml", &c).await;
-        assert!(rs.out[0].contains(OLD_LABEL), "{:?}", rs.out);
-        assert!(fake.saw(&format!("kickstart -k gui/501/{OLD_LABEL}")));
-        let un = run_service_with(&cfg(&h), &argv(&["uninstall"]), "/x.toml", &c).await;
-        assert_eq!(un.exit_code, 0, "{:?}", un.err);
-        assert!(!Path::new(&old_plist_path(&h)).exists());
-        assert!(!fake.has(&format!("gui/501/{OLD_LABEL}")));
         let _ = std::fs::remove_dir_all(&h);
     }
 

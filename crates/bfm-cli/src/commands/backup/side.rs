@@ -1,4 +1,4 @@
-pub use bfm_engine::service::backup::side::{Kind, Side, keep, redact, render_sidecar};
+pub use bfm_engine::service::backup::side::{Side, redact};
 use bfm_engine::service::config::{Config, StorageDriver};
 
 use crate::pg_embedded::{Layout, Running, ensure_running};

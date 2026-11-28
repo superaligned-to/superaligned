@@ -121,7 +121,6 @@ fn install_inner(
         .or_else(|| crate::install_paths::aclp_url(&server, cfg));
     let dry = rest.iter().any(|a| a == "--dry-run");
     let via_aclp = supported;
-    let path = sys.env.get("PATH").map_or("", String::as_str);
     let plan = || {
         plan_for_env(
             &InstallOpts {
@@ -178,7 +177,7 @@ fn install_inner(
     } else {
         None
     };
-    let res = apply(&plan, &sys.home, path).map_err(|e| e.0)?;
+    let res = apply(&plan).map_err(|e| e.0)?;
     let mut out = vec![format!("connected {} to BFM:", plan.harness)];
     out.extend(res.written.iter().map(|p| format!("  {p}")));
     if let Some(base) = &base {
@@ -273,35 +272,6 @@ mod tests {
                 .iter()
                 .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
         );
-        let _ = std::fs::remove_dir_all(&sys.home);
-    }
-
-    #[test]
-    fn install_converts_a_legacy_harness_json_and_keeps_it_as_migrated() {
-        let sys = home("legacy");
-        let memdir = format!("{}/.bfm", sys.home);
-        std::fs::create_dir_all(&memdir).unwrap_or_else(|e| panic!("{e}"));
-        let old = format!("{memdir}/harness.json");
-        std::fs::write(&old, r#"{"url":"http://127.0.0.1:8787"}"#)
-            .unwrap_or_else(|e| panic!("{e}"));
-        let run = |a: &[String]| -> Result<String, String> {
-            Ok(if a.iter().any(|x| x == "list") {
-                "[]".to_owned()
-            } else {
-                String::new()
-            })
-        };
-        let r = run_install_with(
-            None,
-            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
-            &sys,
-            &run,
-        );
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert!(!std::path::Path::new(&old).exists());
-        assert!(std::path::Path::new(&format!("{old}.migrated")).exists());
-        let toml = std::fs::read_to_string(format!("{memdir}/harness.toml")).unwrap_or_default();
-        assert!(toml.contains("url = \"http://127.0.0.1:8787\""), "{toml}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

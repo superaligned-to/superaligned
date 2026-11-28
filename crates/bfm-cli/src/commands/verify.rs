@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 
-use crate::llm::openai::{OpenAiTransport, probe_chat_tools};
-use crate::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
 use bfm_engine::core::scrub::scrub_text;
+use bfm_engine::llm::openai::{OpenAiTransport, probe_chat_tools};
+use bfm_engine::llm::{CompleteRequest, Job, LlmClient, Tier, extract_json, user_message};
 use bfm_engine::service::config::{Config, model_for};
 use bfm_engine::service::doctor::{is_throttle_message, sustained_rate_line};
 use bfm_engine::service::embeddings::{EmbedOpts, EmbeddingError, EmbeddingFailure, Embeddings};

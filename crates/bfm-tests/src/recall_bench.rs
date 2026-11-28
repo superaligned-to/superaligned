@@ -69,7 +69,6 @@ impl Embeddings for HashEmbeddings {
 pub struct Prompt {
     pub text: String,
     pub overrides: RecallOverrides,
-    pub selected: Vec<String>,
 }
 
 pub struct Bench {

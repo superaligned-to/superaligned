@@ -2,71 +2,6 @@
   "absentBody": {
     "error": null
   },
-  "throwingBody": {
-    "error": null
-  },
-  "refusals": [
-    {
-      "name": "unauthenticated",
-      "status": 401,
-      "detail": null,
-      "message": "http://box/v1/health refused the hook's credential (HTTP 401) - it is wrong or revoked"
-    },
-    {
-      "name": "unauthenticated-with-detail",
-      "status": 401,
-      "detail": "bad token",
-      "message": "http://box/v1/health refused the hook's credential (HTTP 401) - bad token"
-    },
-    {
-      "name": "forbidden-without-detail",
-      "status": 403,
-      "detail": null,
-      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - it is wrong or revoked"
-    },
-    {
-      "name": "forbidden-with-detail",
-      "status": 403,
-      "detail": "no owner",
-      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - no owner"
-    },
-    {
-      "name": "bad-gateway",
-      "status": 502,
-      "detail": null,
-      "message": "http://box/v1/health answered HTTP 502 - the server answered but the BFM service is not running"
-    },
-    {
-      "name": "unavailable",
-      "status": 503,
-      "detail": null,
-      "message": "http://box/v1/health answered HTTP 503 - the server answered but the BFM service is not running"
-    },
-    {
-      "name": "gateway-timeout",
-      "status": 504,
-      "detail": null,
-      "message": "http://box/v1/health answered HTTP 504 - the server answered but the BFM service is not running"
-    },
-    {
-      "name": "internal-error",
-      "status": 500,
-      "detail": null,
-      "message": "http://box/v1/health answered HTTP 500"
-    },
-    {
-      "name": "not-found",
-      "status": 404,
-      "detail": null,
-      "message": "http://box/v1/health answered HTTP 404"
-    },
-    {
-      "name": "ok-but-refused-detail",
-      "status": 403,
-      "detail": "",
-      "message": "http://box/v1/health refused the hook's credential (HTTP 403) - "
-    }
-  ],
   "errorCases": [
     {
       "name": "an-error-envelope",
@@ -102,64 +37,6 @@
       "name": "null",
       "body": "null",
       "message": null
-    }
-  ],
-  "probes": [
-    {
-      "name": "no-host",
-      "code": "ENOTFOUND",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable - the server hostname does not resolve (getaddrinfo ENOTFOUND box)",
-      "answered": false
-    },
-    {
-      "name": "timed-out",
-      "code": "ETIMEDOUT",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable - the server is off, asleep or unreachable (connect ETIMEDOUT 1.2.3.4:8787)",
-      "answered": false
-    },
-    {
-      "name": "host-unreachable",
-      "code": "EHOSTUNREACH",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable - the server is off, asleep or unreachable (connect EHOSTUNREACH)",
-      "answered": false
-    },
-    {
-      "name": "network-unreachable",
-      "code": "ENETUNREACH",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable - the server is off, asleep or unreachable (connect ENETUNREACH)",
-      "answered": false
-    },
-    {
-      "name": "refused",
-      "code": "ECONNREFUSED",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable - the server answered but the BFM service is not running (connect ECONNREFUSED 127.0.0.1:8787)",
-      "answered": false
-    },
-    {
-      "name": "an-unknown-code",
-      "code": "EAI_AGAIN",
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable (getaddrinfo EAI_AGAIN box)",
-      "answered": false
-    },
-    {
-      "name": "no-code",
-      "code": null,
-      "abort": false,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable (fetch failed)",
-      "answered": false
-    },
-    {
-      "name": "aborted",
-      "code": null,
-      "abort": true,
-      "failure": "http://box:8787/v1/graphs/default/nodes is unreachable (This operation was aborted)",
-      "answered": false
     }
   ],
   "rateCases": [

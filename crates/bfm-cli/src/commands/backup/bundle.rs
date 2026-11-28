@@ -1,8 +1,7 @@
 use std::path::Path;
 
 pub use bfm_engine::service::backup::bundle::{
-    FORMAT, MANIFEST_MAX, Manifest, PG_DUMP, Part, Sums, TmpDir, create_bundle, delete, fetch,
-    fetch_dump, manifest, restore_into,
+    Manifest, PG_DUMP, TmpDir, create_bundle, delete, fetch, fetch_dump, manifest, restore_into,
 };
 use bfm_engine::service::config::{Config, StorageDriver};
 use bfm_engine::store::backup::SharedSink;

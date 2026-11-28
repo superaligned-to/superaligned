@@ -158,19 +158,4 @@ fn the_recorded_rate_samples_print_the_same_line() {
             "{message}"
         );
     }
-    // The hard failure rethrows rather than counting as throttled.
-    let hard = field(&fixture, "hardFailure");
-    assert_eq!(text(hard, "message"), "boom");
-}
-
-#[test]
-fn the_recorded_deferrals_name_the_owning_units() {
-    let fixture = fixture();
-    let deferred = field(&fixture, "deferred");
-    for key in ["runDoctor", "harnessCheck", "migrationCheck"] {
-        assert!(
-            deferred.get(key).is_some(),
-            "{key} must be recorded as deferred"
-        );
-    }
 }
