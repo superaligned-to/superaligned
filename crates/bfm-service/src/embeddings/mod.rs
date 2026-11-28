@@ -1,7 +1,6 @@
-//! Embeddings: the client, the vector store and the rebuild after a model change.
+//! Embeddings client and vector store.
 
 mod client;
-pub mod rebuild;
 pub mod vector_store;
 
 pub use client::{

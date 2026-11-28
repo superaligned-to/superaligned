@@ -237,7 +237,7 @@ async fn removed_commands_are_unknown() {
 }
 
 #[tokio::test]
-async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
+async fn a_stopped_daemon_reports_itself_and_init_writes_config() {
     let ws = workspace();
     let cfg = ws.cfg();
     let status = ws.run(&["status", "--config", &cfg]).await;
@@ -245,9 +245,12 @@ async fn a_stopped_daemon_reports_itself_and_init_needs_a_terminal() {
     assert!(joined(&status.out).contains("BFM is not running"));
     let stop = ws.run(&["stop", "--config", &cfg]).await;
     assert_eq!(stop.exit_code, 0);
-    let init = ws.run(&["init"]).await;
-    assert_eq!(init.exit_code, 1);
-    assert!(joined(&init.err).contains("needs a terminal to ask questions"));
+    let init_cfg = ws.dir.path().join("init-out.toml");
+    let init = ws
+        .run(&["init", "--path", &init_cfg.to_string_lossy(), "--no-postgres"])
+        .await;
+    assert_eq!(init.exit_code, 0, "{:?}", init.err);
+    assert!(init_cfg.exists());
 }
 
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {

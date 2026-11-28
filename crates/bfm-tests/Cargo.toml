@@ -159,10 +159,6 @@ name = "service_vectors_by_driver"
 path = "tests/service/vectors_by_driver.rs"
 
 [[test]]
-name = "service_embeddings_rebuild"
-path = "tests/service/embeddings_rebuild.rs"
-
-[[test]]
 name = "service_recall_cache"
 path = "tests/service/recall_cache.rs"
 

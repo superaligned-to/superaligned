@@ -20,7 +20,6 @@ use crate::sys::Sys;
 use crate::sys::now_ms;
 
 pub mod harness;
-pub mod probe;
 pub mod profiles;
 pub mod storage;
 
@@ -388,15 +387,6 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
                     res.exit_code = 1;
                 }
             }
-        }
-    }
-    if argv.iter().any(|a| a == "--probe-hooks") {
-        let with_prompt = argv.iter().any(|a| a == "--with-prompt");
-        let report = probe::run(&probe::real(&sys.home, &sys.env, with_prompt));
-        res.out.extend(report.out);
-        if !report.err.is_empty() {
-            res.err.extend(report.err);
-            res.exit_code = 1;
         }
     }
     let embedded = cfg.storage_driver == bfm_service::config::StorageDriver::PostgresEmbedded;

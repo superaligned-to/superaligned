@@ -123,7 +123,6 @@ chrono = { version = "0.4", features = ["serde"] }
 regex = "1.13"
 # TTY prompts for `init`/`install` — the `@clack/prompts` replacement; prompt
 # and no-TTY behavior is a tested contract.
-inquire = "0.9"
 
 [profile.dev]
 debug = 0
