@@ -16,11 +16,9 @@ const NAMESPACE_FILES: [&str; 8] = [
     "vectors.jsonl",
     "source-turns.jsonl",
 ];
-const STATE_FILES: [&str; 5] = [
+const STATE_FILES: [&str; 3] = [
     "corrections.jsonl",
     "corrections-dropped.json",
-    "recall-feedback.jsonl",
-    "recall-feedback-dropped.json",
     "idempotency.jsonl",
 ];
 const STATE_DIRS: [&str; 2] = ["pending/", "idempotency/"];

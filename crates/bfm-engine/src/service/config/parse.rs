@@ -88,12 +88,9 @@ pub struct Config {
     pub llm_command: Option<String>,
     pub llm_base_url: String,
     pub llm_api_key: Option<String>,
-    pub llm_concurrency: u32,
     pub llm_timeout_ms: u32,
     pub extraction_model: Option<String>,
-    pub judge_model: Option<String>,
     pub model_fast: String,
-    pub model_deep: String,
     pub never_store_patterns_path: Option<String>,
     pub ingest_log_retention_days: u32,
     pub ingest_log_max_age_days: u32,
@@ -202,12 +199,9 @@ impl Config {
             llm_command: optional_string_of(object, "llm_command"),
             llm_base_url: string_of(object, "llm_base_url"),
             llm_api_key: optional_string_of(object, "llm_api_key"),
-            llm_concurrency: number_of(object, "llm_concurrency"),
             llm_timeout_ms: number_of(object, "llm_timeout_ms"),
             extraction_model: optional_string_of(object, "extraction_model"),
-            judge_model: optional_string_of(object, "judge_model"),
             model_fast: string_of(object, "model_fast"),
-            model_deep: string_of(object, "model_deep"),
             never_store_patterns_path: optional_string_of(object, "never_store_patterns_path"),
             ingest_log_retention_days: number_of(object, "ingest_log_retention_days"),
             ingest_log_max_age_days: number_of(object, "ingest_log_max_age_days"),
@@ -565,7 +559,7 @@ pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, Config
                     validated.insert(field.key.to_owned(), value);
                 }
             }
-            None if harness && matches!(field.key, "model_fast" | "model_deep") => {}
+            None if harness && field.key == "model_fast" => {}
             None => {
                 if let Some(value) = default_value(field) {
                     validated.insert(field.key.to_owned(), value);
@@ -687,24 +681,17 @@ impl Config {
         put_optional(&mut put, "llm_command", self.llm_command.as_deref());
         put("llm_base_url", Value::String(self.llm_base_url.clone()));
         put_optional(&mut put, "llm_api_key", self.llm_api_key.as_deref());
-        put("llm_concurrency", num(f64::from(self.llm_concurrency)));
         put("llm_timeout_ms", num(f64::from(self.llm_timeout_ms)));
         put_optional(
             &mut put,
             "extraction_model",
             self.extraction_model.as_deref(),
         );
-        put_optional(&mut put, "judge_model", self.judge_model.as_deref());
-        for (key, model) in [
-            ("model_fast", &self.model_fast),
-            ("model_deep", &self.model_deep),
-        ] {
-            put_optional(
-                &mut put,
-                key,
-                Some(model).filter(|m| !m.is_empty()).map(|m| m.as_str()),
-            );
-        }
+        put_optional(
+            &mut put,
+            "model_fast",
+            Some(self.model_fast.as_str()).filter(|m| !m.is_empty()),
+        );
         put_optional(
             &mut put,
             "never_store_patterns_path",
@@ -830,9 +817,11 @@ mod tests {
 
     #[test]
     fn removed_keys_are_refused_by_name() {
-        assert!(parse(r#"{"judge_model":"j"}"#).is_ok());
         for key in [
             "judge_provider",
+            "judge_model",
+            "model_deep",
+            "llm_concurrency",
             "extraction_provider",
             "codex_home",
             "mmr_lambda",
@@ -858,7 +847,6 @@ mod tests {
                 parse(&format!(r#"{{"llm_provider":"{p}"}}"#)).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(cfg.llm_provider.as_str(), p);
             assert_eq!(cfg.model_fast.is_empty(), p != "openai", "{p}");
-            assert_eq!(cfg.model_deep.is_empty(), p != "openai", "{p}");
             assert_eq!(parse(&cfg.to_json_value().to_string()).ok(), Some(cfg));
         }
         assert_eq!(
@@ -1017,11 +1005,11 @@ mod tests {
     #[test]
     fn string_numbers_and_booleans_are_coerced() {
         let config =
-            parse(r#"{"listen_port":"8788","backup_pg_dump":"YES","llm_concurrency":"3"}"#)
+            parse(r#"{"listen_port":"8788","backup_pg_dump":"YES","llm_timeout_ms":"5000"}"#)
                 .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.listen_port, 8788);
         assert!(config.backup_pg_dump);
-        assert_eq!(config.llm_concurrency, 3);
+        assert_eq!(config.llm_timeout_ms, 5000);
     }
 
     #[test]
@@ -1036,8 +1024,8 @@ mod tests {
                 "invalid config - data_dir: String must contain at least 1 character(s)",
             ),
             (
-                r#"{"model_fast":"--dangerously-skip","model_deep":"a b","judge_model":"org/m-1.5:8b_x"}"#,
-                "invalid config - model_fast: a model name holds only letters, digits and . _ : / -, and does not start with -; model_deep: a model name holds only letters, digits and . _ : / -, and does not start with -",
+                r#"{"model_fast":"--dangerously-skip","extraction_model":"a b"}"#,
+                "invalid config - model_fast: a model name holds only letters, digits and . _ : / -, and does not start with -; extraction_model: a model name holds only letters, digits and . _ : / -, and does not start with -",
             ),
             (
                 r#"{"storage_driver":"mysql"}"#,

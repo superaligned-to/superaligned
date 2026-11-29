@@ -79,7 +79,6 @@ The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a val
 | `BFM_LLM_API_KEY`          | none                | Optional. API key for extraction                                                           |
 | `BFM_LLM_BASE_URL`         | none                | OpenAI-compatible endpoint for extraction                                                  |
 | `BFM_MODEL_FAST`           | none                | Model for extraction                                                                       |
-| `BFM_MODEL_DEEP`           | none                | Model for deeper passes                                                                    |
 | `BFM_EMBEDDING_API_KEY`    | none                | Optional                                                                                   |
 | `BFM_EMBEDDING_DRIVER`     | `openai-compatible` | `openai-compatible` or `none`; `none` disables server-side embeddings                      |
 | `BFM_EMBEDDING_MODEL`      | none                | Embedding model name                                                                       |

@@ -44,17 +44,16 @@ Errors pass through the log scrubber so keys in provider messages are masked.
 
 ## Models (used by `bfm-worker`)
 
-The graph engine itself never calls an LLM. Inference settings configure extraction and judging in `bfm-worker`. `llm_provider` selects where inference comes from:
+The graph engine itself never calls an LLM. Inference settings configure extraction in `bfm-worker`. `llm_provider` selects where inference comes from:
 
 - `openai` (default): any OpenAI-compatible endpoint configured via `llm_base_url` and `llm_api_key` (OpenAI, a gateway, or local Ollama at `http://127.0.0.1:11434/v1`).
 - `claude-code`, `codex`, `opencode`, `agy`, `pi`: a local coding harness CLI you are already signed in to.
 
-A harness provider runs the CLI headless, one process per completion, with its own tools disabled, in a fresh empty temporary directory removed afterwards. Prompts go over stdin; `BFM_LLM_API_KEY`, `BFM_EMBEDDING_API_KEY`, and `BFM_DATABASE_URL` are stripped from the child environment. `llm_command` overrides the binary path (otherwise searched on `PATH`). `model_fast`, `model_deep`, `extraction_model`, and `judge_model` pass the model flag when set. `llm_timeout_ms` caps process runtime and `llm_concurrency` caps concurrent runs. Harness CLIs do not embed; configure embeddings separately or set `embedding_driver = "none"`.
+A harness provider runs the CLI headless, one process per completion, with its own tools disabled, in a fresh empty temporary directory removed afterwards. Prompts go over stdin; `BFM_LLM_API_KEY`, `BFM_EMBEDDING_API_KEY`, and `BFM_DATABASE_URL` are stripped from the child environment. `llm_command` overrides the binary path (otherwise searched on `PATH`). `model_fast` and `extraction_model` pass the model flag when set. `llm_timeout_ms` caps process runtime. Harness CLIs do not embed; configure embeddings separately or set `embedding_driver = "none"`.
 
 | Key                | Values     | Default      |
 | ------------------ | ---------- | ------------ |
 | `extraction_model` | model name | `model_fast` |
-| `judge_model`      | model name | `model_fast` |
 
 Extraction uses tool calls, so its model must support them.
 
@@ -159,7 +158,6 @@ When running `bfm serve` with the worker enabled, `bfm` locates `bfm-worker` via
 | `BFM_PUBLIC_URL`           | `public_url`           | none                |
 | `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
 | `BFM_MODEL_FAST`           | `model_fast`           | none                |
-| `BFM_MODEL_DEEP`           | `model_deep`           | none                |
 | `BFM_EMBEDDING_DRIVER`     | `embedding_driver`     | `openai-compatible` |
 | `BFM_EMBEDDING_MODEL`      | `embedding_model`      | none                |
 | `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none                |

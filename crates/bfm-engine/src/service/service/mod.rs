@@ -50,7 +50,6 @@ pub use graph_projections::ResolvedProjection;
 pub use graphs::{GraphServices, OntologyImportOutcome, default_ontology_graph_name};
 pub use ids::{assert_safe_id, memory_id_shape, require_text};
 pub use ingest::{IngestOut, IngestResult, ObserveRequest, Reject, Role, Verdict};
-pub(crate) use ops::FeedbackWindows;
 pub use policy::IngestPolicy;
 pub(crate) use policy::{PolicyReader, SEMANTIC_DEDUP_THRESHOLD};
 pub use rank::{Laps, RankIn, RankOut, Stages, TurnHits};

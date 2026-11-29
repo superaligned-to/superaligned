@@ -111,36 +111,6 @@
     }
   },
   {
-    "name": "recall_feedback",
-    "scope": "write",
-    "description": "Record whether a recall_run's context helped, per memory it returned: used, irrelevant or wrong. Advisory only \u2014 it never changes ranking, corrections or forgetting. Ids outside the caller's read context are ignored; memoryIds holds at most 50 ids and writes are rate-bounded.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["memoryIds", "verdict"],
-      "additionalProperties": false,
-      "properties": {
-        "memoryIds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "minItems": 1,
-          "maxItems": 50,
-          "description": "memory ids a recall returned"
-        },
-        "verdict": {
-          "type": "string",
-          "enum": ["used", "irrelevant", "wrong"],
-          "description": "how the recalled memories bore on the answer"
-        },
-        "sessionKey": {
-          "type": "string",
-          "description": "optional stable key for this conversation"
-        }
-      }
-    }
-  },
-  {
     "name": "system_diagnostics",
     "scope": "open",
     "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",

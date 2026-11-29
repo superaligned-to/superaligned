@@ -157,23 +157,6 @@
     },
     "errors": [400, 403]
   },
-  "POST /v1/recalls/feedback": {
-    "operationId": "recalls.feedback",
-    "tag": "recalls",
-    "coverage": "full",
-    "summary": "Record whether a recall helped, per memory",
-    "description": "Advisory only: it never changes ranking, corrections or forgetting.",
-    "body": {
-      "ref": "RecallFeedback",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "RecallFeedbackResult"
-      }
-    },
-    "errors": [400, 403, 413, 429]
-  },
   "POST /v1/recalls/diagnoses": {
     "operationId": "recalls.diagnose",
     "tag": "recalls",

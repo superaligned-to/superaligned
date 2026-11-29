@@ -109,7 +109,7 @@ const LLM_PROVIDERS: [&str; 6] = ["openai", "claude-code", "codex", "opencode", 
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 50] = [
+pub(crate) const FIELDS: [Field; 47] = [
     Field {
         key: "data_dir",
         mutability: Mutability::ReadOnly { registry: 2 },
@@ -121,7 +121,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "default_ontology",
-        mutability: Mutability::ReadOnly { registry: 31 },
+        mutability: Mutability::ReadOnly { registry: 30 },
         default: Default::Str("default"),
         validator: Validator::Str {
             min1: true,
@@ -161,7 +161,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     // HTTP port without a second edit.
     Field {
         key: "aclp_listen_port",
-        mutability: Mutability::ReadOnly { registry: 14 },
+        mutability: Mutability::ReadOnly { registry: 13 },
         default: Default::None,
         validator: Validator::Intish { min: 1, max: 65535 },
     },
@@ -238,19 +238,19 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "vector_max_dimensions",
-        mutability: Mutability::ReadOnly { registry: 36 },
+        mutability: Mutability::ReadOnly { registry: 35 },
         default: Default::Int(4096),
         validator: Validator::Intish { min: 1, max: 16000 },
     },
     Field {
         key: "llm_provider",
-        mutability: Mutability::ReadOnly { registry: 32 },
+        mutability: Mutability::ReadOnly { registry: 31 },
         default: Default::Str("openai"),
         validator: Validator::Enum(&LLM_PROVIDERS),
     },
     Field {
         key: "llm_command",
-        mutability: Mutability::ReadOnly { registry: 33 },
+        mutability: Mutability::ReadOnly { registry: 32 },
         default: Default::None,
         validator: Validator::Str {
             min1: true,
@@ -278,14 +278,8 @@ pub(crate) const FIELDS: [Field; 50] = [
         },
     },
     Field {
-        key: "llm_concurrency",
-        mutability: Mutability::ReadOnly { registry: 11 },
-        default: Default::Int(2),
-        validator: Validator::Intish { min: 1, max: 32 },
-    },
-    Field {
         key: "llm_timeout_ms",
-        mutability: Mutability::ReadOnly { registry: 12 },
+        mutability: Mutability::ReadOnly { registry: 11 },
         default: Default::Int(120000),
         validator: Validator::Intish {
             min: 1000,
@@ -299,26 +293,14 @@ pub(crate) const FIELDS: [Field; 50] = [
         validator: Validator::Model,
     },
     Field {
-        key: "model_deep",
-        mutability: Mutability::Mutable { settings: 4 },
-        default: Default::Str("gpt-5.6-sol"),
-        validator: Validator::Model,
-    },
-    Field {
         key: "extraction_model",
         mutability: Mutability::Mutable { settings: 35 },
         default: Default::None,
         validator: Validator::Model,
     },
     Field {
-        key: "judge_model",
-        mutability: Mutability::Mutable { settings: 36 },
-        default: Default::None,
-        validator: Validator::Model,
-    },
-    Field {
         key: "never_store_patterns_path",
-        mutability: Mutability::ReadOnly { registry: 13 },
+        mutability: Mutability::ReadOnly { registry: 12 },
         default: Default::None,
         validator: Validator::Str {
             min1: true,
@@ -339,7 +321,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "ingest_queue_max_depth",
-        mutability: Mutability::ReadOnly { registry: 22 },
+        mutability: Mutability::ReadOnly { registry: 21 },
         default: Default::Int(10_000),
         validator: Validator::Intish {
             min: 1,
@@ -348,7 +330,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "ingest_max_batch",
-        mutability: Mutability::ReadOnly { registry: 23 },
+        mutability: Mutability::ReadOnly { registry: 22 },
         default: Default::Int(500),
         validator: Validator::Intish {
             min: 1,
@@ -357,7 +339,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "ingest_max_body_bytes",
-        mutability: Mutability::ReadOnly { registry: 24 },
+        mutability: Mutability::ReadOnly { registry: 23 },
         default: Default::Int(8_388_608),
         validator: Validator::Intish {
             min: 1_024,
@@ -366,13 +348,13 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "ingest_stream_idle_secs",
-        mutability: Mutability::ReadOnly { registry: 25 },
+        mutability: Mutability::ReadOnly { registry: 24 },
         default: Default::Int(60),
         validator: Validator::Intish { min: 1, max: 3_600 },
     },
     Field {
         key: "ingest_stream_max_items",
-        mutability: Mutability::ReadOnly { registry: 26 },
+        mutability: Mutability::ReadOnly { registry: 25 },
         default: Default::Int(1_000_000),
         validator: Validator::Intish {
             min: 1,
@@ -381,19 +363,19 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "log_level",
-        mutability: Mutability::ReadOnly { registry: 29 },
+        mutability: Mutability::ReadOnly { registry: 28 },
         default: Default::Str("info"),
         validator: Validator::Enum(&LOG_LEVELS),
     },
     Field {
         key: "backup_driver",
-        mutability: Mutability::ReadOnly { registry: 15 },
+        mutability: Mutability::ReadOnly { registry: 14 },
         default: Default::Str("none"),
         validator: Validator::Enum(&BACKUP_DRIVERS),
     },
     Field {
         key: "backup_dir",
-        mutability: Mutability::ReadOnly { registry: 16 },
+        mutability: Mutability::ReadOnly { registry: 15 },
         default: Default::None,
         validator: Validator::Str {
             min1: true,
@@ -402,7 +384,7 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "backup_time_of_day",
-        mutability: Mutability::ReadOnly { registry: 17 },
+        mutability: Mutability::ReadOnly { registry: 16 },
         default: Default::Str("03:30"),
         validator: Validator::Str {
             min1: true,
@@ -411,43 +393,43 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "backup_keep_daily",
-        mutability: Mutability::ReadOnly { registry: 18 },
+        mutability: Mutability::ReadOnly { registry: 17 },
         default: Default::Int(7),
         validator: Validator::Intish { min: 1, max: 365 },
     },
     Field {
         key: "backup_keep_weekly",
-        mutability: Mutability::ReadOnly { registry: 19 },
+        mutability: Mutability::ReadOnly { registry: 18 },
         default: Default::Int(4),
         validator: Validator::Intish { min: 0, max: 520 },
     },
     Field {
         key: "backup_pg_dump",
-        mutability: Mutability::ReadOnly { registry: 20 },
+        mutability: Mutability::ReadOnly { registry: 19 },
         default: Default::Bool(false),
         validator: Validator::Boolish,
     },
     Field {
         key: "backup_ingest_log_archive_days",
-        mutability: Mutability::ReadOnly { registry: 21 },
+        mutability: Mutability::ReadOnly { registry: 20 },
         default: Default::Int(365),
         validator: Validator::Intish { min: 1, max: 36500 },
     },
     Field {
         key: "pg_pool_max",
-        mutability: Mutability::ReadOnly { registry: 27 },
+        mutability: Mutability::ReadOnly { registry: 26 },
         default: Default::Int(10),
         validator: Validator::Intish { min: 4, max: 1000 },
     },
     Field {
         key: "http_max_connections",
-        mutability: Mutability::ReadOnly { registry: 28 },
+        mutability: Mutability::ReadOnly { registry: 27 },
         default: Default::Int(64),
         validator: Validator::Intish { min: 1, max: 65535 },
     },
     Field {
         key: "projection_memory_mb",
-        mutability: Mutability::ReadOnly { registry: 34 },
+        mutability: Mutability::ReadOnly { registry: 33 },
         default: Default::Int(4096),
         validator: Validator::Intish {
             min: 1,
@@ -456,13 +438,13 @@ pub(crate) const FIELDS: [Field; 50] = [
     },
     Field {
         key: "auth_mode",
-        mutability: Mutability::ReadOnly { registry: 30 },
+        mutability: Mutability::ReadOnly { registry: 29 },
         default: Default::Str("none"),
         validator: Validator::Enum(&AUTH_MODES),
     },
     Field {
         key: "users",
-        mutability: Mutability::ReadOnly { registry: 35 },
+        mutability: Mutability::ReadOnly { registry: 34 },
         default: Default::None,
         validator: Validator::Users,
     },

@@ -734,12 +734,7 @@ mod tests {
 
     #[test]
     fn every_route_tool_aligns_with_routes_and_schemas() {
-        let legacy_names = [
-            "recall_diagnose",
-            "turn_observe",
-            "recall_run",
-            "recall_feedback",
-        ];
+        let legacy_names = ["recall_diagnose", "turn_observe", "recall_run"];
         for rt in &ROUTE_TOOLS {
             let route = ROUTES
                 .iter()

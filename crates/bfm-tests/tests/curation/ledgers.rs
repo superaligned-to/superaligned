@@ -1,5 +1,5 @@
-//! The curation ledgers lane: the corrections ledger, the
-//! recall log and recall feedback (part of `tests/curation/*`).
+//! The curation ledgers lane: the corrections ledger and the
+//! recall log (part of `tests/curation/*`).
 //!
 //! `fixtures/curation/curation-cases.json`'s `ledgers` section is recorded
 //! from the reference implementation. This lane replays:
@@ -8,19 +8,13 @@
 //!   the file bytes, the tolerant read and the text-strip-then-drop sweep and
 //!   erase;
 //! - recall log: prompt/context screening, newest-first reads, keyset
-//!   paging, and the sweep counts and bytes;
-//! - recall feedback: append/read, the erase that keeps survivors, and the
-//!   whole-line sweep.
+//!   paging, and the sweep counts and bytes.
 
 #![recursion_limit = "256"]
 
 use bfm_engine::service::correction::ledger::{
     CorrectionEvent, CorrectionRetention, CorrectionSnapshot, correction_id, corrections_path,
     erase_corrections, read_corrections, sweep_corrections, try_write_correction,
-};
-use bfm_engine::service::recall::feedback::{
-    RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
-    erase_recall_feedback_for, read_recall_feedback, recall_feedback_path, sweep_recall_feedback,
 };
 use bfm_engine::service::recall::log::{
     RecallInput, RecallLogEntry, RecallParams, RecallSweepPolicy, append_recall_entry,
@@ -84,11 +78,6 @@ fn lines_json(body: &str) -> Value {
             })
             .collect(),
     )
-}
-
-fn to_json<T: serde::Serialize>(value: &T) -> Value {
-    let line = serde_json::to_string(value).unwrap_or_else(|error| panic!("{error}"));
-    serde_json::from_str::<Value>(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
 async fn read(path: &std::path::Path) -> String {
@@ -372,71 +361,4 @@ async fn the_recorded_recall_log_replays() {
     let stripped = without_prompt(&entry_b);
     assert!(stripped.context.is_none());
     assert_eq!(stripped.prompt_hash, "h3");
-}
-
-#[tokio::test]
-async fn the_recorded_recall_feedback_replays() {
-    let fixture = fixture();
-    let case = field(field(&fixture, "ledgers"), "recallFeedback");
-    let dir = temp_dir("memory-curation-feedback-");
-    let entries: Vec<RecallFeedbackEntry> = array(case, "entries")
-        .iter()
-        .map(|entry| {
-            let line = entry.to_string();
-            serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
-        })
-        .collect();
-    for entry in &entries {
-        append_recall_feedback(dir.path(), entry).await;
-    }
-    let read_back = read_recall_feedback(dir.path())
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        canonical(&Value::Array(read_back.iter().map(to_json).collect())),
-        canonical(field(case, "read"))
-    );
-    let erased = erase_recall_feedback_for(dir.path(), &["mem-1".to_owned()]).await;
-    assert_eq!(erased, field(case, "erased").as_f64().unwrap_or(0.0) as u64);
-    assert_eq!(
-        read(&recall_feedback_path(dir.path())).await,
-        text(case, "eraseBytes")
-    );
-
-    // The whole-line sweep: the 400-day row goes, the fresh one stays.
-    let sweep_dir = temp_dir("memory-curation-feedback-sweep-");
-    let now_ms =
-        bfm_engine::core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
-    let old = RecallFeedbackEntry {
-        at: bfm_engine::core::iso_instant(now_ms - 400.0 * 86_400_000.0).unwrap_or_default(),
-        ..entries[0].clone()
-    };
-    write_state(
-        &recall_feedback_path(sweep_dir.path()),
-        &format!(
-            "{}\n{}\n",
-            serde_json::to_string(&old).unwrap_or_default(),
-            serde_json::to_string(&entries[1]).unwrap_or_default()
-        ),
-    )
-    .await;
-    let sweep = sweep_recall_feedback(
-        sweep_dir.path(),
-        RecallFeedbackRetention {
-            recall_log_retention_days: Some(365.0),
-        },
-        now_ms,
-    )
-    .await;
-    assert_eq!(
-        sweep.removed,
-        field(field(case, "sweep"), "outcome")
-            .get("removed")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0) as u64
-    );
-    assert_eq!(
-        read(&recall_feedback_path(sweep_dir.path())).await,
-        text(field(case, "sweep"), "bytes")
-    );
 }

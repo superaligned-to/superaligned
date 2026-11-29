@@ -1,10 +1,9 @@
-//! Operator actions: node erasure and recall feedback windows.
+//! Operator actions: node erasure.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Mutex;
 
-use crate::core::access::{Erase, Permit, Write};
+use crate::core::access::{Erase, Permit};
 use crate::core::log;
 use crate::core::source_turn::linked_turn_ids;
 use crate::core::types::MemoryFile;
@@ -13,62 +12,14 @@ use crate::store::registry::vector_store_at;
 use crate::store::vectors::Owner;
 use serde_json::Value;
 
-use super::{MemoryService, memory_id_shape};
+use super::MemoryService;
 use crate::service::audit::{AuditEntry, append_audit_strict, scrub_audit};
 use crate::service::correction::ledger::erase_corrections;
 use crate::service::embeddings::Embeddings;
 use crate::service::embeddings::vector_store::vector_store_for;
-use crate::service::fault::{Fault, ServiceCode};
+use crate::service::fault::Fault;
 use crate::service::ingest_log::scrub_ingest_log;
-use crate::service::recall::feedback::{
-    RECALL_FEEDBACK_MAX_IDS, RECALL_FEEDBACK_VERDICTS, RECALL_FEEDBACK_WINDOW_MS,
-    RECALL_FEEDBACK_WRITE_CAP, RecallFeedbackEntry, append_recall_feedback,
-    erase_recall_feedback_for, is_recall_feedback_verdict,
-};
 use crate::service::recall::log::scrub_recall_log;
-
-pub(crate) struct FeedbackWindows {
-    inner: Mutex<HashMap<String, Vec<f64>>>,
-}
-
-impl FeedbackWindows {
-    #[must_use]
-    pub(crate) fn new() -> Self {
-        Self {
-            inner: Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn consume(&self, token_id: &str, now_ms: f64) -> Result<(), Fault> {
-        let mut windows = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut fresh: Vec<f64> = windows
-            .get(token_id)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|at| now_ms - at < RECALL_FEEDBACK_WINDOW_MS)
-            .collect();
-        if RECALL_FEEDBACK_WRITE_CAP as usize <= fresh.len() {
-            windows.insert(token_id.to_owned(), fresh);
-            return Err(Fault::service(
-                ServiceCode::RateLimited,
-                format!(
-                    "recall feedback is capped at {RECALL_FEEDBACK_WRITE_CAP} writes per {}s",
-                    RECALL_FEEDBACK_WINDOW_MS / 1000.0
-                ),
-            ));
-        }
-        fresh.push(now_ms);
-        windows.insert(token_id.to_owned(), fresh);
-        Ok(())
-    }
-}
-
-impl Default for FeedbackWindows {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     /// Erases every version of node `id`, its node and turn vectors across all
@@ -154,7 +105,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
         erase_corrections(&self.data_dir, ids, &artifacts.needles, &artifacts.sessions).await;
-        erase_recall_feedback_for(&self.data_dir, ids).await;
         scrub_recall_log(&self.data_dir, namespace, ids, &artifacts.needles).await;
         scrub_ingest_log(&self.data_dir, namespace, ids, &orphans, &artifacts.needles).await;
         scrub_audit(&self.cfg.data_dir, ids, &artifacts.needles).await?;
@@ -166,86 +116,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.projections.evict_namespace(namespace).await;
         self.reindex(namespace);
         Ok(())
-    }
-
-    pub async fn recall_feedback(
-        &self,
-        p: Permit<'_, Write>,
-        memory_ids: &Value,
-        verdict: &Value,
-        session_key: Option<&Value>,
-    ) -> Result<Value, Fault> {
-        let namespace = p.graph().as_str();
-        let origin = p.actor().origin();
-        let verdict = match verdict.as_str() {
-            Some(v) if is_recall_feedback_verdict(v) => v.to_owned(),
-            _ => {
-                return Err(Fault::bad_request(format!(
-                    "verdict takes one of: {}",
-                    RECALL_FEEDBACK_VERDICTS.join(", ")
-                )));
-            }
-        };
-        let raw = memory_ids.as_array().map_or(&[][..], Vec::as_slice);
-        if raw.is_empty() || raw.len() > RECALL_FEEDBACK_MAX_IDS {
-            return Err(Fault::bad_request(format!(
-                "memoryIds must hold 1 to {RECALL_FEEDBACK_MAX_IDS} ids"
-            )));
-        }
-        let mut ids: Vec<String> = Vec::new();
-        for id in raw {
-            match id.as_str() {
-                Some(id) if memory_id_shape(id) => {
-                    if !ids.iter().any(|held| held == id) {
-                        ids.push(id.to_owned());
-                    }
-                }
-                _ => return Err(Fault::bad_request("memoryIds must match mem-<hex>")),
-            }
-        }
-        let session = match session_key {
-            None => None,
-            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
-            Some(_) => return Err(Fault::bad_request("sessionKey must be a non-empty string")),
-        };
-        let mut accepted: Vec<String> = Vec::new();
-        let mut dropped: Vec<String> = Vec::new();
-        for id in ids {
-            let record = self.storage.get_memory_by_id(&id, None).await?;
-            let readable = record.as_ref().is_some_and(|f| {
-                f.frontmatter.get("namespace").and_then(Value::as_str) == Some(namespace)
-            });
-            if readable {
-                accepted.push(id);
-            } else {
-                dropped.push(id);
-            }
-        }
-        if !accepted.is_empty() {
-            self.feedback
-                .consume(&origin.token, (self.clock.wall_ms)())?;
-            append_recall_feedback(
-                &self.data_dir,
-                &RecallFeedbackEntry {
-                    at: self.now(),
-                    token_id: origin.token,
-                    namespace: namespace.to_owned(),
-                    session_key: session,
-                    memory_ids: accepted.clone(),
-                    verdict,
-                },
-            )
-            .await;
-        }
-        let list = |v: Vec<String>| Value::Array(v.into_iter().map(Value::String).collect());
-        Ok(Value::Object(
-            vec![
-                ("accepted".to_owned(), list(accepted)),
-                ("dropped".to_owned(), list(dropped)),
-            ]
-            .into_iter()
-            .collect(),
-        ))
     }
 }
 

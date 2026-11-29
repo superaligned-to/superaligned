@@ -313,10 +313,9 @@ pub fn embedding_config(cfg: &Config) -> EmbeddingConfig {
 pub fn build_client(cfg: &Config) -> Result<LlmClient, String> {
     bfm_engine::service::tls::install_crypto_provider();
     let transport = select_transport(cfg, None).map_err(|e| e.message)?;
-    let (fast, deep) = (cfg.model_fast.clone(), cfg.model_deep.clone());
     Ok(create_llm_client(LlmOptions {
         transport,
-        models: Box::new(move || (fast.clone(), deep.clone())),
+        model: cfg.model_fast.clone(),
     }))
 }
 

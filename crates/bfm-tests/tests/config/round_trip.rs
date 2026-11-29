@@ -89,8 +89,7 @@ fn a_rust_written_config_reads_back_identically() {
             "listen_port": "9090",
             "backup_pg_dump": "off",
             "storage_driver": "postgres",
-            "database_url": "postgres://user@host/db",
-            "llm_concurrency": 5
+            "database_url": "postgres://user@host/db"
         }"#,
     )
     .unwrap_or_else(|error| panic!("{error}"));

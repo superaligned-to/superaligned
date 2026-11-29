@@ -6,7 +6,6 @@ use crate::service::config::Config;
 use crate::service::config::Entries;
 use crate::service::correction::ledger::{CorrectionRetention, sweep_corrections};
 use crate::service::ingest_log::sweep::sweep_logs;
-use crate::service::recall::feedback::{RecallFeedbackRetention, sweep_recall_feedback};
 use crate::service::recall::log::{RecallSweepPolicy, sweep_recall_logs};
 use crate::store::backup::{BackupSink, SharedSink};
 use serde_json::Value;
@@ -47,14 +46,6 @@ pub(crate) async fn sweep_all(
             ingest_log_retention_days: retention,
             recall_log_retention_days: recall,
             namespaces,
-        },
-        at,
-    )
-    .await;
-    let _ = sweep_recall_feedback(
-        dir,
-        RecallFeedbackRetention {
-            recall_log_retention_days: recall,
         },
         at,
     )

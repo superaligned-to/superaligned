@@ -93,20 +93,13 @@ pub struct Deps<'a> {
 
 pub fn items(cfg: &Config) -> Vec<Item> {
     let base = bfm_engine::service::config::effective(cfg);
-    let mut out: Vec<Item> = Vec::new();
-    for job in [Job::Extraction, Job::Judge] {
-        let target = Target::Text {
+    let mut out = vec![Item {
+        jobs: vec![Job::Extraction.as_str()],
+        target: Target::Text {
             provider: cfg.llm_provider.as_str(),
-            model: model_for(&base, job.as_str()),
-        };
-        match out.iter_mut().find(|i| i.target == target) {
-            Some(i) => i.jobs.push(job.as_str()),
-            None => out.push(Item {
-                jobs: vec![job.as_str()],
-                target,
-            }),
-        }
-    }
+            model: model_for(&base, Job::Extraction.as_str()),
+        },
+    }];
     if cfg.embedding_driver.as_str() != "none" {
         out.push(Item {
             jobs: vec!["embeddings"],
@@ -316,7 +309,6 @@ fn answers_facts(content: &str) -> bool {
 async fn text_route(cfg: &Config, i: &Item, model: &str, deps: &Deps<'_>) -> Outcome {
     let mut c = cfg.clone();
     c.model_fast = model.to_owned();
-    c.model_deep = model.to_owned();
     let client = match (deps.client)(&c) {
         Ok(c) => c,
         Err(e) => return fail(Kind::Config, &e),

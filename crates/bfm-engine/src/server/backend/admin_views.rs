@@ -53,7 +53,6 @@ pub(super) fn diagnostics(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Va
     obj(vec![
         ("dataDir", s(&e.string("data_dir"))),
         ("modelFast", text_or_null(&e, "model_fast")),
-        ("modelDeep", text_or_null(&e, "model_deep")),
     ])
 }
 
@@ -73,7 +72,6 @@ pub(super) fn alerts(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Value {
                     obj(vec![
                         keep(&e, "llm_base_url", "baseUrl"),
                         keep(&e, "model_fast", "modelFast"),
-                        keep(&e, "model_deep", "modelDeep"),
                         Some(("keySet", Value::Bool(present(&e, "llm_api_key")))),
                         Some(("routes", routes(entries))),
                     ]
@@ -99,7 +97,7 @@ pub(super) fn alerts(entries: &Entries, _p: CatalogPermit<'_, Admin>) -> Value {
 }
 
 fn routes(entries: &Entries) -> Value {
-    obj(["extraction", "judge"]
+    obj(["extraction"]
         .into_iter()
         .map(|job| {
             let v = obj(vec![

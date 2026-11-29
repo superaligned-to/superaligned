@@ -222,10 +222,6 @@ async fn real_responses_match_their_documented_schemas() {
         Some(&json!({"operations": [{"op": "write", "content": "Use PostgreSQL for the project datastore.", "category": "decision"}]})),
     )
     .await;
-    let id = written.body["results"][0]["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
     run("POST /v1/graphs/{graph}/mutate", written, &d);
     run(
         "POST /v1/recalls",
@@ -257,17 +253,6 @@ async fn real_responses_match_their_documented_schemas() {
     run(
         "GET /v1/recalls",
         call(port, "GET", "/v1/recalls?view=summary", None).await,
-        &d,
-    );
-    run(
-        "POST /v1/recalls/feedback",
-        call(
-            port,
-            "POST",
-            "/v1/recalls/feedback",
-            Some(&json!({"memoryIds": [id], "verdict": "used"})),
-        )
-        .await,
         &d,
     );
     run(

@@ -1,6 +1,6 @@
 //! Minimal LLM client and provider probe for `bfm doctor`.
 //!
-//! Call sites ask for `fast` or `deep` and never name a model.
+//! Call sites ask for `fast` and never name a model.
 //! The transport is [`openai`] (Chat Completions over HTTP) or [`harness`] (a
 //! coding harness CLI run headless); [`select`] turns configuration into a
 //! transport.
@@ -23,7 +23,6 @@ pub type TransportFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
     Fast,
-    Deep,
 }
 
 impl Tier {
@@ -31,7 +30,6 @@ impl Tier {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Fast => "fast",
-            Self::Deep => "deep",
         }
     }
 }
@@ -39,7 +37,6 @@ impl Tier {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
     Extraction,
-    Judge,
 }
 
 impl Job {
@@ -47,7 +44,6 @@ impl Job {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Extraction => "extraction",
-            Self::Judge => "judge",
         }
     }
 }
@@ -205,11 +201,10 @@ impl CompleteRequest {
     }
 }
 
-/// What the client needs: the transport and the models —
-/// read per call, so a model renamed at runtime reaches the next request.
+/// What the client needs: the transport and the configured model.
 pub struct LlmOptions {
     pub transport: Arc<dyn Transport>,
-    pub models: Box<dyn Fn() -> (String, String) + Send + Sync>,
+    pub model: String,
 }
 
 /// The configured default deadline when a call site carries none.
@@ -223,10 +218,8 @@ pub struct LlmClient {
 impl LlmClient {
     /// `complete`: resolve the model and drive the transport.
     pub async fn complete(&self, request: &CompleteRequest) -> Result<CompletionResult, LlmError> {
-        let (fast, deep) = (self.options.models)();
         let model = match request.tier {
-            Tier::Fast => fast,
-            Tier::Deep => deep,
+            Tier::Fast => self.options.model.clone(),
         };
         let transport_request = TransportRequest {
             model,

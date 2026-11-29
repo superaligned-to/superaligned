@@ -136,20 +136,6 @@ pub(super) async fn run_legacy<B: McpBackend>(
                 )
                 .await
         }
-        "recall_feedback" => {
-            backend
-                .route(
-                    principal,
-                    &RouteCall {
-                        key: "POST /v1/recalls/feedback",
-                        graph: None,
-                        id: None,
-                        query: Vec::new(),
-                        body: body_from(a, &["memoryIds", "verdict", "sessionKey"]),
-                    },
-                )
-                .await
-        }
         _ => return None,
     };
     Some(res)

@@ -146,7 +146,7 @@ async fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
         "{text}"
     );
     assert!(
-        text.contains("extraction + judge openai/")
+        text.contains("extraction openai/")
             && text.contains(": configured, not verified (run bfm doctor --verify)"),
         "{text}"
     );
@@ -247,9 +247,8 @@ async fn a_socket_failure_names_the_reason() {
 #[tokio::test]
 async fn the_doctor_prints_the_model_of_each_job() {
     let h = probe(installed_files(), ok_answer());
-    let r = run_doctor_with(&cfg("model_fast = \"f1\"\njudge_model = \"j1\"\n"), &h).await;
-    assert!(r.out.iter().any(|l| l == "extraction: f1"), "{:?}", r.out);
-    assert!(r.out.iter().any(|l| l == "judge: j1"), "{:?}", r.out);
+    let r = run_doctor_with(&cfg("model_fast = \"f1\"\nextraction_model = \"e1\"\n"), &h).await;
+    assert!(r.out.iter().any(|l| l == "extraction: e1"), "{:?}", r.out);
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::clock::Clock;
 use super::communities::CommunityRuntime;
-use super::{Eff, FeedbackWindows, IngestPolicy, PolicyReader, projection, recorder, sources};
+use super::{Eff, IngestPolicy, PolicyReader, projection, recorder, sources};
 use crate::service::config::Config;
 use crate::service::embeddings::Embeddings;
 use crate::service::fault::{Fault, ServiceCode};
@@ -86,7 +86,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) settings: Eff,
     pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
-    pub(crate) feedback: FeedbackWindows,
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
     pub(crate) ontology_binding: GraphOntology,
@@ -154,7 +153,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             settings,
             policy: PolicyReader::new(deps.never_store, Arc::clone(&vocab)),
             clock: deps.clock,
-            feedback: FeedbackWindows::new(),
             projections: projection::Projections::new(graph, Arc::clone(&vocab), budget),
             vocab,
             ontology,

@@ -132,7 +132,7 @@ fn entry<'a>(entries: &'a Entries, key: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-const JOBS: [&str; 2] = ["extraction", "judge"];
+const JOBS: [&str; 1] = ["extraction"];
 
 #[must_use]
 pub fn model_for(entries: &Entries, job: &str) -> String {
@@ -170,13 +170,16 @@ mod tests {
 
     #[test]
     fn a_job_model_overrides_the_fast_model_for_that_job_only() {
-        let e = entries(&[("model_fast", "f"), ("judge_model", "j")]);
-        assert_eq!(model_for(&e, "extraction"), "f");
-        assert_eq!(model_for(&e, "judge"), "j");
-        assert_eq!(describe_routes(&e), ["extraction: f", "judge: j"]);
+        let e = entries(&[("model_fast", "f"), ("extraction_model", "e")]);
+        assert_eq!(model_for(&e, "extraction"), "e");
+        assert_eq!(describe_routes(&e), ["extraction: e"]);
+        assert_eq!(
+            describe_routes(&entries(&[("model_fast", "f")])),
+            ["extraction: f"]
+        );
         assert_eq!(
             describe_routes(&entries(&[])),
-            ["extraction: provider default", "judge: provider default"]
+            ["extraction: provider default"]
         );
     }
 }

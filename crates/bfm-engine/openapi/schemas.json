@@ -118,9 +118,6 @@
       },
       "modelFast": {
         "type": "string"
-      },
-      "modelDeep": {
-        "type": "string"
       }
     },
     "additionalProperties": true
@@ -453,43 +450,6 @@
       },
       "clamped": {
         "type": "boolean"
-      }
-    }
-  },
-  "RecallFeedback": {
-    "type": "object",
-    "required": ["memoryIds", "verdict"],
-    "properties": {
-      "memoryIds": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "minItems": 1,
-        "maxItems": 50
-      },
-      "verdict": {
-        "type": "string",
-        "enum": ["used", "irrelevant", "wrong"]
-      },
-      "sessionKey": {
-        "type": "string"
-      }
-    }
-  },
-  "RecallFeedbackResult": {
-    "type": "object",
-    "required": ["accepted", "dropped"],
-    "properties": {
-      "accepted": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "dropped": {
-        "type": "array",
-        "items": {}
       }
     }
   },

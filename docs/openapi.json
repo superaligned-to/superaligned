@@ -330,51 +330,6 @@
         "x-coverage": "full"
       }
     },
-    "/v1/recalls/feedback": {
-      "post": {
-        "operationId": "recalls.feedback",
-        "tags": [
-          "recalls"
-        ],
-        "summary": "Record whether a recall helped, per memory",
-        "description": "Advisory only: it never changes ranking, corrections or forgetting.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RecallFeedback"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecallFeedbackResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "413": {
-            "$ref": "#/components/responses/TooLarge"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          }
-        },
-        "x-coverage": "full"
-      }
-    },
     "/v1/recalls/diagnoses": {
       "post": {
         "operationId": "recalls.diagnose",
@@ -3437,9 +3392,6 @@
           },
           "modelFast": {
             "type": "string"
-          },
-          "modelDeep": {
-            "type": "string"
           }
         },
         "additionalProperties": true
@@ -3803,53 +3755,6 @@
           },
           "clamped": {
             "type": "boolean"
-          }
-        }
-      },
-      "RecallFeedback": {
-        "type": "object",
-        "required": [
-          "memoryIds",
-          "verdict"
-        ],
-        "properties": {
-          "memoryIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "maxItems": 50
-          },
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "used",
-              "irrelevant",
-              "wrong"
-            ]
-          },
-          "sessionKey": {
-            "type": "string"
-          }
-        }
-      },
-      "RecallFeedbackResult": {
-        "type": "object",
-        "required": [
-          "accepted",
-          "dropped"
-        ],
-        "properties": {
-          "accepted": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "dropped": {
-            "type": "array",
-            "items": {}
           }
         }
       },

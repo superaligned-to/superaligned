@@ -211,7 +211,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/pagerank \
 
 ### Prompt-ready recall
 
-`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Related routes: `GET /v1/recalls` (recall log), `POST /v1/recalls/feedback`, and `POST /v1/recalls/diagnoses`.
+`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Related routes: `GET /v1/recalls` (recall log) and `POST /v1/recalls/diagnoses`.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \

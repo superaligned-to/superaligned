@@ -76,14 +76,6 @@ pub async fn describe_settings(
     })
 }
 
-#[must_use]
-pub fn now_epoch_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as f64)
-        .unwrap_or(0.0)
-}
-
 fn plural(n: u32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
@@ -107,14 +99,11 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
         }
     };
     let routes = describe_routes(effective);
-    let (extraction_route, judge_route) = (&routes[0], &routes[1]);
     let extraction = format!(
         "Extraction runs on {}.",
-        extraction_route.trim_start_matches("extraction: ")
-    );
-    let judge = format!(
-        "Each extracted fact is then judged for durability on {}; a fact that will not matter in a month is refused.",
-        judge_route.trim_start_matches("judge: ")
+        routes
+            .first()
+            .map_or("provider default", |r| r.trim_start_matches("extraction: "))
     );
     let never_store = list("never_store_patterns");
     let screening = if never_store.is_empty() {
@@ -134,7 +123,7 @@ pub fn narrative(effective: &Entries) -> Vec<String> {
         plural(number("ingest_log_retention_days"), "day"),
         plural(number("ingest_log_max_age_days"), "day")
     );
-    vec![extraction, judge, screening, dedup, queue]
+    vec![extraction, screening, dedup, queue]
 }
 
 #[cfg(test)]
@@ -145,12 +134,11 @@ mod tests {
     fn the_narrative_names_the_resolved_route_of_each_job() {
         let effective: Entries = vec![
             ("model_fast".to_owned(), Value::String("f".to_owned())),
-            ("judge_model".to_owned(), Value::String("j".to_owned())),
+            ("extraction_model".to_owned(), Value::String("e".to_owned())),
         ]
         .into_iter()
         .collect();
         let text = narrative(&effective).join("\n");
-        assert!(text.contains("Extraction runs on f"), "{text}");
-        assert!(text.contains("judged for durability on j"), "{text}");
+        assert!(text.contains("Extraction runs on e"), "{text}");
     }
 }

@@ -64,7 +64,6 @@ impl Rig {
         let (log, peak, answer) = (self.log.clone(), self.peak.clone(), self.answer.clone());
         let now: Arc<AtomicUsize> = Arc::default();
         move |c: &Config| {
-            let m = c.model_fast.clone();
             Ok(create_llm_client(LlmOptions {
                 transport: Arc::new(Stub {
                     log: log.clone(),
@@ -72,7 +71,7 @@ impl Rig {
                     peak: peak.clone(),
                     answer: answer.clone(),
                 }),
-                models: Box::new(move || (m.clone(), m.clone())),
+                model: c.model_fast.clone(),
             }))
         }
     }
@@ -106,7 +105,7 @@ fn cfg(extra: &str) -> Config {
         "embedding_driver = \"none\"\n"
     };
     let raw = format!(
-        "data_dir = \"/tmp/nm-verify-none\"\nllm_api_key = \"k\"\n{driver}model_fast = \"m-a\"\nmodel_deep = \"m-a\"\n{extra}"
+        "data_dir = \"/tmp/nm-verify-none\"\nllm_api_key = \"k\"\n{driver}model_fast = \"m-a\"\n{extra}"
     );
     let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
@@ -148,29 +147,29 @@ fn failed(r: &Run) -> (Kind, String) {
 }
 
 #[tokio::test]
-async fn jobs_sharing_a_route_make_one_text_call_and_one_tools_call() {
+async fn extraction_route_makes_one_text_call_and_one_tools_call() {
     let stub = tools_ok().await;
     let c = cfg(&format!("llm_base_url = \"{}\"\n", stub.url));
     let rig = Rig::new(Ok(FACTS));
     let r = go(&c, &rig, None).await;
     assert_eq!(r.items.len(), 1);
-    assert_eq!(r.items[0].jobs, vec!["extraction", "judge"]);
+    assert_eq!(r.items[0].jobs, vec!["extraction"]);
     assert!(matches!(r.res[0], Outcome::Verified(_)), "{:?}", r.res);
     assert_eq!(rig.calls(), vec!["text:m-a"]);
     assert_eq!(stub.requests().len(), 1);
 }
 
 #[tokio::test]
-async fn different_routes_make_sequential_calls() {
+async fn extraction_model_overrides_model_fast() {
     let stub = tools_ok().await;
     let c = cfg(&format!(
-        "llm_base_url = \"{}\"\njudge_model = \"j1\"\n",
+        "llm_base_url = \"{}\"\nextraction_model = \"e1\"\n",
         stub.url
     ));
     let rig = Rig::new(Ok(FACTS));
     let r = go(&c, &rig, None).await;
-    assert_eq!(r.items.len(), 2);
-    assert_eq!(rig.calls(), vec!["text:m-a", "text:j1"]);
+    assert_eq!(r.items.len(), 1);
+    assert_eq!(rig.calls(), vec!["text:e1"]);
     assert_eq!(rig.peak.load(Ordering::SeqCst), 1);
     assert!(!r.failed(), "{:?}", r.res);
 }
@@ -236,14 +235,7 @@ async fn failures_are_classified() {
             client: &client,
             emb: None,
         };
-        let its: Vec<Item> = items(&c)
-            .into_iter()
-            .map(|mut i| {
-                i.jobs = vec!["judge"];
-                i
-            })
-            .collect();
-        let r = run(&c, its, false, &deps).await;
+        let r = run(&c, items(&c), false, &deps).await;
         assert_eq!(failed(&r).0, want, "{msg}");
     }
 }
@@ -259,14 +251,7 @@ async fn prose_to_the_json_task_is_incompatible() {
         client: &client,
         emb: None,
     };
-    let its: Vec<Item> = items(&c)
-        .into_iter()
-        .map(|mut i| {
-            i.jobs = vec!["judge"];
-            i
-        })
-        .collect();
-    let r = run(&c, its, false, &deps).await;
+    let r = run(&c, items(&c), false, &deps).await;
     assert_eq!(failed(&r).0, Kind::Incompatible);
 }
 
@@ -314,7 +299,7 @@ async fn a_harness_provider_is_verified_with_one_call_and_no_tools_probe() {
     assert_eq!(
         lines.first().map(String::as_str),
         Some(
-            "extraction + judge claude-code/default: 1 call to the default model, the claude-code CLI, billing: your claude-code login"
+            "extraction claude-code/default: 1 call to the default model, the claude-code CLI, billing: your claude-code login"
         )
     );
     let r = go(&c, &rig, None).await;
@@ -334,7 +319,7 @@ fn pending_routes_read_configured_not_verified() {
     assert!(err.is_empty());
     assert_eq!(
         out,
-        vec!["extraction + judge openai/m-a: configured, not verified (run bfm doctor --verify)"]
+        vec!["extraction openai/m-a: configured, not verified (run bfm doctor --verify)"]
     );
 }
 

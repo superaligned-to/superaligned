@@ -96,20 +96,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
-        "POST /v1/recalls/feedback" => {
-            async {
-                svc.recall_feedback(
-                    c.permit()?,
-                    body.get("memoryIds").unwrap_or(&Value::Null),
-                    body.get("verdict").unwrap_or(&Value::Null),
-                    body.get("sessionKey"),
-                )
-                .await
-                .map(Out::Json)
-                .map_err(|f| fail_of(&f))
-            }
-            .await
-        }
         "GET /v1/health" => Ok(Out::Json(health_json(
             svc.health().await,
             &svc.settings().0,
