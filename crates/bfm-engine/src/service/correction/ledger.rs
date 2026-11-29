@@ -1,33 +1,15 @@
-//! The corrections ledger: one file answers what corrections the system saw
-//! and what it did with them.
-//!
-//! A detection, an application, a refusal and an undo share a record shape
-//! because the read models over this ledger should not have to know which
-//! writer produced a line; `kind` says that. The id is a replay guard, not an
-//! identity: a retried observation records once even though its text is seen
-//! twice, and `occurrences` carries the second and later sightings of the same
-//! id.
+//! The corrections ledger: one file answers what corrections the system
+//! applied. The id is a replay guard so retried batch operations do not
+//! duplicate a record.
 
 use std::path::{Path, PathBuf};
 
-use crate::core::json::num;
 use crate::store::ledger::one_per_file;
+use crate::store::locator::sha256_hex;
 use crate::store::port::{LockFailed, StoreError, skipped_round};
 use crate::store::registry::{append_state_file, read_state};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
-
-use crate::service::random::hex_lower;
-
-/// One sighting of a detection: a replay inside the window is not a repeat.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CorrectionOccurrence {
-    pub at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_key: Option<String>,
-}
 
 /// The lifecycle fields an application replaced, captured before the patch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,8 +38,7 @@ impl CorrectionSnapshot {
     }
 }
 
-/// One ledger record. The field order is the writer's; the file is read by
-/// both engines.
+/// One ledger record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRecord {
@@ -86,8 +67,6 @@ pub struct CorrectionRecord {
     pub previous_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<CorrectionSnapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub occurrences: Option<Vec<CorrectionOccurrence>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,8 +104,6 @@ pub struct CorrectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<CorrectionSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub occurrences: Option<Vec<CorrectionOccurrence>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -154,7 +131,6 @@ impl CorrectionEvent {
             target_key: self.target_key,
             previous_status: self.previous_status,
             previous: self.previous,
-            occurrences: self.occurrences,
             proposal: self.proposal,
             reason: self.reason,
             candidates: self.candidates,
@@ -179,7 +155,6 @@ impl From<&CorrectionRecord> for CorrectionEvent {
             target_key: record.target_key.clone(),
             previous_status: record.previous_status.clone(),
             previous: record.previous.clone(),
-            occurrences: record.occurrences.clone(),
             proposal: record.proposal.clone(),
             reason: record.reason.clone(),
             candidates: record.candidates,
@@ -200,27 +175,15 @@ pub fn correction_id(event: &CorrectionEvent) -> String {
         .as_deref()
         .or(event.target_hint.as_deref())
         .unwrap_or("");
-    let marker = if event.kind == "undone" {
-        format!(
-            "undone:{}",
-            event
-                .successor_id
-                .as_deref()
-                .or(event.polarity.as_deref())
-                .unwrap_or("")
-        )
-    } else {
-        event.successor_id.clone().unwrap_or_else(|| {
-            format!("{}:{}", event.kind, event.polarity.as_deref().unwrap_or(""))
-        })
-    };
+    let marker = event
+        .successor_id
+        .clone()
+        .unwrap_or_else(|| format!("{}:{}", event.kind, event.polarity.as_deref().unwrap_or("")));
     let key = format!(
         "{}\u{0}{target}\u{0}{}\u{0}{marker}",
         event.namespace, event.trigger
     );
-    let mut hasher = Sha256::new();
-    hasher.update(key.as_bytes());
-    format!("cor_{}", &hex_lower(&hasher.finalize())[..24])
+    format!("cor_{}", &sha256_hex(&key)[..24])
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -232,23 +195,6 @@ fn text(value: Option<&Value>) -> Option<String> {
 
 fn finite(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64)
-}
-
-fn occurrence_of(value: Option<&Value>) -> Option<Vec<CorrectionOccurrence>> {
-    let Some(Value::Array(items)) = value else {
-        return None;
-    };
-    let mut out = Vec::new();
-    for item in items {
-        let Some(at) = text(item.get("at")) else {
-            continue;
-        };
-        out.push(CorrectionOccurrence {
-            at,
-            session_key: text(item.get("sessionKey")),
-        });
-    }
-    if out.is_empty() { None } else { Some(out) }
 }
 
 fn snapshot_of(value: Option<&Value>) -> Option<CorrectionSnapshot> {
@@ -284,14 +230,6 @@ pub fn parse_correction_line(line: &str) -> Option<CorrectionRecord> {
     let at = text(field("at"))?;
     let namespace = text(field("namespace"))?;
     let superseded_id = text(field("supersededId"));
-    let declared = field("kind").and_then(Value::as_str);
-    let kind = match declared {
-        Some("detected") => "detected",
-        Some("undone") => "undone",
-        Some("applied") => "applied",
-        _ if superseded_id.is_some() => "applied",
-        _ => "unresolved",
-    };
     let polarity = match field("polarity").and_then(Value::as_str) {
         Some("update") => Some("update".to_owned()),
         Some("retract") => Some("retract".to_owned()),
@@ -301,7 +239,7 @@ pub fn parse_correction_line(line: &str) -> Option<CorrectionRecord> {
         id: text(field("id")).unwrap_or_default(),
         at,
         namespace,
-        kind: kind.to_owned(),
+        kind: "applied".to_owned(),
         trigger: text(field("trigger")).unwrap_or_else(|| "unknown".to_owned()),
         polarity,
         confidence: finite(field("confidence")),
@@ -313,7 +251,6 @@ pub fn parse_correction_line(line: &str) -> Option<CorrectionRecord> {
         target_key: text(field("targetKey")),
         previous_status: text(field("previousStatus")),
         previous: snapshot_of(field("previous")),
-        occurrences: occurrence_of(field("occurrences")),
         proposal: text(field("proposal")),
         reason: text(field("reason")),
         candidates: finite(field("candidates")),
@@ -347,194 +284,27 @@ pub async fn read_corrections(data_dir: &Path) -> Result<Vec<CorrectionRecord>, 
     Ok(raw.split('\n').filter_map(parse_correction_line).collect())
 }
 
-/// A replay and a repeat share an id; the occurrence list tells them apart.
-const OCCURRENCE_CAP: usize = 10;
-/// A second sighting inside this window, from the same session, is the first
-/// one retried.
-const OCCURRENCE_REPLAY_MS: f64 = 30_000.0;
-
-fn occurrences_of(record: &CorrectionRecord) -> Vec<CorrectionOccurrence> {
-    match &record.occurrences {
-        Some(occurrences) if !occurrences.is_empty() => occurrences.clone(),
-        _ => vec![CorrectionOccurrence {
-            at: record.at.clone(),
-            session_key: record.session_key.clone(),
-        }],
-    }
-}
-
-fn immediate_replay(held: &CorrectionRecord, incoming: &CorrectionRecord) -> bool {
-    let Some(incoming_session) = incoming.session_key.as_deref() else {
-        return true;
-    };
-    let Some(last) = occurrences_of(held).last().cloned() else {
-        return false;
-    };
-    if last.session_key.as_deref() != Some(incoming_session) {
-        return false;
-    }
-    let (Some(before), Some(after)) = (
-        crate::service::parse_instant(&last.at),
-        crate::service::parse_instant(&incoming.at),
-    ) else {
-        return true;
-    };
-    (after - before).abs() <= OCCURRENCE_REPLAY_MS
-}
-
-fn with_occurrence(held: &CorrectionRecord, incoming: &CorrectionRecord) -> CorrectionRecord {
-    let mut next = occurrences_of(held);
-    next.push(CorrectionOccurrence {
-        at: incoming.at.clone(),
-        session_key: incoming.session_key.clone(),
-    });
-    let keep = next.len().saturating_sub(OCCURRENCE_CAP);
-    CorrectionRecord {
-        occurrences: Some(next.split_off(keep)),
-        ..held.clone()
-    }
-}
-
-/// Why a write landed or did not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CorrectionWriteReason {
-    Recorded,
-    Replay,
-    Failed,
-}
-
-/// `CorrectionWrite`: best-effort; losing a line must not lose the turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CorrectionWrite {
-    pub written: bool,
-    pub reason: CorrectionWriteReason,
-}
-
-/// `writeCorrection`, returning any store error so transactional callers can roll back.
+/// Appends a correction event if its derived `correction_id` is not yet
+/// present, returning `Ok(true)` if written and `Ok(false)` on replay.
 pub async fn try_write_correction(
     data_dir: &Path,
     event: &CorrectionEvent,
-) -> Result<CorrectionWrite, StoreError> {
+) -> Result<bool, StoreError> {
     let record = event.clone().into_record();
     let target = corrections_path(data_dir);
     one_per_file(&target, || async {
         let raw = read_state(&target).await?;
-        let mut lines: Vec<String> = raw
+        let already_recorded = raw
             .as_deref()
             .unwrap_or_default()
             .split('\n')
-            .map(str::to_owned)
-            .collect();
-        let mut held: Option<(usize, CorrectionRecord)> = None;
-        for (index, line) in lines.iter().enumerate() {
-            if let Some(parsed) = parse_correction_line(line)
-                && parsed.id == record.id
-            {
-                held = Some((index, parsed));
-                break;
-            }
+            .filter_map(parse_correction_line)
+            .any(|parsed| parsed.id == record.id);
+        if already_recorded {
+            return Ok(false);
         }
-        match held {
-            None => {
-                append_state_file(&target, &format!("{}\n", record.to_line())).await?;
-                Ok(CorrectionWrite {
-                    written: true,
-                    reason: CorrectionWriteReason::Recorded,
-                })
-            }
-            Some((index, held)) => {
-                if immediate_replay(&held, &record) {
-                    return Ok(CorrectionWrite {
-                        written: false,
-                        reason: CorrectionWriteReason::Replay,
-                    });
-                }
-                lines[index] = with_occurrence(&held, &record).to_line();
-                let body: Vec<String> = lines
-                    .into_iter()
-                    .filter(|line| !line.trim().is_empty())
-                    .collect();
-                crate::store::registry::write_state_file(
-                    &target,
-                    &format!("{}\n", body.join("\n")),
-                )
-                .await?;
-                Ok(CorrectionWrite {
-                    written: false,
-                    reason: CorrectionWriteReason::Replay,
-                })
-            }
-        }
-    })
-    .await
-}
-
-/// `writeCorrection`.
-pub async fn write_correction(data_dir: &Path, event: &CorrectionEvent) -> CorrectionWrite {
-    match try_write_correction(data_dir, event).await {
-        Ok(write) => write,
-        Err(_) => {
-            let _ = record_correction_dropped(data_dir).await;
-            CorrectionWrite {
-                written: false,
-                reason: CorrectionWriteReason::Failed,
-            }
-        }
-    }
-}
-
-/// `recordCorrection`.
-pub async fn record_correction(data_dir: &Path, event: &CorrectionEvent) -> bool {
-    write_correction(data_dir, event).await.written
-}
-
-/// `withCorrectionsLock`: read and mutate as one decision.
-pub async fn with_corrections_lock<T, F, Fut>(data_dir: &Path, work: F) -> T
-where
-    F: FnOnce(Vec<CorrectionRecord>) -> Fut + Send,
-    Fut: std::future::Future<Output = T> + Send,
-    T: Send + LockFailed,
-{
-    let records = read_corrections(data_dir).await.unwrap_or_default();
-    one_per_file(&corrections_path(data_dir), || work(records)).await
-}
-
-#[must_use]
-pub fn corrections_dropped_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("state").join("corrections-dropped.json")
-}
-
-/// `readDroppedCorrectionAppends`.
-pub async fn read_dropped_correction_appends(data_dir: &Path) -> f64 {
-    let Ok(Some(raw)) = read_state(&corrections_dropped_path(data_dir)).await else {
-        return 0.0;
-    };
-    match serde_json::from_str::<Value>(&raw) {
-        Ok(Value::Object(entries)) => entries
-            .get_key_value("dropped")
-            .and_then(|(_, value)| value.as_f64())
-            .unwrap_or(0.0),
-        _ => 0.0,
-    }
-}
-
-/// One dropped-append increment, best-effort.
-pub async fn record_correction_dropped(data_dir: &Path) -> Result<(), StoreError> {
-    let target = corrections_dropped_path(data_dir);
-    one_per_file(&target, || async {
-        let next = read_dropped_correction_appends(data_dir).await + 1.0;
-        crate::store::registry::write_state_file(
-            &target,
-            &format!(
-                "{}\n",
-                Value::Object(
-                    vec![("dropped".to_owned(), num(next))]
-                        .into_iter()
-                        .collect()
-                )
-            ),
-        )
-        .await
+        append_state_file(&target, &format!("{}\n", record.to_line())).await?;
+        Ok(true)
     })
     .await
 }
@@ -645,29 +415,19 @@ pub async fn sweep_corrections(
     .await
 }
 
-/// `eraseCorrectionsFor`: a purged record is gone; matching entries keep their
-/// non-sensitive metadata and lose hints, proposals, reasons, keys, and prior
-/// snapshots.
-pub async fn erase_corrections_for(data_dir: &Path, ids: &[String]) -> u64 {
-    erase_corrections(data_dir, ids, &[], &[]).await
-}
-
-/// Scrubs corrections ledger records referencing erased node ids, content
-/// needles, or erased session keys (including `detected` / `unresolved`
-/// events, `reason`, `previous`, and `targetKey`).
+/// Scrubs corrections ledger records referencing erased node ids or content
+/// needles (clearing `target_hint`, `proposal`, `reason`, `previous`, and `target_key`).
 pub async fn erase_corrections(
     data_dir: &Path,
     ids: &[String],
     needles: &[String],
-    sessions: &[String],
+    _sessions: &[String],
 ) -> u64 {
-    if ids.is_empty() && needles.is_empty() && sessions.is_empty() {
+    if ids.is_empty() && needles.is_empty() {
         return 0;
     }
     let target = corrections_path(data_dir);
     let purged: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let session_set: std::collections::HashSet<&str> =
-        sessions.iter().map(String::as_str).collect();
     one_per_file(&target, || async {
         let Ok(Some(raw)) = read_state(&target).await else {
             return 0;
@@ -697,7 +457,7 @@ pub async fn erase_corrections(
             if named {
                 return true;
             }
-            let field_hit = [
+            [
                 record.target_hint.as_deref(),
                 record.proposal.as_deref(),
                 record.reason.as_deref(),
@@ -705,68 +465,15 @@ pub async fn erase_corrections(
             ]
             .into_iter()
             .flatten()
-            .any(|text| crate::service::sanitize::text_matches_erased(text, ids, needles));
-            if field_hit {
-                return true;
-            }
-            matches!(record.kind.as_str(), "detected" | "unresolved")
-                && record
-                    .session_key
-                    .as_deref()
-                    .is_some_and(|s| session_set.contains(s))
+            .any(|text| crate::service::sanitize::text_matches_erased(text, ids, needles))
         };
-
-        let mut related_texts: Vec<String> = Vec::new();
-        let mut related_sessions: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-        for (_, rec) in &parsed {
-            let Some(record) = rec else {
-                continue;
-            };
-            if matches_direct(record) {
-                for opt in [
-                    record.target_hint.as_deref(),
-                    record.proposal.as_deref(),
-                    record.target_key.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !opt.is_empty() {
-                        related_texts.push(opt.to_owned());
-                    }
-                }
-                if let Some(s) = &record.session_key {
-                    related_sessions.insert(s.clone());
-                }
-            }
-        }
 
         let mut kept: Vec<String> = Vec::with_capacity(parsed.len());
         let mut erased = 0u64;
         for (trimmed, rec) in parsed {
             match rec {
                 Some(record)
-                    if (matches_direct(&record)
-                        || (matches!(record.kind.as_str(), "detected" | "unresolved")
-                            && (record
-                                .session_key
-                                .as_deref()
-                                .is_some_and(|s| related_sessions.contains(s))
-                                || [
-                                    record.target_hint.as_deref(),
-                                    record.proposal.as_deref(),
-                                    record.target_key.as_deref(),
-                                ]
-                                .into_iter()
-                                .flatten()
-                                .any(|t| {
-                                    crate::service::sanitize::text_matches_erased(
-                                        t,
-                                        &[],
-                                        &related_texts,
-                                    )
-                                }))))
+                    if matches_direct(&record)
                         && (record.target_hint.is_some()
                             || record.proposal.is_some()
                             || record.reason.is_some()
@@ -797,14 +504,14 @@ pub async fn erase_corrections(
 mod tests {
     use super::*;
 
-    fn event(kind: &str, marker: Option<&str>) -> CorrectionEvent {
+    fn event(polarity: &str, marker: Option<&str>) -> CorrectionEvent {
         CorrectionEvent {
             at: "2026-06-15T03:00:00.000Z".to_owned(),
             namespace: "main".to_owned(),
-            kind: kind.to_owned(),
-            trigger: "explicit-correction".to_owned(),
-            polarity: Some("update".to_owned()),
-            confidence: Some(0.85),
+            kind: "applied".to_owned(),
+            trigger: "batch".to_owned(),
+            polarity: Some(polarity.to_owned()),
+            confidence: Some(1.0),
             token_id: None,
             session_key: Some("s1".to_owned()),
             target_hint: marker.map(str::to_owned),
@@ -813,7 +520,6 @@ mod tests {
             target_key: None,
             previous_status: None,
             previous: None,
-            occurrences: None,
             proposal: None,
             reason: None,
             candidates: None,
@@ -822,12 +528,12 @@ mod tests {
 
     #[test]
     fn the_id_is_stable_per_target_trigger_and_marker() {
-        let first = correction_id(&event("detected", Some("the port")));
+        let first = correction_id(&event("update", Some("the port")));
         assert!(first.starts_with("cor_"));
         assert_eq!(first.len(), 28);
-        assert_eq!(first, correction_id(&event("detected", Some("the port"))));
-        assert_ne!(first, correction_id(&event("detected", Some("other"))));
-        assert_ne!(first, correction_id(&event("unresolved", Some("the port"))));
+        assert_eq!(first, correction_id(&event("update", Some("the port"))));
+        assert_ne!(first, correction_id(&event("update", Some("other"))));
+        assert_ne!(first, correction_id(&event("retract", Some("the port"))));
     }
 
     #[test]
@@ -837,7 +543,7 @@ mod tests {
         assert_eq!(record.kind, "applied");
         assert!(record.id.starts_with("cor_"));
         // A line with nothing to place is refused.
-        assert!(parse_correction_line(r#"{"kind":"detected"}"#).is_none());
+        assert!(parse_correction_line(r#"{"kind":"applied"}"#).is_none());
         assert!(parse_correction_line("not json").is_none());
     }
 
@@ -846,15 +552,15 @@ mod tests {
         let now = crate::service::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
         let day = 86_400_000.0;
         let old_text = format!(
-            r#"{{"id":"cor_a","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"hint","proposal":"proposed"}}"#,
+            r#"{{"id":"cor_a","at":"{}","namespace":"main","kind":"applied","trigger":"t","targetHint":"hint","proposal":"proposed"}}"#,
             crate::service::iso_instant(now - 40.0 * day).unwrap_or_default()
         );
         let drop_line = format!(
-            r#"{{"id":"cor_b","at":"{}","namespace":"main","kind":"detected","trigger":"t"}}"#,
+            r#"{{"id":"cor_b","at":"{}","namespace":"main","kind":"applied","trigger":"t"}}"#,
             crate::service::iso_instant(now - 400.0 * day).unwrap_or_default()
         );
         let fresh = format!(
-            r#"{{"id":"cor_c","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"kept"}}"#,
+            r#"{{"id":"cor_c","at":"{}","namespace":"main","kind":"applied","trigger":"t","targetHint":"kept"}}"#,
             crate::service::iso_instant(now - day).unwrap_or_default()
         );
         let raw = format!("{old_text}\n{drop_line}\n{fresh}\n");

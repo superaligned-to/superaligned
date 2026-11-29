@@ -69,4 +69,4 @@ pub use worker_ops::{
     SnapshotMemory,
 };
 pub(crate) use write::ensure_screened;
-pub use write::{WriteRequest, Written, tag_of};
+pub use write::tag_of;

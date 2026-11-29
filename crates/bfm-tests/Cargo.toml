@@ -46,10 +46,6 @@ name = "wire_search_routes"
 path = "tests/wire/search_routes.rs"
 
 [[test]]
-name = "service_add_links"
-path = "tests/service/add_links.rs"
-
-[[test]]
 name = "service_erase"
 path = "tests/service/erase.rs"
 
@@ -108,10 +104,6 @@ path = "tests/config/doctor_golden.rs"
 [[test]]
 name = "curation_ledgers"
 path = "tests/curation/ledgers.rs"
-
-[[test]]
-name = "curation_categories"
-path = "tests/curation/categories.rs"
 
 [[test]]
 name = "wire_access_log"

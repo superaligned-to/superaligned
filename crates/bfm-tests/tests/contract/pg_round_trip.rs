@@ -27,12 +27,8 @@ use bfm_engine::core::graph::build::{GraphFacts, graph_facts};
 use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_engine::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
 use bfm_engine::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
-use bfm_engine::store::postgres::{
-    PostgresOptions, PostgresStore, open_postgres_storage, open_postgres_storage_backed,
-};
-use bfm_engine::store::registry::{
-    AnyStateStore, bind_state_store, list_state_files, read_state, write_state_file,
-};
+use bfm_engine::store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
+use bfm_engine::store::registry::{AnyStateStore, bind_state_store, read_state, write_state_file};
 use serde_json::Value;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -150,35 +146,6 @@ fn revision_number(value: &str) -> u64 {
         .next()
         .and_then(|number| number.parse().ok())
         .unwrap_or_else(|| panic!("{value} does not end in a revision number"))
-}
-
-struct NoopBackup;
-
-impl bfm_engine::store::upgrade::Backup for NoopBackup {
-    fn take<'a>(
-        &'a self,
-        _old: &'a bfm_engine::store::upgrade::Old,
-    ) -> bfm_engine::store::backup::BoxFut<'a, Result<String, bfm_engine::store::port::StoreError>>
-    {
-        Box::pin(async { Ok("test-noop".to_owned()) })
-    }
-}
-
-async fn open_backed(url: &str, schema: &str, cache: Option<Arc<AnyCache>>) -> PostgresStore {
-    match open_postgres_storage_backed(
-        PostgresOptions {
-            url: url.to_owned(),
-            schema: Some(schema.to_owned()),
-            cache,
-            pool_max: None,
-        },
-        &NoopBackup,
-    )
-    .await
-    {
-        Ok(store) => store,
-        Err(error) => panic!("open {schema}: {error}"),
-    }
 }
 
 async fn open(url: &str, schema: &str, cache: Option<Arc<AnyCache>>) -> PostgresStore {
@@ -620,7 +587,7 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
             .await
             .unwrap_or_else(|error| panic!("downgrade to version 1: {error}"));
     }
-    let upgraded = open_backed(&url, &schema, None).await;
+    let upgraded = open(&url, &schema, None).await;
     assert_eq!(
         ok(upgraded.state().read("nested").await, "read nested").as_deref(),
         Some("safe")
@@ -725,7 +692,7 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
             .unwrap_or_else(|error| panic!("{statement}: {error}"));
     }
 
-    let store = open_backed(&url, &schema, None).await;
+    let store = open(&url, &schema, None).await;
     let (stored, derived) = stored_and_derived(&store).await;
     assert_eq!(stored.len(), 1234);
     assert_eq!(stored, derived);
@@ -746,12 +713,12 @@ async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
         )
         .await
         .unwrap_or_else(|error| panic!("cut the backfill short: {error}"));
-    let store = open_backed(&url, &schema, None).await;
+    let store = open(&url, &schema, None).await;
     let (stored, derived) = stored_and_derived(&store).await;
     assert_eq!(stored, derived, "the resumed backfill fills the rest");
     ok(store.close().await, "close resumed");
 
-    let store = open_backed(&url, &schema, None).await;
+    let store = open(&url, &schema, None).await;
     let (again, _) = stored_and_derived(&store).await;
     assert_eq!(again, stored, "a complete backfill is left alone");
     ok(store.close().await, "close again");
@@ -831,7 +798,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     };
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
-    let store = open_backed(&url, &schema, None).await;
+    let store = open(&url, &schema, None).await;
     let dir = bfm_tests::temp_dir("memory-pg-registry-");
     let root = dir.path().join("data");
     let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None);
@@ -840,10 +807,6 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     assert_eq!(ok(read_state(&target).await, "read absent"), None);
     ok(write_state_file(&target, "{}").await, "write");
     assert_eq!(ok(read_state(&target).await, "read").as_deref(), Some("{}"));
-    assert_eq!(
-        ok(list_state_files(&root.join("state")).await, "list"),
-        ["settings.json".to_owned()]
-    );
 
     // A closed database reaches a registry caller as the database-class
     // error, not as "not found" (the binding stays in place: dropping it would
@@ -859,7 +822,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
     );
     let queue = root.join("state").join("ingest-log.jsonl");
     assert!(
-        bfm_engine::store::ledger::read_jsonl_window::<Value>(&queue, 10)
+        bfm_engine::store::ledger::read_jsonl_tail::<Value>(&queue, |rows| rows.len() >= 10)
             .await
             .is_err(),
         "a closed database must not read as an empty queue"
@@ -881,7 +844,7 @@ async fn read_tail_and_the_shared_state_contract_hold_on_postgres() {
     let admin = admin_client(&url).await;
     for case in 0..4 {
         let schema = format!("test_{}", unique_suffix());
-        let store = open_backed(&url, &schema, None).await;
+        let store = open(&url, &schema, None).await;
         let state = store.state();
         match case {
             0 => bfm_tests::conformance::state_reads_a_tail_window(&state).await,

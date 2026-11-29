@@ -368,10 +368,6 @@ async fn seek_and_tail_reads_match_a_full_scan() {
         eprintln!("PostgreSQL seek test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
-    #[derive(serde::Deserialize)]
-    struct Stamped {
-        at: f64,
-    }
     let schema = format!("test_seek_{}", uuid::Uuid::new_v4().simple());
     let store = pg_test_store(&url, &schema).await;
     let state = store.state();
@@ -429,30 +425,6 @@ async fn seek_and_tail_reads_match_a_full_scan() {
         assert_eq!(tail.text.len(), want.min(full.len()), "tail {want} length");
     }
 
-    let dir = crate::store::tests_support::temp_dir("memory-pg-since-");
-    let binding = crate::store::registry::bind_state_store(
-        dir.path(),
-        crate::store::registry::AnyStateStore::Postgres(state.clone()),
-        None,
-    );
-    let target = dir.path().join(key);
-    for bound in [0.0, 5.0, 10.0, 1234.0, 2999.0, 3000.0, 9999.0] {
-        let got = crate::store::ledger::read_jsonl_since::<Stamped>(&target, bound, |e| Some(e.at))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("seek"))
-            .into_iter()
-            .map(|e| e.at as u64)
-            .collect::<Vec<_>>();
-        let want = full
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Stamped>(l).ok())
-            .filter(|e| e.at >= bound)
-            .map(|e| e.at as u64)
-            .collect::<Vec<_>>();
-        assert_eq!(got, want, "since {bound}");
-    }
-    drop(binding);
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }

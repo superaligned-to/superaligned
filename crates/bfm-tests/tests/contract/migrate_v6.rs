@@ -17,7 +17,7 @@ use bfm_engine::memory::recall::{
     RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
 };
 use bfm_engine::memory::service::{RecallOverrides, graph_options_of, recall_settings};
-use bfm_engine::service::backup::{list_snapshots, open_postgres_for};
+use bfm_engine::service::backup::open_postgres_for;
 use bfm_engine::service::config::{Config, parse_config};
 use bfm_engine::service::embeddings::Embeddings;
 use bfm_engine::service::entity_alias::{read_alias_log, read_alias_table_for_namespaces};
@@ -25,7 +25,6 @@ use bfm_engine::service::profile::{compile, default_profile};
 use bfm_engine::service::service::{
     ArmedSearch, Clock, GraphServices, ServiceDeps, arm_one, snapshot,
 };
-use bfm_engine::store::backup::{FsSink, SharedSink};
 use bfm_engine::store::port::{StateStore as _, StorageLike as _};
 use bfm_engine::store::postgres::{Graphs, PostgresOptions};
 use bfm_engine::store::postgres_vectors::ensure_vector_schema;
@@ -482,43 +481,13 @@ async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
     let (files, alias_log, vecs) = create_v6_fixture(&url, &schema).await;
     let vocab = compile(default_profile()).unwrap_or_else(|e| panic!("{e}"));
 
-    // 1. Failing backup refuses the migration and leaves v6 intact.
-    let bad_backup = tmp.path().join("not-a-dir");
-    std::fs::write(&bad_backup, "blocker").unwrap_or_else(|e| panic!("{e}"));
-    let bad_cfg = cfg_for(&url, &data_dir, &bad_backup);
-    let err = open_postgres_for(
-        &bad_cfg,
-        PostgresOptions {
-            url: url.clone(),
-            schema: Some(schema.clone()),
-            cache: None,
-            pool_max: None,
-        },
-    )
-    .await
-    .err()
-    .unwrap_or_else(|| panic!("failed backup must refuse migration"))
-    .to_string();
-    assert!(err.contains("The backup failed:"), "{err}");
-    assert!(err.contains("Nothing was changed"), "{err}");
-
-    let (client, task) = connect_schema(&url, &schema).await;
-    let ver: i32 = client
-        .query_one("select version from schema_version", &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .get(0);
-    assert_eq!(ver, 6);
-    drop(client);
-    let _ = task.await;
-
-    // 2. Baseline recall before migration.
+    // 1. Baseline recall before migration.
     let cfg = cfg_for(&url, &data_dir, &backup_dir);
     let queries = ["Acme PostgreSQL", "Beta Service mTLS", "Acme"];
     let before =
         recall_v6_baseline(&url, &schema, &vocab, &files, &alias_log, &vecs, &queries).await;
 
-    // 3. Automatic backup + SQL migration + alias import.
+    // 2. SQL migration + alias import.
     let store = open_postgres_for(
         &cfg,
         PostgresOptions {
@@ -530,12 +499,6 @@ async fn v6_fixture_backs_up_migrates_and_matches_golden_recall() {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-
-    let sink: SharedSink = Arc::new(FsSink::new(backup_dir.clone()));
-    let snaps = list_snapshots(&sink)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(snaps.len(), 1, "automatic backup snapshot must exist");
 
     let vectors = ensure_vector_schema(&store)
         .await

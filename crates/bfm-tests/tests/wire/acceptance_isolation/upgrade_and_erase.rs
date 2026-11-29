@@ -794,17 +794,6 @@ async fn v6_migrated_store_passes_recall_equality_on_default_profile() {
     .unwrap_or_else(|e| panic!("{e}"));
     let port = live.port();
 
-    // Automatic pre-migration backup must exist.
-    let sink: SharedSink = Arc::new(FsSink::new(backup_dir.clone()));
-    let snaps = list_snapshots(&sink)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        snaps.len(),
-        1,
-        "automatic v6 pre-migration backup must exist"
-    );
-
     // HTTP recall endpoint serves the migrated default graph cleanly.
     let (st, http_recall, _) = req(
         port,

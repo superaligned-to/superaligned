@@ -1,34 +1,25 @@
-//! List and count requests.
+//! Node queries and health/readiness reads.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::core::access::{Lifecycle, Permit, Read};
+use crate::core::access::{Permit, Read};
 use crate::core::graph::types::Node;
 use crate::core::json::num;
 use crate::core::pagination::PageRequest;
-use crate::core::search::collapse::{
-    COLLAPSE_LEXICAL, CollapseOptions, CollapsibleRow, collapse_near_duplicates,
-};
 use crate::core::search::community::CommunityMode;
 use crate::core::search::nodes::{
     Cmp, Condition, is_visible, matches as node_matches, order as node_order,
 };
-use crate::core::source_turn::linked_turn_ids;
-use crate::core::temporal::{is_current, is_indexable};
 use serde_json::Value;
 
-use crate::core::types::MemoryFile;
-use crate::store::port::{MemoryPatch, StorageLike};
-use crate::store::vectors::Owner;
+use crate::store::port::StorageLike;
 
-use crate::service::audit::{AuditEntry, append_audit_strict};
-use crate::service::embeddings::vector_store::vector_store_for;
 use crate::service::fault::Fault;
 use crate::service::sanitize::{screen_content, screen_value};
 
+use super::MemoryService;
 use super::vectors::CommunityRetrieval;
 use super::write::ensure_screened;
-use super::{MemoryService, assert_safe_id};
 
 #[derive(Clone, Debug)]
 pub struct ListRequest {
@@ -93,12 +84,6 @@ pub struct NodeQueryOutcome {
 }
 
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-
-fn locator_contained(locator: &str) -> bool {
-    let absolute = locator.starts_with('/');
-    let bad = locator.split('/').any(|s| s == ".." || s.is_empty());
-    !(absolute || bad)
-}
 
 pub(crate) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<(), Fault> {
     if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
@@ -297,108 +282,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 memberships,
             }),
         })
-    }
-
-    /// Groups `items`, each an id and its content, by near-duplicate.
-    pub async fn duplicate_groups(
-        &self,
-        _p: Permit<'_, Read>,
-        items: &[(String, String)],
-    ) -> Result<BTreeMap<String, Vec<String>>, Fault> {
-        if items.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let mut vectors: std::collections::HashMap<String, Vec<f64>> =
-            std::collections::HashMap::new();
-        if let Some(emb) = self.embeddings.as_deref() {
-            let space = emb.space().map_err(|e| Fault::unavailable(e.to_string()))?;
-            let store = vector_store_for(&self.data_dir, Owner::Node, &space);
-            vectors.extend(store.vectors_for(items).await);
-        }
-        let rows: Vec<CollapsibleRow> = items
-            .iter()
-            .map(|(id, content)| CollapsibleRow {
-                id: id.clone(),
-                content: content.clone(),
-                vector: vectors.get(id).cloned(),
-            })
-            .collect();
-        let cosine = self.ingest_policy()?.semantic_dedup_threshold;
-        Ok(collapse_near_duplicates(
-            &rows,
-            CollapseOptions {
-                cosine,
-                lexical: COLLAPSE_LEXICAL,
-            },
-        )
-        .duplicates)
-    }
-
-    pub async fn get(&self, p: Permit<'_, Read>, raw_id: &Value) -> Result<MemoryFile, Fault> {
-        self.current(p.graph().as_str(), raw_id).await
-    }
-
-    pub(crate) async fn current(&self, ns: &str, raw_id: &Value) -> Result<MemoryFile, Fault> {
-        let file = self.stored(ns, raw_id).await?;
-        if !is_current(&file.frontmatter, (self.clock.wall_ms)()) {
-            let id = file.frontmatter.id().unwrap_or_default();
-            return Err(Fault::not_found(format!("no such memory: {id}")));
-        }
-        Ok(file)
-    }
-
-    /// A stored memory by id, current or replaced. Only a forgotten or
-    /// archived record reads as missing.
-    pub async fn read(&self, p: Permit<'_, Read>, raw_id: &Value) -> Result<MemoryFile, Fault> {
-        self.stored(p.graph().as_str(), raw_id).await
-    }
-
-    pub(crate) async fn stored(&self, ns: &str, raw_id: &Value) -> Result<MemoryFile, Fault> {
-        let id = assert_safe_id(raw_id)?;
-        let missing = || Fault::not_found(format!("no such memory: {id}"));
-        let Some(file) = self.storage.get_memory_by_id(&id, None).await? else {
-            return Err(missing());
-        };
-        if file.frontmatter.get("namespace").and_then(Value::as_str) != Some(ns) {
-            return Err(missing());
-        }
-        if !locator_contained(&file.locator) {
-            return Err(Fault::not_found(
-                "memory resolves outside the data directory",
-            ));
-        }
-        if !is_indexable(&file.frontmatter) {
-            return Err(missing());
-        }
-        Ok(file)
-    }
-
-    pub async fn forget(&self, p: Permit<'_, Lifecycle>, raw_id: &Value) -> Result<(), Fault> {
-        let ns = p.graph().as_str();
-        let file = self.current(ns, raw_id).await?;
-        let id = file.frontmatter.id().unwrap_or_default().to_owned();
-        let at = self.now();
-        let mut patch = MemoryPatch::new();
-        patch.set("status", "forgotten");
-        patch.set("forgottenAt", at.clone());
-        self.storage.update_memory(&id, &patch, &[]).await?;
-        append_audit_strict(
-            &self.cfg.data_dir,
-            &AuditEntry {
-                at,
-                actor: p.actor().clone(),
-                graph: ns.to_owned(),
-                key: "memory.forget".to_owned(),
-                from: serde_json::json!({ "id": id }),
-                to: serde_json::json!({ "status": "forgotten" }),
-            },
-        )
-        .await?;
-        let turns: HashSet<String> = linked_turn_ids(&file.frontmatter).into_iter().collect();
-        let _ = self.drop_orphan_turns(ns, &turns).await;
-        self.projections.evict_namespace(ns).await;
-        self.reindex(ns);
-        Ok(())
     }
 
     async fn db_state(&self) -> (bool, Value) {

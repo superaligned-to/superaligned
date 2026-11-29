@@ -74,7 +74,7 @@ pub fn dsn(addr: &Addr, names: &Names) -> String {
     match addr {
         Addr::Socket(sock) => {
             let host: String =
-                form_urlencoded::byte_serialize(sock.as_os_str().as_encoded_bytes()).collect();
+                url::form_urlencoded::byte_serialize(sock.as_os_str().as_encoded_bytes()).collect();
             format!(
                 "postgresql://{}@/{}?host={host}&port={PORT}&sslmode=disable",
                 names.user, names.db

@@ -2,7 +2,7 @@
 
 use bfm_engine::core::access::token_hash;
 use bfm_engine::core::compat::Env;
-use bfm_engine::core::correction::{CorrectionCandidate, pick_target};
+use bfm_engine::core::correction::CorrectionCandidate;
 use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter};
 use bfm_engine::server::boot::{BootOpts, Booted, boot};
 use bfm_engine::service::config::parse_config;
@@ -331,7 +331,7 @@ async fn worker_routes_cover_aliases_source_turns_recurrence_provenance_and_snap
     .await;
     assert_eq!(status, 404);
 
-    // 4. Scored provenance search filters strictly by sessionKey and works with pick_target.
+    // 4. Scored provenance search filters strictly by sessionKey and parses as CorrectionCandidate.
     let (status, cand_res) = req(
         port,
         "POST",
@@ -352,10 +352,8 @@ async fn worker_routes_cover_aliases_source_turns_recurrence_provenance_and_snap
     assert_eq!(cands[0]["id"], m1_id);
     assert!(cands[0]["score"].as_f64().unwrap_or(0.0) > 0.0);
     let parsed_cands: Vec<CorrectionCandidate> = cands.iter().map(candidate_to_memory).collect();
-    assert_eq!(
-        pick_target(&parsed_cands, None).and_then(|f| f.frontmatter.id()),
-        Some(m1_id.as_str())
-    );
+    assert_eq!(parsed_cands[0].file.frontmatter.id(), Some(m1_id.as_str()));
+    assert!(parsed_cands[0].score > 0.0);
 
     let (status, excluded_res) = req(
         port,

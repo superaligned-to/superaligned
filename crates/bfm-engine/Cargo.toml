@@ -17,7 +17,7 @@ workspace = true
 default = ["llm", "server", "postgres-embedded"]
 llm = []
 server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:aclp"]
-postgres-embedded = ["dep:form_urlencoded"]
+postgres-embedded = []
 
 [dependencies]
 serde = { workspace = true }
@@ -40,7 +40,6 @@ hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 aclp = { workspace = true, optional = true }
-form_urlencoded = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-postgres = { workspace = true }

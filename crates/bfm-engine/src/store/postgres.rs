@@ -46,7 +46,6 @@ pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
 pub use state::PostgresStateStore;
-pub(crate) use state::{LIST_KEYS, READ_BODIES};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1003,33 +1002,11 @@ impl PostgresStore {
 /// Mirrors `openPostgresStorage`: the schema name is validated first, the
 /// ladder runs in one transaction under the migration advisory lock, and a
 /// newer stored version refuses startup with the same message shape.
-///
-/// # Errors
-///
-/// Refuses a store below schema version 7 that holds data: it moves only
-/// through [`open_postgres_storage_backed`].
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
-    open(options, None).await
+    open(options).await
 }
 
-/// [`open_postgres_storage`] for a store that may still be below schema
-/// version 7: when it holds data, `backup` takes its backup before the ladder
-/// rewrites anything.
-///
-/// # Errors
-///
-/// Refuses the upgrade, and changes nothing, when the backup fails.
-pub async fn open_postgres_storage_backed(
-    options: PostgresOptions,
-    backup: &dyn crate::store::upgrade::Backup,
-) -> Result<PostgresStore, StoreError> {
-    open(options, Some(backup)).await
-}
-
-async fn open(
-    options: PostgresOptions,
-    backup: Option<&dyn crate::store::upgrade::Backup>,
-) -> Result<PostgresStore, StoreError> {
+async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     let PostgresOptions {
         url,
         schema,
@@ -1041,7 +1018,7 @@ async fn open(
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max, backup).await
+    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max).await
 }
 
 /// The `StorageLike` half. Cheap to clone; every clone shares the pool, the

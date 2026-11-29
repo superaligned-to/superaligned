@@ -16,7 +16,6 @@ mod ingest_queue_bench;
 mod ingest_queue_tests;
 pub mod ledger;
 pub mod locator;
-pub mod old_namespaces;
 pub mod port;
 pub mod postgres;
 pub mod postgres_vectors;
@@ -24,7 +23,6 @@ pub mod queue_any;
 pub mod registry;
 pub mod schema;
 pub mod testing;
-pub mod upgrade;
 pub mod vectors;
 
 #[cfg(test)]
@@ -118,28 +116,13 @@ pub(crate) mod tests_support {
         (client, driver)
     }
 
-    pub(crate) struct Taken;
-
-    impl crate::store::upgrade::Backup for Taken {
-        fn take<'a>(
-            &'a self,
-            _: &'a crate::store::upgrade::Old,
-        ) -> crate::store::backup::BoxFut<'a, Result<String, crate::store::port::StoreError>>
-        {
-            Box::pin(async { Ok("nowhere".to_owned()) })
-        }
-    }
-
     pub(crate) async fn upgraded(url: &str, schema: &str) -> crate::store::postgres::PostgresStore {
-        crate::store::postgres::open_postgres_storage_backed(
-            crate::store::postgres::PostgresOptions {
-                url: url.to_owned(),
-                schema: Some(schema.to_owned()),
-                cache: None,
-                pool_max: None,
-            },
-            &Taken,
-        )
+        crate::store::postgres::open_postgres_storage(crate::store::postgres::PostgresOptions {
+            url: url.to_owned(),
+            schema: Some(schema.to_owned()),
+            cache: None,
+            pool_max: None,
+        })
         .await
         .unwrap_or_else(|err| panic!("{err}"))
     }

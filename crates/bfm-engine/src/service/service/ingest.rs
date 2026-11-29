@@ -541,7 +541,7 @@ fn observation_id_of(namespace: &str, req: &ObserveRequest, now: &str) -> String
             req.content
         ),
     };
-    let hex = crate::service::random::sha256_hex(&id);
+    let hex = sha256_hex(&id);
     uuid::Uuid::parse_str(&hex[..32])
         .map(|u| u.to_string())
         .unwrap_or(hex)

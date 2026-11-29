@@ -5,12 +5,15 @@ use std::sync::Arc;
 use bfm_engine::core::access::{Access, GraphName};
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::entity_alias::{AliasEntry, Verdict};
-use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
+use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite, SupersessionCause};
 use bfm_engine::memory::recall::RecallResult;
 use bfm_engine::memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::entity_alias::append_alias_entries;
-use bfm_engine::service::service::{Clock, MemoryService, ServiceDeps, WriteRequest};
+use bfm_engine::service::service::{
+    BatchMutation, BatchOpResult, BatchRetractOp, BatchWriteOp, Clock, MemoryService,
+    MutationBatchRequest, ServiceDeps,
+};
 use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
@@ -171,22 +174,29 @@ timeless = true
     let access = Access::full("test-profile");
     let graph = GraphName::parse(NS).unwrap_or_default();
     let service = open();
-    let mut write = WriteRequest::new(
-        "The marmot boiler needs a service every April",
-        "maintenance",
-    );
+    let content = "The marmot boiler needs a service every April";
+    let mut write = BatchWriteOp::new(content, "maintenance");
     write.entity_ref = Some("facility:marmot".to_owned());
     let saved = service
-        .write(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &write,
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(write)],
+            },
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
+    let saved_id = match &saved.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
     let recalled = recall(
         &service,
         access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-        &RecallIn::new(&write.content),
+        &RecallIn::new(content),
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
@@ -195,7 +205,7 @@ timeless = true
             .result
             .included_memories
             .iter()
-            .any(|m| m.id == saved.id)
+            .any(|m| m.id == saved_id)
     );
 
     let view = service
@@ -235,20 +245,41 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
     let bench = open(dir.path()).await;
     let access = bench.access();
     let graph = bench.graph();
-    let w = WriteRequest::new("the marmot ledger closes on the last friday", "fact");
+    let w = BatchWriteOp::new("the marmot ledger closes on the last friday", "fact");
     let first = bench
         .svc
-        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(w.clone())],
+            },
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(!first.duplicate);
+    let first_id = match &first.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
     let again = bench
         .svc
-        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(w)],
+            },
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(again.duplicate);
-    assert_eq!(again.id, first.id);
+    assert_eq!(
+        again.results,
+        vec![BatchOpResult::Deduplicated { kept_id: first_id }]
+    );
 }
 
 #[tokio::test]
@@ -260,23 +291,43 @@ async fn every_write_path_is_seen_by_the_next_recall() {
 
     let access = bench.access();
     let graph = bench.graph();
-    let w = WriteRequest::new("the zephyrine gateway answers on port 7443", "fact");
+    let w = BatchWriteOp::new("the zephyrine gateway answers on port 7443", "fact");
     let written = bench
         .svc
-        .write(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &w)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(ids(&bench, "zephyrine gateway").await.contains(&written.id));
-
-    bench
-        .svc
-        .forget(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &Value::String(written.id.clone()),
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(w)],
+            },
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(!ids(&bench, "zephyrine gateway").await.contains(&written.id));
+    let written_id = match &written.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+    assert!(ids(&bench, "zephyrine gateway").await.contains(&written_id));
+
+    bench
+        .svc
+        .mutate_batch(
+            None,
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Retract(BatchRetractOp::new(
+                    &written_id,
+                    SupersessionCause::Correction,
+                ))],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!ids(&bench, "zephyrine gateway").await.contains(&written_id));
 
     let direct = mem(
         0x100,

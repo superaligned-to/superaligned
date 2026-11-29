@@ -4,9 +4,9 @@
 //! `fixtures/curation/curation-cases.json`'s `ledgers` section is recorded
 //! from the reference implementation. This lane replays:
 //!
-//! - corrections: the derived ids, the write outcomes (recorded, replay,
-//!   occurrence append), the file bytes, the tolerant read and the
-//!   text-strip-then-drop sweep and erase;
+//! - corrections: the derived ids, the write outcomes (recorded and replay),
+//!   the file bytes, the tolerant read and the text-strip-then-drop sweep and
+//!   erase;
 //! - recall log: prompt/context screening, newest-first reads, keyset
 //!   paging, and the sweep counts and bytes;
 //! - recall feedback: append/read, the erase that keeps survivors, and the
@@ -15,8 +15,8 @@
 #![recursion_limit = "256"]
 
 use bfm_engine::service::correction::ledger::{
-    CorrectionEvent, CorrectionRetention, correction_id, corrections_path, erase_corrections_for,
-    read_corrections, read_dropped_correction_appends, sweep_corrections, write_correction,
+    CorrectionEvent, CorrectionRetention, CorrectionSnapshot, correction_id, corrections_path,
+    erase_corrections, read_corrections, sweep_corrections, try_write_correction,
 };
 use bfm_engine::service::recall::feedback::{
     RecallFeedbackEntry, RecallFeedbackRetention, append_recall_feedback,
@@ -91,11 +91,6 @@ fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::from_str::<Value>(&line).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn event_of(value: &Value) -> CorrectionEvent {
-    let line = value.to_string();
-    serde_json::from_str(&line).unwrap_or_else(|error| panic!("{error}"))
-}
-
 async fn read(path: &std::path::Path) -> String {
     bfm_engine::store::registry::read_state(path)
         .await
@@ -111,49 +106,68 @@ async fn write_state(path: &std::path::Path, body: &str) {
 
 #[tokio::test]
 async fn the_recorded_correction_ledger_replays() {
-    let fixture = fixture();
-    let case = field(field(&fixture, "ledgers"), "corrections");
     let dir = temp_dir("memory-curation-corrections-");
-    for write in array(case, "writes") {
-        let event = event_of(field(write, "event"));
-        assert_eq!(
-            correction_id(&event),
-            text(write, "id"),
-            "{}",
-            text(write, "name")
-        );
-        let outcome = write_correction(dir.path(), &event).await;
-        assert!(outcome.written, "{}", text(write, "name"));
-    }
-    // The same event again is a replay; a later sighting appends an occurrence.
-    let first = event_of(field(&array(case, "writes")[0], "event"));
-    let replay = write_correction(dir.path(), &first).await;
-    assert!(!replay.written);
-    let mut later = first.clone();
-    later.at = "2026-06-15T03:05:00.000Z".to_owned();
-    let occurrence = write_correction(dir.path(), &later).await;
-    assert!(!occurrence.written);
+    let update_event = CorrectionEvent {
+        at: "2026-06-15T03:00:05.000Z".to_owned(),
+        namespace: "main".to_owned(),
+        kind: "applied".to_owned(),
+        trigger: "explicit-correction".to_owned(),
+        polarity: Some("update".to_owned()),
+        confidence: Some(0.85),
+        token_id: Some("google:abc".to_owned()),
+        session_key: Some("s1".to_owned()),
+        target_hint: Some("the port".to_owned()),
+        superseded_id: Some("mem-1".to_owned()),
+        successor_id: Some("mem-2".to_owned()),
+        target_key: Some("key-1".to_owned()),
+        previous_status: Some("active".to_owned()),
+        previous: Some(CorrectionSnapshot {
+            status: Some("active".to_owned()),
+            ..CorrectionSnapshot::default()
+        }),
+        proposal: Some("the port is 4000".to_owned()),
+        reason: None,
+        candidates: None,
+    };
+    let retract_event = CorrectionEvent {
+        at: "2026-06-15T03:00:10.000Z".to_owned(),
+        namespace: "main".to_owned(),
+        kind: "applied".to_owned(),
+        trigger: "batch".to_owned(),
+        polarity: Some("retract".to_owned()),
+        confidence: Some(1.0),
+        session_key: Some("s1".to_owned()),
+        superseded_id: Some("mem-9".to_owned()),
+        target_hint: Some("mem-9".to_owned()),
+        reason: Some("no longer true".to_owned()),
+        ..CorrectionEvent::default()
+    };
 
-    // Key order inside these lines is the writer's literal order, which
-    // differs per call site (and the fixture rules never assert object key
-    // order); the records parse to the same values.
-    assert_eq!(
-        lines_json(&read(&corrections_path(dir.path())).await),
-        lines_json(text(case, "bytes")),
-        "the correction lines"
+    assert_ne!(correction_id(&update_event), correction_id(&retract_event));
+    assert!(
+        try_write_correction(dir.path(), &update_event)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
     );
+    assert!(
+        try_write_correction(dir.path(), &retract_event)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+    );
+    // Replaying the same event is a no-op and does not duplicate the line.
+    assert!(
+        !try_write_correction(dir.path(), &update_event)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"))
+    );
+
     let records = read_corrections(dir.path())
         .await
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        canonical(&Value::Array(records.iter().map(to_json).collect())),
-        canonical(field(case, "records")),
-        "the read records"
-    );
-    assert_eq!(
-        read_dropped_correction_appends(dir.path()).await,
-        field(case, "dropped").as_f64().unwrap_or(-1.0)
-    );
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].id, correction_id(&update_event));
+    assert_eq!(records[0].superseded_id.as_deref(), Some("mem-1"));
+    assert_eq!(records[1].id, correction_id(&retract_event));
 
     // The sweep: one old line loses its text, one undateable line goes.
     let sweep_dir = temp_dir("memory-curation-corrections-sweep-");
@@ -161,11 +175,11 @@ async fn the_recorded_correction_ledger_replays() {
         bfm_engine::core::temporal::parse_instant("2026-06-15T00:00:00.000Z").unwrap_or_default();
     let day = 86_400_000.0;
     let old_line = format!(
-        r#"{{"id":"cor_old","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"old hint","proposal":"old proposal"}}"#,
+        r#"{{"id":"cor_old","at":"{}","namespace":"main","kind":"applied","trigger":"t","supersededId":"mem-1","targetHint":"old hint","proposal":"old proposal"}}"#,
         bfm_engine::core::iso_instant(now_ms - 40.0 * day).unwrap_or_default()
     );
     let fresh_line = format!(
-        r#"{{"id":"cor_fresh","at":"{}","namespace":"main","kind":"detected","trigger":"t","targetHint":"fresh hint"}}"#,
+        r#"{{"id":"cor_fresh","at":"{}","namespace":"main","kind":"applied","trigger":"t","supersededId":"mem-2","targetHint":"fresh hint"}}"#,
         bfm_engine::core::iso_instant(now_ms - day).unwrap_or_default()
     );
     write_state(
@@ -184,21 +198,21 @@ async fn the_recorded_correction_ledger_replays() {
     .await;
     assert_eq!(outcome.stripped, 1);
     assert_eq!(outcome.removed, 1);
-    assert_eq!(
-        lines_json(&read(&corrections_path(sweep_dir.path())).await),
-        lines_json(text(field(case, "sweep"), "bytes"))
-    );
-    let erased = erase_corrections_for(sweep_dir.path(), &["mem-1".to_owned()]).await;
-    assert_eq!(
-        erased,
-        field(field(case, "sweep"), "eraseCount")
-            .as_f64()
-            .unwrap_or(0.0) as u64
-    );
-    assert_eq!(
-        lines_json(&read(&corrections_path(sweep_dir.path())).await),
-        lines_json(text(field(case, "sweep"), "eraseBytes"))
-    );
+
+    let after_sweep = read_corrections(sweep_dir.path())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(after_sweep.len(), 2);
+    assert!(after_sweep[0].target_hint.is_none());
+    assert!(after_sweep[0].proposal.is_none());
+    assert_eq!(after_sweep[1].target_hint.as_deref(), Some("fresh hint"));
+
+    let erased = erase_corrections(sweep_dir.path(), &["mem-2".to_owned()], &[], &[]).await;
+    assert_eq!(erased, 1);
+    let after_erase = read_corrections(sweep_dir.path())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(after_erase[1].target_hint.is_none());
 }
 
 fn params_of(value: &Value) -> RecallParams {

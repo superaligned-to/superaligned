@@ -23,8 +23,6 @@ use crate::store::registry::{
 
 /// The first window a tail read starts from.
 pub const TAIL_BYTES: usize = 256 * 1024;
-/// The cap a tail window may grow to before the caller reads the file whole.
-pub const MAX_TAIL_BYTES: usize = 8 * 1024 * 1024;
 
 /// Serializes work for one path: two writers of the same file (the periodic
 /// pass and an admin route, say) queue behind whatever is already running.
@@ -66,36 +64,6 @@ fn parse_jsonl<E: DeserializeOwned>(raw: &str) -> Vec<E> {
         .collect()
 }
 
-/// A page of a log read from the end of the stream. `None` means "read it
-/// whole": either the backend cannot seek, or the window grew past the cap
-/// without holding enough entries. `Some` with `from_start` semantics is the
-/// ready page — newest entries last, as the file is append-ordered.
-pub async fn read_jsonl_window<E: DeserializeOwned>(
-    target: &Path,
-    limit: usize,
-) -> Result<Option<Vec<E>>, StoreError> {
-    let (store, key) = state_resource(target)?;
-    if !store.has_read_tail() {
-        return Ok(None);
-    }
-    let mut bytes = TAIL_BYTES;
-    loop {
-        let Some(tail) = store.read_tail(&key, bytes).await? else {
-            // The Node seam distinguishes "no readTail on the backend" from
-            // "this file could not be read": the latter answers an empty page.
-            return Ok(Some(Vec::new()));
-        };
-        let entries: Vec<E> = parse_jsonl(&tail.text);
-        if tail.from_start || entries.len() >= limit {
-            return Ok(Some(entries));
-        }
-        if bytes >= MAX_TAIL_BYTES {
-            return Ok(None);
-        }
-        bytes *= 4;
-    }
-}
-
 pub async fn read_jsonl_tail<E: DeserializeOwned>(
     target: &Path,
     enough: impl Fn(&[E]) -> bool,
@@ -120,8 +88,6 @@ pub async fn read_jsonl_tail<E: DeserializeOwned>(
         bytes = next;
     }
 }
-
-const SEEK_PAGE: usize = 2_000;
 
 /// The first sequence in `first..=hi` whose entry is stamped at or after
 /// `bound_ms`, or `hi + 1` when none is. Entries are appended in time order, so
@@ -151,121 +117,9 @@ pub async fn first_since(
     Ok(a)
 }
 
-/// The entries stamped at or after `bound_ms`, oldest first, found by seeking
-/// the stream to the first such entry instead of reading its tail. Entries are
-/// appended in time order, so the first entry at or after the bound is found
-/// by halving the sequence range with one-row probes. `at_of` reads an
-/// entry's instant in milliseconds; a line it cannot read counts as older.
-/// `Ok(None)` means the backend cannot seek.
-pub async fn read_jsonl_since<E: DeserializeOwned + Send>(
-    target: &Path,
-    bound_ms: f64,
-    at_of: impl Fn(&E) -> Option<f64> + Sync,
-) -> Result<Option<Vec<E>>, StoreError> {
-    let mut out: Vec<E> = Vec::new();
-    let seeks = each_since(target, bound_ms, at_of, |e| out.push(e)).await?;
-    Ok(seeks.then_some(out))
-}
-
-/// [`read_jsonl_since`] that hands each entry to `f` as its page arrives, so a
-/// caller that folds the window never holds it. `Ok(false)` means the backend
-/// cannot seek.
-pub async fn each_since<E: DeserializeOwned + Send>(
-    target: &Path,
-    bound_ms: f64,
-    at_of: impl Fn(&E) -> Option<f64> + Sync,
-    mut f: impl FnMut(E) + Send,
-) -> Result<bool, StoreError> {
-    let (store, key) = state_resource(target)?;
-    if !store.has_stream_seek() {
-        return Ok(false);
-    }
-    let Some((lo, hi)) = store.stream_bounds(&key).await? else {
-        return Ok(true);
-    };
-    let mut keep = |e: E| {
-        if at_of(&e).is_some_and(|at| at >= bound_ms) {
-            f(e);
-        }
-    };
-    let first = if lo == 0 {
-        for (_, body) in store.stream_seek(&key, 0, 1).await?.into_iter().take(1) {
-            for e in parse_jsonl::<E>(&body) {
-                keep(e);
-            }
-        }
-        1
-    } else {
-        lo
-    };
-    let first_at = |body: &str| parse_jsonl::<E>(body).first().and_then(&at_of);
-    let mut from = first_since(&store, &key, first, hi, bound_ms, &first_at).await?;
-    loop {
-        let page = store.stream_seek(&key, from, SEEK_PAGE).await?;
-        let Some(last) = page.last().map(|(seq, _)| *seq) else {
-            break;
-        };
-        let n = page.len();
-        for (seq, body) in page {
-            if seq < from {
-                continue;
-            }
-            for e in parse_jsonl::<E>(&body) {
-                keep(e);
-            }
-        }
-        if n < SEEK_PAGE {
-            break;
-        }
-        from = last + 1;
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod bounded_tests {
     use super::*;
-
-    #[derive(serde::Deserialize)]
-    struct Stamped {
-        at: f64,
-    }
-
-    #[tokio::test]
-    async fn a_since_read_seeks_to_the_window_and_keeps_a_rewritten_head() {
-        let dir = crate::store::tests_support::temp_store("memory-since-");
-        let target = dir.path().join("team").join("stamped.jsonl");
-        let head: String = (0..10).map(|n| format!("{{\"at\":{n}}}\n")).collect();
-        write_state_file(&target, &head)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        for n in 10..500 {
-            append_line(&target, &format!("{{\"at\":{n}}}\n"))
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-        }
-        let read = |bound: f64| {
-            let target = target.clone();
-            async move {
-                read_jsonl_since::<Stamped>(&target, bound, |e| Some(e.at))
-                    .await
-                    .unwrap_or_else(|e| panic!("{e}"))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|e| e.at as u64)
-                    .collect::<Vec<_>>()
-            }
-        };
-        assert_eq!(read(250.0).await, (250..500).collect::<Vec<_>>());
-        assert_eq!(read(5.0).await, (5..500).collect::<Vec<_>>());
-        assert_eq!(read(0.0).await.len(), 500);
-        assert!(read(500.0).await.is_empty());
-        let missing = dir.path().join("none.jsonl");
-        let none = read_jsonl_since::<Stamped>(&missing, 0.0, |e| Some(e.at))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(none.map(|v| v.len()), Some(0));
-    }
 
     #[tokio::test]
     async fn a_time_window_avoids_a_large_logs_head() {
@@ -406,62 +260,6 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(lines.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_small_log_comes_back_whole_from_the_tail_window() {
-        let dir = crate::store::tests_support::temp_store("memory-ledger-tail-");
-        let target = dir.path().join("events.jsonl");
-        append_line(&target, "{\"n\":1}\n")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        append_line(&target, "{\"n\":2}\n")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(lines, Some(vec![Line { n: 1 }, Line { n: 2 }]));
-    }
-
-    #[tokio::test]
-    async fn the_tail_window_grows_until_it_holds_the_limit_or_reaches_the_start() {
-        let dir = crate::store::tests_support::temp_store("memory-ledger-grow-");
-        let target = dir.path().join("events.jsonl");
-        // Larger than one window (256 KiB) but far smaller than the cap.
-        let mut body = String::new();
-        for index in 0..8_000_u32 {
-            body.push_str(&format!(
-                "{{\"n\":{index},\"pad\":\"{}\"}}\n",
-                "x".repeat(16)
-            ));
-        }
-        write_state_file(&target, &body)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        // A limit the first window cannot satisfy forces the growth loop; the
-        // second window reaches the start of the file.
-        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 10_000)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(lines.map(|lines| lines.len()), Some(8_000));
-    }
-
-    #[tokio::test]
-    async fn a_log_past_the_window_cap_asks_the_caller_to_read_it_whole() {
-        let dir = crate::store::tests_support::temp_store("memory-ledger-cap-");
-        let target = dir.path().join("events.jsonl");
-        // Past 16 MiB: the window reaches 16 MiB only after passing the 8 MiB
-        // cap, so a file larger than that is the case that answers "read it
-        // whole" instead of a short page.
-        let body = "not json\n".repeat(2_000_000);
-        write_state_file(&target, &body)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let lines: Option<Vec<Line>> = read_jsonl_window(&target, 1)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(lines, None, "an oversized log falls back to a whole read");
     }
 
     #[tokio::test]

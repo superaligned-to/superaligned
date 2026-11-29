@@ -1,11 +1,11 @@
 //! `bfm-service`: the engine's use cases over `bfm-store` and `bfm-core`.
 //!
-//! - Write and curate: `service`, `persist`, `correction`, `entity_alias`, `sources`.
+//! - Write and curate: `service`, `correction`, `entity_alias`, `sources`.
 //! - Recall and read: `service`, `recall`.
 //! - Ingest log: `ingest_log`.
 //! - Embeddings: `embeddings`.
 //! - Operate: `config`, `settings`, `profile`, `admin`, `audit`, `backup`, `doctor`.
-//! - Utilities: `fault`, `http`, `tls`, `random`, `sha1`, `sanitize`,
+//! - Utilities: `fault`, `http`, `tls`, `sha1`, `sanitize`,
 //!   `agent_identity`.
 
 /// `Date.prototype.toISOString`; the formatter the rest of the port uses.
@@ -24,12 +24,10 @@ pub mod entity_alias;
 pub mod fault;
 pub mod http;
 pub mod ingest_log;
-pub mod persist;
 
 pub mod agent_identity;
 pub mod profile;
 mod provenance;
-pub mod random;
 pub mod recall;
 pub mod sanitize;
 #[allow(clippy::module_inception)]

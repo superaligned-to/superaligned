@@ -5,8 +5,10 @@ use bfm_engine::core::access::{
 };
 use bfm_engine::core::temporal::iso_instant;
 use bfm_engine::service::audit::{AUDIT_TAIL, read_audit_tail};
-use bfm_engine::service::correction::ledger::{CorrectionEvent, write_correction};
-use bfm_engine::service::service::{Clock, WriteRequest};
+use bfm_engine::service::correction::ledger::{CorrectionEvent, try_write_correction};
+use bfm_engine::service::service::{
+    BatchMutation, BatchOpResult, BatchWriteOp, Clock, MutationBatchRequest,
+};
 use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::open_bench;
 use bfm_tests::temp_dir;
@@ -43,15 +45,26 @@ async fn memory_service_erase_node_requires_erase_scope_leaves_tombstone_and_wri
     let graph = bench.graph();
     let full = bench.access();
 
-    let created = bench
+    let written = bench
         .svc
-        .write(
-            full.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &WriteRequest::new("sensitive fact to erase", "fact"),
+        .mutate_batch(
+            Some(full.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(BatchWriteOp::new(
+                    "sensitive fact to erase",
+                    "fact",
+                ))],
+            },
         )
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
-    let id = created.id.clone();
+    let id = match &written.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
 
     let mut patch = MemoryPatch::new();
     patch.set("updated", iso_instant(T0_MS + 1000.0).unwrap_or_default());
@@ -192,16 +205,24 @@ async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
     .await
     .unwrap_or_else(|e| panic!("{e}"));
 
-    let mut req = WriteRequest::new(&format!("Primary claim {secret}"), "fact");
-    req.session_key = Some("s-erase".to_owned());
+    let mut op = BatchWriteOp::new(&format!("Primary claim {secret}"), "fact");
+    op.session_key = Some("s-erase".to_owned());
     let written = svc
-        .write(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &req,
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: Some("s-erase".to_owned()),
+                operations: vec![BatchMutation::Write(op)],
+            },
         )
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
-    let id = written.id;
+    let id = match &written.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
 
     // Version 1 holds turn_v1; Version 2 replaces sourceTurnIds with turn_v2 only.
     let mut p1 = MemoryPatch::new();
@@ -262,23 +283,25 @@ async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
         .unwrap_or_else(|e| panic!("{e}"));
     }
 
-    // Seed corrections.jsonl with detected, unresolved, and applied rows mentioning id/secret.
-    let detected = CorrectionEvent {
+    // Seed corrections.jsonl with applied rows matching by needle, supersededBy, and supersededId.
+    let by_needle = CorrectionEvent {
         at: t0.clone(),
         namespace: NS.to_owned(),
-        kind: "detected".to_owned(),
+        kind: "applied".to_owned(),
         trigger: "explicit-correction".to_owned(),
         session_key: Some("s-erase".to_owned()),
-        target_hint: Some(format!("Actually {secret}")),
+        target_hint: Some(format!("Actually Primary claim {secret}")),
         proposal: Some(format!("Use {secret}")),
         ..CorrectionEvent::default()
     };
-    write_correction(dir.path(), &detected).await;
+    try_write_correction(dir.path(), &by_needle)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 
-    let unresolved = CorrectionEvent {
+    let by_prev_superseded_by = CorrectionEvent {
         at: t0.clone(),
         namespace: NS.to_owned(),
-        kind: "unresolved".to_owned(),
+        kind: "applied".to_owned(),
         trigger: "was-wrong".to_owned(),
         target_hint: Some("unrelated text".to_owned()),
         reason: Some(format!("matched {secret}")),
@@ -290,13 +313,15 @@ async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
         }),
         ..CorrectionEvent::default()
     };
-    write_correction(dir.path(), &unresolved).await;
+    try_write_correction(dir.path(), &by_prev_superseded_by)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 
     let applied = CorrectionEvent {
         at: t0.clone(),
         namespace: NS.to_owned(),
         kind: "applied".to_owned(),
-        trigger: "explicit-correction".to_owned(),
+        trigger: "batch".to_owned(),
         superseded_id: Some(id.clone()),
         target_hint: Some("applied hint".to_owned()),
         proposal: Some("applied proposal".to_owned()),
@@ -308,7 +333,9 @@ async fn erase_node_scrubs_all_version_turns_vectors_ledgers_and_logs() {
         }),
         ..CorrectionEvent::default()
     };
-    write_correction(dir.path(), &applied).await;
+    try_write_correction(dir.path(), &applied)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 
     // Seed recall-log.jsonl, ingest-log.jsonl, and audit.jsonl referencing id and secret.
     append_recall_entry(

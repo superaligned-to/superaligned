@@ -387,23 +387,6 @@ where
         .map_err(|error| access_error(store.kind(), error))
 }
 
-/// Direct children of a directory, as resource keys relative to it.
-pub async fn list_state_files(directory: &Path) -> Result<Vec<String>, StoreError> {
-    let (store, key) = state_resource(&directory.join("__listing__"))?;
-    let prefix = key
-        .strip_suffix("__listing__")
-        .map_or_else(String::new, str::to_owned);
-    let listed = store
-        .list(&prefix)
-        .await
-        .map_err(|error| access_error(store.kind(), error))?;
-    Ok(listed
-        .into_iter()
-        .filter_map(|item| item.strip_prefix(prefix.as_str()).map(str::to_owned))
-        .filter(|item| !item.contains('/'))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,25 +461,6 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error.to_string(), "State resource does not exist");
-    }
-
-    #[tokio::test]
-    async fn listing_reports_only_direct_children() {
-        let dir = crate::store::tests_support::temp_dir("memory-registry-listing-");
-        let _s = bound(dir.path());
-        write_state_file(&dir.path().join("costs").join("a.json"), "{}")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        write_state_file(
-            &dir.path().join("costs").join("nested").join("b.json"),
-            "{}",
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-        let listed = list_state_files(&dir.path().join("costs"))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(listed, ["a.json"]);
     }
 
     #[tokio::test]

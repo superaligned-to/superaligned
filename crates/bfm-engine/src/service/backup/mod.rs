@@ -17,53 +17,19 @@ pub mod verify;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::store::backup::{BoxFut, FsSink, SharedSink};
+use crate::store::backup::{FsSink, SharedSink};
 use crate::store::port::StoreError;
-use crate::store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage_backed};
-use crate::store::upgrade::{Backup, Old};
+use crate::store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone, Timelike as _, Utc};
 
 use crate::service::config::{BackupDriver, Config};
 
-/// Backs up a v6 (or older) store with the existing bundle mechanism before
-/// the schema v7 upgrade runs.
-pub struct UpgradeBackup {
-    driver: String,
-    root: String,
-}
-
-impl UpgradeBackup {
-    #[must_use]
-    pub fn new(cfg: &Config) -> Self {
-        Self {
-            driver: cfg.storage_driver.as_str().to_owned(),
-            root: cfg.backup_root(),
-        }
-    }
-}
-
-impl Backup for UpgradeBackup {
-    fn take<'a>(&'a self, old: &'a Old) -> BoxFut<'a, Result<String, StoreError>> {
-        Box::pin(async move {
-            let sink: SharedSink = Arc::new(FsSink::new(&self.root));
-            let now = Utc::now().timestamp_millis() as f64;
-            let src = side::Side::old(old);
-            let manifest = bundle::create_bundle(&self.driver, &src, None, &sink, now)
-                .await
-                .map_err(StoreError::message)?;
-            Ok(format!("{}/{}", self.root, manifest.id))
-        })
-    }
-}
-
-/// Opens the PostgreSQL store for `cfg`, backing it up automatically if it
-/// holds data and is leaving schema version 6 or older.
+/// Opens the PostgreSQL store for `cfg`.
 pub async fn open_postgres_for(
-    cfg: &Config,
+    _cfg: &Config,
     options: PostgresOptions,
 ) -> Result<PostgresStore, StoreError> {
-    let backup = UpgradeBackup::new(cfg);
-    open_postgres_storage_backed(options, &backup).await
+    open_postgres_storage(options).await
 }
 
 pub const MANIFEST: &str = "manifest.json";

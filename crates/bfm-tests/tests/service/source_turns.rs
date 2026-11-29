@@ -1,7 +1,9 @@
 #![recursion_limit = "256"]
 
 use bfm_engine::memory::service::RecallIn;
-use bfm_engine::service::service::{Clock, ObserveRequest, Role};
+use bfm_engine::service::service::{
+    BatchMutation, BatchOpResult, BatchWriteOp, Clock, MutationBatchRequest, ObserveRequest, Role,
+};
 use bfm_engine::store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
@@ -111,15 +113,23 @@ async fn turn_id_of(bench: &Bench, needle: &str) -> String {
 async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
     let access = bench.access();
     let graph = bench.graph();
-    let id = bench
+    let out = bench
         .svc
-        .write(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &bfm_engine::service::service::WriteRequest::new(content, "fact"),
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchMutation::Write(BatchWriteOp::new(content, "fact"))],
+            },
         )
         .await
-        .unwrap_or_else(|e| panic!("{}", e.message()))
-        .id;
+        .unwrap_or_else(|e| panic!("{}", e.message()));
+    let id = match &out.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
     let mut patch = bfm_engine::store::port::MemoryPatch::new();
     patch.set(
         "sourceTurnIds",
@@ -143,10 +153,7 @@ async fn forget(bench: &Bench, id: &str) {
     let graph = bench.graph();
     bench
         .svc
-        .forget(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &Value::String(id.to_owned()),
-        )
+        .erase_node(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), id)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
 }

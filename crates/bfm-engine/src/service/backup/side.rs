@@ -8,7 +8,6 @@ use crate::store::postgres::{
 };
 use crate::store::postgres_vectors::ensure_vector_schema;
 use crate::store::registry::AnyStateStore;
-use crate::store::upgrade::Old;
 use crate::store::vectors::{AnyVectorStore, SpaceHeader, VectorRow};
 
 use crate::service::embeddings::vector_store::{
@@ -26,7 +25,6 @@ pub enum Kind {
     Tree {
         dir: PathBuf,
     },
-    Old(Old),
 }
 
 pub struct Side {
@@ -77,16 +75,6 @@ impl Side {
         }
     }
 
-    #[must_use]
-    pub fn old(old: &Old) -> Self {
-        Self {
-            label: "pre-upgrade store".to_owned(),
-            kind: Kind::Old(old.clone()),
-            vectors: None,
-            pg: None,
-        }
-    }
-
     pub async fn postgres(label: &str, url: &str, schema: Option<&str>) -> Result<Self, String> {
         let store = open_postgres_storage(PostgresOptions {
             url: url.to_owned(),
@@ -118,7 +106,6 @@ impl Side {
         match &self.kind {
             Kind::Tree { dir } => super::tree::read_memories(dir),
             Kind::Db { storage, .. } => storage.read_all_memories(None).await.map_err(err),
-            Kind::Old(old) => old.memories().await.map_err(err),
         }
     }
 
@@ -130,7 +117,6 @@ impl Side {
         match &self.kind {
             Kind::Tree { dir } => super::tree::write_memory(dir, &w),
             Kind::Db { storage, .. } => storage.write_memory(w).await.map(|_| ()).map_err(err),
-            Kind::Old(_) => Err("cannot write to a pre-upgrade store".to_owned()),
         }
     }
 
@@ -138,7 +124,6 @@ impl Side {
         let all = match &self.kind {
             Kind::Tree { dir } => super::tree::keys(dir)?,
             Kind::Db { state, .. } => state.list("").await.map_err(err)?,
-            Kind::Old(old) => old.keys().await.map_err(err)?,
         };
         let mut keys: Vec<String> = all.into_iter().filter(|k| keep(k)).collect();
         keys.sort();
@@ -150,7 +135,6 @@ impl Side {
         match &self.kind {
             Kind::Tree { dir } => super::tree::read(dir, key),
             Kind::Db { state, .. } => state.read(key).await.map_err(err),
-            Kind::Old(old) => old.read(key).await.map_err(err),
         }
     }
 
@@ -158,7 +142,6 @@ impl Side {
         match &self.kind {
             Kind::Tree { dir } => super::tree::write(dir, key, body),
             Kind::Db { state, .. } => state.write(key, body).await.map_err(err),
-            Kind::Old(_) => Err("cannot write to a pre-upgrade store".to_owned()),
         }
     }
 
@@ -166,28 +149,25 @@ impl Side {
         match &self.kind {
             Kind::Tree { dir } => super::tree::append(dir, key, body),
             Kind::Db { state, .. } => state.append(key, body).await.map_err(err),
-            Kind::Old(_) => Err("cannot write to a pre-upgrade store".to_owned()),
         }
     }
 
     /// Every (sidecar name, space) holding vectors: the database tables, and
     /// a `vectors.jsonl` state key for a name the tables have nothing for.
     pub async fn vector_layout(&self) -> Result<Vec<(String, SpaceHeader)>, String> {
-        let mut out: Vec<(String, SpaceHeader)> = match (&self.vectors, &self.kind) {
-            (Some(v), _) => v
+        let mut out: Vec<(String, SpaceHeader)> = match &self.vectors {
+            Some(v) => v
                 .layout()
                 .await
                 .map_err(err)?
                 .into_iter()
                 .map(|(owner, space)| (sidecar_name(owner), space))
                 .collect(),
-            (None, Kind::Old(old)) => old.vector_layout().await.map_err(err)?,
-            (None, _) => Vec::new(),
+            None => Vec::new(),
         };
         let listed = match &self.kind {
             Kind::Tree { dir } => super::tree::keys(dir)?,
             Kind::Db { state, .. } => state.list("").await.map_err(err)?,
-            Kind::Old(old) => old.keys().await.map_err(err)?,
         };
         for k in listed
             .iter()
@@ -220,12 +200,6 @@ impl Side {
     }
 
     pub async fn vector_rows(&self, ns: &str, space: &str) -> Result<Vec<VectorRow>, String> {
-        if let Kind::Old(old) = &self.kind {
-            let rows = old.vector_rows(ns, space).await.map_err(err)?;
-            if !rows.is_empty() {
-                return Ok(rows);
-            }
-        }
         let Some(owner) = sidecar_owner(ns) else {
             return Ok(Vec::new());
         };

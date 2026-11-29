@@ -107,7 +107,6 @@ version = "0.2.0"
 dependencies = [
  "bfm-engine",
  "chrono",
- "form_urlencoded",
  "reqwest",
  "rustls",
  "serde",
@@ -125,7 +124,6 @@ dependencies = [
  "aclp",
  "base64 0.23.1",
  "chrono",
- "form_urlencoded",
  "http-body-util",
  "hyper",
  "hyper-util",

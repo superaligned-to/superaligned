@@ -17,7 +17,6 @@ use crate::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
 };
 use crate::service::http::TransportFuture;
-use crate::service::persist::{ExtractedFact, PersistDeps, PersistRequest, persist_facts};
 use crate::service::sanitize::never_store_rule;
 use crate::service::service::{Clock, ServiceDeps};
 
@@ -481,57 +480,14 @@ async fn credential_in_content_string_property_or_edge_is_refused_before_embeddi
     assert_eq!(fault_code(&err), Some(ServiceCode::BadRequest));
     assert_eq!(emb.call_count(), 0);
 
-    // 4. persist_facts also refuses property credentials.
-    let policy = svc.ingest_policy().unwrap();
-    let now = || svc.now();
-    let mut fact = ExtractedFact {
-        content: "clean content".to_owned(),
-        category: "fact".to_owned(),
-        subject: None,
-        confidence: None,
-        entity_ref: None,
-        structured_attributes: Some(vec![(
-            "secret".to_owned(),
-            "AKIAIOSFODNN7EXAMPLE".to_owned(),
-        )]),
-        tags: None,
-        when: None,
-        valid_at: None,
-        quote: None,
-        relations: Vec::new(),
-        links: Vec::new(),
-    };
-    let outcome = persist_facts(
-        &PersistDeps {
-            vocab: &policy.vocab,
-            storage: &*svc.storage,
-            never_store: policy.never_store.clone(),
-            importance_threshold: None,
-            now: &now,
-        },
-        &PersistRequest {
-            facts: vec![fact.clone()],
-            namespace: "default".to_owned(),
-            namespaces: vec!["default".to_owned()],
-            session_key: "s".to_owned(),
-            source: "write".to_owned(),
-            ..PersistRequest::default()
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome.rejected.len(), 1);
-    assert_eq!(outcome.rejected[0].reason, "credential");
-
     // Edge properties helper also refuses credentials.
+    let policy = svc.ingest_policy().unwrap();
     let mut props = Map::new();
     props.insert(
         "secret".to_owned(),
         Value::String("postgres://user:hunter2@host/db".to_owned()),
     );
     assert!(screen_edge_for_batch("related", &props, &policy.never_store).is_err());
-    fact.structured_attributes = None;
-    let _ = fact;
 }
 
 #[tokio::test]

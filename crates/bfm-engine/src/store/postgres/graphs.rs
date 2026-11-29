@@ -11,7 +11,6 @@ use super::{
 use crate::store::cache::AnyCache;
 use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
-use crate::store::upgrade::Backup;
 
 const SELECT_GRAPHS: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
 const SELECT_GRAPH_ROW: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs where name = $1";
@@ -57,15 +56,13 @@ fn graph_of(row: &tokio_postgres::Row) -> Graph {
 
 /// Opens the store bound to `graph`, whose tables live in `schema`: the ladder
 /// runs in one transaction under that schema's migration lock, and the
-/// `default` graph's schema also gets the catalog. A store that holds data
-/// leaves version 6 only once `backup` has taken its backup.
+/// `default` graph's schema also gets the catalog.
 pub(super) async fn open_store(
     url: String,
     schema: String,
     graph: &str,
     cache: Option<Arc<AnyCache>>,
     max: usize,
-    backup: Option<&dyn Backup>,
 ) -> Result<PostgresStore, StoreError> {
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone(), max));
@@ -77,7 +74,7 @@ pub(super) async fn open_store(
         .execute(BEGIN, &[])
         .await
         .map_err(store_error)?;
-    let migrated = match schema::migrate(&migration.client_arc(), &schema, backup).await {
+    let migrated = match schema::migrate(&migration.client_arc(), &schema).await {
         Ok(identity) if graph == DEFAULT_GRAPH => schema::install_catalog(migration.client())
             .await
             .map(|()| identity),
@@ -339,7 +336,6 @@ impl Graphs {
             name,
             backend.cache.clone(),
             backend.pool.max,
-            None,
         )
         .await
     }

@@ -22,7 +22,6 @@ use std::sync::Arc;
 use tokio_postgres::Client;
 
 use crate::store::port::StoreError;
-use crate::store::upgrade::Backup;
 
 /// The default PostgreSQL schema name.
 pub const DEFAULT_SCHEMA: &str = "bfm";
@@ -272,16 +271,7 @@ pub const VERSION_7_STATEMENTS: [&str; 33] = [
 /// lock, `create schema if not exists`, the idempotent steps, and the
 /// installation identity (an existing one is kept, a fresh database gets a new
 /// uuid). Answers the identity.
-///
-/// # Errors
-///
-/// Refuses a store that holds data and is below version 7 unless `backup`
-/// takes its backup first.
-pub async fn migrate(
-    client: &Arc<Client>,
-    schema: &str,
-    backup: Option<&dyn Backup>,
-) -> Result<String, StoreError> {
+pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
     validate_schema_name(schema)?;
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
@@ -367,15 +357,6 @@ pub async fn migrate(
         }
     }
     if existing.is_none() || version < 7 {
-        if existing.is_some() {
-            let rows = client
-                .query(crate::store::old_namespaces::FOUND, &[])
-                .await
-                .map_err(|error| StoreError::message(error.to_string()))?;
-            let found: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
-            crate::store::old_namespaces::only_default(&found, schema)?;
-            crate::store::upgrade::guard(client, schema, version, backup).await?;
-        }
         for statement in VERSION_7_STATEMENTS {
             client
                 .execute(statement, &[])

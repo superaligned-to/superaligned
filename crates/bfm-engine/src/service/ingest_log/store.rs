@@ -15,7 +15,6 @@ use crate::core::content_hash::compute_hash;
 use crate::core::json::num;
 use crate::store::ledger::{
     append_line, one_per_file as one_per_file_lock, read_dropped_count, read_jsonl,
-    read_jsonl_window,
 };
 use crate::store::port::StoreError;
 use serde_json::Value;
@@ -258,19 +257,14 @@ pub async fn append_log_entry(data_dir: &Path, entry: &LogEntry) {
     .await;
 }
 
-/// Newest first, `limit` lines. The tail window serves the common page; the
-/// whole-file read answers the rest.
+/// Newest first, `limit` lines.
 pub async fn read_log(
     data_dir: &Path,
     namespace: &str,
     limit: usize,
 ) -> Result<Vec<LogEntry>, StoreError> {
     let target = log_path_for(data_dir, namespace);
-    let entries = match read_jsonl_window::<LogEntry>(&target, limit).await? {
-        Some(window) => window,
-        None => read_jsonl::<LogEntry>(&target).await?,
-    };
-    let mut tail: Vec<LogEntry> = entries;
+    let mut tail = read_jsonl::<LogEntry>(&target).await?;
     if tail.len() > limit {
         tail = tail.split_off(tail.len() - limit);
     }

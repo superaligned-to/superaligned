@@ -5,46 +5,13 @@ use std::path::Path;
 use bfm_cli::dispatch::main_fn;
 use bfm_cli::pg_embedded::pins::{self, Pin};
 use bfm_cli::pg_embedded::target::{host, target};
-use bfm_cli::pg_embedded::{
-    Layout, cluster, dist, ensure_running, install, read_install, resolve, upgrade,
-};
+use bfm_cli::pg_embedded::{Layout, cluster, ensure_running, install, read_install, resolve};
 use bfm_cli::sys::Sys;
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::{Config, StorageDriver, parse_config};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::Value;
 use tokio_postgres::NoTls;
-
-const PG17: [(&str, &str); 7] = [
-    (
-        "aarch64-apple-darwin",
-        "f4b2ff0587d80b6f22bf09ec2d133a3c2949b6423318d3fed0f4ddddddf2f004",
-    ),
-    (
-        "x86_64-apple-darwin",
-        "edb44b25cf8bffec60fa300fbe100fa4238bf2cab4f4bd98d4b7255c61780df3",
-    ),
-    (
-        "x86_64-unknown-linux-gnu",
-        "aa8e2e97574bd789119ac01f1dddcd7a038c84e5c308d7b753018618258f0fbd",
-    ),
-    (
-        "aarch64-unknown-linux-gnu",
-        "edaab3230a014680ebedd836824962628f66ceabd94c36ba3f953bf9e04dc166",
-    ),
-    (
-        "x86_64-unknown-linux-musl",
-        "f554c6a5d232da640ba256ea1a26b8f7dd38621295998268aad3be79e7a60fd0",
-    ),
-    (
-        "aarch64-unknown-linux-musl",
-        "1791b7126eafafa519996fcca88f5c4066e659879d73fe7bcceacb994de02776",
-    ),
-    (
-        "x86_64-pc-windows-msvc",
-        "9855f1b2a9acf127e148fbdd929ef118bfe2fc095c9358a7da74bdc02cedfc27",
-    ),
-];
 
 fn enabled() -> bool {
     if bfm_engine::core::compat::env_var("BFM_TEST_EMBEDDED_PG").as_deref() == Some("1") {
@@ -274,74 +241,4 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
         stopped(&l, pin.version, pin.target).await,
         "the CLI stops what it started"
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_previous_major_cluster_upgrades_with_pg_upgrade_and_keeps_a_backup() {
-    if !enabled() {
-        return;
-    }
-    let d = long_home();
-    let home = home_of(&d);
-    let l = Layout::at(&home, &format!("{home}/data"));
-    let _halt = Halt(l.clone());
-    let pin = host_pin();
-    let old = Pin {
-        version: "17.11.1",
-        target: pin.target,
-        sha256: PG17
-            .iter()
-            .find(|(t, _)| *t == pin.target)
-            .map(|(_, s)| *s)
-            .unwrap_or_else(|| panic!("no 17 pin for {}", pin.target)),
-        size: 0,
-    };
-
-    install(&l, &old, &client())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let run = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
-    query(&run.dsn, "create table probe (id int primary key)").await;
-    query(&run.dsn, "insert into probe select generate_series(1, 250)").await;
-    run.stop().await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(l.data_version().as_deref().map(str::trim), Some("17"));
-
-    let lines = install(&l, &pin, &client())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        lines.iter().any(|x| x.contains("bfm doctor --fix")),
-        "{lines:?}"
-    );
-    assert_eq!(
-        read_install(&l).ok().flatten().map(|i| i.pg),
-        Some("17.11.1".to_owned())
-    );
-    let still = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        query(&still.dsn, "show server_version_num").await[0].get(..2),
-        Some("17")
-    );
-    still.stop().await.unwrap_or_else(|e| panic!("{e}"));
-
-    let u = upgrade::prepare(&l, &pin).unwrap_or_else(|e| panic!("{e}"));
-    let lines = upgrade::run(&l, &u, "test")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(lines[0].contains("17.11.1 to 18.6.1"), "{lines:?}");
-    assert_eq!(l.data_version().as_deref().map(str::trim), Some("18"));
-    assert_eq!(
-        read_install(&l).ok().flatten().map(|i| i.pg),
-        Some(pin.version.to_owned())
-    );
-    assert!(l.cluster.join("data.pg17-test/PG_VERSION").exists());
-    assert!(dist::installed(&l.dist(old.version, old.target)));
-    assert!(!l.cluster.join("data.next").exists());
-
-    let after = ensure_running(&l).await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        query(&after.dsn, "select count(*) from probe").await,
-        ["250"]
-    );
-    after.stop().await.unwrap_or_else(|e| panic!("{e}"));
 }

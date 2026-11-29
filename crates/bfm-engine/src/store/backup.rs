@@ -264,83 +264,83 @@ async fn copy_atomic(src: &Path, dst: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// The behaviour every sink owes its callers. Another build's sink runs this
-/// against its own medium; the filesystem sink runs it in this crate's tests.
-pub async fn check_contract(sink: &dyn BackupSink, scope: &str) -> Result<(), String> {
-    let e = |e: StoreError| e.to_string();
-    let k = |s: &str| format!("{scope}/{s}");
-    let fail = |what: &str| Err(format!("sink contract: {what}"));
-    if sink.get(&k("missing")).await.map_err(e)?.is_some() {
-        return fail("a missing key reads as a value");
-    }
-    let bin: Vec<u8> = (0..=255u8).collect();
-    sink.put(&k("a/one.bin"), &bin).await.map_err(e)?;
-    sink.put(&k("a/two.txt"), b"two").await.map_err(e)?;
-    sink.put(&k("b/three.txt"), b"three").await.map_err(e)?;
-    if sink.get(&k("a/one.bin")).await.map_err(e)? != Some(bin) {
-        return fail("bytes do not round-trip");
-    }
-    sink.put(&k("a/two.txt"), b"2").await.map_err(e)?;
-    if sink.get(&k("a/two.txt")).await.map_err(e)?.as_deref() != Some(b"2".as_slice()) {
-        return fail("a put does not replace the value");
-    }
-    if sink.list(&k("a/")).await.map_err(e)? != vec![k("a/one.bin"), k("a/two.txt")] {
-        return fail("list is not the sorted keys under the prefix");
-    }
-    if sink.list(&k("")).await.map_err(e)?.len() != 3 {
-        return fail("list misses keys under the scope");
-    }
-    if sink.dirs(&k("")).await.map_err(e)? != vec!["a".to_owned(), "b".to_owned()] {
-        return fail("dirs is not the sorted next segments under the prefix");
-    }
-    if !sink.exists(&k("b/three.txt")).await.map_err(e)?
-        || sink.exists(&k("b/none")).await.map_err(e)?
-    {
-        return fail("exists disagrees with get");
-    }
-    let dir = std::env::temp_dir().join(format!("memory-sink-contract-{}", uuid::Uuid::new_v4()));
-    let src = dir.join("src.bin");
-    let back = dir.join("back.bin");
-    let files = async {
-        atomic_write_bytes(&src, b"from a file").await.map_err(e)?;
-        sink.put_file(&k("f/file.bin"), &src).await.map_err(e)?;
-        if !sink.get_file(&k("f/file.bin"), &back).await.map_err(e)? {
-            return Err("sink contract: a put file does not read back".to_owned());
-        }
-        if std::fs::read(&back).map_err(|x| x.to_string())? != b"from a file" {
-            return Err("sink contract: a file does not round-trip".to_owned());
-        }
-        if sink.get_file(&k("f/none.bin"), &back).await.map_err(e)? {
-            return Err("sink contract: a missing key reads into a file".to_owned());
-        }
-        sink.delete(&k("f/file.bin")).await.map_err(e)
-    }
-    .await;
-    let _ = std::fs::remove_dir_all(&dir);
-    files?;
-    sink.delete(&k("a/one.bin")).await.map_err(e)?;
-    sink.delete(&k("a/one.bin")).await.map_err(e)?;
-    if sink.get(&k("a/one.bin")).await.map_err(e)?.is_some() {
-        return fail("a deleted key still reads");
-    }
-    for bad in ["", "../x", "a//b", "/abs", "a/./b"] {
-        if sink.put(bad, b"x").await.is_ok() {
-            return fail(&format!("accepted the key {bad:?}"));
-        }
-    }
-    for key in sink.list(&k("")).await.map_err(e)? {
-        sink.delete(&key).await.map_err(e)?;
-    }
-    if !sink.list(&k("")).await.map_err(e)?.is_empty() {
-        return fail("keys survive their delete");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::tests_support::temp_dir;
+
+    /// The behaviour every sink owes its callers.
+    async fn check_contract(sink: &dyn BackupSink, scope: &str) -> Result<(), String> {
+        let e = |e: StoreError| e.to_string();
+        let k = |s: &str| format!("{scope}/{s}");
+        let fail = |what: &str| Err(format!("sink contract: {what}"));
+        if sink.get(&k("missing")).await.map_err(e)?.is_some() {
+            return fail("a missing key reads as a value");
+        }
+        let bin: Vec<u8> = (0..=255u8).collect();
+        sink.put(&k("a/one.bin"), &bin).await.map_err(e)?;
+        sink.put(&k("a/two.txt"), b"two").await.map_err(e)?;
+        sink.put(&k("b/three.txt"), b"three").await.map_err(e)?;
+        if sink.get(&k("a/one.bin")).await.map_err(e)? != Some(bin) {
+            return fail("bytes do not round-trip");
+        }
+        sink.put(&k("a/two.txt"), b"2").await.map_err(e)?;
+        if sink.get(&k("a/two.txt")).await.map_err(e)?.as_deref() != Some(b"2".as_slice()) {
+            return fail("a put does not replace the value");
+        }
+        if sink.list(&k("a/")).await.map_err(e)? != vec![k("a/one.bin"), k("a/two.txt")] {
+            return fail("list is not the sorted keys under the prefix");
+        }
+        if sink.list(&k("")).await.map_err(e)?.len() != 3 {
+            return fail("list misses keys under the scope");
+        }
+        if sink.dirs(&k("")).await.map_err(e)? != vec!["a".to_owned(), "b".to_owned()] {
+            return fail("dirs is not the sorted next segments under the prefix");
+        }
+        if !sink.exists(&k("b/three.txt")).await.map_err(e)?
+            || sink.exists(&k("b/none")).await.map_err(e)?
+        {
+            return fail("exists disagrees with get");
+        }
+        let dir =
+            std::env::temp_dir().join(format!("memory-sink-contract-{}", uuid::Uuid::new_v4()));
+        let src = dir.join("src.bin");
+        let back = dir.join("back.bin");
+        let files = async {
+            atomic_write_bytes(&src, b"from a file").await.map_err(e)?;
+            sink.put_file(&k("f/file.bin"), &src).await.map_err(e)?;
+            if !sink.get_file(&k("f/file.bin"), &back).await.map_err(e)? {
+                return Err("sink contract: a put file does not read back".to_owned());
+            }
+            if std::fs::read(&back).map_err(|x| x.to_string())? != b"from a file" {
+                return Err("sink contract: a file does not round-trip".to_owned());
+            }
+            if sink.get_file(&k("f/none.bin"), &back).await.map_err(e)? {
+                return Err("sink contract: a missing key reads into a file".to_owned());
+            }
+            sink.delete(&k("f/file.bin")).await.map_err(e)
+        }
+        .await;
+        let _ = std::fs::remove_dir_all(&dir);
+        files?;
+        sink.delete(&k("a/one.bin")).await.map_err(e)?;
+        sink.delete(&k("a/one.bin")).await.map_err(e)?;
+        if sink.get(&k("a/one.bin")).await.map_err(e)?.is_some() {
+            return fail("a deleted key still reads");
+        }
+        for bad in ["", "../x", "a//b", "/abs", "a/./b"] {
+            if sink.put(bad, b"x").await.is_ok() {
+                return fail(&format!("accepted the key {bad:?}"));
+            }
+        }
+        for key in sink.list(&k("")).await.map_err(e)? {
+            sink.delete(&key).await.map_err(e)?;
+        }
+        if !sink.list(&k("")).await.map_err(e)?.is_empty() {
+            return fail("keys survive their delete");
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn the_filesystem_sink_keeps_the_contract() {
