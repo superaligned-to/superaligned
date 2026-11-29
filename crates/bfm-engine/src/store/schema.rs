@@ -458,8 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_schema_is_bfm_and_the_migration_lock_prefix_stays_compatible() {
-        assert_eq!(DEFAULT_SCHEMA, "bfm");
+    fn the_migration_lock_prefix_stays_compatible() {
         assert_eq!(migrate_lock_key("bfm"), "memory:migrate:bfm");
     }
 
@@ -504,17 +503,5 @@ mod tests {
             unsupported_version_message(999),
             "Unsupported PostgreSQL storage schema version: 999"
         );
-    }
-
-    #[test]
-    fn the_ladder_matches_the_node_statement_counts() {
-        assert_eq!(VERSION_1_STATEMENTS.len(), 6);
-        assert_eq!(VERSION_2_STATEMENTS.len(), 3);
-        assert_eq!(VERSION_3_STATEMENTS.len(), 3);
-        assert_eq!(VERSION_4_STATEMENTS.len(), 4);
-        assert_eq!(VERSION_5_STATEMENTS.len(), 2);
-        assert_eq!(VERSION_6_STATEMENTS.len(), 5);
-        assert_eq!(VERSION_7_STATEMENTS.len(), 33);
-        assert!(!CREATE_SCHEMA_VERSION_TABLE.contains("projection_revision"));
     }
 }

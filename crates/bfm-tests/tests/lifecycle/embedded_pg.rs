@@ -221,7 +221,16 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
     restarted.stop().await.unwrap_or_else(|e| panic!("{e}"));
 
     let cfg_file = Path::new(&home).join("bfm.toml");
-    let body = config(&home, "postgres-embedded").to_json_value();
+    let raw = serde_json::json!({
+        "data_dir": format!("{home}/data"),
+        "storage_driver": "postgres-embedded",
+        "embedding_api_key": "sk-test",
+        "backup_driver": "filesystem",
+        "backup_dir": format!("{home}/backups"),
+    });
+    let body = parse_config(&raw, &Env::new(), &home)
+        .unwrap_or_else(|e| panic!("{}", e.text()))
+        .to_json_value();
     std::fs::write(&cfg_file, bfm_engine::core::toml_json::to_string(&body))
         .unwrap_or_else(|e| panic!("{e}"));
     bfm_cli::platform::set_mode(&cfg_file, 0o600).unwrap_or_else(|e| panic!("{e}"));
@@ -230,13 +239,13 @@ async fn a_downloaded_cluster_starts_serves_stops_and_keeps_its_rows() {
         cwd: home.clone(),
         env: Env::from([("BFM_NO_PROMPT".to_owned(), "1".to_owned())]),
     };
-    let args: Vec<String> = ["export", "--config", &cfg_file.to_string_lossy()]
+    let args: Vec<String> = ["backup", "now", "--config", &cfg_file.to_string_lossy()]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
     let out = main_fn(&args, &sys).await;
     assert_eq!(out.exit_code, 0, "{:?}", out.err);
-    assert!(out.out[0].contains("export-header"), "{:?}", out.out);
+    assert!(out.out[0].starts_with("backed up to"), "{:?}", out.out);
     assert!(
         stopped(&l, pin.version, pin.target).await,
         "the CLI stops what it started"

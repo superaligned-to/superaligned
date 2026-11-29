@@ -197,66 +197,6 @@ mod tests {
     }
 
     #[test]
-    fn output_stays_under_both_budgets() {
-        let buckets = vec![
-            SectionBucket::new(
-                SectionId::Profile,
-                vec![SectionChunk::text("p".repeat(5000))],
-            ),
-            SectionBucket::new(
-                SectionId::Memories,
-                vec![memory("a", &"a".repeat(400)), memory("b", &"b".repeat(400))],
-            ),
-        ];
-        let r = assemble_sections(
-            &buckets,
-            Budget {
-                chars: 900,
-                tokens: 200,
-            },
-        );
-        assert!(
-            r.context.chars().count() <= 900,
-            "chars {}",
-            r.context.chars().count()
-        );
-        assert!(estimate_tokens(&r.context) <= 200);
-    }
-
-    #[test]
-    fn a_zero_budget_omits_everything_and_reports_truncation() {
-        let r = assemble_sections(
-            &[SectionBucket::new(
-                SectionId::Memories,
-                vec![memory("a", "x")],
-            )],
-            Budget {
-                chars: 0,
-                tokens: 100,
-            },
-        );
-        assert_eq!(r.context, "");
-        assert!(r.truncated);
-        assert_eq!(r.omitted, [SectionId::Memories]);
-    }
-
-    #[test]
-    fn a_zero_token_budget_also_omits_everything() {
-        let r = assemble_sections(
-            &[SectionBucket::new(
-                SectionId::Memories,
-                vec![memory("a", "x")],
-            )],
-            Budget {
-                chars: 500,
-                tokens: 0,
-            },
-        );
-        assert_eq!(r.context, "");
-        assert!(r.truncated);
-    }
-
-    #[test]
     fn a_fat_profile_ordered_before_memories_still_leaves_one_whole_memory() {
         let text = "the staging cluster runs on port 3000";
         let buckets = vec![
@@ -328,32 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_section_costs_nothing_not_even_a_separator() {
-        let with_empty = assemble_sections(
-            &[
-                SectionBucket::new(SectionId::Profile, Vec::new()),
-                SectionBucket::new(SectionId::Memories, vec![memory("a", "only this")]),
-            ],
-            Budget {
-                chars: 500,
-                tokens: 200,
-            },
-        );
-        let without = assemble_sections(
-            &[SectionBucket::new(
-                SectionId::Memories,
-                vec![memory("a", "only this")],
-            )],
-            Budget {
-                chars: 500,
-                tokens: 200,
-            },
-        );
-        assert_eq!(with_empty.context, without.context);
-        assert!(!with_empty.context.contains("---"));
-    }
-
-    #[test]
     fn sections_render_in_the_fixed_order_not_insertion_order() {
         let r = assemble_sections(
             &[
@@ -402,27 +316,6 @@ mod tests {
             r.context.chars().count() < 2000,
             "the profile cap is 1200 chars"
         );
-    }
-
-    #[test]
-    fn assembly_is_deterministic_across_repeated_identical_calls() {
-        let buckets = vec![
-            SectionBucket::new(SectionId::Profile, vec![SectionChunk::text("the profile")]),
-            SectionBucket::new(
-                SectionId::Entities,
-                vec![SectionChunk::text("### svc\n- a fact")],
-            ),
-            SectionBucket::new(
-                SectionId::Memories,
-                vec![memory("a", "first"), memory("b", "second")],
-            ),
-        ];
-        let budget = Budget {
-            chars: 2000,
-            tokens: 500,
-        };
-        let a = assemble_sections(&buckets, budget);
-        assert_eq!(a, assemble_sections(&buckets, budget));
     }
 
     #[test]

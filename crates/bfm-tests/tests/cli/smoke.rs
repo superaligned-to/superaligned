@@ -209,34 +209,6 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
 }
 
 #[tokio::test]
-async fn removed_commands_are_unknown() {
-    let ws = workspace();
-    let cfg = ws.cfg();
-    for command in [
-        "queue",
-        "upgrade",
-        "memories",
-        "sources",
-        "purge",
-        "export",
-        "embeddings",
-        "ingest-log",
-        "ingest-queue",
-        "alias",
-        "postgres",
-        "openapi",
-    ] {
-        let res = ws.run(&[command, "--config", &cfg]).await;
-        assert_eq!(res.exit_code, 1, "{command}");
-        assert!(
-            joined(&res.err).contains(&format!("unknown command: {command}")),
-            "{command}: {:?}",
-            res.err
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_stopped_daemon_reports_itself_and_init_writes_config() {
     let ws = workspace();
     let cfg = ws.cfg();

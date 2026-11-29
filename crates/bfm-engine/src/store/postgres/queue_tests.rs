@@ -36,12 +36,3 @@ async fn the_ingest_queue_enqueues_deduplicates_and_reports_stats() {
 async fn the_ingest_queue_refuses_a_full_queue() {
     queue_case("depth", depth_limit).await;
 }
-
-#[tokio::test]
-#[ignore = "prints throughput numbers"]
-async fn the_ingest_queue_throughput() {
-    queue_case("bench", |q| {
-        crate::store::ingest_queue_bench::run("postgres", q)
-    })
-    .await;
-}

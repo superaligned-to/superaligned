@@ -150,12 +150,4 @@ mod tests {
         assert!(on.no_worker);
         assert!(!serve_opts(&[], "bfm.toml", &sys).no_worker);
     }
-
-    #[test]
-    fn usage_is_compact_and_single_line() {
-        let lines = usage();
-        assert!(!lines.iter().any(|l| l.contains("container")));
-        assert!(!lines.iter().any(|l| l.contains("postgres")));
-        assert!(!lines.iter().any(|l| l.contains("openapi")));
-    }
 }

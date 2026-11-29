@@ -48,16 +48,12 @@ def mocked(monkeypatch):
         monkeypatch.setattr(bfm, name, build)
 
 
-def test_the_readme_has_the_fences_the_tests_expect():
-    assert len(FENCES) == 3
-
-
 def test_the_recall_fences_are_the_example_files():
     assert FENCES[0] == (ROOT / "examples" / "recall.py").read_text()
     assert FENCES[1] == (ROOT / "examples" / "recall_async.py").read_text()
 
 
-@pytest.mark.parametrize("index", range(3))
+@pytest.mark.parametrize("index", range(len(FENCES)))
 def test_every_readme_python_block_runs(mocked, tmp_path, capsys, index):
     script = tmp_path / f"block{index}.py"
     script.write_text(FENCES[index])

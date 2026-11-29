@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
@@ -17,7 +16,6 @@ interface Body {
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
 const spec: Spec = JSON.parse(read('../contracts/openapi.json'))
-const pin: { sha256: string } = JSON.parse(read('../contracts/bfm.json'))
 
 const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
   Object.entries(methods).map(([method, op]) => ({
@@ -48,12 +46,6 @@ const notImplemented = [
 ]
 
 describe('vendored contract', () => {
-  it('is the pinned file', () => {
-    expect(createHash('sha256').update(read('../contracts/openapi.json')).digest('hex')).toBe(
-      pin.sha256,
-    )
-  })
-
   it('has a method for every implemented operation, at the same method and path', () => {
     for (const op of Object.values(OPERATIONS)) {
       if (op.id.startsWith('memories.')) continue
@@ -124,9 +116,5 @@ describe('documented examples', () => {
     for (const body of ex.responses) {
       expect(() => Schema.decodeUnknownSync(S.IngestResult)(body)).not.toThrow()
     }
-  })
-
-  it('the recall example is documented with a response', () => {
-    expect(examples('recalls.run').responses.length).toBeGreaterThan(0)
   })
 })

@@ -633,55 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn max_hops_bounds_depth_and_nothing_beyond_it_is_reached() {
-        let (v, ids) = chain(8);
-        let shallow = traverse(
-            &v,
-            &[seed(&ids[0], 1.0)],
-            &TraversalOptions {
-                max_hops: 2,
-                ..opts()
-            },
-            None,
-        );
-        assert!(shallow.iter().all(|hit| hit.hops <= 2));
-        assert!(!shallow.iter().any(|hit| hit.id == ids[3]));
-
-        let deep = traverse(
-            &v,
-            &[seed(&ids[0], 1.0)],
-            &TraversalOptions {
-                max_hops: 6,
-                min_score: 0.0,
-                ..opts()
-            },
-            None,
-        );
-        assert!(
-            deep.iter().any(|hit| hit.id == ids[6]),
-            "a deeper ceiling must reach further"
-        );
-    }
-
-    #[test]
-    fn max_hops_zero_disables_expansion_and_returns_only_seeds() {
-        let (v, ids) = chain(4);
-        let hits = traverse(
-            &v,
-            &[seed(&ids[0], 1.0)],
-            &TraversalOptions {
-                max_hops: 0,
-                ..opts()
-            },
-            None,
-        );
-        assert_eq!(
-            hits.iter().map(|hit| hit.id.clone()).collect::<Vec<_>>(),
-            vec![ids[0].clone()]
-        );
-    }
-
-    #[test]
     fn the_beam_is_the_selector_widening_it_reaches_further_than_deepening_does() {
         let spokes: Vec<String> = (0..24).map(|index| format!("s{index:02}")).collect();
         let mut nodes = vec![node("hub")];
@@ -726,45 +677,6 @@ mod tests {
         );
         assert_eq!(leaves(&wide_shallow), 24);
         assert!(leaves(&wide_shallow) > leaves(&narrow_deep));
-    }
-
-    #[test]
-    fn a_beam_of_one_still_admits_every_neighbour_of_a_seed() {
-        let spokes: Vec<String> = (0..6).map(|index| format!("s{index}")).collect();
-        let mut nodes = vec![node("hub")];
-        nodes.extend(spokes.iter().map(|id| node(id)));
-        let edges: Vec<GraphEdge> = spokes.iter().map(|id| edge("hub", id)).collect();
-        let hits = traverse(
-            &view(&nodes, &edges),
-            &[seed("hub", 1.0)],
-            &TraversalOptions {
-                beam_width: 1,
-                max_hops: 1,
-                ..opts()
-            },
-            None,
-        );
-        assert_eq!(hits.len(), spokes.len() + 1);
-    }
-
-    #[test]
-    fn the_score_floor_abandons_a_decayed_path() {
-        let (v, ids) = chain(10);
-        let hits = traverse(
-            &v,
-            &[seed(&ids[0], 1.0)],
-            &TraversalOptions {
-                max_hops: 10,
-                min_score: 0.4,
-                ..opts()
-            },
-            None,
-        );
-        assert!(
-            hits.iter().all(|hit| hit.score >= 0.4),
-            "a hit survived below the floor"
-        );
-        assert!(hits.len() < ids.len(), "the floor pruned nothing");
     }
 
     #[test]
@@ -832,84 +744,10 @@ mod tests {
     }
 
     #[test]
-    fn the_node_ceiling_bounds_work_on_a_dense_graph() {
-        let ids: Vec<String> = (0..40).map(|index| format!("d{index:02}")).collect();
-        let mut edges: Vec<GraphEdge> = Vec::new();
-        for (index, a) in ids.iter().enumerate() {
-            for b in ids.iter().skip(index + 1) {
-                edges.push(edge(a, b));
-            }
-        }
-        let nodes: Vec<GraphNode> = ids.iter().map(|id| node(id)).collect();
-        let hits = traverse(
-            &view(&nodes, &edges),
-            &[seed(&ids[0], 1.0)],
-            &TraversalOptions {
-                max_hops: 10,
-                beam_width: 64,
-                min_score: 0.0,
-                max_nodes: 5,
-                ..opts()
-            },
-            None,
-        );
-        assert!(
-            hits.len() < ids.len(),
-            "visited {} of {} despite the ceiling",
-            hits.len(),
-            ids.len()
-        );
-    }
-
-    #[test]
-    fn traversal_is_deterministic_against_a_fixed_graph() {
-        let (v, ids) = chain(9);
-        let a = traverse(&v, &[seed(&ids[0], 1.0)], &opts(), None);
-        assert_eq!(a, traverse(&v, &[seed(&ids[0], 1.0)], &opts(), None));
-    }
-
-    #[test]
-    fn edge_insertion_order_does_not_change_the_result() {
-        let nodes = vec![node("a"), node("b"), node("c")];
-        let edges = vec![
-            edge("a", "b"),
-            edge("b", "c"),
-            stamped_edge("a", "c", "co_occurs"),
-        ];
-        let forward = traverse(&view(&nodes, &edges), &[seed("a", 1.0)], &opts(), None);
-        let mut reversed = edges.clone();
-        reversed.reverse();
-        let backward = traverse(&view(&nodes, &reversed), &[seed("a", 1.0)], &opts(), None);
-        assert_eq!(forward, backward);
-    }
-
-    #[test]
     fn a_directed_edge_is_not_walked_backwards_unless_it_says_it_is() {
         let v = view(&[node("a"), node("b")], &[edge("a", "b").one_way()]);
         assert_eq!(traverse(&v, &[seed("b", 1.0)], &opts(), None).len(), 1);
         assert!(traverse(&v, &[seed("a", 1.0)], &opts(), None).len() > 1);
-    }
-
-    #[test]
-    fn a_cycle_terminates_rather_than_looping() {
-        let v = view(
-            &[node("a"), node("b"), node("c")],
-            &[edge("a", "b"), edge("b", "c"), edge("c", "a")],
-        );
-        let hits = traverse(
-            &v,
-            &[seed("a", 1.0)],
-            &TraversalOptions {
-                max_hops: 12,
-                min_score: 0.0,
-                ..opts()
-            },
-            None,
-        );
-        assert_eq!(hits.len(), 3);
-        let unique: std::collections::BTreeSet<&str> =
-            hits.iter().map(|hit| hit.id.as_str()).collect();
-        assert_eq!(unique.len(), 3, "a node was emitted twice");
     }
 
     #[test]

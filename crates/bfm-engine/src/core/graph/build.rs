@@ -880,7 +880,7 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_prefix_types_the_entity_node_and_serialises_as_its_id() {
+    fn a_custom_prefix_types_the_entity_node() {
         let g = build_graph(
             &[mem("m1", &[("entityRef", "module:auth".into())])],
             None,
@@ -888,8 +888,6 @@ mod tests {
         );
         let node = &g.nodes[&entity_node_id("module:auth", None)];
         assert_eq!(node.subtype, Some("module".to_owned()));
-        let json = serde_json::to_value(node).unwrap_or_default();
-        assert_eq!(json["subtype"], "module");
     }
 
     #[test]
@@ -1065,12 +1063,6 @@ mod tests {
             None => panic!("the entity node is missing"),
         };
         assert_eq!(node.subtype, None);
-        assert!(
-            !serde_json::to_string(node)
-                .unwrap_or_default()
-                .contains("subtype"),
-            "an absent subtype is not a serialized key"
-        );
     }
 
     #[test]

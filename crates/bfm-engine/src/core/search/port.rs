@@ -6,14 +6,12 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchQuery {
     pub text: String,
     /// Required, not an optional post-filter: an un-namespaced scan leaks.
     pub namespace: String,
     /// The namespaces to search. Absent means `[namespace]`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub namespaces: Option<Vec<String>>,
     pub limit: i64,
 }
@@ -36,13 +34,11 @@ pub struct SearchHit {
     pub score: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SearchOk {
     pub lexical: Vec<SearchHit>,
     pub vector: Vec<SearchHit>,
     pub degraded: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub degraded_reason: Option<String>,
 }
 

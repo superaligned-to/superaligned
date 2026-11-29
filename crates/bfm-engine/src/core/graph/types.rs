@@ -6,7 +6,6 @@
 //! kinds, their weights and timelessness come from the vocabulary; the engine
 //! names only its lifecycle and generic relation edges.
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::core::types::MemoryFrontmatter;
@@ -15,7 +14,7 @@ use crate::core::vocab::Vocabulary;
 pub const SUPERSEDES: &str = "supersedes";
 pub const RELATION: &str = "relation";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GraphEdge {
     pub from: String,
     pub to: String,
@@ -26,18 +25,12 @@ pub struct GraphEdge {
     /// worth.
     pub confidence: f64,
     /// Event-time lower bound for the relationship itself. Derived when absent.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_at: Option<String>,
     /// Event-time upper bound, exclusive. Derived when absent.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeless: Option<bool>,
 }
 
@@ -112,28 +105,24 @@ impl GraphEdge {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeKind {
     Memory,
     Entity,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GraphNode {
     pub id: String,
     /// Entity nodes have no memory behind them; they exist to join memories.
     pub kind: NodeKind,
     pub namespace: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid_at: Option<String>,
     pub importance: f64,
     /// The declared kind of an entity node, when its refs say so. Appended
     /// last, matching the `{...node, subtype}` the Node builder writes, and
     /// absent when untyped.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub subtype: Option<String>,
 }
 
@@ -239,32 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn a_node_serialises_without_absent_interval_or_subtype_keys() {
-        let node = GraphNode {
-            id: "m1".to_owned(),
-            kind: NodeKind::Memory,
-            namespace: "team".to_owned(),
-            valid_at: None,
-            invalid_at: None,
-            importance: 0.4,
-            subtype: None,
-        };
-        assert_eq!(
-            serde_json::to_string(&node).unwrap_or_else(|error| panic!("{error}")),
-            "{\"id\":\"m1\",\"kind\":\"memory\",\"namespace\":\"team\",\"importance\":0.4}"
-        );
-        let entity = GraphNode {
-            subtype: Some("project".to_owned()),
-            kind: NodeKind::Entity,
-            ..node
-        };
-        assert_eq!(
-            serde_json::to_string(&entity).unwrap_or_else(|error| panic!("{error}")),
-            "{\"id\":\"m1\",\"kind\":\"entity\",\"namespace\":\"team\",\"importance\":0.4,\"subtype\":\"project\"}"
-        );
-    }
-
-    #[test]
     fn a_node_interval_carries_only_the_bounds_a_record_declares() {
         let mut fm = crate::core::types::MemoryFrontmatter::new(
             "m1",
@@ -295,22 +258,5 @@ mod tests {
         let a = a.stamped(&crate::core::vocab::defaults());
         assert_eq!(a.weight_of(), 0.5);
         assert!(!a.is_timeless());
-    }
-
-    #[test]
-    fn an_edge_without_a_relation_serialises_as_it_always_did() {
-        let plain = serde_json::to_string(&GraphEdge::new("a", "b", "about"))
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            plain,
-            "{\"from\":\"a\",\"to\":\"b\",\"kind\":\"about\",\"bidirectional\":true,\"confidence\":1.0}"
-        );
-        let relation = serde_json::to_string(&GraphEdge::relation("a", "b", "depends_on", "m1"))
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert!(relation.contains("\"label\":\"depends_on\""));
-        assert!(relation.contains("\"origin\":\"m1\""));
-        let back: GraphEdge =
-            serde_json::from_str(&plain).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(back, GraphEdge::new("a", "b", "about"));
     }
 }

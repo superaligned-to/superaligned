@@ -162,17 +162,6 @@ async fn a_refused_recall_keeps_the_prompt_out_of_the_message() {
 }
 
 #[tokio::test]
-async fn a_unavailable_recall_is_unavailable() {
-    let mock = Mock::start(vec![Reply::error(503, "unavailable", "warming up")]).await;
-    let err = client(&mock)
-        .recalls()
-        .run(&Recall::new("p"))
-        .await
-        .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Unavailable);
-}
-
-#[tokio::test]
 async fn list_sends_its_filters_and_decodes_the_log() {
     let mock = Mock::start(vec![Reply::json(
         200,

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 export const MAX_LINES = 1500;
 // GEN-EP-006: count every nonblank formatted line, including comments.
 // Whitespace-only lines never count; preserve readable grouping.
-export const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
+const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
 const ROOTS = ["apps", "crates", "scripts", "sdks"];
 const SKIP = ["node_modules", "target", "dist", "build"];
 // Only the generated bundle is exempt; authored native adapters remain in scope.

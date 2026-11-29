@@ -652,8 +652,19 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert!(names_def_read.contains(&"graph_nodes_list"));
-    assert!(!names_def_read.contains(&"graph_mutate"));
-    assert!(!names_def_read.contains(&"settings_get"));
+    assert!(names_def_read.contains(&"recall_run"));
+    for hidden in [
+        "graph_mutate",
+        "settings_get",
+        "memory_write",
+        "turn_observe",
+        "memory_forget",
+    ] {
+        assert!(
+            !names_def_read.contains(&hidden),
+            "{hidden}: {names_def_read:?}"
+        );
+    }
 
     // Cross-graph calls are forbidden.
     let err_default = call_err(

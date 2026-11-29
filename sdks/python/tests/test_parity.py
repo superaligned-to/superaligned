@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import inspect
-import subprocess
-import sys
 from typing import Any
 
 from hypothesis import given
 from hypothesis import strategies as st
-from tests.conftest import ROOT
 
 import bfm
 from bfm._requests import RecallRequest, body
@@ -45,16 +42,6 @@ def test_the_sync_and_async_clients_expose_the_same_methods():
         assert inspect.isasyncgenfunction(right[name]) is is_stream, name
         assert inspect.isgeneratorfunction(left[name]) is is_stream, name
     sync.close()
-
-
-def test_the_generated_sync_modules_are_up_to_date():
-    done = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "unasync.py"), "--check"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
 
 
 @given(

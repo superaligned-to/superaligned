@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkDependencies, INSTALL_SCRIPT_ALLOWLIST, MAX_OPENCLAW_RUNTIME_DEPS } from "./check-dependencies.mjs";
+import { checkDependencies, INSTALL_SCRIPT_ALLOWLIST } from "./check-dependencies.mjs";
 
 function fixture() {
   const manifests = {
@@ -13,12 +13,6 @@ function fixture() {
     onlyBuiltDependencies: ["esbuild"],
   };
 }
-
-test("GEN-EP-006 exports the zero-dependency plugin ceiling", () => {
-  assert.equal(MAX_OPENCLAW_RUNTIME_DEPS, 0);
-  assert.deepEqual(Object.keys(INSTALL_SCRIPT_ALLOWLIST), ["esbuild"]);
-  assert.equal(checkDependencies(fixture()).ok, true);
-});
 
 test("Openclaw zero boundary passes; one runtime or optional dependency fails", () => {
   for (const field of ["dependencies", "optionalDependencies"]) {

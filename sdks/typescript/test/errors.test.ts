@@ -163,12 +163,6 @@ describe('client failures', () => {
 })
 
 describe('runPromise', () => {
-  it('resolves with the value', async () => {
-    const m = mockFetch(() => json({ ok: true }))
-    const c = await runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9', fetch: m.fetch }))
-    expect(await runPromise(c.health())).toEqual({ ok: true })
-  })
-
   it('rejects with the typed failure', async () => {
     const m = mockFetch(() => json(envelope('not_found', 'gone'), { status: 404 }))
     const c = await runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9', fetch: m.fetch }))

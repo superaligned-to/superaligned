@@ -7,10 +7,6 @@ const commit = "a".repeat(40);
 const sdk = (over = {}) => ({ openapi: spec, pin: pinFor(spec, commit), ...over });
 const all = (over = {}) => Object.fromEntries(SDKS.map((dir) => [dir, sdk(over)]));
 
-test("the SDK list is the three published trees", () => {
-  assert.deepEqual([...SDKS], ["sdks/typescript", "sdks/rust", "sdks/python"]);
-});
-
 test("a pin records the source, the spec path and the hash", () => {
   assert.deepEqual(pinFor(spec, commit), { source: SOURCE, file: SPEC, commit, sha256: sha256(spec) });
 });

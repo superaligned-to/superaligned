@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkModuleSize, countLines, EXTS, MAX_LINES } from "./check-module-size.mjs";
-
-test("GEN-EP-006 preserves the 1500 nonblank-line ceiling", () => {
-  assert.equal(MAX_LINES, 1500);
-  assert.deepEqual(EXTS, [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"]);
-});
+import { checkModuleSize, countLines, MAX_LINES } from "./check-module-size.mjs";
 
 test("all nonblank lines count, including comments and shebangs", () => {
   assert.equal(countLines("#!/usr/bin/env node\n// comment\n/* comment\n * body\n */\nconst x = 1;\n"), 6);

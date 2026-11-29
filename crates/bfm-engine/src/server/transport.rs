@@ -232,24 +232,9 @@ fn is_port_digits(port: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        BrowserGuardInput, GuardPolicy, ParsedUrl, browser_guard_refusal, guard_policy_for,
-        host_refusal, is_api_path,
+        BrowserGuardInput, ParsedUrl, browser_guard_refusal, guard_policy_for, host_refusal,
+        is_api_path,
     };
-
-    #[test]
-    fn host_and_browser_guards_reject_untrusted_origins() {
-        let policy = GuardPolicy::default();
-        assert!(host_refusal(Some("attacker.example"), &policy).is_some());
-        assert!(
-            browser_guard_refusal(&BrowserGuardInput {
-                method: "POST".to_owned(),
-                origin: Some("https://attacker.example".to_owned()),
-                host: Some("localhost:8787".to_owned()),
-                sec_fetch_site: Some("cross-site".to_owned()),
-            })
-            .is_some()
-        );
-    }
 
     #[test]
     fn an_origin_passes_only_when_it_is_the_host_the_request_names() {

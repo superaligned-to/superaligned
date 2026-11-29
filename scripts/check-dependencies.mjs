@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 // GEN-EP-006/008: count every distinct dependencies/optionalDependencies name,
 // including workspace source packages.
 // Openclaw ships a self-contained bundle; no install-time runtime packages.
-export const MAX_OPENCLAW_RUNTIME_DEPS = 0;
+const MAX_OPENCLAW_RUNTIME_DEPS = 0;
 export const INSTALL_SCRIPT_ALLOWLIST = Object.freeze({
   esbuild: "tsx's esbuild binary setup; the workspace explicitly permits the platform binary installer.",
 });

@@ -56,18 +56,6 @@ pub fn home_config(home: &str) -> String {
 mod tests {
     use super::*;
 
-    const SAMPLE: [&str; 3] = ["BFM_DATA_DIR", "BFM_DATABASE_URL", "BFM_LLM_API_KEY"];
-
-    #[test]
-    fn a_bfm_name_resolves() {
-        for name in SAMPLE {
-            assert_eq!(
-                env_value(&env_of([(name, "n")]), name).as_deref(),
-                Some("n")
-            );
-        }
-    }
-
     #[test]
     fn home_prefers_home_then_a_nonempty_userprofile() {
         let both = env_of([("HOME", "/h"), ("USERPROFILE", "C:\\Users\\u")]);

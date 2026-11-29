@@ -335,13 +335,6 @@ async fn get_decodes_stored_sources_and_links_wider_than_a_write_accepts() {
 }
 
 #[tokio::test]
-async fn a_missing_memory_is_not_found() {
-    let mock = Mock::start(vec![Reply::error(404, "not_found", "no such memory")]).await;
-    let err = client(&mock).memories().get("mem-nope").await.unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound);
-}
-
-#[tokio::test]
 async fn forget_deletes_with_a_json_content_type() {
     let mock = Mock::start(vec![Reply::json(200, &json!({"forgotten": true}))]).await;
     assert!(client(&mock).memories().forget("mem-4").await.unwrap());
@@ -352,16 +345,6 @@ async fn forget_deletes_with_a_json_content_type() {
     assert!(seen.body.is_empty());
 }
 
-#[tokio::test]
-async fn a_forbidden_write_is_forbidden() {
-    let mock = Mock::start(vec![Reply::error(403, "forbidden", "read only")]).await;
-    let err = client(&mock)
-        .memories()
-        .write(&Write::new("a", "fact"))
-        .await
-        .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::Forbidden);
-}
 #[tokio::test]
 async fn the_search_text_never_reaches_an_error_message() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

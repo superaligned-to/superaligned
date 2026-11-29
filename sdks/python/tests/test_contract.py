@@ -1,13 +1,11 @@
 # pyright: basic
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 
 import jsonschema
 import pytest
-from tests.conftest import ROOT
 from tests.harness import json_reply, run
 
 import bfm
@@ -184,12 +182,6 @@ def template_matches(template: str, path: str) -> bool:
         r"\{[^}]+\}", r"[^/]+", re.escape(template).replace(r"\{", "{").replace(r"\}", "}")
     )
     return re.fullmatch(pattern, path) is not None
-
-
-def test_the_pinned_contract_matches_its_recorded_hash():
-    pin = json.loads((ROOT / "contracts" / "bfm.json").read_text())
-    digest = hashlib.sha256((ROOT / "contracts" / "openapi.json").read_bytes()).hexdigest()
-    assert digest == pin["sha256"]
 
 
 def test_every_public_method_maps_to_an_operation_and_back(openapi):

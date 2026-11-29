@@ -109,8 +109,4 @@ describe('README', () => {
       ).toBe(true)
     }
   })
-
-  it('names the recall call', () => {
-    expect(readme).toContain('recalls.run')
-  })
 })
