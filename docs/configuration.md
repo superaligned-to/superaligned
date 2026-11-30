@@ -4,130 +4,58 @@
 
 ```toml
 # ~/.bfm/bfm.toml
-storage_driver = "postgres-embedded"    # or "postgres" with database_url
-listen_port = 8787                      # ACLP listens on listen_port + 1
-embedding_driver = "openai-compatible"  # or "none" for lexical-only search
-embedding_model = "text-embedding-3-small"
-llm_base_url = "https://api.openai.com/v1"  # OpenAI-compatible endpoint for bfm-worker
-model_fast = "gpt-5.5"                  # extraction model
-default_ontology = "default"            # "default", a profile ID, or "none"
-backup_driver = "none"                  # or "filesystem"
+database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # bfm init writes it
+listen_port = 8787
+embedding_driver = "none"               # or "openai-compatible" with embedding_model
 ```
 
 ```bash
-bfm init                        # interactive setup, writes bfm.toml
-bfm serve                       # run engine + embedded PostgreSQL + bfm-worker
-bfm serve --no-worker           # foreground engine alone, no LLM required
-bfm doctor                      # check config, models (--verify), hooks (--probe-hooks)
-bfm backup now                  # take a snapshot
+bfm init                        # starts PostgreSQL in Docker, writes bfm.toml
+bfm serve                       # run the engine
+bfm doctor                      # check config, storage, embeddings (--verify)
 ```
 
-Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), `~/.bfm/harness.toml` (where agent hosts reach the daemon), and optional custom ontology profile files in `~/.bfm/profiles/`. Settings live in `bfm.toml` and the environment only; a store that still holds a legacy settings document refuses to start and prints the lines to copy into `bfm.toml`.
+Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), and `~/.bfm/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
 
 ## Diagnostics (`bfm doctor`)
 
-`bfm doctor` makes no inference or embedding call. It prints the configured provider (for a harness CLI, the binary it found and its version; a missing binary is an error). For every text route and the embedding route it prints `configured, not verified`. Service readiness is not proof of extraction or embedding readiness.
+`bfm doctor` makes no inference or embedding call. It prints the embedding route as `configured, not verified` when embeddings are on. Service readiness is not proof of embedding readiness.
 
-`bfm doctor --verify` is the opt-in check. It prints one line per route with call count, model, destination (`local` or `remote (<host>)`), billing (`none`, `API key`, or `unknown`), and `synthetic input only; nothing from your memories or files is sent`. It then runs one synthetic check per unique route (chat/JSON + tools for extraction; embedding width check for embeddings). Each route ends as `verified`, `failed (<kind>)`, or `configured, not verified`; any failure exits 1. `--verify --rate` adds a 5-call sustained-rate sample.
+`bfm doctor --verify` is the opt-in check. When embeddings are on, it prints what it is about to call and `synthetic input only; nothing from your memories or files is sent`, then makes one embedding call and checks the vector width. The line names the destination (`local` or `remote (<host>)`) and billing (`none`, `API key`, or `unknown`).
 
-| Failure kind   | Meaning                                                 | Fix                                                                               |
-| -------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `config`       | 404, unknown model, bad URL, or unresolvable route      | Check `llm_base_url` and the model name, or run `bfm init`.                       |
-| `credentials`  | 401 or 403, not signed in, bad API key                  | Check the key or sign in again; setup does not change it.                         |
-| `unavailable`  | connection refused, timeout, 5xx                        | Start or reach the service and run `bfm doctor --verify` again.                   |
-| `incompatible` | answer is not the JSON task, tools refused, wrong width | Pick a model that follows JSON instructions and supports tools, or fix the width. |
-| `throttled`    | 429 or a quota message                                  | Wait and run `bfm doctor --verify` again.                                         |
+Any failure exits 1. An embedding failure carries one of these kinds:
+
+| Failure kind   | Meaning                                | Fix                                                                  |
+| -------------- | -------------------------------------- | -------------------------------------------------------------------- |
+| `config`       | 404, unknown model, or bad URL         | Check `embedding_base_url` and `embedding_model`.                    |
+| `credentials`  | 401 or 403, bad API key                | Check `embedding_api_key`.                                           |
+| `unavailable`  | connection refused, timeout, 5xx       | Start or reach the service and run `bfm doctor --verify` again.      |
+| `incompatible` | malformed answer or wrong vector width | Pick an embedding model, or set `embedding_dimensions` to its width. |
+| `throttled`    | 429 or a quota message                 | Wait and run `bfm doctor --verify` again.                            |
 
 Errors pass through the log scrubber so keys in provider messages are masked.
 
-`bfm doctor --probe-hooks` runs each installed harness's real ACLP hook command with a synthetic `session.started` event in a scratch ACLP config and reports whether the event reached BFM. Add `--with-prompt` to also send a synthetic prompt and verify context injection.
+`bfm doctor` also reports which harnesses have BFM registered as an MCP server and whether the bridge reaches the server named in `~/.bfm/harness.toml`.
 
-## Models (used by `bfm-worker`)
+## Ontologies
 
-The graph engine itself never calls an LLM. Inference settings configure extraction in `bfm-worker`. `llm_provider` selects where inference comes from:
+Each named graph in BFM has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology at runtime with `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (JSON); see [api.md](api.md#ontologies).
 
-- `openai` (default): any OpenAI-compatible endpoint configured via `llm_base_url` and `llm_api_key` (OpenAI, a gateway, or local Ollama at `http://127.0.0.1:11434/v1`).
-- `claude-code`, `codex`, `opencode`, `agy`, `pi`: a local coding harness CLI you are already signed in to.
-
-A harness provider runs the CLI headless, one process per completion, with its own tools disabled, in a fresh empty temporary directory removed afterwards. Prompts go over stdin; `BFM_LLM_API_KEY`, `BFM_EMBEDDING_API_KEY`, and `BFM_DATABASE_URL` are stripped from the child environment. `llm_command` overrides the binary path (otherwise searched on `PATH`). `model_fast` and `extraction_model` pass the model flag when set. `llm_timeout_ms` caps process runtime. Harness CLIs do not embed; configure embeddings separately or set `embedding_driver = "none"`.
-
-| Key                | Values     | Default      |
-| ------------------ | ---------- | ------------ |
-| `extraction_model` | model name | `model_fast` |
-
-Extraction uses tool calls, so its model must support them.
-
-## Ontologies and profiles
-
-Each named graph in BFM has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology at runtime with `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (JSON or TOML); see [api.md](api.md#ontologies).
-
-For the initial `default` graph ontology and worker extraction vocabulary, `bfm.toml` accepts `default_ontology` and `profiles` overlays:
-
-```toml
-default_ontology = "default"
-profiles = ["coding", "org"]
-```
-
-If you omit `default_ontology`, BFM uses `"default"`. If you omit `profiles`, no overlays are loaded.
-
-| Profile   | Entity types                                | Categories              | Edges                                   |
-| --------- | ------------------------------------------- | ----------------------- | --------------------------------------- |
-| `coding`  | module, file, service, library, ticket      | `fix_pattern`, `gotcha` | `depends_on`, `affects`, `owned_by`     |
-| `product` | goal, metric, feature, customer, competitor | `assumption`, `finding` | `measured_by`, `serves`, `requested_by` |
-| `org`     | team, role, vendor                          | `policy`                | `member_of`, `holds`, `owns`            |
-
-BFM loads the base first, then overlays in order. Later definitions with the same name win within each group (categories, entity prefixes, memory edges, and entity relations). No built-in type is locked: overlays or runtime ontology imports can override any type from `default`, or you can set `default_ontology = "none"` to skip the base entirely.
-
-The bundled `default` ontology defines:
+At startup BFM imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
 - **4 entity prefixes:** `person`, `project`, `company`, `agent`.
 - **7 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`. The engine manages `supersedes` internally to track replacements.
 
-Use profile IDs (not file paths) in `default_ontology` and `profiles`. For a custom profile ID, place a TOML file (at most 64 KB) at `~/.bfm/profiles/<id>.toml`:
+No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime.
 
-```toml
-id = "support"
+## Embeddings
 
-[instructions]
-extract = "Record the customer's product, the symptom, the cause and the fix."
-judge = "Keep fixes with their cause."
+Embeddings are off by default (`embedding_driver = "none"`): lexical search, structured queries, graph algorithms, and caller-supplied vectors via `PUT /v1/graphs/{graph}/nodes/{id}/vectors` all work without them. Set `embedding_driver = "openai-compatible"` to have the server embed text.
 
-[[entity_types]]
-prefix = "customer"
-desc = "A customer account"
-
-[[categories]]
-name = "known_issue"
-desc = "A symptom with its cause and workaround"
-base_importance = 0.7
-
-[[edge_types]]
-name = "affects"
-desc = "An issue in this project affects the customer"
-from = ["project"]
-to = ["customer"]
-weight = 0.7
-```
-
-Descriptions are limited to 300 characters, extraction instructions to 2,000, and judge instructions to 600. Changes to `default_ontology`, `profiles`, or profile files take effect on restart.
-
-Legacy 0.1 `namespaces` and `default_namespace` keys were removed; use named graphs (`/v1/graphs/{graph}`) for isolation instead.
-
-## Local embeddings
-
-Local embeddings use an OpenAI-compatible endpoint such as Ollama (`http://127.0.0.1:11434/v1`). BFM never runs or downloads an embedding model in-process; pull it first (for example `ollama pull nomic-embed-text`). Set `embedding_driver = "none"` to disable server-side embedding calls (lexical search, structured queries, graph algorithms, and caller-supplied vectors via `PUT /v1/graphs/{graph}/nodes/{id}/vectors` all still work).
+Local embeddings use an OpenAI-compatible endpoint such as Ollama (`http://127.0.0.1:11434/v1`). BFM never runs or downloads an embedding model in-process; pull it first (for example `ollama pull nomic-embed-text`).
 
 Changing `embedding_model` or `embedding_dimensions` creates a new vector space; restart the server (`bfm service restart`) so new writes index into the new space.
-
-## Running without a worker or a model
-
-`bfm serve --no-worker` runs the graph engine without spawning `bfm-worker` and needs no LLM key. Pair it with `embedding_driver = "none"` to make zero external model calls.
-
-- **Works as usual:** all graph catalog routes (`/v1/graphs`), ontology export/import, atomic mutations (`POST /v1/graphs/{graph}/mutate`), node/edge reads and erasure (`DELETE /v1/graphs/{graph}/nodes/{id}`), caller-supplied vector storage and search, lexical/hybrid search, structured `query`, `traverse`, `paths`, `pagerank`, named `projections`, derived `communities`, `GET /v1/graph`, and keyword-only `POST /v1/recalls`.
-- **Returns `503` (`unavailable`, `"worker not running"`):** `POST /v1/turns` and `POST /v1/ingest`. The MCP tools `turn_observe` and `ingest` return the same error, and `POST /v1/ingest/stream` rejects each line with reason `unavailable`.
-
-When running `bfm serve` with the worker enabled, `bfm` locates `bfm-worker` via `BFM_WORKER_BIN`, next to the `bfm` binary, or on `PATH`, and uses `BFM_WORKER_SCHEMA` (default `bfm_worker`). Standalone worker flags and environment variables are documented in [ingest.md](ingest.md#running-bfm-worker-standalone).
 
 ## Logging
 
@@ -135,39 +63,34 @@ When running `bfm serve` with the worker enabled, `bfm` locates `bfm-worker` via
 
 ## Storage
 
-| `storage_driver`              | Data location                                                                                |
-| ----------------------------- | -------------------------------------------------------------------------------------------- |
-| `postgres-embedded` (default) | Managed PostgreSQL cluster under `<data_dir>/postgres`; binaries shared in `~/.bfm/postgres` |
-| `postgres`                    | External PostgreSQL database named by `database_url`                                         |
+BFM stores everything in the PostgreSQL database named by `database_url`, which is required. The server needs the pgvector extension: BFM runs `create extension if not exists vector` on open and refuses to start if it is unavailable. Use a `pgvector/pgvector` image or a managed PostgreSQL that offers pgvector.
+
+Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, set `database_url` to your server's URL.
 
 | Key                    | Default | Meaning                                                          |
 | ---------------------- | ------- | ---------------------------------------------------------------- |
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
 | `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` (the Docker image binary) runs on external PostgreSQL only (`storage_driver = "postgres"`) and reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, `BFM_LLM_API_KEY`, and `BFM_EMBEDDING_API_KEY`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
+`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, and `BFM_EMBEDDING_API_KEY`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
-| Variable                   | Key                    | Default             |
-| -------------------------- | ---------------------- | ------------------- |
-| `BFM_STORAGE_DRIVER`       | `storage_driver`       | none                |
-| `BFM_CACHE_DRIVER`         | `cache_driver`         | none                |
-| `BFM_LOG_LEVEL`            | `log_level`            | `info`              |
-| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0`           |
-| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`              |
-| `BFM_AUTH_MODE`            | `auth_mode`            | `none`              |
-| `BFM_PUBLIC_URL`           | `public_url`           | none                |
-| `BFM_LLM_BASE_URL`         | `llm_base_url`         | none                |
-| `BFM_MODEL_FAST`           | `model_fast`           | none                |
-| `BFM_EMBEDDING_DRIVER`     | `embedding_driver`     | `openai-compatible` |
-| `BFM_EMBEDDING_MODEL`      | `embedding_model`      | none                |
-| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none                |
-| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none                |
-| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`                |
-| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`                |
-| `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`              |
-| `BFM_DEFAULT_ONTOLOGY`     | `default_ontology`     | `default`           |
+| Variable                   | Key                    | Default   |
+| -------------------------- | ---------------------- | --------- |
+| `BFM_CACHE_DRIVER`         | `cache_driver`         | none      |
+| `BFM_LOG_LEVEL`            | `log_level`            | `info`    |
+| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
+| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
+| `BFM_AUTH_MODE`            | `auth_mode`            | `none`    |
+| `BFM_PUBLIC_URL`           | `public_url`           | none      |
+| `BFM_EMBEDDING_DRIVER`     | `embedding_driver`     | `none`    |
+| `BFM_EMBEDDING_MODEL`      | `embedding_model`      | none      |
+| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none      |
+| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none      |
+| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
+| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
+| `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
 
-Only `BFM_STORAGE_DRIVER`, `BFM_CACHE_DRIVER`, and `BFM_LOG_LEVEL` override a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
+Only `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
 BFM keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
 
@@ -189,20 +112,20 @@ When total estimated projection memory exceeds the budget, the least recently us
 | `users`     | none    | Accounts in `tokens` mode, one `[[users]]` table each; read-only                      |
 | `tokens`    | none    | Bearer tokens in `tokens` mode, one `[[tokens]]` table each; stored as SHA-256 hashes |
 
-`auth_mode = "none"` admits every caller as the local administrator and is allowed only on loopback `listen_address` and loopback metrics addresses.
+`auth_mode = "none"` admits every caller as the local administrator and is allowed only on loopback `listen_address`.
 
-`auth_mode = "tokens"` requires `Authorization: Bearer <token>` on every `/v1` and `/mcp` request (`/healthz` and `/readyz` stay unauthenticated), allows non-loopback binds, and disables the ACLP listener.
+`auth_mode = "tokens"` requires `Authorization: Bearer <token>` on every `/v1` and `/mcp` request (`/healthz` and `/readyz` stay unauthenticated), and allows non-loopback binds.
 
 Tokens carry:
 - `catalog`: optional list of catalog-wide scopes (`"admin"`, `"graph-create"`).
 - `grants`: per-graph scope map (`"*"` for all graphs, or specific graph names) with scopes from `["read", "write", "lifecycle", "ontology-admin", "erase"]`.
-- `delegate`: optional boolean (`true` allows service tokens such as `bfm-worker` to pass `BFM-On-Behalf-Of`).
+- `delegate`: optional boolean (`true` allows service tokens to pass `BFM-On-Behalf-Of`).
 
 ```toml
 auth_mode = "tokens"
 
 [[users]]
-id = "ada"                  # 1 to 64 lowercase letters, digits, _ or -; not local or worker
+id = "ada"                  # 1 to 64 lowercase letters, digits, _ or -; not local
 name = "Ada Lovelace"
 kind = "user"               # "user" or "service"
 email = "ada@example.com"   # optional
@@ -217,72 +140,16 @@ grants = { "*" = ["read", "write", "lifecycle", "ontology-admin", "erase"] }
 revoked = false
 
 [[users]]
-id = "ingest-bot"
-name = "Ingestion Worker"
+id = "extractor"
+name = "Extraction Service"
 kind = "service"
 
 [[tokens]]
-id = "worker-1"
-user = "ingest-bot"
+id = "extractor-1"
+user = "extractor"
 hash = "<64 hex characters>"
 grants = { default = ["read", "write"] }
 delegate = true
 ```
 
-Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s "$token" | shasum -a 256`. At least one active token of an enabled user must hold `catalog = ["admin"]`. `GET /v1/me` returns the caller's identity.
-
-## Ingest queue
-
-| Key                       | Default   | Meaning                                                |
-| ------------------------- | --------- | ------------------------------------------------------ |
-| `ingest_queue_max_depth`  | `10000`   | Items waiting or claimed before new items return `429` |
-| `ingest_max_batch`        | `500`     | Items in one `POST /v1/ingest` batch                   |
-| `ingest_max_body_bytes`   | `8388608` | Bytes in the body of `POST /v1/ingest`                 |
-| `ingest_stream_idle_secs` | `60`      | Seconds without data before `/v1/ingest/stream` closes |
-| `ingest_stream_max_items` | `1000000` | Items one stream may carry                             |
-
-## Extraction
-
-| Key                    | Default | Meaning                                            |
-| ---------------------- | ------- | -------------------------------------------------- |
-| `never_store_patterns` | `[]`    | Regex patterns a fact must not match to be written |
-
-`never_store_patterns` uses [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) matched case-insensitively (Unicode `\w`/`\d`/`\s`/`\b`, no look-around or backreferences). An invalid regex stops startup with the field and index.
-
-## Metrics
-
-Set `BFM_METRICS_LISTEN` (for example `127.0.0.1:9464`) to serve Prometheus text format 0.0.4 at `GET /metrics` on a separate listener. Non-loopback metrics binds require `auth_mode = "tokens"` and a bearer token with `catalog = ["admin"]`.
-
-| Family                                                                 | Type               | Labels                                         |
-| ---------------------------------------------------------------------- | ------------------ | ---------------------------------------------- |
-| `bfm_build_info`                                                       | gauge              | `version`                                      |
-| `bfm_http_requests_total`                                              | counter            | `route` (route template, or `other`), `status` |
-| `bfm_http_request_duration_seconds`                                    | histogram          | `route`                                        |
-| `bfm_pg_pool_wait_seconds`                                             | histogram          |                                                |
-| `bfm_pg_pool_connections_in_use`                                       | gauge              |                                                |
-| `bfm_llm_request_duration_seconds`, `bfm_llm_errors_total`             | histogram, counter | `tier`                                         |
-| `bfm_llm_tokens_total`                                                 | counter            | `tier`, `direction` (`input` or `output`)      |
-| `bfm_embedding_cache_hits_total`, `bfm_embedding_cache_misses_total`   | counter            |                                                |
-| `bfm_embedding_duration_seconds`, `bfm_embedding_errors_total`         | histogram, counter |                                                |
-| `bfm_recall_duration_seconds`                                          | histogram          |                                                |
-| `bfm_recall_abstained_total`, `bfm_recall_packed_tokens_total`         | counter            |                                                |
-| `bfm_projection_builds_total`, `bfm_projection_build_duration_seconds` | counter, histogram | `graph`, `kind` (`delta` or `full`)            |
-| `bfm_memories`                                                         | gauge              | `graph`                                        |
-| `bfm_ingest_retries_total`, `bfm_ingest_failures_total`                | counter            |                                                |
-| `bfm_ingest_queue_depth`, `bfm_ingest_queue_oldest_queued_age_seconds` | gauge              |                                                |
-
-## Backups
-
-Backups are disabled until `backup_driver = "filesystem"` is set.
-
-| Key                              | Default                     | Meaning                                                                       |
-| -------------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
-| `backup_driver`                  | `none`                      | `none` or `filesystem`                                                        |
-| `backup_dir`                     | `backups` beside `data_dir` | Filesystem sink root; must be outside `data_dir`                              |
-| `backup_time_of_day`             | `03:30`                     | Local time of the daily snapshot taken by `bfm serve`                         |
-| `backup_keep_daily`              | `7`                         | Newest snapshot per local day kept, for this many days                        |
-| `backup_keep_weekly`             | `4`                         | Newest snapshot per ISO week kept, older than the daily ones                  |
-| `backup_pg_dump`                 | `false`                     | Also store a `pg_dump`; it holds secrets in plain text                        |
-| `backup_ingest_log_archive_days` | `365`                       | Days the archived ingest log text, saved before each retention sweep, is kept |
-
-Snapshots capture graph state and ledgers, never settings, credentials, harness homes, logs, or audit trails. Snapshots are point-in-time copies: backups taken before a node is erased (`DELETE /v1/graphs/{graph}/nodes/{id}`) or purged retain prior content until those snapshots expire or are deleted. Manage snapshots with `bfm backup now`, `list`, `verify <id>`, and `restore <id> [--into <config>]`.
+Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s "$token" | shasum -a 256`. At least one active token of an enabled user must hold `catalog = ["admin"]`.

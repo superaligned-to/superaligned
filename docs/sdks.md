@@ -6,7 +6,7 @@
 | TypeScript | `@superaligned/bfm` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
 | Python     | `bfm`               | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
 
-Only the Rust SDK is published so far. All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health`, `recalls`, `turns`, and `ingest`. For the complete HTTP surface (including derived community runs under `/v1/graphs/{graph}/communities/...`), see [api.md](api.md) and [openapi.json](openapi.json).
+Only the Rust SDK is published so far. All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health` and `recalls`. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
 For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crates `bfm-service` and `bfm-store` directly.
 
@@ -16,13 +16,11 @@ For Rust applications that want to embed the graph engine in-process without run
 - **Nodes and edges**: `list_nodes` / `nodes.list`, `get_node` / `nodes.get`, `erase_node` / `nodes.erase` (`DELETE /v1/graphs/{graph}/nodes/{id}`), `list_edges` / `edges.list`, `get_edge` / `edges.get`.
 - **Atomic mutation batches**: `mutate` (`POST /v1/graphs/{graph}/mutate`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
 - **Vectors & search**: `put_vector` / `nodes.putVector`, `search_vectors` / `vectors.search`, `search_lexical` / `search.lexical`, `search_hybrid` / `search.hybrid`, and structured `query`.
-- **Ontologies**: JSON and TOML `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
+- **Ontologies**: JSON `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
 - **Projections**: `list`, `put`, `get`, `delete`, `versions`, `resolve`.
 - **Graph algorithms**: `traverse`, `paths`, `pagerank`.
-- **Worker helpers**: `aliases`, `source_turns` / `sourceTurns`, `bump_recurrence` / `bumpRecurrence`, `corrections`, and `extraction` snapshot.
-- **Prompt-ready recall & ingestion**: `recalls` (`run`, `list`, `feedback`), `turns` (`send`), `ingest` (`send` / `send_batch`), and `health`.
-
-Derived community detection endpoints (`/v1/graphs/{graph}/communities/...`) are served over HTTP; dedicated SDK wrapper methods are not added yet.
+- **Community runs** (`/v1/graphs/{graph}/communities/...`): create, list, get, delete, cancel, levels, members, and evolution between two runs.
+- **Prompt-ready recall**: `recalls` (`run`, `list`) and `health`.
 
 ## Rust
 

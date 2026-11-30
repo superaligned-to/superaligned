@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>A deterministic, bitemporal knowledge graph engine on PostgreSQL.</b><br>
-  Named graphs, versioned ontologies, atomic mutations, graph retrieval primitives, and a decoupled ingestion worker.
+  Named graphs, versioned ontologies, atomic mutations, and graph retrieval primitives.
 </p>
 
 <p align="center">
@@ -15,7 +15,6 @@
   <a href="docs/demo.md">Demo</a> ·
   <a href="docs/agents.md">Agents</a> ·
   <a href="docs/api.md">API</a> ·
-  <a href="docs/ingest.md">Ingest</a> ·
   <a href="docs/sdks.md">SDKs</a> ·
   <a href="docs/configuration.md">Configuration</a> ·
   <a href="docs/self-hosting.md">Self-hosting</a>
@@ -33,13 +32,14 @@
   <sub>and any MCP client, SDK, or HTTP caller.</sub>
 </p>
 
-## Three parts
+## Two parts
 
-BFM separates deterministic graph storage and retrieval from model-driven ingestion:
+BFM is deterministic graph storage and retrieval; model-driven extraction is an API client:
 
-1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (embedded PostgreSQL with zero config locally, or external PostgreSQL with optional `pgvector`). Serves HTTP and MCP, manages isolated named graphs, runs atomic mutation batches, and executes retrieval, traversal, projections, and community detection. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
-2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON/TOML definitions through `/v1/graphs/{graph}/ontology`.
-3. **Worker (`bfm-worker`):** Extraction, turn buffering, document chunking, and entity aliasing run outside the engine as an HTTP API consumer. `bfm-worker` owns its own PostgreSQL schema (`bfm_worker`) for queue state and writes to the engine through `/v1/graphs/{graph}/mutate`. `bfm` spawns `bfm-worker` automatically; pass `bfm serve --no-worker` to run the engine alone with no model keys.
+1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (PostgreSQL with `pgvector`: `bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic mutation batches, and executes retrieval, traversal, projections, and community detection. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
+2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON definitions through `/v1/graphs/{graph}/ontology`.
+
+Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the reference extractor: a separate program on the public API that reads agent activity and writes through `/v1/graphs/{graph}/mutate`.
 
 ## What the engine provides
 
@@ -47,7 +47,7 @@ BFM separates deterministic graph storage and retrieval from model-driven ingest
 - **Atomic mutation batches.** `POST /v1/graphs/{graph}/mutate` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node and its vectors across all versions.
 - **Bitemporal history.** Every mutation advances the graph `revision` (transaction time) and records `valid_at` / `invalid_at` (valid time). Reads, search, queries, projections, and graph algorithms accept `revision` and `as_of`.
 - **Retrieval and graph primitives.** Lexical search, vector search (server-embedded or caller-supplied vectors), weighted hybrid search, structured property queries, best-first traversal, shortest-path discovery, Personalized PageRank, named subgraph projections, derived Leiden community runs with evolution tracking, and token-budgeted recall (`POST /v1/recalls`).
-- **Model-free operation.** With `bfm serve --no-worker` and `embedding_driver = "none"`, BFM makes zero external model calls while serving every graph, search, query, traversal, projection, community, and keyword-recall endpoint.
+- **Model-free operation.** With embeddings left off (the default), BFM makes zero external model calls while serving every graph, search, query, traversal, projection, community, and keyword-recall endpoint.
 
 ## PostgreSQL recall latency
 
@@ -63,14 +63,14 @@ Measured on November 25, 2026, on BFM `ce1b023` and an Apple M4 with 16 GiB RAM.
 To reproduce, set `BFM_TEST_DATABASE_URL` to a disposable PostgreSQL database with `pgvector` and schema creation rights:
 
 ```sh
-BFM_TEST_PG_VECTOR_MODE=native CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 \
+CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 \
   cargo run --locked -q -p bfm-tests --example postgres_recall_latency
 ```
 
 To verify correction, supersession, and recall-cache behavior on the same disposable database without a live LLM provider:
 
 ```sh
-BFM_TEST_PG_VECTOR_MODE=native cargo test --locked -p bfm-tests \
+cargo test --locked -p bfm-tests \
   --test curation_correction --test curation_note_corrections --test service_recall_cache
 ```
 
@@ -99,14 +99,16 @@ The injected lines are real output from a generated team store. The replies are 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git && cd bfm
 cargo build --release --locked -p bfm-cli
-cargo build --release --manifest-path workers/bfm-worker/Cargo.toml
-export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
+export PATH="$PWD/target/release:$PATH"
 
-bfm init
-bfm serve            # engine + embedded PostgreSQL + bfm-worker
-# or: bfm serve --no-worker   # foreground engine only, no LLM required
+bfm init             # PostgreSQL in Docker, writes ~/.bfm/bfm.toml
+bfm serve            # engine on that PostgreSQL, no LLM required
+
+bfm graph mutate '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+bfm recall "How do we ship Orbit?" --trace
+bfm tools            # every recall and graph command, the same set MCP clients get
 ```
 
-`install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent hooks, and background services.
+`install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
 
 MIT licensed. See [LICENSE](LICENSE).

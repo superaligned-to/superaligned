@@ -15,9 +15,8 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
 
 ## Packages
 
-Publishable packages version on their own: `bfm-engine` and the SDKs.
-Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
-`sdk-py-v` for an SDK.
+The SDKs are the only published packages and version on their own. Each has a
+tag prefix: `sdk-rs-v`, `sdk-ts-v` or `sdk-py-v`.
 
 1. Bump the version in the package manifest.
 2. Generate its changelog from the package directory:
@@ -25,12 +24,12 @@ Each has a tag prefix: `<crate>-v` for a crate, and `sdk-rs-v`, `sdk-ts-v` or
 3. Commit `chore(release): prepare <name> X.Y.Z`.
 4. Tag `<prefix>X.Y.Z`.
 
-| Package      | Path                | Tag prefix     |
-| ------------ | ------------------- | -------------- |
-| `bfm-engine` | `crates/bfm-engine` | `bfm-engine-v` |
-| `bfm`        | `sdks/rust`         | `sdk-rs-v`     |
+| Package | Path        | Tag prefix |
+| ------- | ----------- | ---------- |
+| `bfm`   | `sdks/rust` | `sdk-rs-v` |
 
 ## Internal crates
 
-`bfm-cli` and `bfm-tests` set `publish = false` and keep the workspace version.
+`bfm-engine`, `bfm-cli` and `bfm-tests` set `publish = false` and keep the
+workspace version.
 They are never published.

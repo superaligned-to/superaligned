@@ -1,6 +1,6 @@
-# Agents, ACLP and MCP
+# Agents and MCP
 
-`bfm install <target>` wires `claude-code`, `codex`, `opencode`, `openclaw`, `omp`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli` or `devin-cli`. MCP-only clients such as Claude Desktop launch the bridge:
+`bfm install <target>` registers BFM as an MCP server for `claude-code`, `cursor`, `gemini-cli`, `codex` (`[mcp_servers.bfm]` in `~/.codex/config.toml`) or `opencode` (`mcp.servers.bfm` in `~/.config/opencode/opencode.json`), and writes the server URL to `~/.bfm/harness.toml`; `--dry-run` previews it. Other MCP clients, such as Claude Desktop, launch the bridge:
 
 ```json
 {
@@ -14,23 +14,27 @@
 }
 ```
 
-MCP is also served at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool; automatic context before each prompt needs an ACLP hook.
+MCP is also served at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool. For context injected before each prompt over ACLP, run [bfm-worker](worker.md).
 
-## ACLP
+## From the command line
 
-[ACLP](https://github.com/superaligned-to/aclp), the Agent Context Lifecycle Protocol, is a small JSON-RPC protocol. A harness reports lifecycle events to a server and waits for its answer where it can pause. A harness installs one ACLP hook, which sends each event to every registered server. BFM is an ACLP server: it captures events and answers the input event with context before the model sees the prompt.
+An agent with a shell and no MCP client gets the same tools from `bfm` itself. Every MCP tool is a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. Each command calls the running server and prints the tool's JSON result.
 
-ACLP recall gives embeddings one second. If embeddings are slow or unavailable, BFM falls back to keyword and graph recall, which may return no context.
-
-```http
-POST /aclp HTTP/1.1
-{"jsonrpc": "2.0", "id": "input-1", "method": "input.submitted",
- "params": {"sessionId": "session-1", "content": [{"type": "text", "text": "Create a TypeScript class."}]}}
+```bash
+bfm recall "How do we ship Orbit?" --with-memories
+bfm recall "How do we ship Orbit?" --trace          # seeds, graph walk, ranking, selection
+bfm graph search lexical "Orbit Coolify" --limit 5
+bfm graph mutate '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+bfm graph query --type project --where '{"status":"active"}'
+bfm graph traverse mem-1,mem-2 --max-hops 2
+bfm graph node get mem-1
+bfm tools                                            # every command
+bfm graph mutate --help                              # its arguments
 ```
 
-```http
-HTTP/1.1 200 OK
-{"jsonrpc": "2.0", "id": "input-1", "result": {"context": ["Prefer plain functions over classes."]}}
-```
+- Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `--graph` defaults to `default`.
+- Array and object values take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`. `--json` passes every argument as one object.
+- The server comes from `--url`, then `BFM_URL` or `~/.bfm/harness.toml`, then `bfm.toml`, then `http://127.0.0.1:8787`; the token from `--token`, `BFM_TOKEN`, or `harness.toml`.
+- A failed call prints the tool's error and exits 1.
 
-`bfm install <host>` installs the hook with `aclp install <host>` and registers BFM (port 8788) with `aclp server add`. It needs Node.js 22+ and `aclp` or `npx`; `--dry-run` previews it.
+`--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical and vector seeds, what was dropped and why, and the final ranking.

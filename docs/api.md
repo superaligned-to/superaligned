@@ -32,19 +32,19 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/orbit
 
 ## Ontologies
 
-Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension in JSON or TOML. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
+Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension as a JSON document. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
 
-| Method & Path                             | Scope            | Query params                        | Purpose                              |
-| ----------------------------------------- | ---------------- | ----------------------------------- | ------------------------------------ |
-| `GET /v1/graphs/{graph}/ontology`         | `read`           | `format=json\|toml`, `revision=<n>` | Export the graph's ontology document |
-| `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` | `format=json\|toml`                 | Import a JSON or TOML ontology       |
+| Method & Path                             | Scope            | Query params   | Purpose                              |
+| ----------------------------------------- | ---------------- | -------------- | ------------------------------------ |
+| `GET /v1/graphs/{graph}/ontology`         | `read`           | `revision=<n>` | Export the graph's ontology document |
+| `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` |                | Import a JSON ontology document      |
 
 ```bash
-# Export as JSON (or ?format=toml)
-curl -fsS 'http://127.0.0.1:8787/v1/graphs/orbit/ontology?format=json'
+# Export
+curl -fsS 'http://127.0.0.1:8787/v1/graphs/orbit/ontology'
 
-# Import a custom ontology (JSON)
-curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import?format=json' \
+# Import a custom ontology
+curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import' \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "orbit-ops",
@@ -53,7 +53,7 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import?format=
       {"name": "incident", "description": "A production incident"}
     ],
     "edge_types": [
-      {"name": "affects", "from": ["incident"], "to": ["service"], "weight": 0.8}
+      {"name": "affects", "domain": ["incident"], "range": ["service"], "weight": 0.8}
     ]
   }'
 ```
@@ -123,9 +123,8 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/mutate \
 | `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | —                                                  | Hard-erase a node, all its versions, vectors, and derived rows |
 | `GET /v1/graphs/{graph}/edges`         | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of` | List edges in a graph                                          |
 | `GET /v1/graphs/{graph}/edges/{id}`    | `read`  | `revision`, `as_of`                                | Read a single edge                                             |
-| `GET /v1/graph`                        | `read`  | `asOf`, `attributes`                               | Read the `default` graph snapshot (nodes and edges)            |
 
-`DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node, its versions, and its vectors across all embedding spaces. Point-in-time backups taken before an erase remain immutable until those snapshots expire or are deleted.
+`DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node, its versions, and its vectors across all embedding spaces.
 
 ## Retrieval primitives
 
@@ -211,7 +210,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/pagerank \
 
 ### Prompt-ready recall
 
-`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Related routes: `GET /v1/recalls` (recall log) and `POST /v1/recalls/diagnoses`.
+`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. `abstain: true` returns no context when nothing in the graph is close enough to the prompt, instead of the best weak matches. Related routes: `GET /v1/recalls` (recall log) and `POST /v1/recalls/diagnoses`. From a shell: `bfm recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
@@ -267,10 +266,8 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \
   -d '{"projection": "incidents", "resolution": 1.0, "seed": 42}'
 ```
 
-## Ingestion and worker helpers
+## Extraction helpers and operations
 
-Raw turns, documents, and external events go through the ingestion queue, which `bfm-worker` processes asynchronously and writes back via `/v1/graphs/{graph}/mutate`:
+Extractors such as [bfm-worker](worker.md) use only the generic graph API. In one `/v1/graphs/{graph}/mutate` batch the worker adds a `turn` node, writes its memories with a `ref_id`, and links each memory to the turn with a `source` edge. Alias decisions are `alias` nodes (`from`, `to`, `verdict`, `at`). A write that deduplicates counts a recurrence. Recall with `includeSource` packs the nodes the selected memories reach over `source` edges, with their same-session neighbours.
 
-- **Ingestion**: `POST /v1/turns`, `POST /v1/ingest`, `POST /v1/ingest/stream`. See [ingest.md](ingest.md).
-- **Worker helpers**: `GET/POST /v1/graphs/{graph}/aliases`, `POST/GET /v1/graphs/{graph}/source-turns`, `GET /v1/graphs/{graph}/source-turns/{id}`, `POST /v1/graphs/{graph}/nodes/{id}/recurrence`, `POST /v1/graphs/{graph}/corrections/candidates`, `GET /v1/graphs/{graph}/extraction/snapshot`.
-- **Operational**: `GET /v1/health`, `GET /v1/me`, `GET /v1/diagnostics`, `GET /v1/settings` (plus unauthenticated `/healthz` and `/readyz`).
+- **Operational**: `GET /v1/health` (plus unauthenticated `/healthz` and `/readyz`).

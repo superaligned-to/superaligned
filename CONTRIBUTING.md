@@ -1,14 +1,13 @@
 # Contributing to BFM by superaligned
 
-`crates/` is the Rust engine, CLI and HTTP/MCP service. `apps/openclaw/` is the
-OpenClaw agent integration.
-`fixtures/` holds recorded contracts.
+`crates/` is the Rust engine, CLI and HTTP/MCP service. `fixtures/` holds
+recorded contracts.
 
 ## Toolchain
 
 | Tool       | Pin                           | Recorded in                                  |
 | ---------- | ----------------------------- | -------------------------------------------- |
-| Node.js    | `26.11.1`                     | Root and OpenClaw `engines`, CI              |
+| Node.js    | `26.11.1`                     | Root `engines`, CI                           |
 | pnpm       | `10.30.3`                     | Root `packageManager`, CI                    |
 | Rust       | `1.98.0`, `rustfmt`, `clippy` | `rust-toolchain.toml`                        |
 | cargo-deny | `0.20.2`                      | CI, `deny.toml`                              |
@@ -21,20 +20,18 @@ pnpm install --frozen-lockfile
 
 ## Checks
 
-`pnpm check:all` is the one check command, locally and in CI. It needs disposable
-services: PostgreSQL 18 with pgvector and PostgreSQL 18 without pgvector. CI
-pins both by image digest.
+`pnpm check:all` is the one check command, locally and in CI. It needs one
+disposable PostgreSQL 18 with pgvector; CI pins the image by digest.
 
 ```bash
+docker run -d --name bfm-test -e POSTGRES_DB=bfm_test -e POSTGRES_PASSWORD=bfm-test-only \
+  -p 127.0.0.1:5432:5432 pgvector/pgvector:pg18
 export BFM_TEST_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
-export BFM_TEST_PORTABLE_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5433/bfm_test
 pnpm check:all
 ```
 
-It runs formatting and lint, type checks, builds, Rust docs, structural guards,
-advisories, every test lane, and the Rust default, minimal and all-feature
-suites against those services and embedded PostgreSQL. Run it as a normal user;
-the embedded PostgreSQL tests need outbound HTTPS for the pinned downloads.
+It runs formatting and lint, builds, Rust docs, structural guards, advisories
+and the Rust tests against that database. Run it as a normal user.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
 
 ## SDKs
@@ -53,9 +50,9 @@ with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one contract
 `node scripts/release-prepare.mjs X.Y.Z` bumps the one workspace version in
 `Cargo.toml`, refreshes `Cargo.lock` and commits `chore(release): prepare
 X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that equals the workspace
-version runs `release.yml` and `image.yml`; both fail on a mismatch. `bfm-engine`
-and the SDKs version on their own with `<name>-v` tags, such as `bfm-engine-v` or
-`sdk-ts-v`. See [RELEASING.md](RELEASING.md).
+version runs `release.yml` and `image.yml`; both fail on a mismatch. The SDKs
+version on their own with `sdk-<lang>-v` tags, such as `sdk-ts-v`. See
+[RELEASING.md](RELEASING.md).
 
 ## Changelog
 
@@ -68,21 +65,18 @@ Cargo workspace or `package.json`.
 ## Adding a setting
 
 `crates/bfm-engine/src/service/config/schema.rs` owns every key. Add one `Field`
-entry there with its default, validator and mutability order, and the config
-file, the settings view, the secret and read-only registries and the editable
-list all follow. A typed key also needs its struct field, its `from_object`
-line and its `to_json_value` line in `config/parse.rs`. The invariant tests in
-`schema.rs` and `parse.rs` catch a
-missed registry, a default its own validator refuses, a key listed twice, a key
-that is both live and legacy, and a writer that drops a field.
+entry there with its default and validator. A typed key also needs its struct
+field, its `from_object` line and its `to_json_value` line in
+`config/parse.rs`. The invariant tests in `schema.rs` and `parse.rs` catch a
+default its own validator refuses, a key listed twice, and a writer that drops
+a field.
 
 ## Ceilings
 
-| Ceiling                                 | Guard                            |
-| --------------------------------------- | -------------------------------- |
-| 1,500 nonblank module lines             | `scripts/check-module-size.mjs`  |
-| 25 direct and 270 locked runtime crates | `scripts/check-crates.mjs`       |
-| 0 OpenClaw runtime dependencies         | `scripts/check-dependencies.mjs` |
+| Ceiling                                 | Guard                           |
+| --------------------------------------- | ------------------------------- |
+| 1,500 nonblank module lines             | `scripts/check-module-size.mjs` |
+| 25 direct and 270 locked runtime crates | `scripts/check-crates.mjs`      |
 
 A ceiling raise needs its reason and the rejected alternative beside the
 constant. Ratchet baselines only shrink. Split a module at a meaningful
