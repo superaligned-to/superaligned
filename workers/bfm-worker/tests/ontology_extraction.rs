@@ -1,57 +1,20 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bfm::Client;
+use bfm_worker::buffer::Turn;
 use bfm_worker::config::HarnessKind;
-use bfm_worker::connectors::{ConnectorRegistry, ConnectorUnit, Origin, SourceConnector};
+use bfm_worker::connectors::{Unit, document, session};
 use bfm_worker::llm::{Extractor, HarnessExtractor, OpenAiExtractor};
 use bfm_worker::processor::Processor;
-use bfm_worker::queue::{Enqueued, NewItem, QueueItem, WorkerStore};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio_postgres::NoTls;
-
-fn database_url() -> Option<String> {
-    std::env::var("BFM_TEST_DATABASE_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-}
-
-fn unique_schema(prefix: &str) -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    format!(
-        "{prefix}_{:x}_{}",
-        nanos & 0xffff_ffff,
-        COUNTER.fetch_add(1, Ordering::SeqCst)
-    )
-}
-
-async fn admin_client(url: &str) -> tokio_postgres::Client {
-    let (client, conn) = tokio_postgres::connect(url, NoTls)
-        .await
-        .unwrap_or_else(|e| panic!("connect admin postgres: {e}"));
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-    client
-}
-
-async fn drop_schema(client: &tokio_postgres::Client, schema: &str) {
-    let _ = client
-        .execute(&format!("drop schema if exists \"{schema}\" cascade"), &[])
-        .await;
-}
 
 #[derive(Clone, Debug)]
 struct EngineCall {
@@ -93,40 +56,6 @@ impl MultiOntologyEngine {
 async fn spawn_engine(state: MultiOntologyEngine) -> String {
     let router = Router::new()
         .route(
-            "/v1/graphs/{graph}/source-turns",
-            post(
-                |State(st): State<MultiOntologyEngine>,
-                 Path(graph): Path<String>,
-                 headers: HeaderMap,
-                 Json(body): Json<Value>| async move {
-                    st.record(
-                        "POST",
-                        format!("/v1/graphs/{graph}/source-turns"),
-                        &headers,
-                        body,
-                    );
-                    (
-                        StatusCode::OK,
-                        Json(json!({
-                            "graph": graph,
-                            "stored": true,
-                            "duplicate": false,
-                            "filtered": false,
-                            "turn": {
-                                "id": "turn-1",
-                                "namespace": graph,
-                                "sessionKey": "s1",
-                                "pos": 1,
-                                "role": "user",
-                                "at": "2026-11-27T12:00:00Z",
-                                "text": "ok"
-                            }
-                        })),
-                    )
-                },
-            ),
-        )
-        .route(
             "/v1/graphs/{graph}/ontology",
             get(
                 |State(st): State<MultiOntologyEngine>,
@@ -155,35 +84,34 @@ async fn spawn_engine(state: MultiOntologyEngine) -> String {
             ),
         )
         .route(
-            "/v1/graphs/{graph}/extraction/snapshot",
-            get(
+            "/v1/graphs/{graph}/search/lexical",
+            post(
                 |State(st): State<MultiOntologyEngine>,
                  Path(graph): Path<String>,
-                 headers: HeaderMap| async move {
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
                     st.record(
-                        "GET",
-                        format!("/v1/graphs/{graph}/extraction/snapshot"),
+                        "POST",
+                        format!("/v1/graphs/{graph}/search/lexical"),
                         &headers,
-                        Value::Null,
+                        body,
                     );
                     (
                         StatusCode::OK,
                         Json(json!({
                             "graph": graph,
                             "revision": 4,
-                            "asOf": "2026-11-27T12:00:00Z",
-                            "asOfMs": 1795694400000.0,
-                            "corpus": [],
-                            "entities": [
-                                {
+                            "hits": [{
+                                "id": "svc-existing-1",
+                                "type": "service",
+                                "score": 1.0,
+                                "node": {
                                     "id": "svc-existing-1",
-                                    "slug": "payments-api",
-                                    "subtype": "service",
-                                    "importance": 0.8,
-                                    "degree": 2
+                                    "type": "service",
+                                    "properties": {"name": "payments-api"}
                                 }
-                            ],
-                            "aliases": []
+                            }],
+                            "degraded": false
                         })),
                     )
                 },
@@ -203,25 +131,6 @@ async fn spawn_engine(state: MultiOntologyEngine) -> String {
                             "revision": 5,
                             "idempotent_replay": false,
                             "results": []
-                        })),
-                    )
-                },
-            ),
-        )
-        .route(
-            "/v1/graphs/{graph}/aliases",
-            post(
-                |State(st): State<MultiOntologyEngine>,
-                 Path(graph): Path<String>,
-                 headers: HeaderMap,
-                 Json(body): Json<Value>| async move {
-                    st.record("POST", format!("/v1/graphs/{graph}/aliases"), &headers, body);
-                    (
-                        StatusCode::OK,
-                        Json(json!({
-                            "graph": graph,
-                            "committed": 1,
-                            "entries": []
                         })),
                     )
                 },
@@ -405,7 +314,9 @@ fn incident_ontology_json() -> Value {
                     { "name": "name", "value_type": "string", "required": true },
                     { "name": "tier", "value_type": "integer", "required": false }
                 ]
-            }
+            },
+            { "name": "turn", "extract": false },
+            { "name": "alias", "extract": false }
         ],
         "edge_types": [
             {
@@ -416,7 +327,8 @@ fn incident_ontology_json() -> Value {
                 "properties": [
                     { "name": "impact", "value_type": "string", "required": false }
                 ]
-            }
+            },
+            { "name": "source" }
         ]
     })
 }
@@ -450,16 +362,6 @@ fn project_ontology_json() -> Value {
 
 #[tokio::test]
 async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes() {
-    let Some(url) = database_url() else {
-        eprintln!("skipping: BFM_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let admin = admin_client(&url).await;
-    let worker_schema = unique_schema("bfm_wrk_onto");
-    let store = WorkerStore::connect(&url, &worker_schema)
-        .await
-        .unwrap_or_else(|e| panic!("connect worker store: {e}"));
-
     let engine_state = MultiOntologyEngine::default();
     engine_state.set_ontology("ops", incident_ontology_json());
     engine_state.set_ontology("roadmap", project_ontology_json());
@@ -483,89 +385,56 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
         "Capture projects, milestones, and blocking edges.".to_owned(),
     );
 
-    let processor = Processor::new(client, Arc::new(extractor), 16, 3, 60_000, 1_000)
-        .with_graph_instructions(graph_instructions);
+    let processor =
+        Processor::new(client, Arc::new(extractor)).with_graph_instructions(graph_instructions);
 
-    // Enqueue:
-    // 1. Multi-turn session transcript targeting custom "ops" (incident/service/affects) graph
-    // 2. Single turn targeting custom "roadmap" (project/milestone/blocks) graph
-    // 3. Multi-paragraph document import targeting "ops" graph
-    let enq = store
-        .enqueue(
-            &[
-                NewItem {
-                    graph: "ops".to_owned(),
-                    source: "session".to_owned(),
-                    kind: "session".to_owned(),
-                    external_id: Some("bridge-1".to_owned()),
-                    at: "2026-11-27T12:00:00Z".to_owned(),
-                    session: Some("inc-bridge".to_owned()),
-                    actor: Some("tok-sre".to_owned()),
-                    payload: json!({
-                        "sessionKey": "inc-bridge",
-                        "origin": { "token": "tok-sre", "principal": "sre" },
-                        "turns": [
-                            { "role": "user", "content": "payments-svc is throwing 503s — opening P1 incident" }
-                        ]
-                    })
-                    .to_string(),
-                },
-                NewItem {
-                    graph: "roadmap".to_owned(),
-                    source: "observe".to_owned(),
-                    kind: "turn".to_owned(),
-                    external_id: Some("pm-1".to_owned()),
-                    at: "2026-11-27T12:01:00Z".to_owned(),
-                    session: Some("planning".to_owned()),
-                    actor: Some("tok-pm".to_owned()),
-                    payload: json!({
-                        "sessionKey": "planning",
-                        "observationId": "pm-1",
-                        "role": "user",
-                        "content": "v2-launch blocks the GA cutover milestone",
-                        "at": "2026-11-27T12:01:00Z",
-                        "origin": { "token": "tok-pm", "principal": "pm" }
-                    })
-                    .to_string(),
-                },
-                NewItem {
-                    graph: "ops".to_owned(),
-                    source: "document".to_owned(),
-                    kind: "document".to_owned(),
-                    external_id: Some("runbook-1".to_owned()),
-                    at: "2026-11-27T12:02:00Z".to_owned(),
-                    session: None,
-                    actor: Some("tok-sre".to_owned()),
-                    payload: json!({
-                        "title": "Payments Failover",
-                        "path": "runbooks/payments.md",
-                        "maxChunkChars": 45,
-                        "content": "Payments API is tier 1.\n\nEscalation opens a P1 incident."
-                    })
-                    .to_string(),
-                },
-            ],
-            10_000,
+    let turn = |id: &str, content: &str| Turn {
+        id: id.to_owned(),
+        role: "user".to_owned(),
+        content: content.to_owned(),
+        at: "2026-11-27T12:00:00Z".to_owned(),
+        workspace: None,
+    };
+    let work: Vec<(&str, Unit)> = session::units(
+        "inc-bridge",
+        &[turn(
+            "bridge-1",
+            "payments-svc is throwing 503s — opening P1 incident",
+        )],
+    )
+    .into_iter()
+    .map(|u| ("ops", u))
+    .chain(
+        session::units(
+            "planning",
+            &[turn("pm-1", "v2-launch blocks the GA cutover milestone")],
         )
-        .await
-        .unwrap_or_else(|e| panic!("enqueue: {e}"));
-    assert!(enq.iter().all(|e| matches!(e, Enqueued::Accepted(_))));
+        .into_iter()
+        .map(|u| ("roadmap", u)),
+    )
+    .chain(
+        document::units(
+            "runbooks/payments.md",
+            "Payments API is tier 1.\n\nEscalation opens a P1 incident.",
+            "2026-11-27T12:02:00Z",
+            40,
+        )
+        .into_iter()
+        .map(|u| ("ops", u)),
+    )
+    .collect();
+    for (graph, unit) in &work {
+        processor
+            .write(graph, unit)
+            .await
+            .unwrap_or_else(|e| panic!("write {graph}: {e}"));
+    }
 
-    let summary = processor
-        .drain_once(&store, 10_500)
-        .await
-        .unwrap_or_else(|e| panic!("drain_once: {e}"));
-    assert_eq!(summary.claimed, 3);
-    assert_eq!(summary.completed, 3);
-    assert_eq!(summary.failed, 0);
-
-    // 1. Verify LLM received dynamically generated ontology tool schemas and per-graph instructions.
     let llm_reqs = llm_state
         .requests
         .lock()
         .unwrap_or_else(|e| panic!("lock llm reqs: {e}"))
         .clone();
-    // 1 turn from ops session + 1 turn from roadmap + 2 chunks from ops document = 4 LLM calls
     assert_eq!(llm_reqs.len(), 4);
 
     let ops_req = &llm_reqs[0];
@@ -576,13 +445,14 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
     assert!(ops_sys.contains("incident_ops"));
     assert!(ops_sys.contains("Always record P0/P1 incidents and link affected services."));
     assert!(ops_sys.contains("- affects ([incident] -> [service])"));
+    assert!(ops_sys.contains("- svc-existing-1 (type: service): payments-api"));
     assert_eq!(
         ops_req.pointer("/tools/0/function/parameters/properties/nodes/items/properties/type/enum"),
         Some(&json!(["incident", "service"]))
     );
     assert_eq!(
         ops_req.pointer("/tools/0/function/parameters/properties/edges/items/properties/type/enum"),
-        Some(&json!(["affects"]))
+        Some(&json!(["affects", "source"]))
     );
 
     let roadmap_req = &llm_reqs[1];
@@ -603,29 +473,45 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
         Some(&json!(["blocks"]))
     );
 
-    // 2. Verify engine received atomic mutate batches (add_node, set_node, close_node, add_edge)
-    //    and alias commits, with BFM-On-Behalf-Of preserved.
     let calls = engine_state
         .calls
         .lock()
         .unwrap_or_else(|e| panic!("lock engine calls: {e}"))
         .clone();
 
+    assert!(calls.iter().all(|c| c.on_behalf_of.is_none()));
     let ops_mutate = calls
         .iter()
         .find(|c| c.method == "POST" && c.path == "/v1/graphs/ops/mutate")
         .unwrap_or_else(|| panic!("expected POST /v1/graphs/ops/mutate"));
-    assert!(calls
-        .iter()
-        .any(|c| c.method == "GET" && c.path == "/v1/graphs/ops/ontology"));
-    assert_eq!(ops_mutate.on_behalf_of.as_deref(), Some("tok-sre"));
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.method == "GET" && c.path == "/v1/graphs/ops/ontology")
+    );
     let ops_arr = ops_mutate.body["operations"]
         .as_array()
         .unwrap_or_else(|| panic!("operations array"));
-    assert!(ops_arr.iter().any(|op| op["op"] == "add_node" && op["type"] == "incident"));
-    assert!(ops_arr.iter().any(|op| op["op"] == "add_node" && op["type"] == "service"));
-    assert!(ops_arr.iter().any(|op| op["op"] == "set_node" && op["id"] == "svc-existing-1"));
-    assert!(ops_arr.iter().any(|op| op["op"] == "close_node" && op["id"] == "inc-old-0"));
+    assert!(
+        ops_arr
+            .iter()
+            .any(|op| op["op"] == "add_node" && op["type"] == "incident")
+    );
+    assert!(
+        ops_arr
+            .iter()
+            .any(|op| op["op"] == "add_node" && op["type"] == "service")
+    );
+    assert!(
+        ops_arr
+            .iter()
+            .any(|op| op["op"] == "set_node" && op["id"] == "svc-existing-1")
+    );
+    assert!(
+        ops_arr
+            .iter()
+            .any(|op| op["op"] == "close_node" && op["id"] == "inc-old-0")
+    );
     assert!(ops_arr.iter().any(|op| {
         op["op"] == "add_edge"
             && op["type"] == "affects"
@@ -633,140 +519,88 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
             && op["to"] == "svc-1"
     }));
 
-    let ops_aliases = calls
+    let alias = ops_arr
         .iter()
-        .find(|c| c.path == "/v1/graphs/ops/aliases")
-        .unwrap_or_else(|| panic!("expected POST /v1/graphs/ops/aliases"));
-    assert_eq!(ops_aliases.body["entries"][0]["from"], "payments-svc");
-    assert_eq!(ops_aliases.body["entries"][0]["to"], "payments-api");
-    assert_eq!(ops_aliases.body["entries"][0]["verdict"], "same");
+        .find(|op| op["op"] == "add_node" && op["type"] == "alias")
+        .unwrap_or_else(|| panic!("expected an alias node"));
+    assert_eq!(alias["properties"]["from"], "payments-svc");
+    assert_eq!(alias["properties"]["to"], "payments-api");
+    assert_eq!(alias["properties"]["verdict"], "same");
+    let turn = ops_arr
+        .iter()
+        .find(|op| op["op"] == "add_node" && op["type"] == "turn")
+        .unwrap_or_else(|| panic!("expected a turn node"));
+    assert_eq!(turn["ref_id"], "turn");
+    assert_eq!(turn["properties"]["session"], "inc-bridge");
 
     let roadmap_mutate = calls
         .iter()
         .find(|c| c.path == "/v1/graphs/roadmap/mutate")
         .unwrap_or_else(|| panic!("expected POST /v1/graphs/roadmap/mutate"));
-    assert_eq!(roadmap_mutate.on_behalf_of.as_deref(), Some("tok-pm"));
     let rm_ops = roadmap_mutate.body["operations"]
         .as_array()
         .unwrap_or_else(|| panic!("roadmap operations array"));
-    assert!(rm_ops.iter().any(|op| op["op"] == "add_node" && op["type"] == "project"));
-    assert!(rm_ops.iter().any(|op| op["op"] == "add_node" && op["type"] == "milestone"));
-    assert!(rm_ops.iter().any(|op| op["op"] == "add_edge" && op["type"] == "blocks"));
+    assert!(
+        rm_ops
+            .iter()
+            .any(|op| op["op"] == "add_node" && op["type"] == "project")
+    );
+    assert!(
+        rm_ops
+            .iter()
+            .any(|op| op["op"] == "add_node" && op["type"] == "milestone")
+    );
+    assert!(
+        rm_ops
+            .iter()
+            .any(|op| op["op"] == "add_edge" && op["type"] == "blocks")
+    );
 
-    // 3. Document import chunks must NOT call /source-turns, and must attach document provenance.
-    let source_turn_calls = calls
+    let turns = calls
         .iter()
-        .filter(|c| c.path.ends_with("/source-turns"))
+        .filter(|c| c.path.ends_with("/mutate"))
+        .flat_map(|c| c.body["operations"].as_array().cloned().unwrap_or_default())
+        .filter(|op| op["type"] == "turn")
         .count();
-    assert_eq!(source_turn_calls, 2); // only the ops session turn + roadmap turn
+    assert_eq!(turns, 1, "only the ops ontology declares turns");
     let doc_mutates: Vec<&EngineCall> = calls
         .iter()
         .filter(|c| {
             c.path == "/v1/graphs/ops/mutate"
-                && c.body["operations"]
-                    .as_array()
-                    .is_some_and(|arr| {
-                        arr.iter()
-                            .any(|op| op.pointer("/provenance/source") == Some(&json!("document")))
-                    })
+                && c.body["operations"].as_array().is_some_and(|arr| {
+                    arr.iter()
+                        .any(|op| op.pointer("/provenance/source") == Some(&json!("document")))
+                })
         })
         .collect();
     assert_eq!(doc_mutates.len(), 2);
-
-    drop_schema(&admin, &worker_schema).await;
-}
-
-struct WebhookConnector;
-
-impl SourceConnector for WebhookConnector {
-    fn name(&self) -> &'static str {
-        "custom-webhook"
-    }
-
-    fn supports(&self, source: &str, kind: &str) -> bool {
-        source == "pagerduty" && kind == "alert"
-    }
-
-    fn decode(&self, item: &QueueItem) -> Result<Vec<ConnectorUnit>, String> {
-        let v: Value =
-            serde_json::from_str(&item.payload).map_err(|e| format!("bad webhook json: {e}"))?;
-        let mut provenance = BTreeMap::new();
-        provenance.insert("source".to_owned(), json!("pagerduty"));
-        Ok(vec![ConnectorUnit {
-            session_key: "pagerduty".to_owned(),
-            observation_id: item
-                .external_id
-                .clone()
-                .unwrap_or_else(|| format!("pd-{}", item.id)),
-            role: "system".to_owned(),
-            content: v["summary"].as_str().unwrap_or_default().to_owned(),
-            at: item.at.clone(),
-            origin: Origin {
-                principal: "pagerduty".to_owned(),
-                token: item.actor.clone().unwrap_or_default(),
-            },
-            record_source_turn: false,
-            buffer_only: false,
-            document_ref: None,
-            provenance,
-        }])
-    }
 }
 
 #[tokio::test]
-async fn custom_pluggable_connector_works_without_processor_changes() {
-    let Some(url) = database_url() else {
-        eprintln!("skipping: BFM_TEST_DATABASE_URL is not set");
-        return;
-    };
-    let admin = admin_client(&url).await;
-    let worker_schema = unique_schema("bfm_wrk_conn");
-    let store = WorkerStore::connect(&url, &worker_schema)
-        .await
-        .unwrap_or_else(|e| panic!("connect worker store: {e}"));
-
+async fn a_hand_built_unit_goes_through_the_processor_unchanged() {
     let engine_state = MultiOntologyEngine::default();
     engine_state.set_ontology("ops", incident_ontology_json());
     let engine_url = spawn_engine(engine_state.clone()).await;
-
-    let mut registry = ConnectorRegistry::with_defaults();
-    registry.register_first(Arc::new(WebhookConnector));
-
     let client = Client::builder(&engine_url)
         .build()
         .unwrap_or_else(|e| panic!("build client: {e}"));
-    let processor = Processor::new(
-        client,
-        Arc::new(bfm_worker::llm::PassthroughExtractor),
-        8,
-        3,
-        60_000,
-        1_000,
-    )
-    .with_connectors(registry);
-
-    let _ = store
-        .enqueue(
-            &[NewItem {
-                graph: "ops".to_owned(),
-                source: "pagerduty".to_owned(),
-                kind: "alert".to_owned(),
-                external_id: Some("pd-alert-9".to_owned()),
-                at: "2026-11-27T13:00:00Z".to_owned(),
-                session: None,
-                actor: None,
-                payload: json!({ "summary": "High error rate on payments-api" }).to_string(),
-            }],
-            20_000,
-        )
+    let processor = Processor::new(client, Arc::new(bfm_worker::llm::PassthroughExtractor));
+    let unit = Unit {
+        source: "pagerduty",
+        session_key: "pagerduty".to_owned(),
+        observation_id: "pd-alert-9".to_owned(),
+        role: "system".to_owned(),
+        content: "High error rate on payments-api".to_owned(),
+        at: "2026-11-27T13:00:00Z".to_owned(),
+        workspace: None,
+        record_source_turn: false,
+        document_ref: None,
+        provenance: BTreeMap::from([("source".to_owned(), json!("pagerduty"))]),
+    };
+    processor
+        .write("ops", &unit)
         .await
-        .unwrap_or_else(|e| panic!("enqueue: {e}"));
-
-    let summary = processor
-        .drain_once(&store, 20_100)
-        .await
-        .unwrap_or_else(|e| panic!("drain_once: {e}"));
-    assert_eq!(summary.completed, 1);
+        .unwrap_or_else(|e| panic!("write: {e}"));
 
     let calls = engine_state
         .calls
@@ -777,15 +611,12 @@ async fn custom_pluggable_connector_works_without_processor_changes() {
         .iter()
         .find(|c| c.path == "/v1/graphs/ops/mutate")
         .unwrap_or_else(|| panic!("expected mutate call"));
-    // PassthroughExtractor respects the custom ontology and emits an `incident` node with pagerduty provenance.
     assert_eq!(mutate.body["operations"][0]["op"], "add_node");
     assert_eq!(mutate.body["operations"][0]["type"], "incident");
     assert_eq!(
         mutate.body["operations"][0]["provenance"]["source"],
         "pagerduty"
     );
-
-    drop_schema(&admin, &worker_schema).await;
 }
 
 #[cfg(unix)]
@@ -823,16 +654,6 @@ async fn harness_extractor_passes_dynamic_ontology_schema_to_cli() {
 
     let doc: bfm::graphs::OntologyDocument = serde_json::from_value(incident_ontology_json())
         .unwrap_or_else(|e| panic!("ontology doc: {e}"));
-    let snapshot: bfm::graphs::ExtractionSnapshotResponse = serde_json::from_value(json!({
-        "graph": "ops",
-        "revision": 1,
-        "asOf": "2026-11-27T12:00:00Z",
-        "asOfMs": 1795694400000.0,
-        "corpus": [],
-        "entities": [],
-        "aliases": []
-    }))
-    .unwrap_or_else(|e| panic!("snapshot: {e}"));
 
     let plan = extractor
         .extract(&bfm_worker::llm::ExtractionInput {
@@ -845,7 +666,7 @@ async fn harness_extractor_passes_dynamic_ontology_schema_to_cli() {
             document_ref: None,
             ontology: bfm_worker::ontology::OntologySpec::from_document(&doc),
             instructions: Some("Extract P0 incidents.".to_owned()),
-            snapshot,
+            related: Vec::new(),
         })
         .await
         .unwrap_or_else(|e| panic!("harness extract: {e}"));

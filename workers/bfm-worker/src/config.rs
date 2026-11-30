@@ -1,20 +1,15 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
 
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
-pub const DEFAULT_WORKER_SCHEMA: &str = "bfm_worker";
-pub const DEFAULT_ENGINE_SCHEMA: &str = "bfm";
-pub const DEFAULT_GRAPH: &str = "default";
-pub const DEFAULT_POLL_MS: u64 = 1_000;
+pub const DEFAULT_ACLP_PORT: u16 = 8788;
+pub const DEFAULT_STATE_DIR: &str = "~/.bfm/worker";
 pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
-pub const DEFAULT_BATCH_SIZE: usize = 32;
-pub const DEFAULT_MAX_ATTEMPTS: u32 = 8;
-pub const DEFAULT_LEASE_MS: i64 = 300_000;
-pub const DEFAULT_RETRY_BASE_MS: i64 = 60_000;
-pub const DEFAULT_DONE_RETENTION_DAYS: u32 = 7;
+pub const DEFAULT_GRAPH: &str = "default";
+pub const DEFAULT_CONFIG: &str = "~/.bfm/worker.toml";
 
 /// Supported local agent harness CLIs usable as headless extraction inference providers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,61 +70,62 @@ pub enum InferenceProvider {
 pub struct WorkerConfig {
     pub server_url: String,
     pub token: Option<String>,
-    pub database_url: String,
-    pub worker_schema: String,
-    pub engine_schema: Option<String>,
-    pub default_graph: String,
-    pub poll_interval: Duration,
-    pub idle_flush_interval: Duration,
-    pub batch_size: usize,
-    pub max_attempts: u32,
-    pub lease_ms: i64,
-    pub retry_base_ms: i64,
-    pub done_retention_days: u32,
     pub provider: InferenceProvider,
     pub graph_instructions: BTreeMap<String, String>,
-    pub once: bool,
+    pub aclp_port: u16,
+    pub state_dir: PathBuf,
+    pub idle_flush: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseOutcome {
     Run(Box<WorkerConfig>),
+    Import {
+        cfg: Box<WorkerConfig>,
+        graph: String,
+        paths: Vec<String>,
+    },
+    Install {
+        harness: String,
+        aclp_port: u16,
+        dry: bool,
+    },
+    Check(InferenceProvider),
     Help,
     Version,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct WorkerFileConfig {
     server_url: Option<String>,
     token: Option<String>,
-    database_url: Option<String>,
-    worker_schema: Option<String>,
-    engine_schema: Option<String>,
-    default_graph: Option<String>,
     provider: Option<String>,
     llm_base_url: Option<String>,
     llm_model: Option<String>,
     llm_api_key: Option<String>,
     harness_bin: Option<String>,
+    aclp_port: Option<u16>,
+    state_dir: Option<String>,
+    idle_flush_ms: Option<u64>,
     graphs: BTreeMap<String, GraphFileConfig>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct GraphFileConfig {
     instructions: Option<String>,
 }
 
-/// Validates a PostgreSQL schema identifier (`/^[a-z][a-z0-9_]{0,62}$/`).
+/// Validates a graph name (`/^[a-z][a-z0-9_]{0,62}$/`).
 #[must_use]
-pub fn schema_name_is_valid(schema: &str) -> bool {
-    let mut chars = schema.chars();
+pub fn graph_name_is_valid(graph: &str) -> bool {
+    let mut chars = graph.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     first.is_ascii_lowercase()
-        && schema.len() <= 63
+        && graph.len() <= 63
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
@@ -137,10 +133,27 @@ fn non_empty(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+fn expand(raw: &str, env: &BTreeMap<String, String>) -> PathBuf {
+    match (raw.strip_prefix("~/"), env.get("HOME")) {
+        (Some(rest), Some(home)) => Path::new(home).join(rest),
+        _ => PathBuf::from(raw),
+    }
+}
+
+fn positive<T: std::str::FromStr + PartialEq + Default>(
+    flag: &str,
+    raw: &str,
+) -> Result<T, String> {
+    raw.parse::<T>()
+        .ok()
+        .filter(|v| *v != T::default())
+        .ok_or_else(|| format!("{flag} takes a positive integer, got {raw:?}"))
+}
+
 fn load_file_config(path: &Path) -> Result<WorkerFileConfig, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("read worker config {}: {e}", path.display()))?;
-    serde_json::from_str::<WorkerFileConfig>(&raw)
+    toml::from_str::<WorkerFileConfig>(&raw)
         .map_err(|e| format!("parse worker config {}: {e}", path.display()))
 }
 
@@ -151,17 +164,19 @@ fn parse_graph_instruction_pair(raw: &str) -> Result<(String, String), String> {
         ));
     };
     let graph = graph.trim();
-    if !schema_name_is_valid(graph) {
-        return Err(format!("invalid graph name in --graph-instructions: {graph}"));
+    if !graph_name_is_valid(graph) {
+        return Err(format!(
+            "invalid graph name in --graph-instructions: {graph}"
+        ));
     }
     Ok((graph.to_owned(), text.trim().to_owned()))
 }
 
-pub fn parse_args(
-    args: &[String],
-    env: &BTreeMap<String, String>,
-) -> Result<ParseOutcome, String> {
-    // Pre-scan for --config or BFM_WORKER_CONFIG so file defaults apply before env and CLI overrides.
+pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<ParseOutcome, String> {
+    let sub = args.first().map(String::as_str);
+    let import = sub == Some("import");
+    let install = sub == Some("install");
+    let args = if import || install { &args[1..] } else { args };
     let mut config_path = non_empty(env.get("BFM_WORKER_CONFIG").cloned());
     {
         let mut idx = 0;
@@ -178,8 +193,10 @@ pub fn parse_args(
         }
     }
 
+    let home_cfg = expand(DEFAULT_CONFIG, env);
     let file_cfg = match config_path {
         Some(ref p) => load_file_config(Path::new(p))?,
+        None if home_cfg.is_file() => load_file_config(&home_cfg)?,
         None => WorkerFileConfig::default(),
     };
 
@@ -188,35 +205,29 @@ pub fn parse_args(
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
     let mut token =
         non_empty(env.get("BFM_WORKER_TOKEN").cloned()).or_else(|| non_empty(file_cfg.token));
-    let mut database_url = non_empty(env.get("BFM_DATABASE_URL").cloned())
-        .or_else(|| non_empty(file_cfg.database_url));
-    let mut worker_schema = non_empty(env.get("BFM_WORKER_SCHEMA").cloned())
-        .or_else(|| non_empty(file_cfg.worker_schema))
-        .unwrap_or_else(|| DEFAULT_WORKER_SCHEMA.to_owned());
-    let mut engine_schema = non_empty(env.get("BFM_ENGINE_SCHEMA").cloned())
-        .or_else(|| non_empty(file_cfg.engine_schema))
-        .or_else(|| Some(DEFAULT_ENGINE_SCHEMA.to_owned()));
-    let mut default_graph = non_empty(env.get("BFM_DEFAULT_GRAPH").cloned())
-        .or_else(|| non_empty(file_cfg.default_graph))
-        .unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
-    let mut poll_ms = DEFAULT_POLL_MS;
-    let mut idle_flush_ms = DEFAULT_IDLE_FLUSH_MS;
-    let mut batch_size = DEFAULT_BATCH_SIZE;
-    let mut provider_name = non_empty(env.get("BFM_WORKER_PROVIDER").cloned())
-        .or_else(|| non_empty(file_cfg.provider));
+    let mut aclp_port = file_cfg.aclp_port.unwrap_or(DEFAULT_ACLP_PORT);
+    let mut state_dir = non_empty(env.get("BFM_WORKER_STATE_DIR").cloned())
+        .or_else(|| non_empty(file_cfg.state_dir))
+        .unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned());
+    let mut idle_ms = file_cfg.idle_flush_ms.unwrap_or(DEFAULT_IDLE_FLUSH_MS);
+    let mut graph = DEFAULT_GRAPH.to_owned();
+    let mut paths: Vec<String> = Vec::new();
+    let mut provider_name =
+        non_empty(env.get("BFM_WORKER_PROVIDER").cloned()).or_else(|| non_empty(file_cfg.provider));
     let mut llm_base_url = non_empty(env.get("BFM_LLM_BASE_URL").cloned())
         .or_else(|| non_empty(file_cfg.llm_base_url));
     let mut llm_model =
         non_empty(env.get("BFM_LLM_MODEL").cloned()).or_else(|| non_empty(file_cfg.llm_model));
-    let mut llm_api_key = non_empty(env.get("BFM_LLM_API_KEY").cloned())
-        .or_else(|| non_empty(file_cfg.llm_api_key));
-    let mut harness_bin = non_empty(env.get("BFM_HARNESS_BIN").cloned())
-        .or_else(|| non_empty(file_cfg.harness_bin));
-    let mut once = false;
+    let mut llm_api_key =
+        non_empty(env.get("BFM_LLM_API_KEY").cloned()).or_else(|| non_empty(file_cfg.llm_api_key));
+    let mut harness_bin =
+        non_empty(env.get("BFM_HARNESS_BIN").cloned()).or_else(|| non_empty(file_cfg.harness_bin));
+    let mut check = false;
+    let mut dry = false;
 
     let mut graph_instructions = BTreeMap::new();
     for (g, gcfg) in file_cfg.graphs {
-        if !schema_name_is_valid(&g) {
+        if !graph_name_is_valid(&g) {
             return Err(format!("invalid graph name in worker config: {g}"));
         }
         if let Some(instr) = non_empty(gcfg.instructions) {
@@ -227,7 +238,7 @@ pub fn parse_args(
         let parsed: BTreeMap<String, String> = serde_json::from_str(&raw_map)
             .map_err(|e| format!("invalid BFM_GRAPH_INSTRUCTIONS JSON object: {e}"))?;
         for (g, instr) in parsed {
-            if !schema_name_is_valid(&g) {
+            if !graph_name_is_valid(&g) {
                 return Err(format!("invalid graph name in BFM_GRAPH_INSTRUCTIONS: {g}"));
             }
             if let Some(text) = non_empty(Some(instr)) {
@@ -248,46 +259,21 @@ pub fn parse_args(
         match arg {
             "-h" | "--help" => return Ok(ParseOutcome::Help),
             "-V" | "--version" => return Ok(ParseOutcome::Version),
-            "--once" => once = true,
-            "--no-legacy-migrate" => engine_schema = None,
+            "--check" => check = true,
+            "--dry-run" if install => dry = true,
             "--config" => {
                 let _ = next_val(&mut i, "--config")?;
             }
             "--server-url" => server_url = next_val(&mut i, "--server-url")?,
             "--token" => token = non_empty(Some(next_val(&mut i, "--token")?)),
-            "--database-url" => database_url = non_empty(Some(next_val(&mut i, "--database-url")?)),
-            "--worker-schema" => worker_schema = next_val(&mut i, "--worker-schema")?,
-            "--engine-schema" => {
-                engine_schema = non_empty(Some(next_val(&mut i, "--engine-schema")?));
+            "--aclp-port" => {
+                aclp_port = positive("--aclp-port", &next_val(&mut i, "--aclp-port")?)?
             }
-            "--graph" => default_graph = next_val(&mut i, "--graph")?,
-            "--poll-ms" => {
-                let raw = next_val(&mut i, "--poll-ms")?;
-                poll_ms = raw
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid --poll-ms: {raw}"))?;
-                if poll_ms == 0 {
-                    return Err("--poll-ms must be greater than 0".to_owned());
-                }
-            }
+            "--state-dir" => state_dir = next_val(&mut i, "--state-dir")?,
             "--idle-flush-ms" => {
-                let raw = next_val(&mut i, "--idle-flush-ms")?;
-                idle_flush_ms = raw
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid --idle-flush-ms: {raw}"))?;
-                if idle_flush_ms == 0 {
-                    return Err("--idle-flush-ms must be greater than 0".to_owned());
-                }
+                idle_ms = positive("--idle-flush-ms", &next_val(&mut i, "--idle-flush-ms")?)?;
             }
-            "--batch-size" => {
-                let raw = next_val(&mut i, "--batch-size")?;
-                batch_size = raw
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --batch-size: {raw}"))?;
-                if batch_size == 0 {
-                    return Err("--batch-size must be greater than 0".to_owned());
-                }
-            }
+            "--graph" if import => graph = next_val(&mut i, "--graph")?,
             "--provider" => {
                 provider_name = non_empty(Some(next_val(&mut i, "--provider")?));
             }
@@ -310,24 +296,36 @@ pub fn parse_args(
                     graph_instructions.insert(g, text);
                 }
             }
+            p if (import || install) && (p == "-" || !p.starts_with('-')) => {
+                paths.push(p.to_owned());
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
         i += 1;
     }
 
-    let database_url =
-        database_url.ok_or_else(|| "--database-url or BFM_DATABASE_URL is required".to_owned())?;
-    if !schema_name_is_valid(&worker_schema) {
-        return Err(format!("invalid PostgreSQL worker schema: {worker_schema}"));
+    if install {
+        let [harness] = paths.as_slice() else {
+            return Err("install takes one harness, such as claude-code".to_owned());
+        };
+        return Ok(ParseOutcome::Install {
+            harness: harness.clone(),
+            aclp_port,
+            dry,
+        });
     }
-    if let Some(ref eng) = engine_schema
-        && !schema_name_is_valid(eng)
-    {
-        return Err(format!("invalid PostgreSQL engine schema: {eng}"));
+
+    if check {
+        return resolve_provider(
+            provider_name.as_deref(),
+            llm_base_url,
+            llm_model,
+            llm_api_key,
+            harness_bin,
+        )
+        .map(ParseOutcome::Check);
     }
-    if !schema_name_is_valid(&default_graph) {
-        return Err(format!("invalid default graph name: {default_graph}"));
-    }
+
     if url::Url::parse(&server_url).is_err() {
         return Err(format!("invalid --server-url: {server_url}"));
     }
@@ -340,24 +338,31 @@ pub fn parse_args(
         harness_bin,
     )?;
 
-    Ok(ParseOutcome::Run(Box::new(WorkerConfig {
+    if file_cfg.aclp_port == Some(0) {
+        return Err("aclp_port must be a positive port".to_owned());
+    }
+    if idle_ms == 0 {
+        return Err("idle_flush_ms must be positive".to_owned());
+    }
+    let cfg = Box::new(WorkerConfig {
         server_url,
         token,
-        database_url,
-        worker_schema,
-        engine_schema,
-        default_graph,
-        poll_interval: Duration::from_millis(poll_ms),
-        idle_flush_interval: Duration::from_millis(idle_flush_ms),
-        batch_size,
-        max_attempts: DEFAULT_MAX_ATTEMPTS,
-        lease_ms: DEFAULT_LEASE_MS,
-        retry_base_ms: DEFAULT_RETRY_BASE_MS,
-        done_retention_days: DEFAULT_DONE_RETENTION_DAYS,
         provider,
         graph_instructions,
-        once,
-    })))
+        aclp_port,
+        state_dir: expand(&state_dir, env),
+        idle_flush: Duration::from_millis(idle_ms),
+    });
+    if !import {
+        return Ok(ParseOutcome::Run(cfg));
+    }
+    if !graph_name_is_valid(&graph) {
+        return Err(format!("invalid --graph: {graph}"));
+    }
+    if paths.is_empty() {
+        return Err("import needs a file, or - for stdin".to_owned());
+    }
+    Ok(ParseOutcome::Import { cfg, graph, paths })
 }
 
 fn resolve_provider(
@@ -407,28 +412,28 @@ fn resolve_provider(
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "bfm-worker — standalone BFM ingestion worker\n\n\
+    "bfm-worker: serves ACLP for agent harnesses, buffers each session, extracts it, and writes to the engine over its HTTP API\n\n\
      USAGE:\n  \
-       bfm-worker --database-url <DSN> [OPTIONS]\n\n\
+       bfm-worker [OPTIONS]\n  \
+       bfm-worker import [--graph <NAME>] <FILE>... | -\n  \
+       bfm-worker install <HARNESS> [--dry-run]\n  \
+       bfm-worker --check [OPTIONS]\n\n\
      OPTIONS:\n  \
-       --config <PATH>                  Worker JSON config file (env: BFM_WORKER_CONFIG)\n  \
+       --config <PATH>                  Worker TOML config file (env: BFM_WORKER_CONFIG, default: ~/.bfm/worker.toml)\n  \
+       --check                          Verify the configured provider with one synthetic extraction and exit\n  \
        --server-url <URL>               BFM engine HTTP base URL (env: BFM_SERVER_URL, default: http://127.0.0.1:8787)\n  \
-       --token <TOKEN>                  Non-admin delegating bearer token (env: BFM_WORKER_TOKEN)\n  \
-       --database-url <DSN>             PostgreSQL connection URL (env: BFM_DATABASE_URL)\n  \
-       --worker-schema <NAME>           Worker-owned PostgreSQL schema (env: BFM_WORKER_SCHEMA, default: bfm_worker)\n  \
-       --engine-schema <NAME>           Legacy engine schema to drain ingest_queue from (env: BFM_ENGINE_SCHEMA, default: bfm)\n  \
-       --no-legacy-migrate              Skip migrating rows from the legacy engine ingest_queue table\n  \
-       --graph <NAME>                   Default graph for items without an explicit graph (default: default)\n  \
-       --poll-ms <MS>                   Queue poll interval in milliseconds (default: 1000)\n  \
-       --idle-flush-ms <MS>             Signal buffer idle flush interval in milliseconds (default: 30000)\n  \
-       --batch-size <N>                 Maximum queue items claimed per tick (default: 32)\n  \
-       --provider <NAME>                Inference provider: passthrough|openai|claude-code|codex|opencode|agy|pi (env: BFM_WORKER_PROVIDER)\n  \
-       --harness-bin <PATH>             Optional override path for harness CLI binary (env: BFM_HARNESS_BIN)\n  \
+       --token <TOKEN>                  Bearer token for the engine (env: BFM_WORKER_TOKEN)\n  \
+       --aclp-port <PORT>               ACLP listener on 127.0.0.1 (default: 8788)\n  \
+       --state-dir <DIR>                Session spool directory (env: BFM_WORKER_STATE_DIR, default: ~/.bfm/worker)\n  \
+       --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
+       --provider <NAME>                passthrough|openai|claude-code|codex|opencode|agy|pi (env: BFM_WORKER_PROVIDER)\n  \
+       --harness-bin <PATH>             Override path for the harness CLI binary (env: BFM_HARNESS_BIN)\n  \
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: BFM_LLM_BASE_URL)\n  \
-       --llm-model <MODEL>              Model name for OpenAI or harness provider (env: BFM_LLM_MODEL)\n  \
-       --llm-api-key <KEY>              API key for OpenAI-compatible provider (env: BFM_LLM_API_KEY)\n  \
-       --graph-instructions <G>=<TEXT>  Per-graph ingestion instructions (repeatable; env: BFM_GRAPH_INSTRUCTIONS JSON)\n  \
-       --once                           Run one migration + drain pass and exit\n  \
+       --llm-model <MODEL>              Model name for the openai or harness provider (env: BFM_LLM_MODEL)\n  \
+       --llm-api-key <KEY>              API key for the openai provider (env: BFM_LLM_API_KEY)\n  \
+       --graph-instructions <G>=<TEXT>  Per-graph extraction instructions (repeatable; env: BFM_GRAPH_INSTRUCTIONS JSON)\n  \
+       --graph <NAME>                   import only: target graph (default: default)\n  \
+       --dry-run                        install only: print the aclp commands without running them\n  \
        -h, --help                       Show this help\n  \
        -V, --version                    Show version"
 }
@@ -440,17 +445,14 @@ mod tests {
     #[test]
     fn parses_cli_and_env_defaults() {
         let mut env = BTreeMap::new();
-        env.insert(
-            "BFM_DATABASE_URL".to_owned(),
-            "postgres://u:p@127.0.0.1:5432/bfm".to_owned(),
-        );
         env.insert("BFM_WORKER_TOKEN".to_owned(), "tok-worker-1".to_owned());
         let args = vec![
             "--server-url".to_owned(),
             "http://127.0.0.1:9999".to_owned(),
-            "--worker-schema".to_owned(),
-            "bfm_worker_custom".to_owned(),
-            "--once".to_owned(),
+            "--aclp-port".to_owned(),
+            "9100".to_owned(),
+            "--idle-flush-ms".to_owned(),
+            "500".to_owned(),
         ];
         let outcome = parse_args(&args, &env).unwrap_or_else(|e| panic!("{e}"));
         let ParseOutcome::Run(cfg) = outcome else {
@@ -458,10 +460,9 @@ mod tests {
         };
         assert_eq!(cfg.server_url, "http://127.0.0.1:9999");
         assert_eq!(cfg.token.as_deref(), Some("tok-worker-1"));
-        assert_eq!(cfg.worker_schema, "bfm_worker_custom");
-        assert_eq!(cfg.engine_schema.as_deref(), Some("bfm"));
+        assert_eq!(cfg.aclp_port, 9100);
+        assert_eq!(cfg.idle_flush, Duration::from_millis(500));
         assert_eq!(cfg.provider, InferenceProvider::Passthrough);
-        assert!(cfg.once);
     }
 
     #[test]
@@ -474,10 +475,6 @@ mod tests {
             ("pi", HarnessKind::Pi),
         ] {
             let mut env = BTreeMap::new();
-            env.insert(
-                "BFM_DATABASE_URL".to_owned(),
-                "postgres://u@127.0.0.1:5432/bfm".to_owned(),
-            );
             env.insert(
                 "BFM_GRAPH_INSTRUCTIONS".to_owned(),
                 r#"{"ops":"Focus on P0/P1 incidents."}"#.to_owned(),
@@ -513,35 +510,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn loads_worker_json_config_file() {
+    fn write_cfg(body: &str) -> (std::path::PathBuf, Vec<String>) {
         let dir = std::env::temp_dir().join(format!(
             "bfm_worker_cfg_test_{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let path = dir.join("worker.json");
-        std::fs::write(
-            &path,
-            r#"{
-                "database_url": "postgres://u@127.0.0.1:5432/bfm",
-                "provider": "openai",
-                "llm_base_url": "http://127.0.0.1:8080/v1",
-                "llm_model": "gpt-4.1-mini",
-                "llm_api_key": "sk-test",
-                "graphs": {
-                    "ops": { "instructions": "Extract incidents and affected services." }
-                }
-            }"#,
-        )
-        .unwrap_or_else(|e| panic!("write cfg: {e}"));
-
+        let path = dir.join("worker.toml");
+        std::fs::write(&path, body).unwrap_or_else(|e| panic!("write cfg: {e}"));
         let args = vec!["--config".to_owned(), path.display().to_string()];
-        let env = BTreeMap::new();
+        (dir, args)
+    }
+
+    #[test]
+    fn loads_worker_toml_config_file() {
+        let (dir, args) = write_cfg(
+            r#"server_url = "http://127.0.0.1:9000"
+aclp_port = 18788
+state_dir = "~/spool"
+idle_flush_ms = 1500
+provider = "openai"
+llm_base_url = "http://127.0.0.1:8080/v1"
+llm_model = "gpt-4.1-mini"
+llm_api_key = "sk-test"
+
+[graphs.ops]
+instructions = "Extract incidents and affected services."
+"#,
+        );
+        let env = BTreeMap::from([("HOME".to_owned(), "/home/op".to_owned())]);
         let ParseOutcome::Run(cfg) = parse_args(&args, &env).unwrap_or_else(|e| panic!("{e}"))
         else {
             panic!("expected Run");
         };
+        assert_eq!(cfg.aclp_port, 18788);
+        assert_eq!(cfg.state_dir, PathBuf::from("/home/op/spool"));
+        assert_eq!(cfg.idle_flush, Duration::from_millis(1500));
         assert_eq!(
             cfg.provider,
             InferenceProvider::OpenAi {
@@ -559,14 +563,97 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_schema_name() {
+    fn an_unknown_config_key_is_refused() {
+        for body in [
+            "provder = \"openai\"\n",
+            "[graphs.ops]\ninstruction = \"x\"\n",
+        ] {
+            let (dir, args) = write_cfg(body);
+            let e = parse_args(&args, &BTreeMap::new())
+                .err()
+                .unwrap_or_else(|| panic!("{body} should be refused"));
+            assert!(e.contains("unknown field"), "{e}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn check_resolves_the_provider_and_flags_override_the_file() {
         let env = BTreeMap::new();
-        let args = vec![
+        assert_eq!(
+            parse_args(&["--check".to_owned()], &env),
+            Ok(ParseOutcome::Check(InferenceProvider::Passthrough))
+        );
+        let (dir, mut args) = write_cfg("provider = \"codex\"\nllm_model = \"from-file\"\n");
+        args.extend(
+            ["--check", "--llm-model", "from-flag"]
+                .iter()
+                .map(|s| (*s).to_owned()),
+        );
+        let env = BTreeMap::from([("BFM_LLM_MODEL".to_owned(), "from-env".to_owned())]);
+        assert_eq!(
+            parse_args(&args, &env),
+            Ok(ParseOutcome::Check(InferenceProvider::Harness {
+                kind: HarnessKind::Codex,
+                model: Some("from-flag".to_owned()),
+                bin: None,
+            }))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_an_invalid_graph_name_and_removed_database_flags() {
+        let env = BTreeMap::new();
+        let bad_graph = vec![
+            "--graph-instructions".to_owned(),
+            "Bad-Graph;drop=x".to_owned(),
+        ];
+        assert!(parse_args(&bad_graph, &env).is_err());
+        let db = vec![
             "--database-url".to_owned(),
             "postgres://u@127.0.0.1:5432/bfm".to_owned(),
-            "--worker-schema".to_owned(),
-            "Bad-Schema;drop".to_owned(),
         ];
-        assert!(parse_args(&args, &env).is_err());
+        assert_eq!(
+            parse_args(&db, &env),
+            Err("unknown argument: --database-url".to_owned())
+        );
+    }
+
+    #[test]
+    fn defaults_and_the_import_subcommand() {
+        let env = BTreeMap::from([("HOME".to_owned(), "/home/op".to_owned())]);
+        let Ok(ParseOutcome::Run(cfg)) = parse_args(&[], &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.aclp_port, DEFAULT_ACLP_PORT);
+        assert_eq!(cfg.state_dir, PathBuf::from("/home/op/.bfm/worker"));
+        assert_eq!(cfg.idle_flush, Duration::from_millis(DEFAULT_IDLE_FLUSH_MS));
+
+        let args: Vec<String> = ["import", "--graph", "ops", "a.md", "-"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let Ok(ParseOutcome::Import { graph, paths, .. }) = parse_args(&args, &env) else {
+            panic!("expected Import");
+        };
+        assert_eq!(graph, "ops");
+        assert_eq!(paths, ["a.md", "-"]);
+        assert!(parse_args(&["import".to_owned()], &env).is_err());
+        let args: Vec<String> = ["install", "codex", "--dry-run", "--aclp-port", "9001"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        assert_eq!(
+            parse_args(&args, &env),
+            Ok(ParseOutcome::Install {
+                harness: "codex".to_owned(),
+                aclp_port: 9001,
+                dry: true
+            })
+        );
+        assert!(parse_args(&["install".to_owned()], &env).is_err());
+        assert!(parse_args(&["a.md".to_owned()], &env).is_err());
+        assert!(parse_args(&["--aclp-port".to_owned(), "0".to_owned()], &env).is_err());
     }
 }

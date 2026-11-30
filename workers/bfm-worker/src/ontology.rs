@@ -5,14 +5,43 @@
 //! - A strict JSON Schema for extraction output (`build_extraction_schema`)
 //! - An OpenAI-compatible function tool specification (`build_extraction_tool`)
 //! - A system prompt describing declared node types, edge types, properties,
-//!   domain/range constraints, per-graph ingestion instructions, and current
-//!   snapshot context (`build_system_prompt`).
+//!   domain/range constraints, per-graph extraction instructions, and related
+//!   existing nodes (`build_system_prompt`).
 
 use std::fmt::Write as _;
 
-use bfm::graphs::{ExtractionSnapshotResponse, OntologyDocument};
+use bfm::graphs::{GraphNodeRecord, OntologyDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+
+const SNIPPET: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Related {
+    pub id: String,
+    pub kind: String,
+    pub text: String,
+}
+
+impl Related {
+    #[must_use]
+    pub fn of(node: &GraphNodeRecord) -> Option<Self> {
+        if node.kind == "turn" || node.kind == "alias" {
+            return None;
+        }
+        let text = node.content.clone().or_else(|| {
+            node.properties
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })?;
+        Some(Self {
+            id: node.id.clone(),
+            kind: node.kind.clone(),
+            text: text.chars().take(SNIPPET).collect(),
+        })
+    }
+}
 
 /// Property declaration attached to a node type or edge type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +123,13 @@ impl OntologySpec {
             node_types,
             edge_types,
         }
+    }
+
+    #[must_use]
+    pub fn declares(&self, node: &str, edge: &str) -> bool {
+        self.is_schemaless()
+            || (self.node_types.iter().any(|nt| nt.name == node)
+                && (edge.is_empty() || self.edge_types.iter().any(|et| et.name == edge)))
     }
 
     /// True when the graph has no declared node or edge types (schemaless).
@@ -300,7 +336,11 @@ fn edge_item_schema(ontology: &OntologySpec) -> Value {
         })
         .collect();
 
-    let edge_names: Vec<Value> = ontology.edge_types.iter().map(|et| json!(et.name)).collect();
+    let edge_names: Vec<Value> = ontology
+        .edge_types
+        .iter()
+        .map(|et| json!(et.name))
+        .collect();
     json!({
         "type": "object",
         "properties": {
@@ -429,15 +469,6 @@ pub fn build_extraction_schema(ontology: &OntologySpec) -> Value {
     }
 
     root_props.insert(
-        "recurrences".to_owned(),
-        json!({
-            "type": "array",
-            "description": "Existing node ids re-observed in the input.",
-            "items": { "type": "string" }
-        }),
-    );
-
-    root_props.insert(
         "aliases".to_owned(),
         json!({
             "type": "array",
@@ -471,7 +502,7 @@ pub fn build_extraction_tool(ontology: &OntologySpec) -> Value {
         "function": {
             "name": "commit_extraction",
             "description": format!(
-                "Commit extracted nodes, edges, updates, maintenance closures, recurrences, and entity aliases conforming to the {label} ontology."
+                "Commit extracted nodes, edges, updates, maintenance closures, and entity aliases conforming to the {label} ontology."
             ),
             "parameters": build_extraction_schema(ontology)
         }
@@ -479,13 +510,13 @@ pub fn build_extraction_tool(ontology: &OntologySpec) -> Value {
 }
 
 /// Builds the extraction system prompt dynamically from the destination graph's
-/// ontology, optional per-graph ingestion instructions, and current snapshot.
+/// ontology, optional per-graph extraction instructions, and related existing nodes.
 #[must_use]
 pub fn build_system_prompt(
     ontology: &OntologySpec,
     graph: &str,
     instructions: Option<&str>,
-    snapshot: &ExtractionSnapshotResponse,
+    related: &[Related],
 ) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -560,21 +591,16 @@ pub fn build_system_prompt(
     }
 
     if let Some(instr) = instructions.map(str::trim).filter(|s| !s.is_empty()) {
-        let _ = writeln!(out, "\nGraph-specific ingestion instructions:\n{instr}");
+        let _ = writeln!(out, "\nGraph-specific extraction instructions:\n{instr}");
     }
 
-    if !snapshot.entities.is_empty() {
-        let _ = writeln!(out, "\nExisting entities in graph \"{graph}\" (reuse ids or emit aliases for duplicates):");
-        for ent in snapshot.entities.iter().take(50) {
-            let subtype = ent.subtype.as_deref().unwrap_or("entity");
-            let _ = writeln!(out, "- {} (type: {}, id: {})", ent.slug, subtype, ent.id);
-        }
-    }
-
-    if !snapshot.aliases.is_empty() {
-        let _ = writeln!(out, "\nKnown entity aliases:");
-        for al in snapshot.aliases.iter().take(50) {
-            let _ = writeln!(out, "- {} -> {} ({:?})", al.from, al.to, al.verdict);
+    if !related.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nRelated existing nodes in graph \"{graph}\" (reuse or update ids, retract stale memories, emit aliases for duplicate entities):"
+        );
+        for n in related {
+            let _ = writeln!(out, "- {} (type: {}): {}", n.id, n.kind, n.text);
         }
     }
 
@@ -648,33 +674,32 @@ mod tests {
         assert!(schema.pointer("/properties/memories").is_none());
 
         let tool = build_extraction_tool(&spec);
-        assert_eq!(tool.pointer("/function/name"), Some(&json!("commit_extraction")));
+        assert_eq!(
+            tool.pointer("/function/name"),
+            Some(&json!("commit_extraction"))
+        );
     }
 
     #[test]
     fn generates_prompt_with_ontology_and_graph_instructions() {
         let spec = incident_ontology();
-        let snapshot: ExtractionSnapshotResponse = serde_json::from_value(json!({
-            "graph": "ops",
-            "revision": 3,
-            "asOf": "2026-11-27T12:00:00Z",
-            "asOfMs": 1795694400000.0,
-            "corpus": [],
-            "entities": [],
-            "aliases": []
-        }))
-        .unwrap_or_else(|e| panic!("snapshot: {e}"));
+        let related = [Related {
+            id: "n1".to_owned(),
+            kind: "service".to_owned(),
+            text: "checkout api".to_owned(),
+        }];
 
         let prompt = build_system_prompt(
             &spec,
             "ops",
             Some("Always capture P0 and P1 severities."),
-            &snapshot,
+            &related,
         );
         assert!(prompt.contains("incident_ops"));
         assert!(prompt.contains("- incident"));
         assert!(prompt.contains("title: string, required"));
         assert!(prompt.contains("- affects ([incident] -> [service])"));
         assert!(prompt.contains("Always capture P0 and P1 severities."));
+        assert!(prompt.contains("- n1 (type: service): checkout api"));
     }
 }

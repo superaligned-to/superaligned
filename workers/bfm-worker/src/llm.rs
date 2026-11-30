@@ -6,17 +6,17 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
-use bfm::graphs::ExtractionSnapshotResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::config::HarnessKind;
+use crate::config::{HarnessKind, InferenceProvider};
 use crate::ontology::{
-    OntologySpec, build_extraction_schema, build_extraction_tool, build_system_prompt,
+    OntologySpec, Related, build_extraction_schema, build_extraction_tool, build_system_prompt,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,8 +99,6 @@ pub struct ExtractionPlan {
     #[serde(default)]
     pub retractions: Vec<ExtractedRetraction>,
     #[serde(default)]
-    pub recurrences: Vec<String>,
-    #[serde(default)]
     pub aliases: Vec<ExtractedAlias>,
 }
 
@@ -118,7 +116,7 @@ impl ExtractionPlan {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.mutation_count() == 0 && self.recurrences.is_empty() && self.aliases.is_empty()
+        self.mutation_count() == 0 && self.aliases.is_empty()
     }
 }
 
@@ -133,13 +131,34 @@ pub struct ExtractionInput {
     pub document_ref: Option<String>,
     pub ontology: OntologySpec,
     pub instructions: Option<String>,
-    pub snapshot: ExtractionSnapshotResponse,
+    pub related: Vec<Related>,
 }
 
-pub type ExtractFuture<'a> = Pin<Box<dyn Future<Output = Result<ExtractionPlan, String>> + Send + 'a>>;
+pub type ExtractFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<ExtractionPlan, String>> + Send + 'a>>;
 
 pub trait Extractor: Send + Sync {
     fn extract<'a>(&'a self, input: &'a ExtractionInput) -> ExtractFuture<'a>;
+}
+
+pub fn build_extractor(provider: &InferenceProvider) -> Result<Arc<dyn Extractor>, String> {
+    match provider {
+        InferenceProvider::Passthrough => Ok(Arc::new(PassthroughExtractor)),
+        InferenceProvider::OpenAi {
+            base_url,
+            model,
+            api_key,
+        } => Ok(Arc::new(OpenAiExtractor::new(
+            base_url,
+            model,
+            api_key.clone(),
+        )?)),
+        InferenceProvider::Harness { kind, model, bin } => Ok(Arc::new(HarnessExtractor::new(
+            *kind,
+            model.clone(),
+            bin.clone(),
+        ))),
+    }
 }
 
 /// Deterministic pass-through extractor used when no LLM endpoint or harness is configured.
@@ -157,7 +176,8 @@ impl Extractor for PassthroughExtractor {
             if trimmed.is_empty() {
                 return Ok(ExtractionPlan::default());
             }
-            if !input.ontology.is_schemaless() && !input.ontology.is_memory_profile()
+            if !input.ontology.is_schemaless()
+                && !input.ontology.is_memory_profile()
                 && let Some(nt) = input.ontology.fallback_node_type()
             {
                 let mut props = BTreeMap::new();
@@ -199,9 +219,7 @@ impl Extractor for PassthroughExtractor {
 pub fn parse_extraction_json(raw: &str) -> Result<ExtractionPlan, String> {
     let trimmed = raw.trim();
     let candidate = if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest
-            .split_once('\n')
-            .map_or(rest, |(_, body)| body);
+        let after_lang = rest.split_once('\n').map_or(rest, |(_, body)| body);
         after_lang
             .trim_end()
             .strip_suffix("```")
@@ -262,7 +280,7 @@ impl Extractor for OpenAiExtractor {
                 &input.ontology,
                 &input.graph,
                 input.instructions.as_deref(),
-                &input.snapshot,
+                &input.related,
             );
             let tool = build_extraction_tool(&input.ontology);
             let body = json!({
@@ -310,8 +328,7 @@ impl Extractor for OpenAiExtractor {
     }
 }
 
-const OPENCODE_DENY: &str =
-    r#"{"permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#;
+const OPENCODE_DENY: &str = r#"{"permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#;
 const AGY_DENY: &str = r#"{"toolPermission":"strict","permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","mcp(*)"]}}"#;
 
 const STRIPPED_SECRET_ENVS: &[&str] = &[
@@ -580,7 +597,7 @@ impl Extractor for HarnessExtractor {
                 &input.ontology,
                 &input.graph,
                 input.instructions.as_deref(),
-                &input.snapshot,
+                &input.related,
             );
             let prompt = format!(
                 "{system}\n\nJSON Schema:\n{schema_str}\n\nINPUT:\n{}",
