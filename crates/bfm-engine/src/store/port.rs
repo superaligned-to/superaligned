@@ -14,6 +14,7 @@
 //! the `async_fn_in_trait` lint stays quiet under `-D warnings`.
 
 use crate::core::log;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -343,6 +344,22 @@ pub trait StorageLike: Send + Sync {
         rev: Option<i64>,
     ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
         let _ = rev;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn node_kinds(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<BTreeMap<String, String>, StoreError>> + Send {
+        let _ = ids;
+        std::future::ready(Ok(BTreeMap::new()))
+    }
+
+    fn edges_touching(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        let _ = ids;
         std::future::ready(Ok(Vec::new()))
     }
 

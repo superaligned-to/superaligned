@@ -240,6 +240,22 @@ impl PostgresStorage {
         rows.iter().map(edge_of).collect()
     }
 
+    pub async fn edges_touching(&self, ids: &[String]) -> Result<Vec<Edge>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {EDGE_COLUMNS} from edges where (src = any($1) or dst = any($1)) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&ids])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
     /// Adds `edge` under an id minted here and answers it with that id.
     ///
     /// # Errors

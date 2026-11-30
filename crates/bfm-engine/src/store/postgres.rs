@@ -1131,6 +1131,20 @@ impl StorageLike for PostgresStorage {
         self.edges_at(rev).await
     }
 
+    async fn node_kinds(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        self.node_kinds(ids).await
+    }
+
+    async fn edges_touching(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.edges_touching(ids).await
+    }
+
     async fn source_nodes(
         &self,
         ids: &[String],

@@ -1,11 +1,13 @@
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::core::access::{
     Access, CatalogScopes, Grants, GraphName, Lifecycle, Permit, Scope, Scopes, Write,
 };
 use crate::core::compat::Env;
 use crate::core::temporal::{LifecycleKind, lifecycle_of};
-use crate::core::types::SupersessionCause;
+use crate::core::types::{MemoryWrite, SupersessionCause};
 use crate::store::postgres::PostgresStorage;
 use crate::store::testing::{TempDir, temp_dir};
 
@@ -398,4 +400,174 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
         again.results,
         vec![BatchOpResult::Retracted { id, replay: true }]
     );
+}
+
+struct Counted {
+    inner: PostgresStorage,
+    full: AtomicUsize,
+}
+
+impl StorageLike for Counted {
+    async fn ensure_directories(&self) -> Result<(), StoreError> {
+        self.inner.ensure_directories().await
+    }
+    async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
+        self.inner.write_memory(write).await
+    }
+    async fn get_memory_by_id(
+        &self,
+        id: &str,
+        namespace: Option<&str>,
+    ) -> Result<Option<MemoryFile>, StoreError> {
+        self.inner.get_memory_by_id(id, namespace).await
+    }
+    async fn read_all_memories(
+        &self,
+        namespace: Option<&str>,
+    ) -> Result<Vec<MemoryFile>, StoreError> {
+        self.inner.read_all_memories(namespace).await
+    }
+    async fn update_memory(
+        &self,
+        id: &str,
+        patch: &MemoryPatch,
+        clear: &[&str],
+    ) -> Result<Option<MemoryFile>, StoreError> {
+        self.inner.update_memory(id, patch, clear).await
+    }
+    async fn record_access(&self, id: &str, at: &str) -> Result<(), StoreError> {
+        self.inner.record_access(id, at).await
+    }
+    async fn record_recurrence(&self, id: &str, at: &str) -> Result<(), StoreError> {
+        self.inner.record_recurrence(id, at).await
+    }
+    async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
+        self.inner.memory_revision().await
+    }
+    async fn nodes_at(&self, rev: Option<i64>) -> Result<Vec<Node>, StoreError> {
+        self.full.fetch_add(1, Ordering::SeqCst);
+        self.inner.nodes_at(rev).await
+    }
+    async fn edges_at(&self, rev: Option<i64>) -> Result<Vec<Edge>, StoreError> {
+        self.full.fetch_add(1, Ordering::SeqCst);
+        self.inner.edges_at(rev).await
+    }
+    async fn node_kinds(&self, ids: &[String]) -> Result<BTreeMap<String, String>, StoreError> {
+        self.inner.node_kinds(ids).await
+    }
+    async fn edges_touching(&self, ids: &[String]) -> Result<Vec<Edge>, StoreError> {
+        self.inner.edges_touching(ids).await
+    }
+    async fn add_node(&self, node: Node) -> Result<Node, StoreError> {
+        self.inner.add_node(node).await
+    }
+    async fn set_node(&self, node: &Node) -> Result<bool, StoreError> {
+        self.inner.set_node(node).await
+    }
+    async fn add_edge(&self, edge: Edge) -> Result<Edge, StoreError> {
+        self.inner.add_edge(edge).await
+    }
+}
+
+async fn apply(svc: &MemoryService<Counted>, ops: Vec<BatchOp>) -> Result<ApplyOutcome, Fault> {
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+    let req = ApplyRequest {
+        idempotency_key: None,
+        session_key: None,
+        operations: ops,
+    };
+    svc.apply_batch(
+        Some(write_permit(&access, &graph)),
+        Some(lifecycle_permit(&access, &graph)),
+        &req,
+    )
+    .await
+}
+
+fn node(name: &str, kind: &str) -> BatchOp {
+    let mut properties = Map::new();
+    properties.insert("name".to_owned(), Value::String(name.to_owned()));
+    BatchOp::AddNode(BatchAddNodeOp {
+        ref_id: Some(name.to_owned()),
+        kind: kind.to_owned(),
+        properties,
+        ..Default::default()
+    })
+}
+
+fn edge(from: &str, to: &str) -> BatchOp {
+    BatchOp::AddEdge(BatchAddEdgeOp {
+        kind: "relation".to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn a_single_node_apply_reads_only_the_nodes_it_names() {
+    let dir = temp_dir("bfm-batch-reads-");
+    let raw = serde_json::json!({"data_dir": dir.path()});
+    let cfg =
+        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let st = Arc::new(Counted {
+        inner: dir.storage(),
+        full: AtomicUsize::new(0),
+    });
+    let svc =
+        MemoryService::open(ServiceDeps::new(cfg, st.clone())).unwrap_or_else(|e| panic!("{e}"));
+    let seeded = apply(
+        &svc,
+        vec![
+            node("a", "person"),
+            node("b", "project"),
+            node("c", "person"),
+            edge("a", "b"),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ids: Vec<String> = seeded
+        .results
+        .iter()
+        .filter_map(|r| match r {
+            BatchOpResult::NodeAdded { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    st.full.store(0, Ordering::SeqCst);
+    let rev = st.inner.graph_revision().await.unwrap();
+
+    let mut properties = Map::new();
+    properties.insert("name".to_owned(), Value::String("a".to_owned()));
+    let out = apply(
+        &svc,
+        vec![
+            BatchOp::SetNode(BatchSetNodeOp {
+                id: ids[0].clone(),
+                kind: "company".to_owned(),
+                properties,
+                ..Default::default()
+            }),
+            edge(&ids[0], &ids[2]),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        out.results[..],
+        [
+            BatchOpResult::NodeUpdated { changed: true, .. },
+            BatchOpResult::EdgeAdded { .. }
+        ]
+    ));
+    assert_eq!(st.inner.graph_revision().await.unwrap(), rev.map(|r| r + 1));
+
+    let err = apply(&svc, vec![edge(&ids[1], "n-missing")])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("n-missing is not an open node"), "{err}");
+    assert_eq!(st.full.load(Ordering::SeqCst), 0);
 }

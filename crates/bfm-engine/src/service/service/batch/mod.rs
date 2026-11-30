@@ -1,7 +1,7 @@
 //! Atomic conditional apply batch with validation,
 //! idempotency, deterministic dedup/supersession and retraction.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
@@ -428,16 +428,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
-        let mut live_nodes: BTreeMap<String, String> = if has_graph_ops {
-            self.storage
-                .nodes_at(None)
-                .await?
-                .into_iter()
-                .map(|n| (n.id, n.kind))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+        let mut live_nodes: BTreeMap<String, String> = BTreeMap::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        if has_graph_ops {
+            let ids: Vec<&String> = req
+                .operations
+                .iter()
+                .flat_map(|op| match op {
+                    BatchOp::SetNode(n) => vec![&n.id],
+                    BatchOp::AddEdge(e) => vec![&e.from, &e.to],
+                    BatchOp::SetEdge(e) => vec![&e.from, &e.to],
+                    _ => Vec::new(),
+                })
+                .collect();
+            self.load_kinds(&mut live_nodes, &mut seen, &ids).await?;
+        }
         let mut ref_map: BTreeMap<String, String> = BTreeMap::new();
         let mut touched_node_kinds: Vec<String> = Vec::new();
 
@@ -580,6 +585,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .schema
                         .validate_node(&node_op.kind, &node_op.properties)
                         .map_err(Fault::bad_request)?;
+                    self.load_kinds(&mut live_nodes, &mut seen, &[&resolved_id])
+                        .await?;
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
                     let prev_kind = live_nodes.get(&resolved_id).cloned();
@@ -622,6 +629,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 BatchOp::AddEdge(edge_op) => {
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
+                    self.load_kinds(&mut live_nodes, &mut seen, &[&from_id, &to_id])
+                        .await?;
                     let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
                         Fault::bad_request(format!(
                             "edge endpoint {from_id} is not an open node of this graph"
@@ -657,6 +666,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 BatchOp::SetEdge(edge_op) => {
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
+                    self.load_kinds(&mut live_nodes, &mut seen, &[&from_id, &to_id])
+                        .await?;
                     let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
                         Fault::bad_request(format!(
                             "edge endpoint {from_id} is not an open node of this graph"
@@ -716,13 +727,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             && !self.ontology_binding.is_metamodel()
             && !touched_node_kinds.is_empty()
         {
-            let edges = self.storage.edges_at(None).await?;
+            let edges = self.storage.edges_touching(&touched_node_kinds).await?;
+            let ends: Vec<&String> = edges.iter().flat_map(|e| [&e.from, &e.to]).collect();
+            self.load_kinds(&mut live_nodes, &mut seen, &ends).await?;
             for edge in &edges {
-                if touched_node_kinds
-                    .iter()
-                    .any(|id| id == &edge.from || id == &edge.to)
-                    && let (Some(fk), Some(tk)) =
-                        (live_nodes.get(&edge.from), live_nodes.get(&edge.to))
+                if let (Some(fk), Some(tk)) = (live_nodes.get(&edge.from), live_nodes.get(&edge.to))
                 {
                     self.ontology
                         .schema
@@ -744,6 +753,27 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         Ok((outcome, any_changed))
+    }
+
+    async fn load_kinds(
+        &self,
+        live: &mut BTreeMap<String, String>,
+        seen: &mut BTreeSet<String>,
+        ids: &[&String],
+    ) -> Result<(), Fault> {
+        let miss: Vec<String> = ids
+            .iter()
+            .filter(|id| !seen.contains(**id) && !live.contains_key(**id))
+            .map(|id| (*id).clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if miss.is_empty() {
+            return Ok(());
+        }
+        live.extend(self.storage.node_kinds(&miss).await?);
+        seen.extend(miss);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

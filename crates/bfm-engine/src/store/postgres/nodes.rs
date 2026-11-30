@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::core::graph::types::Node;
 use crate::core::types::SourceNode;
 use serde_json::Value;
@@ -8,6 +10,8 @@ use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of, object};
 use super::{Backend, PostgresStorage, store_error};
 use crate::store::port::StoreError;
 use crate::store::schema::METADATA_MISSING;
+
+const NODE_KINDS: &str = "select id, type from nodes where id = any($1) and revision_to is null";
 
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
@@ -182,6 +186,19 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(node_of).collect()
+    }
+
+    pub async fn node_kinds(&self, ids: &[String]) -> Result<BTreeMap<String, String>, StoreError> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(NODE_KINDS, &[&ids])
+            .await
+            .map_err(store_error)?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
     pub async fn source_nodes(
