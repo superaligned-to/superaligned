@@ -22,7 +22,7 @@ export const OPERATIONS = {
   graphsNodesErase: op('graphs.nodes.erase', 'DELETE', '/v1/graphs/{graph}/nodes/{id}'),
   graphsEdgesList: op('graphs.edges.list', 'GET', '/v1/graphs/{graph}/edges'),
   graphsEdgesGet: op('graphs.edges.get', 'GET', '/v1/graphs/{graph}/edges/{id}'),
-  graphsMutate: op('graphs.mutate', 'POST', '/v1/graphs/{graph}/mutate'),
+  graphsApply: op('graphs.apply', 'POST', '/v1/graphs/{graph}/apply'),
   graphsNodesPutVector: op(
     'graphs.nodes.putVector',
     'PUT',

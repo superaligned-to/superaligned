@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::links::{Link, Source};
 
-/// Why a memory was superseded or retracted in a batch mutation.
+/// Why a memory was superseded or retracted in an apply batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -57,7 +57,7 @@ impl Serialize for BatchWriteCondition {
     }
 }
 
-/// Add a graph node inside a [`MutateBatch`].
+/// Add a graph node inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchAddNode {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,7 +130,7 @@ impl BatchAddNode {
     }
 }
 
-/// Replace an open graph node inside a [`MutateBatch`].
+/// Replace an open graph node inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchSetNode {
     id: String,
@@ -195,7 +195,7 @@ impl BatchSetNode {
     }
 }
 
-/// Add a graph edge inside a [`MutateBatch`].
+/// Add a graph edge inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchAddEdge {
     #[serde(rename = "type")]
@@ -266,7 +266,7 @@ impl BatchAddEdge {
     }
 }
 
-/// Replace an open graph edge inside a [`MutateBatch`].
+/// Replace an open graph edge inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchSetEdge {
     id: String,
@@ -340,7 +340,7 @@ impl BatchSetEdge {
     }
 }
 
-/// Write a memory inside a [`MutateBatch`].
+/// Write a memory inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchWrite {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -501,7 +501,7 @@ impl BatchWrite {
     }
 }
 
-/// Retract a current memory inside a [`MutateBatch`].
+/// Retract a current memory inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BatchRetract {
     target_id: String,
@@ -561,7 +561,7 @@ enum TypedBatchOp {
     UpdateAttributes { target_id: String, patch: Value },
 }
 
-/// One operation inside a [`MutateBatch`].
+/// One operation inside a [`ApplyBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchOp(BatchOpInner);
 
@@ -639,9 +639,9 @@ impl BatchOp {
     }
 }
 
-/// Atomic batch of graph mutations for [`super::Graphs::mutate`].
+/// Atomic batch of graph operations for [`super::Graphs::apply`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct MutateBatch {
+pub struct ApplyBatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     idempotency_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -649,8 +649,8 @@ pub struct MutateBatch {
     operations: Vec<BatchOp>,
 }
 
-impl MutateBatch {
-    /// Start a mutation batch from `operations`.
+impl ApplyBatch {
+    /// Start a apply batch from `operations`.
     pub fn new(operations: impl IntoIterator<Item = BatchOp>) -> Self {
         Self {
             idempotency_key: None,
@@ -681,7 +681,7 @@ impl MutateBatch {
     }
 }
 
-/// Per-operation outcome in [`MutateBatchResponse`].
+/// Per-operation outcome in [`ApplyBatchResponse`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -765,10 +765,10 @@ pub enum BatchOpResult {
     Unknown,
 }
 
-/// Result of [`super::Graphs::mutate`].
+/// Result of [`super::Graphs::apply`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
-pub struct MutateBatchResponse {
+pub struct ApplyBatchResponse {
     /// Graph revision after the batch committed.
     pub revision: i64,
     /// `true` when `idempotency_key` replayed an earlier committed batch.

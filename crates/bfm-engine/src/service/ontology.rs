@@ -1,5 +1,5 @@
 //! Ontology documents: compiling them, the built-in default, and the
-//! mutation batch that writes one into an ontology graph.
+//! apply batch that writes one into an ontology graph.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -13,7 +13,7 @@ use crate::core::ontology::{
 use serde_json::{Map, Value};
 
 use crate::service::service::{
-    BatchAddEdgeOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp, BatchMutation,
+    BatchAddEdgeOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp, BatchOp,
 };
 
 pub const DEFAULT_ONTOLOGY_GRAPH: &str = "ontology_default";
@@ -34,16 +34,16 @@ pub fn document_to_batch_ops(
     doc: &OntologyDocument,
     existing_nodes: &[Node],
     existing_edges: &[Edge],
-) -> Vec<BatchMutation> {
+) -> Vec<BatchOp> {
     let mut ops = Vec::new();
 
     for edge in existing_edges {
-        ops.push(BatchMutation::CloseEdge(BatchCloseEdgeOp {
+        ops.push(BatchOp::CloseEdge(BatchCloseEdgeOp {
             id: edge.id.clone(),
         }));
     }
     for node in existing_nodes {
-        ops.push(BatchMutation::CloseNode(BatchCloseNodeOp {
+        ops.push(BatchOp::CloseNode(BatchCloseNodeOp {
             id: node.id.clone(),
         }));
     }
@@ -72,7 +72,7 @@ pub fn document_to_batch_ops(
         if nt.fallback {
             props.insert("fallback".to_owned(), Value::Bool(true));
         }
-        ops.push(BatchMutation::AddNode(BatchAddNodeOp {
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
             ref_id: Some(format!("nt:{}", nt.name)),
             kind: META_NODE_TYPE.to_owned(),
             properties: props,
@@ -97,7 +97,7 @@ pub fn document_to_batch_ops(
         if let Some(role) = &et.role {
             props.insert("role".to_owned(), Value::String(role.clone()));
         }
-        ops.push(BatchMutation::AddNode(BatchAddNodeOp {
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
             ref_id: Some(format!("et:{}", et.name)),
             kind: META_EDGE_TYPE.to_owned(),
             properties: props,
@@ -124,7 +124,7 @@ pub fn document_to_batch_ops(
             if let Some(desc) = &prop.description {
                 props.insert("description".to_owned(), Value::String(desc.clone()));
             }
-            ops.push(BatchMutation::AddNode(BatchAddNodeOp {
+            ops.push(BatchOp::AddNode(BatchAddNodeOp {
                 ref_id: Some(prop_ref.clone()),
                 kind: META_PROPERTY_DEF.to_owned(),
                 properties: props,
@@ -132,7 +132,7 @@ pub fn document_to_batch_ops(
                 invalid_at: None,
                 provenance: Map::new(),
             }));
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_HAS_PROPERTY.to_owned(),
                 from: owner_ref.clone(),
                 to: prop_ref,
@@ -161,7 +161,7 @@ pub fn document_to_batch_ops(
             if let Some(desc) = &prop.description {
                 props.insert("description".to_owned(), Value::String(desc.clone()));
             }
-            ops.push(BatchMutation::AddNode(BatchAddNodeOp {
+            ops.push(BatchOp::AddNode(BatchAddNodeOp {
                 ref_id: Some(prop_ref.clone()),
                 kind: META_PROPERTY_DEF.to_owned(),
                 properties: props,
@@ -169,7 +169,7 @@ pub fn document_to_batch_ops(
                 invalid_at: None,
                 provenance: Map::new(),
             }));
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_HAS_PROPERTY.to_owned(),
                 from: owner_ref.clone(),
                 to: prop_ref,
@@ -184,7 +184,7 @@ pub fn document_to_batch_ops(
     // Extends edges
     for nt in &doc.node_types {
         for sup in &nt.extends {
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_EXTENDS.to_owned(),
                 from: format!("nt:{}", nt.name),
                 to: format!("nt:{sup}"),
@@ -197,7 +197,7 @@ pub fn document_to_batch_ops(
     }
     for et in &doc.edge_types {
         for sup in &et.extends {
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_EXTENDS.to_owned(),
                 from: format!("et:{}", et.name),
                 to: format!("et:{sup}"),
@@ -208,7 +208,7 @@ pub fn document_to_batch_ops(
             }));
         }
         for dom in &et.domain {
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_DOMAIN.to_owned(),
                 from: format!("et:{}", et.name),
                 to: format!("nt:{dom}"),
@@ -219,7 +219,7 @@ pub fn document_to_batch_ops(
             }));
         }
         for rng in &et.range {
-            ops.push(BatchMutation::AddEdge(BatchAddEdgeOp {
+            ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_RANGE.to_owned(),
                 from: format!("et:{}", et.name),
                 to: format!("nt:{rng}"),
@@ -265,7 +265,7 @@ pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, Stri
     let mut ref_to_id: HashMap<String, String> = HashMap::new();
     for (idx, op) in ops.into_iter().enumerate() {
         match op {
-            BatchMutation::AddNode(node_op) => {
+            BatchOp::AddNode(node_op) => {
                 let id = format!("syn:{idx}");
                 if let Some(ref_id) = node_op.ref_id
                     && ref_to_id.insert(ref_id.clone(), id.clone()).is_some()
@@ -287,7 +287,7 @@ pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, Stri
                     provenance: node_op.provenance,
                 });
             }
-            BatchMutation::AddEdge(edge_op) => {
+            BatchOp::AddEdge(edge_op) => {
                 let from = ref_to_id
                     .get(&edge_op.from)
                     .cloned()

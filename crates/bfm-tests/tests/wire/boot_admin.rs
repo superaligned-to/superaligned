@@ -140,7 +140,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let written = text_of(
             &tool(
                 port,
-                "graph_mutate",
+                "graph_apply",
                 json!({
                     "graph": "default",
                     "operations": [{
@@ -184,7 +184,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, _) = call(
             port,
             "POST",
-            "/v1/graphs/default/mutate?namespace=missing",
+            "/v1/graphs/default/apply?namespace=missing",
             Some(json!({"operations": [{"op": "write", "content": "Must not reach another project.", "category": "fact"}]})),
         )
         .await;
@@ -192,7 +192,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, refused) = call(
             port,
             "POST",
-            "/v1/graphs/default/mutate",
+            "/v1/graphs/default/apply",
             Some(json!({"namespace": "beta", "operations": [{"op": "write", "content": "x", "category": "fact"}]})),
         )
         .await;

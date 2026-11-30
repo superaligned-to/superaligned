@@ -20,12 +20,12 @@ curl -s http://127.0.0.1:8787/v1/graphs -H "authorization: Bearer $BFM_ADMIN_TOK
 
 The port is published on loopback (`127.0.0.1:8787`) by default. The image runs with `BFM_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `BFM_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
 
-Verify the running engine by mutating the `default` graph, reading edges, and running recall:
+Verify the running engine by applying a batch to the `default` graph, reading edges, and running recall:
 
 ```bash
 auth="authorization: Bearer $BFM_ADMIN_TOKEN"
 
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/default/mutate \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/default/apply \
   -H "$auth" -H 'content-type: application/json' \
   -d '{
     "idempotency_key": "selfhost-check-1",

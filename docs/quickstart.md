@@ -24,7 +24,7 @@ You do not need an LLM or embedding API key to use the graph engine. Embeddings 
 Write nodes and edges atomically into the `default` graph (or create a named graph with `POST /v1/graphs`) and search them immediately:
 
 ```bash
-curl -fsS http://127.0.0.1:8787/v1/graphs/default/mutate \
+curl -fsS http://127.0.0.1:8787/v1/graphs/default/apply \
   -H 'Content-Type: application/json' \
   -d '{
     "idempotency_key": "quickstart-1",

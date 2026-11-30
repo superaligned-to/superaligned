@@ -489,7 +489,7 @@
     },
     "additionalProperties": false
   },
-  "MutateBatchRequest": {
+  "ApplyBatchRequest": {
     "type": "object",
     "required": ["operations"],
     "properties": {
@@ -508,7 +508,7 @@
       }
     }
   },
-  "MutateBatchResponse": {
+  "ApplyBatchResponse": {
     "type": "object",
     "required": ["revision", "idempotent_replay", "results"],
     "properties": {

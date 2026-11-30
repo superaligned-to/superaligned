@@ -58,9 +58,9 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import' \
   }'
 ```
 
-## Atomic mutation batches
+## Atomic apply batches
 
-`POST /v1/graphs/{graph}/mutate` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results.
+`POST /v1/graphs/{graph}/apply` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results.
 
 Supported `operations` entries (`"op"` field):
 
@@ -78,7 +78,7 @@ Supported `operations` entries (`"op"` field):
 | `update_attributes` | `target_id`, `patch`                                                                                                                                                | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                |
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/mutate \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
   -H 'Content-Type: application/json' \
   -d '{
     "idempotency_key": "orbit-init-1",
@@ -268,6 +268,6 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \
 
 ## Extraction helpers and operations
 
-Extractors such as [bfm-worker](worker.md) use only the generic graph API. In one `/v1/graphs/{graph}/mutate` batch the worker adds a `turn` node, writes its memories with a `ref_id`, and links each memory to the turn with a `source` edge. Alias decisions are `alias` nodes (`from`, `to`, `verdict`, `at`). A write that deduplicates counts a recurrence. Recall with `includeSource` packs the nodes the selected memories reach over `source` edges, with their same-session neighbours.
+Extractors such as [bfm-worker](worker.md) use only the generic graph API. In one `/v1/graphs/{graph}/apply` batch the worker adds a `turn` node, writes its memories with a `ref_id`, and links each memory to the turn with a `source` edge. Alias decisions are `alias` nodes (`from`, `to`, `verdict`, `at`). A write that deduplicates counts a recurrence. Recall with `includeSource` packs the nodes the selected memories reach over `source` edges, with their same-session neighbours.
 
 - **Operational**: `GET /v1/health` (plus unauthenticated `/healthz` and `/readyz`).

@@ -1,4 +1,4 @@
-//! Atomic conditional mutation batch with validation,
+//! Atomic conditional apply batch with validation,
 //! idempotency, deterministic dedup/supersession and retraction.
 
 use std::collections::BTreeMap;
@@ -47,7 +47,7 @@ pub enum WriteCondition {
     SupersedeByKey { cause: Option<SupersessionCause> },
 }
 
-/// A single memory write inside a [`MutationBatchRequest`].
+/// A single memory write inside a [`ApplyRequest`].
 #[derive(Clone, Debug)]
 pub struct BatchWriteOp {
     pub ref_id: Option<String>,
@@ -192,10 +192,10 @@ pub struct BatchCloseEdgeOp {
     pub id: String,
 }
 
-/// One mutation inside a [`MutationBatchRequest`].
+/// One operation inside an [`ApplyRequest`].
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
-pub enum BatchMutation {
+pub enum BatchOp {
     Write(BatchWriteOp),
     Retract(BatchRetractOp),
     AddLinks(BatchAddLinksOp),
@@ -208,15 +208,15 @@ pub enum BatchMutation {
     CloseEdge(BatchCloseEdgeOp),
 }
 
-/// An atomic batch of conditional mutations against one graph/namespace.
+/// An atomic batch of conditional operations against one graph/namespace.
 #[derive(Clone, Debug, Default)]
-pub struct MutationBatchRequest {
+pub struct ApplyRequest {
     pub idempotency_key: Option<String>,
     pub session_key: Option<String>,
-    pub operations: Vec<BatchMutation>,
+    pub operations: Vec<BatchOp>,
 }
 
-/// Per-operation outcome inside [`MutationBatchOutcome`].
+/// Per-operation outcome inside [`ApplyOutcome`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BatchOpResult {
@@ -265,23 +265,23 @@ pub enum BatchOpResult {
     },
 }
 
-/// Result of executing a [`MutationBatchRequest`] atomically.
+/// Result of executing a [`ApplyRequest`] atomically.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MutationBatchOutcome {
+pub struct ApplyOutcome {
     pub revision: Option<String>,
     pub idempotent_replay: bool,
     pub results: Vec<BatchOpResult>,
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    /// Executes an atomic conditional mutation batch in a single transaction
+    /// Executes an atomic conditional apply batch in a single transaction
     /// under the namespace advisory lock, returning the new store revision.
-    pub async fn mutate_batch(
+    pub async fn apply_batch(
         &self,
         write: Option<Permit<'_, Write>>,
         lifecycle: Option<Permit<'_, Lifecycle>>,
-        req: &MutationBatchRequest,
-    ) -> Result<MutationBatchOutcome, Fault> {
+        req: &ApplyRequest,
+    ) -> Result<ApplyOutcome, Fault> {
         let (namespace, actor) = resolve_permits(write, lifecycle, req)?;
         if req.operations.is_empty() {
             return Err(Fault::bad_request("operations must not be empty"));
@@ -354,14 +354,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         p: Permit<'_, Lifecycle>,
         op: &BatchRetractOp,
-    ) -> Result<MutationBatchOutcome, Fault> {
-        self.mutate_batch(
+    ) -> Result<ApplyOutcome, Fault> {
+        self.apply_batch(
             None,
             Some(p),
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Retract(op.clone())],
+                operations: vec![BatchOp::Retract(op.clone())],
             },
         )
         .await
@@ -369,21 +369,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     async fn execute_batch_tx(
         &self,
-        req: &MutationBatchRequest,
+        req: &ApplyRequest,
         namespace: &str,
         actor: &Actor,
         policy: &WritePolicy,
         fingerprint: Option<&str>,
-    ) -> Result<(MutationBatchOutcome, bool), Fault> {
+    ) -> Result<(ApplyOutcome, bool), Fault> {
         if let Some(fp) = fingerprint
             && let Some(raw) = read_fingerprint_payload(&self.data_dir, fp).await?
         {
-            if let Ok(mut cached) = serde_json::from_str::<MutationBatchOutcome>(&raw) {
+            if let Ok(mut cached) = serde_json::from_str::<ApplyOutcome>(&raw) {
                 cached.idempotent_replay = true;
                 return Ok((cached, false));
             }
             return Ok((
-                MutationBatchOutcome {
+                ApplyOutcome {
                     revision: self.storage.memory_revision().await?,
                     idempotent_replay: true,
                     results: Vec::new(),
@@ -397,16 +397,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let has_memory_ops = req
             .operations
             .iter()
-            .any(|op| matches!(op, BatchMutation::Write(_) | BatchMutation::Retract(_)));
+            .any(|op| matches!(op, BatchOp::Write(_) | BatchOp::Retract(_)));
         let has_graph_ops = req.operations.iter().any(|op| {
             matches!(
                 op,
-                BatchMutation::AddNode(_)
-                    | BatchMutation::SetNode(_)
-                    | BatchMutation::CloseNode(_)
-                    | BatchMutation::AddEdge(_)
-                    | BatchMutation::SetEdge(_)
-                    | BatchMutation::CloseEdge(_)
+                BatchOp::AddNode(_)
+                    | BatchOp::SetNode(_)
+                    | BatchOp::CloseNode(_)
+                    | BatchOp::AddEdge(_)
+                    | BatchOp::SetEdge(_)
+                    | BatchOp::CloseEdge(_)
             )
         });
 
@@ -446,7 +446,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         for op in &req.operations {
             match op {
-                BatchMutation::Write(write_op) => {
+                BatchOp::Write(write_op) => {
                     let res = self
                         .exec_batch_write(
                             write_op,
@@ -472,7 +472,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                     results.push(res);
                 }
-                BatchMutation::Retract(retract_op) => {
+                BatchOp::Retract(retract_op) => {
                     let res = self
                         .exec_batch_retract(retract_op, namespace, &mut corpus, &mut by_hash)
                         .await?;
@@ -481,7 +481,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                     results.push(res);
                 }
-                BatchMutation::AddLinks(links_op) => {
+                BatchOp::AddLinks(links_op) => {
                     let target = self
                         .storage
                         .get_memory_for_update(&links_op.target_id, Some(namespace))
@@ -514,7 +514,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         changed,
                     });
                 }
-                BatchMutation::UpdateAttributes(attr_op) => {
+                BatchOp::UpdateAttributes(attr_op) => {
                     let target = self
                         .storage
                         .get_memory_for_update(&attr_op.target_id, Some(namespace))
@@ -545,7 +545,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         changed,
                     });
                 }
-                BatchMutation::AddNode(node_op) => {
+                BatchOp::AddNode(node_op) => {
                     self.ontology
                         .schema
                         .validate_node(&node_op.kind, &node_op.properties)
@@ -574,7 +574,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         ref_id: node_op.ref_id.clone(),
                     });
                 }
-                BatchMutation::SetNode(node_op) => {
+                BatchOp::SetNode(node_op) => {
                     let resolved_id = resolve_ref(&ref_map, &node_op.id);
                     self.ontology
                         .schema
@@ -607,7 +607,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         changed,
                     });
                 }
-                BatchMutation::CloseNode(close_op) => {
+                BatchOp::CloseNode(close_op) => {
                     let resolved_id = resolve_ref(&ref_map, &close_op.id);
                     let closed = self.storage.close_node(&resolved_id).await?;
                     if closed {
@@ -619,7 +619,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         closed,
                     });
                 }
-                BatchMutation::AddEdge(edge_op) => {
+                BatchOp::AddEdge(edge_op) => {
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
                     let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
@@ -654,7 +654,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     any_changed = true;
                     results.push(BatchOpResult::EdgeAdded { id: added.id });
                 }
-                BatchMutation::SetEdge(edge_op) => {
+                BatchOp::SetEdge(edge_op) => {
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
                     let from_kind = live_nodes.get(&from_id).ok_or_else(|| {
@@ -694,7 +694,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         changed,
                     });
                 }
-                BatchMutation::CloseEdge(close_op) => {
+                BatchOp::CloseEdge(close_op) => {
                     let closed = self.storage.close_edge(&close_op.id).await?;
                     if closed {
                         any_changed = true;
@@ -732,7 +732,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
-        let outcome = MutationBatchOutcome {
+        let outcome = ApplyOutcome {
             revision: None,
             idempotent_replay: false,
             results,
@@ -1014,7 +1014,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 fn resolve_permits(
     write: Option<Permit<'_, Write>>,
     lifecycle: Option<Permit<'_, Lifecycle>>,
-    req: &MutationBatchRequest,
+    req: &ApplyRequest,
 ) -> Result<(String, Actor), Fault> {
     if write.is_none() && lifecycle.is_none() {
         return Err(Fault::service(
@@ -1031,7 +1031,7 @@ fn resolve_permits(
     }
     for op in &req.operations {
         match op {
-            BatchMutation::Write(w) => {
+            BatchOp::Write(w) => {
                 if write.is_none() {
                     return Err(Fault::service(
                         ServiceCode::Forbidden,
@@ -1051,14 +1051,14 @@ fn resolve_permits(
                     ));
                 }
             }
-            BatchMutation::AddLinks(_)
-            | BatchMutation::UpdateAttributes(_)
-            | BatchMutation::AddNode(_)
-            | BatchMutation::SetNode(_)
-            | BatchMutation::CloseNode(_)
-            | BatchMutation::AddEdge(_)
-            | BatchMutation::SetEdge(_)
-            | BatchMutation::CloseEdge(_) => {
+            BatchOp::AddLinks(_)
+            | BatchOp::UpdateAttributes(_)
+            | BatchOp::AddNode(_)
+            | BatchOp::SetNode(_)
+            | BatchOp::CloseNode(_)
+            | BatchOp::AddEdge(_)
+            | BatchOp::SetEdge(_)
+            | BatchOp::CloseEdge(_) => {
                 if write.is_none() {
                     return Err(Fault::service(
                         ServiceCode::Forbidden,
@@ -1066,7 +1066,7 @@ fn resolve_permits(
                     ));
                 }
             }
-            BatchMutation::Retract(_) => {
+            BatchOp::Retract(_) => {
                 if lifecycle.is_none() {
                     return Err(Fault::service(
                         ServiceCode::Forbidden,
@@ -1111,14 +1111,14 @@ fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map
 }
 
 fn validate_batch(
-    req: &MutationBatchRequest,
+    req: &ApplyRequest,
     policy: &WritePolicy,
     vocab: &crate::core::vocab::Vocabulary,
     schema: &OntologySchema,
 ) -> Result<(), Fault> {
     for op in &req.operations {
         match op {
-            BatchMutation::Write(w) => {
+            BatchOp::Write(w) => {
                 if w.content.trim().is_empty() {
                     return Err(Fault::bad_request("content must not be empty"));
                 }
@@ -1144,7 +1144,7 @@ fn validate_batch(
                     let _ = parse_links(links, vocab)?;
                 }
             }
-            BatchMutation::Retract(r) => {
+            BatchOp::Retract(r) => {
                 if !memory_id_shape(&r.target_id) {
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
@@ -1152,24 +1152,24 @@ fn validate_batch(
                     return Err(Fault::bad_request("retraction cause cannot be dependency"));
                 }
             }
-            BatchMutation::AddLinks(l) => {
+            BatchOp::AddLinks(l) => {
                 if !memory_id_shape(&l.target_id) {
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
                 let _ = parse_links(&l.links, vocab)?;
             }
-            BatchMutation::UpdateAttributes(a) => {
+            BatchOp::UpdateAttributes(a) => {
                 if !memory_id_shape(&a.target_id) {
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
                 let _ = parse_attribute_patch(&a.patch)?;
             }
-            BatchMutation::AddNode(n) => {
+            BatchOp::AddNode(n) => {
                 schema
                     .validate_node(&n.kind, &n.properties)
                     .map_err(Fault::bad_request)?;
             }
-            BatchMutation::SetNode(n) => {
+            BatchOp::SetNode(n) => {
                 if n.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
@@ -1177,24 +1177,24 @@ fn validate_batch(
                     .validate_node(&n.kind, &n.properties)
                     .map_err(Fault::bad_request)?;
             }
-            BatchMutation::CloseNode(c) => {
+            BatchOp::CloseNode(c) => {
                 if c.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
             }
-            BatchMutation::AddEdge(e) => {
+            BatchOp::AddEdge(e) => {
                 if e.from.trim().is_empty() || e.to.trim().is_empty() {
                     return Err(Fault::bad_request("edge endpoints must not be empty"));
                 }
             }
-            BatchMutation::SetEdge(e) => {
+            BatchOp::SetEdge(e) => {
                 if e.id.trim().is_empty() || e.from.trim().is_empty() || e.to.trim().is_empty() {
                     return Err(Fault::bad_request(
                         "edge id and endpoints must not be empty",
                     ));
                 }
             }
-            BatchMutation::CloseEdge(c) => {
+            BatchOp::CloseEdge(c) => {
                 if c.id.trim().is_empty() {
                     return Err(Fault::bad_request("edge id must not be empty"));
                 }

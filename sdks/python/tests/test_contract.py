@@ -22,7 +22,7 @@ OPERATIONS: dict[str, str] = {
     "graphs.erase_node": "graphs.nodes.erase",
     "graphs.list_edges": "graphs.edges.list",
     "graphs.get_edge": "graphs.edges.get",
-    "graphs.mutate": "graphs.mutate",
+    "graphs.apply": "graphs.apply",
     "graphs.put_vector": "graphs.nodes.putVector",
     "graphs.search_vectors": "graphs.vectors.search",
     "graphs.search_lexical": "graphs.search.lexical",
@@ -61,7 +61,7 @@ CALLS = {
     "graphs.erase_node": lambda c: c.graphs.erase_node("team", "n1"),
     "graphs.list_edges": lambda c: c.graphs.list_edges("team", limit=10),
     "graphs.get_edge": lambda c: c.graphs.get_edge("team", "e1"),
-    "graphs.mutate": lambda c: c.graphs.mutate(
+    "graphs.apply": lambda c: c.graphs.apply(
         "team", [{"op": "upsert_node", "type": "person", "id": "n1"}]
     ),
     "graphs.put_vector": lambda c: c.graphs.put_vector(
@@ -124,7 +124,7 @@ MODELS = {
     "graphs.erase_node": bfm.NodeErased,
     "graphs.list_edges": bfm.EdgeList,
     "graphs.get_edge": bfm.GraphEdgeRecord,
-    "graphs.mutate": bfm.MutateBatchResponse,
+    "graphs.apply": bfm.ApplyBatchResponse,
     "graphs.put_vector": bfm.PutVectorResponse,
     "graphs.search_vectors": bfm.VectorSearchResponse,
     "graphs.search_lexical": bfm.GraphSearchResponse,
@@ -238,7 +238,7 @@ REPLIES = {
     "graphs.erase_node": {"id": "n1", "erased": True},
     "graphs.list_edges": {"graph": "team", "revision": 1, "edges": [EDGE_REC]},
     "graphs.get_edge": EDGE_REC,
-    "graphs.mutate": {"revision": 1, "idempotent_replay": False, "results": []},
+    "graphs.apply": {"revision": 1, "idempotent_replay": False, "results": []},
     "graphs.put_vector": {"id": "n1", "space": "default", "dimensions": 2},
     "graphs.search_vectors": {
         "graph": "team",

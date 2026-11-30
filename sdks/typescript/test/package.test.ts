@@ -42,7 +42,7 @@ import * as errors from '@superaligned/bfm/errors'
 const need = (mod, names) => names.every((n) => n in mod)
 const ok =
   need(root, ['makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
-  need(schemas, ['RecallRequest', 'MutateBatchRequest', 'Health']) &&
+  need(schemas, ['RecallRequest', 'ApplyBatchRequest', 'Health']) &&
   need(errors, ['NotFound', 'RateLimited', 'TimeoutError', 'ConfigError', 'DecodeError'])
 if (!ok) throw new Error('missing export')
 const client = await root.runPromise(root.makeBfmClient({ baseUrl: 'http://127.0.0.1:9' }))

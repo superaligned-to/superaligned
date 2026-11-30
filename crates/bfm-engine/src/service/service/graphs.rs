@@ -20,7 +20,7 @@ use crate::store::vectors::AnyVectorStore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::batch::MutationBatchRequest;
+use super::batch::ApplyRequest;
 use super::deps::SharedOntologyCache;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
@@ -237,7 +237,7 @@ impl GraphServices {
     }
 
     /// Imports an ontology document into `ontology_graph` through the atomic
-    /// mutation batch, validating against the metamodel.
+    /// apply batch, validating against the metamodel.
     pub async fn import_ontology(
         &self,
         ontology_graph: &str,
@@ -266,10 +266,10 @@ impl GraphServices {
         let ops = document_to_batch_ops(doc, &existing_nodes, &existing_edges);
 
         if !ops.is_empty() {
-            svc.mutate_batch(
+            svc.apply_batch(
                 Some(write),
                 None,
-                &MutationBatchRequest {
+                &ApplyRequest {
                     idempotency_key: None,
                     session_key: Some("ontology-import".to_owned()),
                     operations: ops,

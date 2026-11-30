@@ -6,7 +6,7 @@ const program = Effect.gen(function* () {
     baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
   })
 
-  yield* bfm.graphs.mutate('default', {
+  yield* bfm.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },

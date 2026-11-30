@@ -16,7 +16,7 @@ beforeAll(async () => {
     req.resume()
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
-      if (req.url === '/v1/graphs/default/mutate') {
+      if (req.url === '/v1/graphs/default/apply') {
         res.end(JSON.stringify({ revision: 1, idempotent_replay: false, results: [] }))
         return
       }
@@ -67,7 +67,7 @@ describe('examples', () => {
     recallStatus = 200
     seen.length = 0
     expect(await run('recall')).toEqual([context])
-    expect(seen).toEqual(['POST /v1/graphs/default/mutate', 'POST /v1/recalls'])
+    expect(seen).toEqual(['POST /v1/graphs/default/apply', 'POST /v1/recalls'])
   })
 
   it('recall-promise does the same without Effect', async () => {

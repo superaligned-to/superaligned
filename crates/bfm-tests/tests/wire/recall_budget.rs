@@ -260,7 +260,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
 
         let write = request(
             live.port(),
-            "/v1/graphs/default/mutate",
+            "/v1/graphs/default/apply",
             json!({
                 "operations": [{
                     "op": "write",

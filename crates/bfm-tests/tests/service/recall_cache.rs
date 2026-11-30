@@ -12,8 +12,8 @@ use bfm_engine::memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::ontology::compile_document;
 use bfm_engine::service::service::{
-    BatchMutation, BatchOpResult, BatchRetractOp, BatchWriteOp, Clock, MemoryService,
-    MutationBatchRequest, ServiceDeps,
+    ApplyRequest, BatchOp, BatchOpResult, BatchRetractOp, BatchWriteOp, Clock, MemoryService,
+    ServiceDeps,
 };
 use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
@@ -168,13 +168,13 @@ async fn a_graph_ontology_is_used_by_writes_and_recall() {
     let mut write = BatchWriteOp::new(content, "maintenance");
     write.entity_ref = Some("facility:marmot".to_owned());
     let saved = service
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(write)],
+                operations: vec![BatchOp::Write(write)],
             },
         )
         .await
@@ -208,13 +208,13 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
     let w = BatchWriteOp::new("the marmot ledger closes on the last friday", "fact");
     let first = bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(w.clone())],
+                operations: vec![BatchOp::Write(w.clone())],
             },
         )
         .await
@@ -225,13 +225,13 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
     };
     let again = bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(w)],
+                operations: vec![BatchOp::Write(w)],
             },
         )
         .await
@@ -254,13 +254,13 @@ async fn every_write_path_is_seen_by_the_next_recall() {
     let w = BatchWriteOp::new("the zephyrine gateway answers on port 7443", "fact");
     let written = bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(w)],
+                operations: vec![BatchOp::Write(w)],
             },
         )
         .await
@@ -273,13 +273,13 @@ async fn every_write_path_is_seen_by_the_next_recall() {
 
     bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             None,
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Retract(BatchRetractOp::new(
+                operations: vec![BatchOp::Retract(BatchRetractOp::new(
                     &written_id,
                     SupersessionCause::Correction,
                 ))],

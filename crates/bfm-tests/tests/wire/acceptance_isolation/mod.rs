@@ -252,7 +252,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [{"op": "add_node", "type": "service", "properties": {"service_name": "wrong"}}]
         })),
@@ -264,7 +264,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/beta/mutate",
+        "/v1/graphs/beta/apply",
         Some(&json!({
             "operations": [{"op": "add_node", "type": "researcher", "properties": {"full_name": "wrong"}}]
         })),
@@ -301,7 +301,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, m_alpha, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [
                 {
@@ -332,7 +332,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         Some(ALPHA_TOK),
     )
     .await;
-    assert_eq!(st, 200, "alpha mutate: {m_alpha}");
+    assert_eq!(st, 200, "alpha apply: {m_alpha}");
     let alpha_n1 = m_alpha["results"][0]["id"]
         .as_str()
         .unwrap_or("")
@@ -353,7 +353,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, m_beta, _) = req(
         port,
         "POST",
-        "/v1/graphs/beta/mutate",
+        "/v1/graphs/beta/apply",
         Some(&json!({
             "operations": [
                 {
@@ -384,7 +384,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         Some(BETA_TOK),
     )
     .await;
-    assert_eq!(st, 200, "beta mutate: {m_beta}");
+    assert_eq!(st, 200, "beta apply: {m_beta}");
     let beta_n1 = m_beta["results"][0]["id"].as_str().unwrap_or("").to_owned();
     let beta_n2 = m_beta["results"][1]["id"].as_str().unwrap_or("").to_owned();
     let beta_e1 = m_beta["results"][2]["id"].as_str().unwrap_or("").to_owned();
@@ -631,7 +631,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "incident", "properties": {"summary": "nope"}}]})),
         Some(ALPHA_TOK),
     )
@@ -660,7 +660,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [{"op": "add_node", "type": "paper", "properties": {"title": "Second Alpha Paper"}}]
         })),
@@ -737,7 +737,7 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [
                 {
@@ -831,7 +831,7 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     let (st, m2, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [
                 {

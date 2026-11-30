@@ -318,9 +318,9 @@
     }
   },
   {
-    "name": "graph_mutate",
+    "name": "graph_apply",
     "scope": "write",
-    "description": "Apply an atomic mutation batch (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
+    "description": "Apply an atomic batch of operations (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
     "inputSchema": {
       "type": "object",
       "required": ["graph", "operations"],
@@ -335,7 +335,7 @@
           "items": {
             "type": "object"
           },
-          "description": "ordered list of mutation operations"
+          "description": "ordered list of operations"
         },
         "idempotency_key": {
           "type": "string",

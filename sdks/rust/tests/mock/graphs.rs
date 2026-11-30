@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use bfm::{
-    BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge, BatchSetNode,
-    BatchWrite, BatchWriteCondition, Client, CommunityEventKind, CommunityEvolution,
+    ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
+    BatchSetNode, BatchWrite, BatchWriteCondition, Client, CommunityEventKind, CommunityEvolution,
     CommunityMemberQuery, CommunityRun, CreateGraph, EdgeListQuery, GraphDirection,
     GraphOntologyInit, GraphPageRank, GraphPath, GraphSeed, GraphTraverse, GraphView, HybridSearch,
-    HybridWeights, LexicalSearch, Link, LinkKind, MutateBatch, NodeListQuery, NodeQuery,
-    OntologyDocument, ProjectionDefinition, PutVector, QueryOrder, Source, SupersessionCause,
-    TemporalConstraint, VectorSearch, VectorSpace,
+    HybridWeights, LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument,
+    ProjectionDefinition, PutVector, QueryOrder, Source, SupersessionCause, TemporalConstraint,
+    VectorSearch, VectorSpace,
 };
 use serde_json::json;
 
@@ -180,7 +180,7 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
 }
 
 #[tokio::test]
-async fn mutate_batch_encodes_all_operations_and_decodes_results() {
+async fn apply_batch_encodes_all_operations_and_decodes_results() {
     let mock = Mock::start(vec![Reply::json(
         200,
         &json!({
@@ -203,7 +203,7 @@ async fn mutate_batch_encodes_all_operations_and_decodes_results() {
     .await;
     let c = client(&mock);
 
-    let batch = MutateBatch::new([
+    let batch = ApplyBatch::new([
         BatchOp::add_node(
             BatchAddNode::new("person")
                 .ref_id("a")
@@ -230,7 +230,7 @@ async fn mutate_batch_encodes_all_operations_and_decodes_results() {
     .idempotency_key("k1")
     .session_key("s1");
 
-    let out = c.graphs().mutate("g", &batch).await.unwrap();
+    let out = c.graphs().apply("g", &batch).await.unwrap();
     assert_eq!(out.revision, 4);
     assert!(!out.idempotent_replay);
     assert!(matches!(

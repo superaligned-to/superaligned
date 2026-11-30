@@ -2,7 +2,7 @@
 //!
 //! All reads and writes stay strictly within `community_runs`,
 //! `community_levels`, and `community_memberships`; canonical `nodes` and
-//! `edges` are never mutated here.
+//! `edges` are never applied here.
 
 use tokio_postgres::types::ToSql;
 

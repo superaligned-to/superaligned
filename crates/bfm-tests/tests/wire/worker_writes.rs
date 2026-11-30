@@ -66,14 +66,14 @@ async fn req(
 }
 
 #[tokio::test]
-async fn a_worker_writes_turns_sources_and_aliases_through_mutate() {
+async fn a_worker_writes_turns_sources_and_aliases_through_apply() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
-    let (status, mutated) = req(
+    let (status, applied) = req(
         port,
         "POST",
-        "/v1/graphs/default/mutate",
+        "/v1/graphs/default/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "t0", "type": "turn", "properties": {
@@ -93,10 +93,10 @@ async fn a_worker_writes_turns_sources_and_aliases_through_mutate() {
         None,
     )
     .await;
-    assert_eq!(status, 200, "{mutated:?}");
-    let mem_id = mutated["results"][2]["id"]
+    assert_eq!(status, 200, "{applied:?}");
+    let mem_id = applied["results"][2]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("memory id: {mutated}"))
+        .unwrap_or_else(|| panic!("memory id: {applied}"))
         .to_owned();
 
     let (status, rec) = req(
@@ -253,7 +253,7 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     let (st, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha_s/mutate",
+        "/v1/graphs/alpha_s/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "note"}]})),
         Some(reader_secret),
     )
@@ -262,7 +262,7 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     let (st, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha_s/mutate",
+        "/v1/graphs/alpha_s/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "note"}]})),
         Some(writer_secret),
     )
@@ -282,7 +282,7 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     let (st, written, _) = req_with_headers(
         port,
         "POST",
-        "/v1/graphs/alpha_s/mutate",
+        "/v1/graphs/alpha_s/apply",
         Some(&json!({
             "operations": [{
                 "op": "write",
@@ -407,7 +407,7 @@ async fn local_auth_mode_accepts_on_behalf_of_header() {
     let (st, written, _) = req_with_headers(
         port,
         "POST",
-        "/v1/graphs/default/mutate",
+        "/v1/graphs/default/apply",
         Some(&json!({
             "operations": [{
                 "op": "write",

@@ -6,7 +6,7 @@
 harness ──ACLP──▶ bfm-worker ──HTTP API──▶ bfm engine
                     │  recall on input.submitted
                     │  session buffer + spool
-                    └─ extract (passthrough | openai | harness CLI) ─▶ mutate
+                    └─ extract (passthrough | openai | harness CLI) ─▶ apply
 ```
 
 ## Run

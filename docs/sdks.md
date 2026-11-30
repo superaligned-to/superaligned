@@ -14,7 +14,7 @@ For Rust applications that want to embed the graph engine in-process without run
 
 - **Graph catalog**: `list`, `create` (with ontology binding), `get`, `delete`.
 - **Nodes and edges**: `list_nodes` / `nodes.list`, `get_node` / `nodes.get`, `erase_node` / `nodes.erase` (`DELETE /v1/graphs/{graph}/nodes/{id}`), `list_edges` / `edges.list`, `get_edge` / `edges.get`.
-- **Atomic mutation batches**: `mutate` (`POST /v1/graphs/{graph}/mutate`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
+- **Atomic apply batches**: `apply` (`POST /v1/graphs/{graph}/apply`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
 - **Vectors & search**: `put_vector` / `nodes.putVector`, `search_vectors` / `vectors.search`, `search_lexical` / `search.lexical`, `search_hybrid` / `search.hybrid`, and structured `query`.
 - **Ontologies**: JSON `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
 - **Projections**: `list`, `put`, `get`, `delete`, `versions`, `resolve`.
@@ -26,7 +26,7 @@ For Rust applications that want to embed the graph engine in-process without run
 
 ```rust
 use bfm::{
-    BatchOp, BatchWrite, Client, CreateGraph, GraphTraverse, LexicalSearch, MutateBatch,
+    BatchOp, BatchWrite, Client, CreateGraph, GraphTraverse, LexicalSearch, ApplyBatch,
     NodeListQuery, Recall,
 };
 
@@ -36,7 +36,7 @@ async fn main() -> Result<(), bfm::Error> {
     let g = bfm.graphs();
 
     let _ = g.create(&CreateGraph::new("orbit")).await?;
-    let batch = MutateBatch::new([
+    let batch = ApplyBatch::new([
         BatchOp::write(
             BatchWrite::new("Orbit stores everything in PostgreSQL 18.", "decision")
                 .entity_ref("project:orbit"),
@@ -48,7 +48,7 @@ async fn main() -> Result<(), bfm::Error> {
     ])
     .idempotency_key("orbit-seed-1");
 
-    let committed = g.mutate("orbit", &batch).await?;
+    let committed = g.apply("orbit", &batch).await?;
     let rev = committed.revision;
 
     let hits = g.search_lexical("orbit", &LexicalSearch::new("Orbit Coolify")).await?;
@@ -79,7 +79,7 @@ const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787" })
 
 await runPromise(bfm.graphs.create({ name: "orbit", ontology: "default" }));
 const committed = await runPromise(
-  bfm.graphs.mutate("orbit", {
+  bfm.graphs.apply("orbit", {
     idempotency_key: "orbit-seed-1",
     operations: [
       {
@@ -119,7 +119,7 @@ from bfm import Client
 
 with Client("http://127.0.0.1:8787") as bfm:
     bfm.graphs.create("orbit", ontology="default")
-    committed = bfm.graphs.mutate(
+    committed = bfm.graphs.apply(
         "orbit",
         [
             {

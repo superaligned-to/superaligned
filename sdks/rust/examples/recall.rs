@@ -2,7 +2,7 @@
 
 #![expect(clippy::print_stdout, reason = "an example prints its result")]
 
-use bfm::{BatchOp, BatchWrite, Client, MutateBatch, Recall};
+use bfm::{ApplyBatch, BatchOp, BatchWrite, Client, Recall};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
@@ -10,9 +10,9 @@ async fn main() -> Result<(), bfm::Error> {
 
     client
         .graphs()
-        .mutate(
+        .apply(
             "default",
-            &MutateBatch::new([BatchOp::write(BatchWrite::new(
+            &ApplyBatch::new([BatchOp::write(BatchWrite::new(
                 "Use PostgreSQL for the project datastore.",
                 "decision",
             ))]),

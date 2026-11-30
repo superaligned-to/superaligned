@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 //! End-to-end integration tests: storing ontologies as graphs, compiling to
-//! cached vocabularies, validating mutation batches, tri-state graph creation,
+//! cached vocabularies, validating apply batches, tri-state graph creation,
 //! boot import, JSON import/export and provenance stamping.
 
 use std::sync::Arc;
@@ -16,8 +16,8 @@ use bfm_engine::core::ontology::{
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 use bfm_engine::service::service::{
-    BatchAddEdgeOp, BatchAddNodeOp, BatchMutation, BatchOpResult, BatchWriteOp, GraphServices,
-    MutationBatchRequest, ServiceDeps,
+    ApplyRequest, BatchAddEdgeOp, BatchAddNodeOp, BatchOp, BatchOpResult, BatchWriteOp,
+    GraphServices, ServiceDeps,
 };
 use bfm_engine::store::postgres::Graphs;
 use bfm_tests::temp_dir;
@@ -63,7 +63,7 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(onto_row.ontology_ref, GraphOntology::Metamodel);
 
-    // 2. Import v1 ontology via JSON (goes through mutation batch -> nodes/edges, revisions, provenance).
+    // 2. Import v1 ontology via JSON (goes through apply batch -> nodes/edges, revisions, provenance).
     let v1_doc = doc(json!({
         "name": "team",
         "node_types": [
@@ -166,21 +166,21 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         .unwrap_or_else(|| panic!("employee node_type missing"));
 
     let cycle_err = onto_svc
-        .mutate_batch(
+        .apply_batch(
             Some(
                 onto_access
                     .permit::<Write>(&onto_gn)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
-                operations: vec![BatchMutation::AddEdge(BatchAddEdgeOp {
+            &ApplyRequest {
+                operations: vec![BatchOp::AddEdge(BatchAddEdgeOp {
                     kind: META_EXTENDS.to_owned(),
                     from: person_node_id.clone(),
                     to: employee_node_id.clone(),
                     ..BatchAddEdgeOp::default()
                 })],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await
@@ -249,40 +249,37 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 
     // Valid batch: employee (subtype of person) -> works_at -> company, plus a memory record.
     let ok_out = svc_a
-        .mutate_batch(
+        .apply_batch(
             Some(
                 acc_a
                     .permit::<Write>(&gn_a)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 operations: vec![
-                    BatchMutation::AddNode(BatchAddNodeOp {
+                    BatchOp::AddNode(BatchAddNodeOp {
                         ref_id: Some("ada".to_owned()),
                         kind: "employee".to_owned(),
                         properties: props(json!({"name": "Ada", "level": 5})),
                         ..BatchAddNodeOp::default()
                     }),
-                    BatchMutation::AddNode(BatchAddNodeOp {
+                    BatchOp::AddNode(BatchAddNodeOp {
                         ref_id: Some("acme".to_owned()),
                         kind: "company".to_owned(),
                         properties: props(json!({"name": "Acme"})),
                         ..BatchAddNodeOp::default()
                     }),
-                    BatchMutation::AddEdge(BatchAddEdgeOp {
+                    BatchOp::AddEdge(BatchAddEdgeOp {
                         kind: "works_at".to_owned(),
                         from: "ada".to_owned(),
                         to: "acme".to_owned(),
                         properties: props(json!({"since": "2024-01-01T00:00:00Z"})),
                         ..BatchAddEdgeOp::default()
                     }),
-                    BatchMutation::Write(BatchWriteOp::new(
-                        "Ada leads platform engineering.",
-                        "fact",
-                    )),
+                    BatchOp::Write(BatchWriteOp::new("Ada leads platform engineering.", "fact")),
                 ],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await
@@ -336,20 +333,20 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 
     // Invalid: unknown node type
     let bad_type = svc_a
-        .mutate_batch(
+        .apply_batch(
             Some(
                 acc_a
                     .permit::<Write>(&gn_a)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
-                operations: vec![BatchMutation::AddNode(BatchAddNodeOp {
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
                     kind: "spaceship".to_owned(),
                     properties: props(json!({"name": "Enterprise"})),
                     ..BatchAddNodeOp::default()
                 })],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await
@@ -361,20 +358,20 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 
     // Invalid: wrong property type (level expects integer, got string)
     let bad_prop = svc_a
-        .mutate_batch(
+        .apply_batch(
             Some(
                 acc_a
                     .permit::<Write>(&gn_a)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
-                operations: vec![BatchMutation::AddNode(BatchAddNodeOp {
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
                     kind: "employee".to_owned(),
                     properties: props(json!({"name": "Bob", "level": "senior"})),
                     ..BatchAddNodeOp::default()
                 })],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await
@@ -386,21 +383,21 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 
     // Invalid: domain/range violation (company -> works_at -> employee)
     let bad_domain = svc_a
-        .mutate_batch(
+        .apply_batch(
             Some(
                 acc_a
                     .permit::<Write>(&gn_a)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
-                operations: vec![BatchMutation::AddEdge(BatchAddEdgeOp {
+            &ApplyRequest {
+                operations: vec![BatchOp::AddEdge(BatchAddEdgeOp {
                     kind: "works_at".to_owned(),
                     from: acme_id,
                     to: ada_id,
                     ..BatchAddEdgeOp::default()
                 })],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await
@@ -473,20 +470,20 @@ async fn tri_state_graph_creation_and_boot_import() {
         .unwrap_or_else(|e| panic!("{e}"));
     let (free_acc, free_gn) = access_for("freeform");
     free_svc
-        .mutate_batch(
+        .apply_batch(
             Some(
                 free_acc
                     .permit::<Write>(&free_gn)
                     .unwrap_or_else(|e| panic!("{e}")),
             ),
             None,
-            &MutationBatchRequest {
-                operations: vec![BatchMutation::AddNode(BatchAddNodeOp {
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
                     kind: "any_custom_type".to_owned(),
                     properties: props(json!({"anything": 123})),
                     ..BatchAddNodeOp::default()
                 })],
-                ..MutationBatchRequest::default()
+                ..ApplyRequest::default()
             },
         )
         .await

@@ -5,7 +5,7 @@ from bfm import AsyncClient
 
 async def main() -> None:
     async with AsyncClient("http://127.0.0.1:8787") as client:
-        await client.graphs.mutate(
+        await client.graphs.apply(
             "default",
             [
                 {

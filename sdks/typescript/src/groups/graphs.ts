@@ -3,6 +3,8 @@ import type { RequestOptions, Settings } from '../config.ts'
 import type { BfmError } from '../errors.ts'
 import { OPERATIONS } from '../operations.ts'
 import {
+  ApplyBatchRequest,
+  ApplyBatchResponse,
   CreateGraphRequest,
   EdgeList,
   GraphDeleted,
@@ -19,8 +21,6 @@ import {
   GraphTraverseResponse,
   HybridSearchRequest,
   LexicalSearchRequest,
-  MutateBatchRequest,
-  MutateBatchResponse,
   NodeErased,
   NodeList,
   NodeQueryRequest,
@@ -153,20 +153,20 @@ export const graphs = (settings: Settings) => {
         opts,
       ),
 
-    mutate: (
+    apply: (
       graph: string,
-      input: MutateBatchRequest,
+      input: ApplyBatchRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<MutateBatchResponse, BfmError> =>
-      validated(MutateBatchRequest, input, 'mutate batch').pipe(
+    ): Effect.Effect<ApplyBatchResponse, BfmError> =>
+      validated(ApplyBatchRequest, input, 'apply batch').pipe(
         Effect.flatMap((body) =>
           call(
             settings,
             {
-              op: OPERATIONS.graphsMutate,
-              path: graphPathOf(OPERATIONS.graphsMutate, graph),
+              op: OPERATIONS.graphsApply,
+              path: graphPathOf(OPERATIONS.graphsApply, graph),
               body,
-              response: MutateBatchResponse,
+              response: ApplyBatchResponse,
             },
             opts,
           ),

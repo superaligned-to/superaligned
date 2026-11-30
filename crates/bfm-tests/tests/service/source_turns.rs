@@ -1,7 +1,6 @@
 use bfm_engine::memory::service::RecallIn;
 use bfm_engine::service::service::{
-    BatchAddEdgeOp, BatchAddNodeOp, BatchMutation, BatchOpResult, BatchWriteOp, Clock,
-    MutationBatchRequest,
+    ApplyRequest, BatchAddEdgeOp, BatchAddNodeOp, BatchOp, BatchOpResult, BatchWriteOp, Clock,
 };
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
@@ -17,7 +16,7 @@ async fn open(dir: &std::path::Path) -> Bench {
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn turn(i: usize, text: &str) -> BatchMutation {
+fn turn(i: usize, text: &str) -> BatchOp {
     let props = json!({
         "session": "s1",
         "role": "user",
@@ -27,7 +26,7 @@ fn turn(i: usize, text: &str) -> BatchMutation {
     let Value::Object(properties) = props else {
         unreachable!()
     };
-    BatchMutation::AddNode(BatchAddNodeOp {
+    BatchOp::AddNode(BatchAddNodeOp {
         ref_id: Some(format!("t{i}")),
         kind: "turn".to_owned(),
         properties,
@@ -35,8 +34,8 @@ fn turn(i: usize, text: &str) -> BatchMutation {
     })
 }
 
-fn source(from: &str, to: &str) -> BatchMutation {
-    BatchMutation::AddEdge(BatchAddEdgeOp {
+fn source(from: &str, to: &str) -> BatchOp {
+    BatchOp::AddEdge(BatchAddEdgeOp {
         kind: "source".to_owned(),
         from: from.to_owned(),
         to: to.to_owned(),
@@ -45,15 +44,15 @@ fn source(from: &str, to: &str) -> BatchMutation {
     })
 }
 
-async fn mutate(bench: &Bench, operations: Vec<BatchMutation>) -> Vec<BatchOpResult> {
+async fn apply(bench: &Bench, operations: Vec<BatchOp>) -> Vec<BatchOpResult> {
     let access = bench.access();
     let graph = bench.graph();
     bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 operations,
                 ..Default::default()
             },
@@ -82,14 +81,14 @@ async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
 async fn seed(bench: &Bench) -> String {
     let mut w = BatchWriteOp::new("The zeppelin hangar opens at nine", "fact");
     w.ref_id = Some("m".to_owned());
-    let results = mutate(
+    let results = apply(
         bench,
         vec![
             turn(0, "Dana: did the deploy go out?"),
             turn(1, "Raj: yes the zeppelin hangar opens at nine"),
             turn(2, "Dana: great, thanks"),
             turn(3, "Dana: lunch at noon?"),
-            BatchMutation::Write(w),
+            BatchOp::Write(w),
             source("m", "t1"),
         ],
     )

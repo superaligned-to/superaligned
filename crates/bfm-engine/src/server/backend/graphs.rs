@@ -6,9 +6,9 @@ use crate::core::types::SupersessionCause;
 use crate::service::embeddings::EmbeddingSpace;
 use crate::service::fault::Fault;
 use crate::service::service::{
-    BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,
-    BatchMutation, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp, BatchUpdateAttributesOp,
-    BatchWriteOp, MutationBatchRequest, WriteCondition,
+    ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
+    BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
+    BatchUpdateAttributesOp, BatchWriteOp, WriteCondition,
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
@@ -254,14 +254,14 @@ fn parse_write_condition(val: Option<&Value>) -> Result<WriteCondition, Fail> {
     }
 }
 
-fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutation, Fail> {
+fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchOp, Fail> {
     let ctx = format!("operations[{index}]");
     let obj = item
         .as_object()
         .ok_or_else(|| Fail::range(format!("{ctx}: must be an object")))?;
     let op = req_str(obj, "op", &ctx)?;
     match op {
-        "add_node" => Ok(BatchMutation::AddNode(BatchAddNodeOp {
+        "add_node" => Ok(BatchOp::AddNode(BatchAddNodeOp {
             ref_id: opt_str(obj, "ref_id")?,
             kind: req_str(obj, "type", &ctx)?.to_owned(),
             properties: opt_object(obj, "properties")?,
@@ -269,7 +269,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             invalid_at: opt_str(obj, "invalid_at")?,
             provenance: opt_object(obj, "provenance")?,
         })),
-        "set_node" => Ok(BatchMutation::SetNode(BatchSetNodeOp {
+        "set_node" => Ok(BatchOp::SetNode(BatchSetNodeOp {
             id: req_str(obj, "id", &ctx)?.to_owned(),
             kind: req_str(obj, "type", &ctx)?.to_owned(),
             properties: opt_object(obj, "properties")?,
@@ -277,20 +277,10 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             invalid_at: opt_str(obj, "invalid_at")?,
             provenance: opt_object(obj, "provenance")?,
         })),
-        "close_node" => Ok(BatchMutation::CloseNode(BatchCloseNodeOp {
+        "close_node" => Ok(BatchOp::CloseNode(BatchCloseNodeOp {
             id: req_str(obj, "id", &ctx)?.to_owned(),
         })),
-        "add_edge" => Ok(BatchMutation::AddEdge(BatchAddEdgeOp {
-            kind: req_str(obj, "type", &ctx)?.to_owned(),
-            from: req_str(obj, "from", &ctx)?.to_owned(),
-            to: req_str(obj, "to", &ctx)?.to_owned(),
-            properties: opt_object(obj, "properties")?,
-            valid_at: opt_str(obj, "valid_at")?,
-            invalid_at: opt_str(obj, "invalid_at")?,
-            provenance: opt_object(obj, "provenance")?,
-        })),
-        "set_edge" => Ok(BatchMutation::SetEdge(BatchSetEdgeOp {
-            id: req_str(obj, "id", &ctx)?.to_owned(),
+        "add_edge" => Ok(BatchOp::AddEdge(BatchAddEdgeOp {
             kind: req_str(obj, "type", &ctx)?.to_owned(),
             from: req_str(obj, "from", &ctx)?.to_owned(),
             to: req_str(obj, "to", &ctx)?.to_owned(),
@@ -299,7 +289,17 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             invalid_at: opt_str(obj, "invalid_at")?,
             provenance: opt_object(obj, "provenance")?,
         })),
-        "close_edge" => Ok(BatchMutation::CloseEdge(BatchCloseEdgeOp {
+        "set_edge" => Ok(BatchOp::SetEdge(BatchSetEdgeOp {
+            id: req_str(obj, "id", &ctx)?.to_owned(),
+            kind: req_str(obj, "type", &ctx)?.to_owned(),
+            from: req_str(obj, "from", &ctx)?.to_owned(),
+            to: req_str(obj, "to", &ctx)?.to_owned(),
+            properties: opt_object(obj, "properties")?,
+            valid_at: opt_str(obj, "valid_at")?,
+            invalid_at: opt_str(obj, "invalid_at")?,
+            provenance: opt_object(obj, "provenance")?,
+        })),
+        "close_edge" => Ok(BatchOp::CloseEdge(BatchCloseEdgeOp {
             id: req_str(obj, "id", &ctx)?.to_owned(),
         })),
         "write" => {
@@ -340,7 +340,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             w.links = obj.get("links").cloned().filter(|v| !v.is_null());
             w.agent = c.agent.cloned();
             w.condition = parse_write_condition(obj.get("condition"))?;
-            Ok(BatchMutation::Write(w))
+            Ok(BatchOp::Write(w))
         }
         "retract" => {
             let target_id = req_str(obj, "target_id", &ctx)?.to_owned();
@@ -348,7 +348,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 .unwrap_or(SupersessionCause::Direct);
             let mut r = BatchRetractOp::new(target_id, cause);
             r.reason = opt_str(obj, "reason")?;
-            Ok(BatchMutation::Retract(r))
+            Ok(BatchOp::Retract(r))
         }
         "add_links" => {
             let target_id = req_str(obj, "target_id", &ctx)?.to_owned();
@@ -357,10 +357,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 .filter(|v| v.is_array())
                 .cloned()
                 .ok_or_else(|| Fail::range(format!("{ctx}: links must be an array")))?;
-            Ok(BatchMutation::AddLinks(BatchAddLinksOp {
-                target_id,
-                links,
-            }))
+            Ok(BatchOp::AddLinks(BatchAddLinksOp { target_id, links }))
         }
         "update_attributes" => {
             let target_id = req_str(obj, "target_id", &ctx)?.to_owned();
@@ -369,7 +366,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 .filter(|v| v.is_object())
                 .cloned()
                 .ok_or_else(|| Fail::range(format!("{ctx}: patch must be an object")))?;
-            Ok(BatchMutation::UpdateAttributes(BatchUpdateAttributesOp {
+            Ok(BatchOp::UpdateAttributes(BatchUpdateAttributesOp {
                 target_id,
                 patch,
                 agent: c.agent.cloned(),
@@ -379,7 +376,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
     }
 }
 
-fn parse_mutate_request(c: &Call<'_>) -> Result<MutationBatchRequest, Fail> {
+fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
     let body = c
         .body
         .as_object()
@@ -392,7 +389,7 @@ fn parse_mutate_request(c: &Call<'_>) -> Result<MutationBatchRequest, Fail> {
     for (idx, item) in raw_ops.iter().enumerate() {
         operations.push(parse_batch_op(item, idx, c)?);
     }
-    Ok(MutationBatchRequest {
+    Ok(ApplyRequest {
         idempotency_key: opt_str(body, "idempotency_key")?,
         session_key: opt_str(body, "session_key")?,
         operations,
@@ -706,14 +703,14 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
-        "POST /v1/graphs/{graph}/mutate" => {
+        "POST /v1/graphs/{graph}/apply" => {
             async {
                 let write = c.permit::<Write>()?;
                 let lifecycle = c.permit::<Lifecycle>().ok();
-                let req = parse_mutate_request(c)?;
+                let req = parse_apply_request(c)?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let outcome = svc
-                    .mutate_batch(Some(write), lifecycle, &req)
+                    .apply_batch(Some(write), lifecycle, &req)
                     .await
                     .map_err(fault)?;
                 let rev = svc

@@ -165,11 +165,11 @@ def test_nodes_edges_and_as_of_parameters(kind):
     assert edge.to == "n2"
 
 
-def test_mutate_vectors_search_and_query(kind):
+def test_apply_vectors_search_and_query(kind):
     mut, seen_mut = run(
         kind,
         json_reply({"revision": 4, "idempotent_replay": False, "results": [{"id": "n1"}]}),
-        lambda c: c.graphs.mutate(
+        lambda c: c.graphs.apply(
             "team",
             [{"op": "upsert_node", "type": "person", "id": "n1"}],
             idempotency_key="idem-1",

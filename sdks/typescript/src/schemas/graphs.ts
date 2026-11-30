@@ -95,19 +95,19 @@ export const EdgeList = Schema.Struct({
 })
 export type EdgeList = typeof EdgeList.Type
 
-export const MutateBatchRequest = Schema.Struct({
+export const ApplyBatchRequest = Schema.Struct({
   idempotency_key: Schema.optionalKey(Schema.String),
   session_key: Schema.optionalKey(Schema.String),
   operations: Schema.Array(jsonObject).check(Schema.isMinLength(1)),
 })
-export type MutateBatchRequest = typeof MutateBatchRequest.Type
+export type ApplyBatchRequest = typeof ApplyBatchRequest.Type
 
-export const MutateBatchResponse = Schema.Struct({
+export const ApplyBatchResponse = Schema.Struct({
   revision: Schema.Int,
   idempotent_replay: Schema.Boolean,
   results: Schema.Array(jsonObject),
 })
-export type MutateBatchResponse = typeof MutateBatchResponse.Type
+export type ApplyBatchResponse = typeof ApplyBatchResponse.Type
 
 export const PutVectorRequest = Schema.Struct({
   space: Schema.Struct({

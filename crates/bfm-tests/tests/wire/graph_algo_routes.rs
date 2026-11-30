@@ -75,7 +75,7 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/algo_g/mutate",
+        "/v1/graphs/algo_g/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "a", "type": "entity", "valid_at": "2025-01-01T00:00:00Z"},
@@ -441,7 +441,7 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
     let (st, m2, _) = req(
         port,
         "POST",
-        "/v1/graphs/algo_g/mutate",
+        "/v1/graphs/algo_g/apply",
         Some(&json!({
             "operations": [
                 {"op": "close_node", "id": c}
@@ -583,7 +583,7 @@ async fn read_scopes_control_traversal_paths_and_pagerank_per_graph() {
     let (st, m, _) = req(
         port,
         "POST",
-        "/v1/graphs/graph_x/mutate",
+        "/v1/graphs/graph_x/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "n1", "type": "note"},

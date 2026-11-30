@@ -73,11 +73,11 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
         { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
       ],
     }
-    const written = await run(client.graphs.mutate('default', batch))
+    const written = await run(client.graphs.apply('default', batch))
     expect(written.idempotent_replay).toBe(false)
     const id = String(written.results[0]?.id ?? '')
     expect(id).not.toBe('')
-    expect((await run(client.graphs.mutate('default', batch))).idempotent_replay).toBe(true)
+    expect((await run(client.graphs.apply('default', batch))).idempotent_replay).toBe(true)
 
     const recall = await run(
       client.recalls.run({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
@@ -87,7 +87,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect(recall.memories?.some((m) => m.content.includes('PostgreSQL'))).toBe(true)
 
     const linked = await run(
-      client.graphs.mutate('default', {
+      client.graphs.apply('default', {
         operations: [
           {
             op: 'write',
@@ -149,8 +149,8 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect((await run(client.graphs.list())).graphs.map((g) => g.name)).toContain('data_ts')
     expect((await run(client.graphs.get('data_ts'))).name).toBe('data_ts')
 
-    const mutated = await run(
-      client.graphs.mutate(
+    const applied = await run(
+      client.graphs.apply(
         'data_ts',
         {
           operations: [
@@ -174,10 +174,10 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
         { onBehalfOf: 'tok-origin-ts' },
       ),
     )
-    const rev1 = mutated.revision
-    const nodeA = String(mutated.results[0]?.id ?? '')
-    const nodeB = String(mutated.results[1]?.id ?? '')
-    const edgeAB = String(mutated.results[2]?.id ?? '')
+    const rev1 = applied.revision
+    const nodeA = String(applied.results[0]?.id ?? '')
+    const nodeB = String(applied.results[1]?.id ?? '')
+    const edgeAB = String(applied.results[2]?.id ?? '')
 
     const fetchedA = await run(client.graphs.nodes.get('data_ts', nodeA, { revision: rev1 }))
     expect(
@@ -242,7 +242,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect((await run(client.graphs.projections.delete('data_ts', 'people'))).deleted).toBe(true)
 
     const memMut = await run(
-      client.graphs.mutate('data_ts', {
+      client.graphs.apply('data_ts', {
         operations: [
           {
             op: 'write',

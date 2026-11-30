@@ -120,7 +120,7 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     let (st, m1) = req(
         port,
         "POST",
-        "/v1/graphs/g_none/mutate",
+        "/v1/graphs/g_none/apply",
         Some(&json!({
             "operations": [
                 {
@@ -205,7 +205,7 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     let (st, m2) = req(
         port,
         "POST",
-        "/v1/graphs/g_none/mutate",
+        "/v1/graphs/g_none/apply",
         Some(&json!({
             "operations": [
                 {"op": "retract", "target_id": mem_backup_id, "cause": "direct", "reason": "stale"},
@@ -571,10 +571,10 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
     .await;
     assert_eq!(st, 201);
 
-    let (st, mutated) = req(
+    let (st, applied) = req(
         port,
         "POST",
-        "/v1/graphs/g_embed/mutate",
+        "/v1/graphs/g_embed/apply",
         Some(&json!({
             "operations": [
                 {
@@ -600,16 +600,16 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
         None,
     )
     .await;
-    assert_eq!(st, 200, "{mutated}");
-    let id1 = mutated["results"][0]["id"]
+    assert_eq!(st, 200, "{applied}");
+    let id1 = applied["results"][0]["id"]
         .as_str()
         .unwrap_or("")
         .to_owned();
-    let id2 = mutated["results"][1]["id"]
+    let id2 = applied["results"][1]["id"]
         .as_str()
         .unwrap_or("")
         .to_owned();
-    let id3 = mutated["results"][2]["id"]
+    let id3 = applied["results"][2]["id"]
         .as_str()
         .unwrap_or("")
         .to_owned();
@@ -618,7 +618,7 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
     let (st, _) = req(
         port,
         "POST",
-        "/v1/graphs/g_embed/mutate",
+        "/v1/graphs/g_embed/apply",
         Some(&json!({
             "operations": [{"op": "retract", "target_id": id3, "cause": "direct"}]
         })),
@@ -818,7 +818,7 @@ async fn search_and_query_enforce_per_graph_read_scopes() {
     let (st, mut_res) = req(
         port,
         "POST",
-        "/v1/graphs/graph_x/mutate",
+        "/v1/graphs/graph_x/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "type": "note", "properties": {"title": "scoped cobalt note"}}

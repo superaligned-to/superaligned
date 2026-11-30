@@ -175,8 +175,8 @@ const ROUTE_TOOLS: [RouteTool; 27] = [
         &[],
     ),
     graph_route(
-        "graph_mutate",
-        "POST /v1/graphs/{graph}/mutate",
+        "graph_apply",
+        "POST /v1/graphs/{graph}/apply",
         None,
         &[],
         &["operations", "idempotency_key", "session_key"],
@@ -810,7 +810,7 @@ mod tests {
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert!(names_alpha.contains(&"graph_nodes_list"));
-        assert!(names_alpha.contains(&"graph_mutate"));
+        assert!(names_alpha.contains(&"graph_apply"));
         assert!(!names_alpha.contains(&"memory_list"));
         assert!(!names_alpha.contains(&"memory_write"));
         assert!(!names_alpha.contains(&"graph_node_erase"));

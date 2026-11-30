@@ -247,11 +247,11 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let got_alpha = call_ok(port, ALPHA_RW_TOK, "graph_get", json!({"graph": "alpha"})).await;
     assert_eq!(got_alpha["name"], "alpha");
 
-    // 2. Mutate batch & node/edge reads & vectors on `alpha`.
-    let mutated = call_ok(
+    // 2. Apply batch & node/edge reads & vectors on `alpha`.
+    let applied = call_ok(
         port,
         ALPHA_RW_TOK,
-        "graph_mutate",
+        "graph_apply",
         json!({
             "graph": "alpha",
             "idempotency_key": "seed-alpha-1",
@@ -299,22 +299,22 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
         }),
     )
     .await;
-    let results = mutated["results"]
+    let results = applied["results"]
         .as_array()
-        .unwrap_or_else(|| panic!("{mutated}"));
-    assert_eq!(results.len(), 5, "{mutated}");
+        .unwrap_or_else(|| panic!("{applied}"));
+    assert_eq!(results.len(), 5, "{applied}");
     let api_id = results[0]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("{mutated}"));
+        .unwrap_or_else(|| panic!("{applied}"));
     let db_id = results[1]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("{mutated}"));
+        .unwrap_or_else(|| panic!("{applied}"));
     let team_id = results[2]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("{mutated}"));
+        .unwrap_or_else(|| panic!("{applied}"));
     let dep_edge_id = results[3]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("{mutated}"));
+        .unwrap_or_else(|| panic!("{applied}"));
 
     let nodes = call_ok(
         port,
@@ -609,7 +609,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     assert!(names_alpha.contains(&"graph_search_lexical"));
     assert!(names_alpha.contains(&"graph_traverse"));
     assert!(!names_alpha.contains(&"memory_list"));
-    assert!(!names_alpha.contains(&"graph_mutate"));
+    assert!(!names_alpha.contains(&"graph_apply"));
     assert!(!names_alpha.contains(&"graph_ontology_import"));
     assert!(!names_alpha.contains(&"graph_node_erase"));
     assert!(!names_alpha.contains(&"graph_list"));
@@ -640,7 +640,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .collect();
     assert!(names_def_read.contains(&"graph_nodes_list"));
     assert!(names_def_read.contains(&"recall_run"));
-    for hidden in ["graph_mutate", "graph_list"] {
+    for hidden in ["graph_apply", "graph_list"] {
         assert!(
             !names_def_read.contains(&hidden),
             "{hidden}: {names_def_read:?}"
@@ -669,7 +669,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_write = call_err(
         port,
         ALPHA_READ_TOK,
-        "graph_mutate",
+        "graph_apply",
         json!({"graph": "alpha", "operations": [{"op": "add_node", "type": "note", "properties": {}}]}),
     )
     .await;
@@ -731,7 +731,7 @@ async fn mcp_bridge_carries_token_and_respects_scopes_end_to_end() {
 
     let stdin_lines = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "graph_mutate",
+            "name": "graph_apply",
             "arguments": {
                 "graph": "alpha",
                 "operations": [{

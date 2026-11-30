@@ -47,19 +47,19 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     let rev_before = svc.storage.memory_revision().await.unwrap();
 
     // Batch with op 1 = valid write, op 2 = retract non-existent id -> must roll back op 1.
-    let failing = MutationBatchRequest {
+    let failing = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
         operations: vec![
-            BatchMutation::Write(BatchWriteOp::new("should roll back", "fact")),
-            BatchMutation::Retract(BatchRetractOp::new(
+            BatchOp::Write(BatchWriteOp::new("should roll back", "fact")),
+            BatchOp::Retract(BatchRetractOp::new(
                 "mem-000000000000000000000000",
                 SupersessionCause::Correction,
             )),
         ],
     };
     let err = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             Some(lifecycle_permit(&access, &graph)),
             &failing,
@@ -80,16 +80,16 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     // Now run a valid batch with two writes -> commits atomically and advances revision.
     // Also reuse the same idempotency_key from the rolled-back batch to prove failed tx
     // did not record the idempotency marker.
-    let ok_batch = MutationBatchRequest {
+    let ok_batch = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
         operations: vec![
-            BatchMutation::Write(BatchWriteOp::new("first atomic fact", "fact")),
-            BatchMutation::Write(BatchWriteOp::new("second atomic fact", "fact")),
+            BatchOp::Write(BatchWriteOp::new("first atomic fact", "fact")),
+            BatchOp::Write(BatchWriteOp::new("second atomic fact", "fact")),
         ],
     };
     let outcome = svc
-        .mutate_batch(Some(write_permit(&access, &graph)), None, &ok_batch)
+        .apply_batch(Some(write_permit(&access, &graph)), None, &ok_batch)
         .await
         .unwrap();
     assert!(!outcome.idempotent_replay);
@@ -127,13 +127,13 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     w1.structured_attributes = Some(vec![("beverage".to_owned(), "tea".to_owned())]);
     w1.valid_at = Some("2026-05-01T00:00:00.000Z".to_owned());
 
-    let batch1 = MutationBatchRequest {
+    let batch1 = ApplyRequest {
         idempotency_key: Some("idem-key-1".to_owned()),
         session_key: None,
-        operations: vec![BatchMutation::Write(w1.clone())],
+        operations: vec![BatchOp::Write(w1.clone())],
     };
     let out1 = svc
-        .mutate_batch(Some(write_permit(&access, &graph)), None, &batch1)
+        .apply_batch(Some(write_permit(&access, &graph)), None, &batch1)
         .await
         .unwrap();
     assert!(!out1.idempotent_replay);
@@ -144,7 +144,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
 
     // Replaying with the same idempotency_key returns the cached outcome without writing.
     let replay = svc
-        .mutate_batch(Some(write_permit(&access, &graph)), None, &batch1)
+        .apply_batch(Some(write_permit(&access, &graph)), None, &batch1)
         .await
         .unwrap();
     assert!(replay.idempotent_replay);
@@ -155,13 +155,13 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     let mut w_dup = BatchWriteOp::new("Alice prefers tea", "preference");
     w_dup.condition = WriteCondition::IfAbsentByHash;
     let out_dup = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(w_dup)],
+                operations: vec![BatchOp::Write(w_dup)],
             },
         )
         .await
@@ -183,13 +183,13 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     };
 
     let out2 = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(w2)],
+                operations: vec![BatchOp::Write(w2)],
             },
         )
         .await
@@ -234,16 +234,16 @@ async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
     w2.valid_at = Some("2026-06-01T00:00:00.000Z".to_owned());
 
     let out = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
                 operations: vec![
-                    BatchMutation::Write(w1),
-                    BatchMutation::Write(w1_dup),
-                    BatchMutation::Write(w2),
+                    BatchOp::Write(w1),
+                    BatchOp::Write(w1_dup),
+                    BatchOp::Write(w2),
                 ],
             },
         )
@@ -276,16 +276,13 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     let graph = GraphName::default();
 
     let write_out = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(BatchWriteOp::new(
-                    "temporary claim",
-                    "fact",
-                ))],
+                operations: vec![BatchOp::Write(BatchWriteOp::new("temporary claim", "fact"))],
             },
         )
         .await
@@ -299,13 +296,13 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     let mut retract_op = BatchRetractOp::new(&target_id, SupersessionCause::Correction);
     retract_op.reason = Some("claim was false".to_owned());
     let forbidden = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Retract(retract_op.clone())],
+                operations: vec![BatchOp::Retract(retract_op.clone())],
             },
         )
         .await
@@ -366,13 +363,13 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
     let access = Access::full("tester");
     let graph = GraphName::default();
     let written = svc
-        .mutate_batch(
+        .apply_batch(
             Some(write_permit(&access, &graph)),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(BatchWriteOp::new("fact one", "fact"))],
+                operations: vec![BatchOp::Write(BatchWriteOp::new("fact one", "fact"))],
             },
         )
         .await

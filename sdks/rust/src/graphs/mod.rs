@@ -1,9 +1,9 @@
 //! Graph-scoped API (`/v1/graphs` and `/v1/graphs/{graph}/...`).
 
 mod algo;
+mod apply;
 mod communities;
 mod links;
-mod mutate;
 mod projections;
 mod types;
 
@@ -11,6 +11,10 @@ pub use algo::{
     DiscoveredPath, GraphDirection, GraphPageRank, GraphPageRankResponse, GraphPageRankScore,
     GraphPath, GraphPathResponse, GraphSeed, GraphTraversalHit, GraphTraversalTelemetry,
     GraphTraverse, GraphTraverseResponse,
+};
+pub use apply::{
+    ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,
+    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, SupersessionCause,
 };
 pub use communities::{
     CommunityEvent, CommunityEventKind, CommunityEvolution, CommunityEvolutionResponse,
@@ -20,10 +24,6 @@ pub use communities::{
     CommunityRunRecord, CommunitySummary,
 };
 pub use links::{Link, LinkKind, Source};
-pub use mutate::{
-    BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge, BatchSetNode,
-    BatchWrite, BatchWriteCondition, MutateBatch, MutateBatchResponse, SupersessionCause,
-};
 pub use projections::{
     ProjectionDefinition, ProjectionDeleted, ProjectionList, ProjectionRecord,
     ProjectionSubgraphEdge, ProjectionSubgraphNode, ProjectionVersions, ResolvedProjection,
@@ -51,7 +51,7 @@ pub struct Graphs<'a> {
 }
 
 impl Client {
-    /// Graph-scoped operations: graph catalog, nodes, edges, atomic batch mutations,
+    /// Graph-scoped operations: graph catalog, nodes, edges, atomic apply batches,
     /// search, structured query, ontology import/export, projections, communities,
     /// traversal, shortest paths, and Personalized PageRank.
     pub fn graphs(&self) -> Graphs<'_> {
@@ -226,19 +226,19 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Execute an atomic batch of graph mutations (`POST /v1/graphs/{graph}/mutate`).
+    /// Execute an atomic batch of graph operations (`POST /v1/graphs/{graph}/apply`).
     ///
     /// # Errors
     ///
     /// Returns an [`Error`] when the request fails, exceeds the 1 MB body limit, or
     /// the server refuses it.
-    pub async fn mutate(
+    pub async fn apply(
         &self,
         graph: &str,
-        batch: &MutateBatch,
-    ) -> Result<MutateBatchResponse, Error> {
+        batch: &ApplyBatch,
+    ) -> Result<ApplyBatchResponse, Error> {
         self.client
-            .send(Call::new(ops::GRAPHS_MUTATE).param(graph).json(batch)?)
+            .send(Call::new(ops::GRAPHS_APPLY).param(graph).json(batch)?)
             .await
     }
 

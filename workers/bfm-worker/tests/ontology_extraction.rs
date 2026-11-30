@@ -118,13 +118,13 @@ async fn spawn_engine(state: MultiOntologyEngine) -> String {
             ),
         )
         .route(
-            "/v1/graphs/{graph}/mutate",
+            "/v1/graphs/{graph}/apply",
             post(
                 |State(st): State<MultiOntologyEngine>,
                  Path(graph): Path<String>,
                  headers: HeaderMap,
                  Json(body): Json<Value>| async move {
-                    st.record("POST", format!("/v1/graphs/{graph}/mutate"), &headers, body);
+                    st.record("POST", format!("/v1/graphs/{graph}/apply"), &headers, body);
                     (
                         StatusCode::OK,
                         Json(json!({
@@ -480,16 +480,16 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
         .clone();
 
     assert!(calls.iter().all(|c| c.on_behalf_of.is_none()));
-    let ops_mutate = calls
+    let ops_apply = calls
         .iter()
-        .find(|c| c.method == "POST" && c.path == "/v1/graphs/ops/mutate")
-        .unwrap_or_else(|| panic!("expected POST /v1/graphs/ops/mutate"));
+        .find(|c| c.method == "POST" && c.path == "/v1/graphs/ops/apply")
+        .unwrap_or_else(|| panic!("expected POST /v1/graphs/ops/apply"));
     assert!(
         calls
             .iter()
             .any(|c| c.method == "GET" && c.path == "/v1/graphs/ops/ontology")
     );
-    let ops_arr = ops_mutate.body["operations"]
+    let ops_arr = ops_apply.body["operations"]
         .as_array()
         .unwrap_or_else(|| panic!("operations array"));
     assert!(
@@ -533,11 +533,11 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
     assert_eq!(turn["ref_id"], "turn");
     assert_eq!(turn["properties"]["session"], "inc-bridge");
 
-    let roadmap_mutate = calls
+    let roadmap_apply = calls
         .iter()
-        .find(|c| c.path == "/v1/graphs/roadmap/mutate")
-        .unwrap_or_else(|| panic!("expected POST /v1/graphs/roadmap/mutate"));
-    let rm_ops = roadmap_mutate.body["operations"]
+        .find(|c| c.path == "/v1/graphs/roadmap/apply")
+        .unwrap_or_else(|| panic!("expected POST /v1/graphs/roadmap/apply"));
+    let rm_ops = roadmap_apply.body["operations"]
         .as_array()
         .unwrap_or_else(|| panic!("roadmap operations array"));
     assert!(
@@ -558,22 +558,22 @@ async fn custom_non_memory_ontologies_ingest_transcripts_with_zero_code_changes(
 
     let turns = calls
         .iter()
-        .filter(|c| c.path.ends_with("/mutate"))
+        .filter(|c| c.path.ends_with("/apply"))
         .flat_map(|c| c.body["operations"].as_array().cloned().unwrap_or_default())
         .filter(|op| op["type"] == "turn")
         .count();
     assert_eq!(turns, 1, "only the ops ontology declares turns");
-    let doc_mutates: Vec<&EngineCall> = calls
+    let doc_applies: Vec<&EngineCall> = calls
         .iter()
         .filter(|c| {
-            c.path == "/v1/graphs/ops/mutate"
+            c.path == "/v1/graphs/ops/apply"
                 && c.body["operations"].as_array().is_some_and(|arr| {
                     arr.iter()
                         .any(|op| op.pointer("/provenance/source") == Some(&json!("document")))
                 })
         })
         .collect();
-    assert_eq!(doc_mutates.len(), 2);
+    assert_eq!(doc_applies.len(), 2);
 }
 
 #[tokio::test]
@@ -607,14 +607,14 @@ async fn a_hand_built_unit_goes_through_the_processor_unchanged() {
         .lock()
         .unwrap_or_else(|e| panic!("lock calls: {e}"))
         .clone();
-    let mutate = calls
+    let apply = calls
         .iter()
-        .find(|c| c.path == "/v1/graphs/ops/mutate")
-        .unwrap_or_else(|| panic!("expected mutate call"));
-    assert_eq!(mutate.body["operations"][0]["op"], "add_node");
-    assert_eq!(mutate.body["operations"][0]["type"], "incident");
+        .find(|c| c.path == "/v1/graphs/ops/apply")
+        .unwrap_or_else(|| panic!("expected apply call"));
+    assert_eq!(apply.body["operations"][0]["op"], "add_node");
+    assert_eq!(apply.body["operations"][0]["type"], "incident");
     assert_eq!(
-        mutate.body["operations"][0]["provenance"]["source"],
+        apply.body["operations"][0]["provenance"]["source"],
         "pagerduty"
     );
 }

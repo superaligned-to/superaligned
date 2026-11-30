@@ -39,7 +39,7 @@ impl Backend for Stub {
         Box::pin(async move {
             match call.key {
                 "GET /v1/health" => Ok(Out::Json(obj(vec![("status", s("ok"))]))),
-                "POST /v1/graphs/{graph}/mutate" => {
+                "POST /v1/graphs/{graph}/apply" => {
                     Ok(Out::Json(obj(vec![("echo", call.body.clone())])))
                 }
                 "DELETE /v1/graphs/{graph}/nodes/{id}" => {

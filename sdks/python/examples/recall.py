@@ -1,7 +1,7 @@
 from bfm import Client
 
 with Client("http://127.0.0.1:8787") as client:
-    client.graphs.mutate(
+    client.graphs.apply(
         "default",
         [
             {

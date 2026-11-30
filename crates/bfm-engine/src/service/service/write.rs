@@ -1,4 +1,4 @@
-//! Write helpers shared by the mutation batch path and screening gates.
+//! Write helpers shared by the apply batch path and screening gates.
 
 use crate::core::temporal::is_indexable;
 use crate::core::types::{MemoryFile, MemoryLink};

@@ -19,7 +19,7 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/alpha/mutate",
+        "/v1/graphs/alpha/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "type": "note", "properties": {"body": "ERASE_TARGET_V1"}},
@@ -38,7 +38,7 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         let (st, m, _) = req(
             port,
             "POST",
-            "/v1/graphs/alpha/mutate",
+            "/v1/graphs/alpha/apply",
             Some(&json!({
                 "operations": [
                     {"op": "set_node", "id": target_id, "type": "note", "properties": {"body": ver}}

@@ -9,6 +9,7 @@ from pydantic import AliasChoices, Field, JsonValue
 from ._base import GraphModel
 
 __all__ = [
+    "ApplyBatchResponse",
     "CommunityEventRecord",
     "CommunityEvolutionResponse",
     "CommunityEvolutionRunRef",
@@ -43,7 +44,6 @@ __all__ = [
     "GraphTraversalTelemetry",
     "GraphTraverseResponse",
     "HybridWeights",
-    "MutateBatchResponse",
     "NodeErased",
     "NodeList",
     "OntologyDocument",
@@ -154,8 +154,8 @@ class EdgeList(GraphModel):
     edges: list[GraphEdgeRecord]
 
 
-class MutateBatchResponse(GraphModel):
-    """Result of executing an atomic mutation batch."""
+class ApplyBatchResponse(GraphModel):
+    """Result of executing an atomic batch of operations."""
 
     revision: int
     idempotent_replay: bool

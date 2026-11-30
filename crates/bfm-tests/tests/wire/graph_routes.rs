@@ -53,7 +53,7 @@ async fn req(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
+async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
@@ -169,7 +169,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/team_graph/mutate",
+        "/v1/graphs/team_graph/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "type": "alien", "properties": {"name": "Zorg"}}
@@ -184,7 +184,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/team_graph/mutate",
+        "/v1/graphs/team_graph/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "type": "person", "properties": {}}
@@ -195,7 +195,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 400);
 
-    // 4. Atomic mutation batch with ref_id, valid_at/invalid_at, and idempotency_key
+    // 4. Atomic apply batch with ref_id, valid_at/invalid_at, and idempotency_key
     let batch = json!({
         "idempotency_key": "batch-1",
         "operations": [
@@ -227,7 +227,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/team_graph/mutate",
+        "/v1/graphs/team_graph/apply",
         Some(&batch),
         None,
     )
@@ -247,7 +247,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     let (st, m1_replay, _) = req(
         port,
         "POST",
-        "/v1/graphs/team_graph/mutate",
+        "/v1/graphs/team_graph/apply",
         Some(&batch),
         None,
     )
@@ -260,7 +260,7 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     let (st, m2, _) = req(
         port,
         "POST",
-        "/v1/graphs/team_graph/mutate",
+        "/v1/graphs/team_graph/apply",
         Some(&json!({
             "operations": [
                 {
@@ -567,7 +567,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, m, _) = req(
         port,
         "POST",
-        "/v1/graphs/graph_x/mutate",
+        "/v1/graphs/graph_x/apply",
         Some(&json!({
             "operations": [{"op": "add_node", "type": "note", "properties": {"k": "v"}}]
         })),
@@ -602,7 +602,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/graph_y/mutate",
+        "/v1/graphs/graph_y/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "note"}]})),
         Some(graph_x_tok),
     )
@@ -649,7 +649,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/graph_x/mutate",
+        "/v1/graphs/graph_x/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "note"}]})),
         Some(read_only_tok),
     )
@@ -847,7 +847,7 @@ async fn put_vectors_rejects_configured_embedding_space_and_keeps_client_spaces_
     let (st, created, _) = req(
         port,
         "POST",
-        "/v1/graphs/default/mutate",
+        "/v1/graphs/default/apply",
         Some(&json!({
             "operations": [{"op": "write", "content": "Vector target node", "category": "decision"}]
         })),

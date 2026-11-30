@@ -90,11 +90,11 @@ def test_write_then_recall_round_trip(server):
                 "category": "decision",
             }
         ]
-        written = client.graphs.mutate("default", ops, idempotency_key="live-k1")
+        written = client.graphs.apply("default", ops, idempotency_key="live-k1")
         assert written.idempotent_replay is False
         mem_id = str(written.results[0]["id"])
         assert mem_id
-        repeat = client.graphs.mutate("default", ops, idempotency_key="live-k1")
+        repeat = client.graphs.apply("default", ops, idempotency_key="live-k1")
         assert repeat.idempotent_replay is True
         recall = client.recalls.run("Which datastore do we use?", with_memories=True, trace=True)
         assert "PostgreSQL" in recall.context
@@ -102,7 +102,7 @@ def test_write_then_recall_round_trip(server):
         assert mem_id in [m.id for m in recall.memories]
         assert recall.trace is not None
 
-        linked = client.graphs.mutate(
+        linked = client.graphs.apply(
             "default",
             [
                 {
@@ -120,7 +120,7 @@ def test_write_then_recall_round_trip(server):
 def test_the_async_client_round_trips_too(server):
     async def main() -> None:
         async with bfm.AsyncClient(server) as client:
-            written = await client.graphs.mutate(
+            written = await client.graphs.apply(
                 "default",
                 [{"op": "write", "content": "Deploys run on Fridays.", "category": "fact"}],
             )
@@ -178,7 +178,7 @@ def test_graph_api_routes_round_trip(server):
         assert "data_py" in [g.name for g in client.graphs.list().graphs]
         assert client.graphs.get("data_py").name == "data_py"
 
-        mutated = client.graphs.mutate(
+        applied = client.graphs.apply(
             "data_py",
             [
                 {
@@ -199,10 +199,10 @@ def test_graph_api_routes_round_trip(server):
             ],
             on_behalf_of="tok-origin-py",
         )
-        rev1 = mutated.revision
-        node_a = str(mutated.results[0]["id"])
-        node_b = str(mutated.results[1]["id"])
-        edge_ab = str(mutated.results[2]["id"])
+        rev1 = applied.revision
+        node_a = str(applied.results[0]["id"])
+        node_b = str(applied.results[1]["id"])
+        edge_ab = str(applied.results[2]["id"])
 
         fetched_a = client.graphs.get_node("data_py", node_a, revision=rev1)
         actor = fetched_a.provenance.get("actor")
@@ -258,7 +258,7 @@ def test_graph_api_routes_round_trip(server):
         assert len(client.graphs.resolve_projection("data_py", "people", revision=rev1).nodes) == 2
         assert client.graphs.delete_projection("data_py", "people").deleted is True
 
-        mem_mut = client.graphs.mutate(
+        mem_mut = client.graphs.apply(
             "data_py",
             [
                 {

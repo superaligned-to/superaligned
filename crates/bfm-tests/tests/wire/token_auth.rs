@@ -545,9 +545,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     for req in [
         get("/v1/graphs/default/nodes"),
         Req {
-            label: "POST /v1/graphs/default/mutate".to_owned(),
+            label: "POST /v1/graphs/default/apply".to_owned(),
             method: "POST",
-            target: "/v1/graphs/default/mutate".to_owned(),
+            target: "/v1/graphs/default/apply".to_owned(),
             kind: "application/json",
             body: json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]})
                 .to_string(),
@@ -564,9 +564,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         assert_eq!(res.status, 403, "{}: {}", req.label, res.body);
     }
     let mcp_write = rpc(
-        "graph_mutate",
+        "graph_apply",
         "tools/call",
-        json!({"name": "graph_mutate", "arguments": {"graph": "default", "operations": [{"op": "write", "content": "nope", "category": "fact"}]}}),
+        json!({"name": "graph_apply", "arguments": {"graph": "default", "operations": [{"op": "write", "content": "nope", "category": "fact"}]}}),
     );
     let mcp_res = send(port, &mcp_write, &bearer(other_secret)).await;
     let mcp_body: Value = serde_json::from_str(&mcp_res.body).unwrap_or(Value::Null);
@@ -593,9 +593,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         send(
             port,
             &Req {
-                label: "POST /v1/graphs/default/mutate".to_owned(),
+                label: "POST /v1/graphs/default/apply".to_owned(),
                 method: "POST",
-                target: "/v1/graphs/default/mutate".to_owned(),
+                target: "/v1/graphs/default/apply".to_owned(),
                 kind: "application/json",
                 body:
                     json!({"operations": [{"op": "write", "content": "nope", "category": "fact"}]})
@@ -612,9 +612,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     let write_res = send(
         port,
         &Req {
-            label: "POST /v1/graphs/default/mutate".to_owned(),
+            label: "POST /v1/graphs/default/apply".to_owned(),
             method: "POST",
-            target: "/v1/graphs/default/mutate".to_owned(),
+            target: "/v1/graphs/default/apply".to_owned(),
             kind: "application/json",
             body: json!({
                 "operations": [{

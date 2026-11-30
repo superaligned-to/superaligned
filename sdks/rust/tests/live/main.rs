@@ -8,11 +8,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use bfm::{
-    BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client, CreateGraph,
-    EdgeListQuery, ErrorKind, GraphOntologyInit, GraphPageRank, GraphPath, GraphTraverse,
-    GraphView, HybridSearch, LexicalSearch, Link, LinkKind, MutateBatch, NodeListQuery, NodeQuery,
-    OntologyDocument, ProjectionDefinition, PutVector, Recall, Source, TemporalConstraint,
-    VectorSearch, VectorSpace,
+    ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client,
+    CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphPageRank, GraphPath,
+    GraphTraverse, GraphView, HybridSearch, LexicalSearch, Link, LinkKind, NodeListQuery,
+    NodeQuery, OntologyDocument, ProjectionDefinition, PutVector, Recall, Source,
+    TemporalConstraint, VectorSearch, VectorSpace,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -96,13 +96,13 @@ async fn write_then_recall_against_a_real_server() {
     assert!(health.ok);
 
     let write = |content: &str| {
-        MutateBatch::new([BatchOp::write(
+        ApplyBatch::new([BatchOp::write(
             BatchWrite::new(content, "decision").entity_ref("project-db"),
         )])
     };
     let written = client
         .graphs()
-        .mutate(
+        .apply(
             "default",
             &write("Use PostgreSQL for the project datastore.").idempotency_key("k1"),
         )
@@ -117,7 +117,7 @@ async fn write_then_recall_against_a_real_server() {
 
     let again = client
         .graphs()
-        .mutate(
+        .apply(
             "default",
             &write("Use PostgreSQL for the project datastore.").idempotency_key("k1"),
         )
@@ -158,9 +158,9 @@ async fn write_then_recall_against_a_real_server() {
 
     let linked = client
         .graphs()
-        .mutate(
+        .apply(
             "default",
-            &MutateBatch::new([BatchOp::write(
+            &ApplyBatch::new([BatchOp::write(
                 BatchWrite::new("PostgreSQL was chosen for its JSON support.", "fact")
                     .source(
                         Source::new()
@@ -248,13 +248,13 @@ async fn graph_api_routes_work_against_a_real_server() {
     );
     assert_eq!(graphs.get("data_live").await.unwrap().name, "data_live");
 
-    // 3. Batch mutate + on-behalf-of attribution + revision history.
+    // 3. Batch apply + on-behalf-of attribution + revision history.
     let delegated = client.with_on_behalf_of("tok-origin-rs").unwrap();
     let batch1 = delegated
         .graphs()
-        .mutate(
+        .apply(
             "data_live",
-            &MutateBatch::new([
+            &ApplyBatch::new([
                 BatchOp::add_node(
                     BatchAddNode::new("person")
                         .ref_id("a")
@@ -445,9 +445,9 @@ async fn graph_api_routes_work_against_a_real_server() {
 
     // 6. Memory write.
     let mem_batch = graphs
-        .mutate(
+        .apply(
             "data_live",
-            &MutateBatch::new([BatchOp::write(
+            &ApplyBatch::new([BatchOp::write(
                 BatchWrite::new("Ada built the analytical engine.", "fact")
                     .session_key("sess-live")
                     .entity_ref("ada")

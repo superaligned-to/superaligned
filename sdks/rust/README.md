@@ -19,7 +19,7 @@ fits how your data arrives.
 about Orbit finds facts that never mention the word.
 
 ```rust,no_run
-use bfm::{BatchOp, BatchWrite, Client, MutateBatch, Recall};
+use bfm::{BatchOp, BatchWrite, Client, ApplyBatch, Recall};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
@@ -30,7 +30,7 @@ async fn main() -> Result<(), bfm::Error> {
         ("Orbit's deploys go through Coolify.", "fact"),
     ]
     .map(|(text, cat)| BatchOp::write(BatchWrite::new(text, cat).entity_ref("project:orbit")));
-    bfm.graphs().mutate("default", &MutateBatch::new(ops)).await?;
+    bfm.graphs().apply("default", &ApplyBatch::new(ops)).await?;
 
     let r = bfm
         .recalls()
@@ -49,7 +49,7 @@ memories. `BatchOp::add_links` adds links to a stored memory and
 `BatchOp::update_attributes` patches its attributes, in the same batch.
 
 ```rust,no_run
-use bfm::{BatchOp, BatchWrite, Client, Link, LinkKind, MutateBatch, Source};
+use bfm::{BatchOp, BatchWrite, Client, Link, LinkKind, ApplyBatch, Source};
 
 async fn cite(bfm: &Client, earlier: &str) -> Result<(), bfm::Error> {
     let w = BatchWrite::new("Orbit moved to PostgreSQL 18 for JSON indexing.", "decision")
@@ -58,7 +58,7 @@ async fn cite(bfm: &Client, earlier: &str) -> Result<(), bfm::Error> {
         .link(Link::relation("rests_on", earlier).weight(0.5));
     let res = bfm
         .graphs()
-        .mutate("default", &MutateBatch::new([BatchOp::write(w)]))
+        .apply("default", &ApplyBatch::new([BatchOp::write(w)]))
         .await?;
     println!("{:?}", res.results);
     Ok(())

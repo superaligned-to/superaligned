@@ -71,7 +71,7 @@ describe('client failures', () => {
     const bad: ReadonlyArray<Effect.Effect<unknown, BfmError>> = [
       c.health({ onBehalfOf: 'bad token' }),
       c.recalls.run({ prompt: 'x', limit: -1 }),
-      c.graphs.mutate('default', { operations: [] }),
+      c.graphs.apply('default', { operations: [] }),
       c.recalls.run({ prompt: 'x', budgetTokens: 0 }),
     ]
     for (const effect of bad) {

@@ -103,7 +103,7 @@ async fn community_runs_idempotent_hierarchy_evolution_erase_and_no_canonical_wr
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/cm_a/mutate",
+        "/v1/graphs/cm_a/apply",
         Some(&json!({"operations": ops})),
         None,
     )
@@ -234,11 +234,11 @@ async fn community_runs_idempotent_hierarchy_evolution_erase_and_no_canonical_wr
         Some(lvl_arr.len())
     );
 
-    // 5. Mutate graph: add a new isolated 2-node clique (p7, p8) -> new revision.
+    // 5. Apply graph: add a new isolated 2-node clique (p7, p8) -> new revision.
     let (st, m2, _) = req(
         port,
         "POST",
-        "/v1/graphs/cm_a/mutate",
+        "/v1/graphs/cm_a/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "p7", "type": "person", "properties": {"name": "P7"}},
@@ -623,7 +623,7 @@ async fn community_retrieval_expand_filter_weight_across_search_and_query() {
     let (st, m, _) = req(
         port,
         "POST",
-        "/v1/graphs/cm_ret/mutate",
+        "/v1/graphs/cm_ret/apply",
         Some(&json!({"operations": ops})),
         None,
     )
@@ -959,7 +959,7 @@ async fn community_retrieval_errors_and_per_graph_isolation() {
     let (st, m, _) = req(
         port,
         "POST",
-        "/v1/graphs/cm_iso_a/mutate",
+        "/v1/graphs/cm_iso_a/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "x1", "type": "doc", "properties": {"content": "alpha token"}},

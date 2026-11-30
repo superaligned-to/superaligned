@@ -123,7 +123,7 @@ pub const ROUTES: [Route; 36] = [
     erase("DELETE /v1/graphs/{graph}/nodes/{id}"),
     read("GET /v1/graphs/{graph}/edges"),
     read("GET /v1/graphs/{graph}/edges/{id}"),
-    write("POST /v1/graphs/{graph}/mutate"),
+    write("POST /v1/graphs/{graph}/apply"),
     write("PUT /v1/graphs/{graph}/nodes/{id}/vectors"),
     read("POST /v1/graphs/{graph}/vectors/search"),
     read("POST /v1/graphs/{graph}/search/lexical"),

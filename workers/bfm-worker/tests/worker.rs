@@ -28,7 +28,7 @@ fn record(calls: &Calls, path: String, body: Value) {
 }
 
 fn turns(calls: &Calls) -> Vec<Value> {
-    seen(calls, "/mutate")
+    seen(calls, "/apply")
         .iter()
         .flat_map(|b| b["operations"].as_array().cloned().unwrap_or_default())
         .filter(|op| op["type"] == "turn")
@@ -75,10 +75,10 @@ async fn engine() -> (String, Calls) {
             }),
         )
         .route(
-            "/v1/graphs/{graph}/mutate",
+            "/v1/graphs/{graph}/apply",
             post(
                 |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
-                    record(&c, format!("/v1/graphs/{g}/mutate"), b);
+                    record(&c, format!("/v1/graphs/{g}/apply"), b);
                     Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
                 },
             ),
@@ -195,7 +195,7 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     }
     let _ = live.client.flush().await;
 
-    assert!(until(|| seen(&calls, "/mutate").len() == 3).await);
+    assert!(until(|| seen(&calls, "/apply").len() == 3).await);
     let turns = turns(&calls);
     let texts: Vec<&str> = turns.iter().filter_map(|t| t["content"].as_str()).collect();
     assert_eq!(turns.len(), 3, "{turns:?}");
@@ -205,9 +205,9 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
         "tool: Write\nfile_path: src/gateway.rs\nstatus: success"
     );
     assert!(!texts.iter().any(|t| t.contains("secret")));
-    let mutate = &seen(&calls, "/v1/graphs/default/mutate")[0];
-    assert_eq!(mutate["operations"][0]["properties"]["workspace"], "atlas");
-    assert_eq!(mutate["operations"][1]["workspace"], "atlas");
+    let apply = &seen(&calls, "/v1/graphs/default/apply")[0];
+    assert_eq!(apply["operations"][0]["properties"]["workspace"], "atlas");
+    assert_eq!(apply["operations"][1]["workspace"], "atlas");
     assert!(until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.is_empty())).await);
 
     halt(live).await;
@@ -230,14 +230,14 @@ async fn buffered_turns_survive_a_restart_and_flush_when_idle() {
             .await
     );
     halt(live).await;
-    assert!(seen(&calls, "/mutate").is_empty());
+    assert!(seen(&calls, "/apply").is_empty());
 
     let b = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(b.pending(), 1);
     drop(b);
 
     let live = start(cfg(&url, &dir, Duration::from_millis(100))).await;
-    assert!(until(|| seen(&calls, "/mutate").len() == 1).await);
+    assert!(until(|| seen(&calls, "/apply").len() == 1).await);
     assert_eq!(
         turns(&calls)[0]["content"],
         "Release notes go in CHANGELOG.md."
@@ -267,7 +267,7 @@ async fn import_chunks_a_file_and_writes_it_without_turns() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(out, [format!("{path}: 1 chunk(s) written to ops")]);
     assert!(turns(&calls).is_empty());
-    let m = &seen(&calls, "/v1/graphs/ops/mutate")[0];
+    let m = &seen(&calls, "/v1/graphs/ops/apply")[0];
     assert_eq!(m["operations"][0]["document_ref"], path);
     assert_eq!(
         m["operations"][0]["content"],

@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>A deterministic, bitemporal knowledge graph engine on PostgreSQL.</b><br>
-  Named graphs, versioned ontologies, atomic mutations, and graph retrieval primitives.
+  Named graphs, versioned ontologies, atomic apply batches, and graph retrieval primitives.
 </p>
 
 <p align="center">
@@ -36,15 +36,15 @@
 
 BFM is deterministic graph storage and retrieval; model-driven extraction is an API client:
 
-1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (PostgreSQL with `pgvector`: `bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic mutation batches, and executes retrieval, traversal, projections, and community detection. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
+1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (PostgreSQL with `pgvector`: `bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic batch of operationses, and executes retrieval, traversal, projections, and community detection. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
 2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON definitions through `/v1/graphs/{graph}/ontology`.
 
-Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the reference extractor: a separate program on the public API that reads agent activity and writes through `/v1/graphs/{graph}/mutate`.
+Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the reference extractor: a separate program on the public API that reads agent activity and writes through `/v1/graphs/{graph}/apply`.
 
 ## What the engine provides
 
 - **Isolated named graphs.** `default` is created automatically, and `/v1/graphs` creates or drops additional graphs. Each graph has its own PostgreSQL schema, revision counter, ontology, vector spaces, projections, community runs, and per-graph token scopes.
-- **Atomic mutation batches.** `POST /v1/graphs/{graph}/mutate` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node and its vectors across all versions.
+- **Atomic apply batches.** `POST /v1/graphs/{graph}/apply` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node and its vectors across all versions.
 - **Bitemporal history.** Every mutation advances the graph `revision` (transaction time) and records `valid_at` / `invalid_at` (valid time). Reads, search, queries, projections, and graph algorithms accept `revision` and `as_of`.
 - **Retrieval and graph primitives.** Lexical search, vector search (server-embedded or caller-supplied vectors), weighted hybrid search, structured property queries, best-first traversal, shortest-path discovery, Personalized PageRank, named subgraph projections, derived Leiden community runs with evolution tracking, and token-budgeted recall (`POST /v1/recalls`).
 - **Model-free operation.** With embeddings left off (the default), BFM makes zero external model calls while serving every graph, search, query, traversal, projection, community, and keyword-recall endpoint.
@@ -104,7 +104,7 @@ export PATH="$PWD/target/release:$PATH"
 bfm init             # PostgreSQL in Docker, writes ~/.bfm/bfm.toml
 bfm serve            # engine on that PostgreSQL, no LLM required
 
-bfm graph mutate '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+bfm graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
 bfm recall "How do we ship Orbit?" --trace
 bfm tools            # every recall and graph command, the same set MCP clients get
 ```

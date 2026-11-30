@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use bfm::Client;
 use bfm::graphs::{
-    BatchAddEdge, BatchAddNode, BatchOp, BatchRetract, BatchSetNode, BatchWrite,
-    BatchWriteCondition, LexicalSearch, MutateBatch, SupersessionCause,
+    ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchRetract, BatchSetNode, BatchWrite,
+    BatchWriteCondition, LexicalSearch, SupersessionCause,
 };
 use serde_json::{Value, json};
 
@@ -192,13 +192,13 @@ impl Processor {
         }
 
         if !ops.is_empty() {
-            let batch = MutateBatch::new(ops)
+            let batch = ApplyBatch::new(ops)
                 .idempotency_key(format!("worker:{}:{}", graph, unit.observation_id))
                 .session_key(&unit.session_key);
             graphs
-                .mutate(graph, &batch)
+                .apply(graph, &batch)
                 .await
-                .map_err(|e| format!("mutate: {e}"))?;
+                .map_err(|e| format!("apply: {e}"))?;
         }
         Ok(())
     }

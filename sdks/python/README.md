@@ -22,7 +22,7 @@ Write a fact, then recall it with a prompt:
 from bfm import Client
 
 with Client("http://127.0.0.1:8787") as client:
-    client.graphs.mutate(
+    client.graphs.apply(
         "default",
         [
             {
@@ -53,7 +53,7 @@ from bfm import AsyncClient
 
 async def main() -> None:
     async with AsyncClient("http://127.0.0.1:8787") as client:
-        await client.graphs.mutate(
+        await client.graphs.apply(
             "default",
             [
                 {
@@ -77,9 +77,9 @@ asyncio.run(main())
 | --- | --- |
 | `client` | `health()` |
 | `client.recalls` | `run()`, `list()`, `iter()` |
-| `client.graphs` | Graph catalog CRUD, nodes, edges, `mutate()`, vectors, search, `query()`, ontology import/export, projections, `traverse()`, `paths()`, `pagerank()`, community runs |
+| `client.graphs` | Graph catalog CRUD, nodes, edges, `apply()`, vectors, search, `query()`, ontology import/export, projections, `traverse()`, `paths()`, `pagerank()`, community runs |
 
-`graphs.mutate()` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
+`graphs.apply()` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 
 Community detection lives on `client.graphs`: `create_community_run()`, `list_community_runs()`, `get_community_run()`, `delete_community_run()`, `cancel_community_run()`, `community_run_levels()`, `community_run_members()`, and `community_evolution()` between two runs.
 

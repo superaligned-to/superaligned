@@ -24,12 +24,12 @@ An agent with a shell and no MCP client gets the same tools from `bfm` itself. E
 bfm recall "How do we ship Orbit?" --with-memories
 bfm recall "How do we ship Orbit?" --trace          # seeds, graph walk, ranking, selection
 bfm graph search lexical "Orbit Coolify" --limit 5
-bfm graph mutate '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+bfm graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
 bfm graph query --type project --where '{"status":"active"}'
 bfm graph traverse mem-1,mem-2 --max-hops 2
 bfm graph node get mem-1
 bfm tools                                            # every command
-bfm graph mutate --help                              # its arguments
+bfm graph apply --help                              # its arguments
 ```
 
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `--graph` defaults to `default`.

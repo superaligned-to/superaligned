@@ -11,7 +11,7 @@
 //!
 //! Level 2 (Instance graphs):
 //! - Regular BFM graphs pinned to an `(ontology_graph, revision)`, or explicitly
-//!   schemaless (`none`). Every mutation batch is validated against the pinned
+//!   schemaless (`none`). Every apply batch is validated against the pinned
 //!   schema and stamps the ontology revision into version provenance.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

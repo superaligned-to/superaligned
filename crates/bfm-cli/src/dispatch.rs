@@ -15,7 +15,7 @@ pub fn usage() -> Vec<String> {
         "  install <harness>    register the bfm MCP server with an agent harness",
         "  doctor               check config, storage, embeddings, and MCP registration (--verify)",
         "  recall <prompt>      packed memory context for a prompt (--with-memories, --trace)",
-        "  graph <action>       mutate, search, query, traverse, and read a graph",
+        "  graph <action>       apply, search, query, traverse, and read a graph",
         "  tools                list every recall and graph command",
         "",
         "  --config <path>      config file (default ./bfm.toml, ~/.bfm/bfm.toml)",

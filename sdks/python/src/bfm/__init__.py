@@ -38,6 +38,7 @@ from ._models import (
     ScoredId,
 )
 from ._models_graphs import (
+    ApplyBatchResponse,
     CommunityEventRecord,
     CommunityEvolutionResponse,
     CommunityEvolutionRunRef,
@@ -72,7 +73,6 @@ from ._models_graphs import (
     GraphTraversalTelemetry,
     GraphTraverseResponse,
     HybridWeights,
-    MutateBatchResponse,
     NodeErased,
     NodeList,
     OntologyDocument,
@@ -98,6 +98,7 @@ from ._models_graphs import (
 __version__ = "0.2.0"
 
 __all__ = [
+    "ApplyBatchResponse",
     "AsyncClient",
     "BfmError",
     "BfmTimeoutError",
@@ -145,7 +146,6 @@ __all__ = [
     "IncludedMemory",
     "InternalError",
     "InvalidRequestError",
-    "MutateBatchResponse",
     "NodeErased",
     "NodeList",
     "NotFoundError",

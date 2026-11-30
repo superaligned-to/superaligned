@@ -71,7 +71,7 @@ async fn projections_version_isolate_and_resolve_deterministically_per_revision(
     let (st, m1, _) = req(
         port,
         "POST",
-        "/v1/graphs/proj_a/mutate",
+        "/v1/graphs/proj_a/apply",
         Some(&json!({
             "operations": [
                 {
@@ -122,7 +122,7 @@ async fn projections_version_isolate_and_resolve_deterministically_per_revision(
     let (st, m2, _) = req(
         port,
         "POST",
-        "/v1/graphs/proj_a/mutate",
+        "/v1/graphs/proj_a/apply",
         Some(&json!({
             "operations": [
                 {
@@ -560,7 +560,7 @@ async fn projection_resolve_omits_erased_nodes() {
     let (st, mut_res, _) = req(
         port,
         "POST",
-        "/v1/graphs/proj_sec/mutate",
+        "/v1/graphs/proj_sec/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "p1", "type": "person", "properties": {"name": "Ada"}},

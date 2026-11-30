@@ -206,11 +206,11 @@ async fn real_responses_match_their_documented_schemas() {
     let written = call(
         port,
         "POST",
-        "/v1/graphs/default/mutate",
+        "/v1/graphs/default/apply",
         Some(&json!({"operations": [{"op": "write", "content": "Use PostgreSQL for the project datastore.", "category": "decision"}]})),
     )
     .await;
-    run("POST /v1/graphs/{graph}/mutate", written, &d);
+    run("POST /v1/graphs/{graph}/apply", written, &d);
     run(
         "POST /v1/recalls",
         call(
@@ -285,10 +285,10 @@ async fn real_responses_match_their_documented_schemas() {
         call(port, "GET", "/v1/graphs/data_oapi", None).await,
         &d,
     );
-    let mutated = call(
+    let applied = call(
         port,
         "POST",
-        "/v1/graphs/data_oapi/mutate",
+        "/v1/graphs/data_oapi/apply",
         Some(&json!({
             "operations": [
                 {"op": "add_node", "ref_id": "a", "type": "person", "properties": {"name": "Ada"}},
@@ -298,20 +298,20 @@ async fn real_responses_match_their_documented_schemas() {
         })),
     )
     .await;
-    assert_eq!(mutated.status, 200, "{:?}", mutated.body);
-    let node_id = mutated.body["results"][0]["id"]
+    assert_eq!(applied.status, 200, "{:?}", applied.body);
+    let node_id = applied.body["results"][0]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("node id: {:?}", mutated.body))
+        .unwrap_or_else(|| panic!("node id: {:?}", applied.body))
         .to_owned();
-    let node_b_id = mutated.body["results"][1]["id"]
+    let node_b_id = applied.body["results"][1]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("node b id: {:?}", mutated.body))
+        .unwrap_or_else(|| panic!("node b id: {:?}", applied.body))
         .to_owned();
-    let edge_id = mutated.body["results"][2]["id"]
+    let edge_id = applied.body["results"][2]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("edge id: {:?}", mutated.body))
+        .unwrap_or_else(|| panic!("edge id: {:?}", applied.body))
         .to_owned();
-    run("POST /v1/graphs/{graph}/mutate", mutated, &d);
+    run("POST /v1/graphs/{graph}/apply", applied, &d);
     run(
         "GET /v1/graphs/{graph}/nodes",
         call(port, "GET", "/v1/graphs/data_oapi/nodes", None).await,
@@ -369,7 +369,7 @@ async fn real_responses_match_their_documented_schemas() {
     let mem_written = call(
         port,
         "POST",
-        "/v1/graphs/data_oapi/mutate",
+        "/v1/graphs/data_oapi/apply",
         Some(&json!({
             "operations": [{
                 "op": "write",

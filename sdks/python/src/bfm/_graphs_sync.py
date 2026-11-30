@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from ._core import Call, build_call, query_of
 from ._models_graphs import (
+    ApplyBatchResponse,
     CommunityEvolutionResponse,
     CommunityRunCancelled,
     CommunityRunDeleted,
@@ -30,7 +31,6 @@ from ._models_graphs import (
     GraphSeedWeighted,
     GraphTraverseResponse,
     HybridWeights,
-    MutateBatchResponse,
     NodeErased,
     NodeList,
     OntologyDocument,
@@ -47,6 +47,7 @@ from ._models_graphs import (
 )
 from ._requests import body
 from ._requests_graphs import (
+    ApplyBatchRequest,
     CommunityRunRequest,
     CreateGraphRequest,
     GraphPageRankRequest,
@@ -54,7 +55,6 @@ from ._requests_graphs import (
     GraphTraverseRequest,
     HybridSearchRequest,
     LexicalSearchRequest,
-    MutateBatchRequest,
     NodeQueryRequest,
     OntologyImportBody,
     PutProjectionRequest,
@@ -77,7 +77,7 @@ def _graph_path(graph: str, suffix: str = "") -> str:
 
 
 class Graphs:
-    """Manage graphs, nodes, edges, mutations, search, ontologies, projections, and algorithms."""
+    """Manage graphs, nodes, edges, batches, search, ontologies, projections, and algorithms."""
 
     def __init__(self, caller: _Caller) -> None:
         self._c = caller
@@ -259,7 +259,7 @@ class Graphs:
         )
         return self._c.call(call, timeout=timeout)
 
-    def mutate(
+    def apply(
         self,
         graph: str,
         operations: Sequence[Mapping[str, JsonValue]],
@@ -268,18 +268,18 @@ class Graphs:
         session_key: str | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
-    ) -> MutateBatchResponse:
-        """Execute an atomic batch of graph mutations."""
+    ) -> ApplyBatchResponse:
+        """Execute an atomic batch of graph operations."""
         payload = body(
-            MutateBatchRequest,
+            ApplyBatchRequest,
             idempotency_key=idempotency_key,
             session_key=session_key,
             operations=[dict(op) for op in operations],
         )
         call = build_call(
             "POST",
-            _graph_path(graph, "/mutate"),
-            MutateBatchResponse.model_validate_json,
+            _graph_path(graph, "/apply"),
+            ApplyBatchResponse.model_validate_json,
             body=payload,
             on_behalf_of=on_behalf_of,
         )

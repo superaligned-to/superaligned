@@ -53,7 +53,7 @@ pub(crate) const GRAPHS_EDGES_GET: Op = op(
     Verb::Get,
     "/v1/graphs/{graph}/edges/{id}",
 );
-pub(crate) const GRAPHS_MUTATE: Op = op("graphs.mutate", Verb::Post, "/v1/graphs/{graph}/mutate");
+pub(crate) const GRAPHS_APPLY: Op = op("graphs.apply", Verb::Post, "/v1/graphs/{graph}/apply");
 pub(crate) const GRAPHS_NODES_PUT_VECTOR: Op = op(
     "graphs.nodes.putVector",
     Verb::Put,
@@ -174,7 +174,7 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_NODES_ERASE,
     GRAPHS_EDGES_LIST,
     GRAPHS_EDGES_GET,
-    GRAPHS_MUTATE,
+    GRAPHS_APPLY,
     GRAPHS_NODES_PUT_VECTOR,
     GRAPHS_VECTORS_SEARCH,
     GRAPHS_SEARCH_LEXICAL,

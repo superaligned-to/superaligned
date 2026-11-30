@@ -23,10 +23,9 @@ mod write;
 pub use crate::service::fault::{Fault, ServiceCode};
 pub use agent::clamp;
 pub use batch::{
-    BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,
-    BatchMutation, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchWriteOp, MutationBatchOutcome, MutationBatchRequest,
-    WriteCondition,
+    ApplyOutcome, ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
+    BatchCloseNodeOp, BatchOp, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
+    BatchUpdateAttributesOp, BatchWriteOp, WriteCondition,
 };
 pub use clock::{Clock, MsFn, NowFn};
 pub use communities::{

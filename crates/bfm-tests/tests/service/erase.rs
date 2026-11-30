@@ -4,9 +4,7 @@ use bfm_engine::core::access::{
     Access, Actor, CatalogScopes, Erase, Grants, GraphName, Scope, Scopes,
 };
 use bfm_engine::core::temporal::iso_instant;
-use bfm_engine::service::service::{
-    BatchMutation, BatchOpResult, BatchWriteOp, Clock, MutationBatchRequest,
-};
+use bfm_engine::service::service::{ApplyRequest, BatchOp, BatchOpResult, BatchWriteOp, Clock};
 use bfm_engine::store::port::{MemoryPatch, StorageLike};
 use bfm_tests::recall_bench::open_bench;
 use bfm_tests::temp_dir;
@@ -45,13 +43,13 @@ async fn memory_service_erase_node_requires_erase_scope_and_leaves_tombstone() {
 
     let written = bench
         .svc
-        .mutate_batch(
+        .apply_batch(
             Some(full.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
-                operations: vec![BatchMutation::Write(BatchWriteOp::new(
+                operations: vec![BatchOp::Write(BatchWriteOp::new(
                     "sensitive fact to erase",
                     "fact",
                 ))],
@@ -156,13 +154,13 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
     let mut op = BatchWriteOp::new(&format!("Primary claim {secret}"), "fact");
     op.session_key = Some("s-erase".to_owned());
     let written = svc
-        .mutate_batch(
+        .apply_batch(
             Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
             None,
-            &MutationBatchRequest {
+            &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("s-erase".to_owned()),
-                operations: vec![BatchMutation::Write(op)],
+                operations: vec![BatchOp::Write(op)],
             },
         )
         .await

@@ -26,7 +26,7 @@ RECALL = {
 
 def server(request: httpx.Request) -> httpx.Response:
     route = (request.method, request.url.path)
-    if route == ("POST", "/v1/graphs/default/mutate"):
+    if route == ("POST", "/v1/graphs/default/apply"):
         written = {"type": "written", "id": "mem-1", "superseded_ids": []}
         reply = {"revision": 1, "idempotent_replay": False, "results": [written]}
         return httpx.Response(200, json=reply)

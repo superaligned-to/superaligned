@@ -68,7 +68,7 @@ def test_invalid_arguments_fail_before_anything_is_sent(kind):
     with pytest.raises(bfm.InvalidRequestError):
         run(kind, json_reply({}), lambda c: c.recalls.run("p", limit=-1))
     with pytest.raises(bfm.InvalidRequestError):
-        run(kind, json_reply({}), lambda c: c.graphs.mutate("default", []))
+        run(kind, json_reply({}), lambda c: c.graphs.apply("default", []))
 
 
 def test_a_request_over_the_size_limit_is_refused_before_sending(kind):

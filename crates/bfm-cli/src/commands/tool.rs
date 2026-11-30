@@ -400,7 +400,7 @@ mod tests {
             at(&["graph", "search-lexical"]),
             Some(("graph_search_lexical", 2))
         );
-        assert_eq!(at(&["graph_mutate"]), Some(("graph_mutate", 1)));
+        assert_eq!(at(&["graph_apply"]), Some(("graph_apply", 1)));
         assert_eq!(at(&["serve"]), None);
     }
 
@@ -465,7 +465,7 @@ mod tests {
         );
         assert_eq!(
             build(
-                "graph_mutate",
+                "graph_apply",
                 &[r#"[{"op":"write","content":"x","category":"fact"}]"#],
                 &[]
             ),

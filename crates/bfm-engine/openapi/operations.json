@@ -235,18 +235,18 @@
     },
     "errors": [400, 401, 403, 404]
   },
-  "POST /v1/graphs/{graph}/mutate": {
-    "operationId": "graphs.mutate",
+  "POST /v1/graphs/{graph}/apply": {
+    "operationId": "graphs.apply",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Execute an atomic batch of graph mutations",
+    "summary": "Execute an atomic batch of graph operations",
     "body": {
-      "ref": "MutateBatchRequest",
+      "ref": "ApplyBatchRequest",
       "required": true
     },
     "responses": {
       "200": {
-        "ref": "MutateBatchResponse"
+        "ref": "ApplyBatchResponse"
       }
     },
     "errors": [400, 401, 403, 404, 409, 413]

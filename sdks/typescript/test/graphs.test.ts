@@ -62,7 +62,7 @@ describe('graphs API', () => {
     expect(m.calls[2]?.url.pathname).toBe('/v1/graphs/team%2Fa')
   })
 
-  it('covers nodes, edges, mutate, vectors, search, and query with as_of and revision', async () => {
+  it('covers nodes, edges, apply, vectors, search, and query with as_of and revision', async () => {
     const node = { id: 'n1', type: 'person', properties: { name: 'Ada' }, provenance: {} }
     const edge = { id: 'e1', type: 'knows', from: 'n1', to: 'n2', properties: {}, provenance: {} }
     const hit = { id: 'n1', type: 'person', score: 0.9, lexical_rank: 1, vector_rank: 1, node }
@@ -84,7 +84,7 @@ describe('graphs API', () => {
       if (p.endsWith('/edges/e1')) {
         return json(edge)
       }
-      if (p.endsWith('/mutate')) {
+      if (p.endsWith('/apply')) {
         return json({
           revision: 2,
           idempotent_replay: false,
@@ -130,7 +130,7 @@ describe('graphs API', () => {
       c.graphs.edges.get('g', 'e1', { revision: 2, as_of: '2026-11-27T10:00:00Z' }),
     )
     const mut = await Effect.runPromise(
-      c.graphs.mutate('g', {
+      c.graphs.apply('g', {
         idempotency_key: 'k1',
         operations: [{ op: 'add_node', type: 'person', properties: { name: 'Ada' } }],
       }),

@@ -1,6 +1,6 @@
 # @superaligned/bfm
 
-TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Mutate graphs and recall with a prompt.
+TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Apply graphs and recall with a prompt.
 
 The package is not on npm yet. It needs Node 24 or newer and one runtime dependency, `effect`.
 
@@ -17,7 +17,7 @@ const program = Effect.gen(function* () {
     baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
   })
 
-  yield* bfm.graphs.mutate('default', {
+  yield* bfm.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
@@ -43,7 +43,7 @@ const bfm = await runPromise(
 )
 
 await runPromise(
-  bfm.graphs.mutate('default', {
+  bfm.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
@@ -102,13 +102,13 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group     | Methods                                                                                                                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `health`  | `health()`                                                                                                                                                       |
-| `recalls` | `run`                                                                                                                                                            |
-| `graphs`  | Catalog CRUD, `nodes`, `edges`, `mutate`, `vectors`, `search`, `query`, `ontology`, `projections`, `communities`, `corrections`, `traverse`, `paths`, `pagerank` |
+| Group     | Methods                                                                                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `health`  | `health()`                                                                                                                                                      |
+| `recalls` | `run`                                                                                                                                                           |
+| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `vectors`, `search`, `query`, `ontology`, `projections`, `communities`, `corrections`, `traverse`, `paths`, `pagerank` |
 
-`graphs.mutate` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
+`graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 
 `graphs.communities` runs and reads community detection: `runs.create`, `runs.list`, `runs.get`, `runs.delete`, `runs.cancel`, `runs.levels`, `runs.members`, and `evolution` between two runs.
 
