@@ -13,7 +13,6 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
 pub struct HarnessSettings {
     pub url: Option<String>,
     pub token: Option<String>,
-    pub aclp_url: Option<String>,
     pub timeout_ms: u64,
 }
 
@@ -39,7 +38,6 @@ fn as_object(raw: Option<&str>) -> Map<String, Value> {
 
 fn pick<'a>(file: &'a Map<String, Value>, k: &str) -> Option<&'a Value> {
     let camel = match k {
-        "aclp_url" => "aclpUrl",
         "timeout_ms" => "timeoutMs",
         other => other,
     };
@@ -65,7 +63,6 @@ pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
             .or_else(|| str_of(&file, "token"))
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty()),
-        aclp_url: env_value(env, "BFM_ACLP_URL").or_else(|| str_of(&file, "aclp_url")),
         timeout_ms: if timeout.is_finite() && timeout.fract() == 0.0 && timeout > 0.0 {
             timeout as u64
         } else {
@@ -84,29 +81,6 @@ pub fn read_settings(env: &Env, home: &str) -> HarnessSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_aclp_endpoint_comes_from_the_file_unless_the_environment_overrides_it() {
-        let raw =
-            Some("url = \"http://127.0.0.1:8787\"\naclp_url = \"http://127.0.0.1:8788/aclp\"\n");
-
-        assert_eq!(
-            parse_settings_with(&Env::new(), raw).aclp_url.as_deref(),
-            Some("http://127.0.0.1:8788/aclp")
-        );
-
-        let mut env = Env::new();
-
-        env.insert(
-            "BFM_ACLP_URL".to_owned(),
-            "http://127.0.0.1:9/aclp".to_owned(),
-        );
-        assert_eq!(
-            parse_settings_with(&env, raw).aclp_url.as_deref(),
-            Some("http://127.0.0.1:9/aclp")
-        );
-        assert_eq!(parse_settings_with(&Env::new(), Some("")).aclp_url, None);
-    }
 
     #[test]
     fn token_comes_from_file_unless_bfm_token_overrides_it() {

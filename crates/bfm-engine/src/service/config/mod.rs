@@ -12,14 +12,10 @@ pub struct SecretEnv {
     pub name: &'static str,
 }
 
-pub const SECRET_ENV: [SecretEnv; 3] = [
+pub const SECRET_ENV: [SecretEnv; 2] = [
     SecretEnv {
         key: "embedding_api_key",
         name: "BFM_EMBEDDING_API_KEY",
-    },
-    SecretEnv {
-        key: "llm_api_key",
-        name: "BFM_LLM_API_KEY",
     },
     SecretEnv {
         key: "database_url",
@@ -103,17 +99,15 @@ mod auth;
 mod env;
 mod parse;
 pub(crate) mod schema;
-mod stored;
 pub(crate) mod validate;
 
 pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use parse::{
-    AuthMode, BackupDriver, CacheDriver, Config, EmbeddingDriver, LlmProvider, LogLevel,
-    StorageDriver, config_invariant, home_config_path, is_loopback_host, is_private_host,
-    load_config_file, parse_config, read_config_path,
+    AuthMode, CacheDriver, Config, EmbeddingDriver, LogLevel, NO_DATABASE_URL, config_invariant,
+    home_config_path, is_loopback_host, is_private_host, load_config_file, parse_config,
+    read_config_path, require_database_url,
 };
 pub use schema::{config_key_count, config_keys};
-pub use stored::stored_settings_refusal;
 
 pub type Entries = Map<String, Value>;
 
@@ -122,64 +116,5 @@ pub fn effective(cfg: &Config) -> Entries {
     match cfg.to_json_value() {
         Value::Object(entries) => entries,
         _ => Map::new(),
-    }
-}
-
-fn entry<'a>(entries: &'a Entries, key: &str) -> Option<&'a str> {
-    entries
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|v| !v.is_empty())
-}
-
-const JOBS: [&str; 1] = ["extraction"];
-
-#[must_use]
-pub fn model_for(entries: &Entries, job: &str) -> String {
-    entry(entries, &format!("{job}_model"))
-        .or_else(|| entry(entries, "model_fast"))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-#[must_use]
-pub fn describe_routes(entries: &Entries) -> Vec<String> {
-    JOBS.iter()
-        .map(|&job| {
-            let model = model_for(entries, job);
-            let shown = if model.is_empty() {
-                "provider default"
-            } else {
-                &model
-            };
-            format!("{job}: {shown}")
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entries(pairs: &[(&str, &str)]) -> Entries {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), Value::String((*v).to_owned())))
-            .collect()
-    }
-
-    #[test]
-    fn a_job_model_overrides_the_fast_model_for_that_job_only() {
-        let e = entries(&[("model_fast", "f"), ("extraction_model", "e")]);
-        assert_eq!(model_for(&e, "extraction"), "e");
-        assert_eq!(describe_routes(&e), ["extraction: e"]);
-        assert_eq!(
-            describe_routes(&entries(&[("model_fast", "f")])),
-            ["extraction: f"]
-        );
-        assert_eq!(
-            describe_routes(&entries(&[])),
-            ["extraction: provider default"]
-        );
     }
 }

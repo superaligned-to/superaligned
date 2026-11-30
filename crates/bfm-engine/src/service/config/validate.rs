@@ -104,50 +104,6 @@ pub(crate) fn validate(
                 None
             }
         },
-        Validator::Model => match value {
-            Value::String(text) => {
-                if text.is_empty() {
-                    issue(issues, path, "String must contain at least 1 character(s)");
-                    return None;
-                }
-                let ok = !text.starts_with('-')
-                    && text
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b));
-                if !ok {
-                    issue(
-                        issues,
-                        path,
-                        "a model name holds only letters, digits and . _ : / -, and does not start with -",
-                    );
-                    return None;
-                }
-                Some(Value::String(text.clone()))
-            }
-            other => {
-                issue(
-                    issues,
-                    path,
-                    format!("Expected string, received {}", type_name(other)),
-                );
-                None
-            }
-        },
-        Validator::Boolish => match value {
-            Value::Bool(flag) => Some(Value::Bool(*flag)),
-            Value::String(text) => match text.trim().to_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => Some(Value::Bool(true)),
-                "false" | "0" | "no" | "off" => Some(Value::Bool(false)),
-                _ => {
-                    issue(issues, path, format!("not a boolean: {}", value));
-                    None
-                }
-            },
-            _ => {
-                issue(issues, path, "Invalid input");
-                None
-            }
-        },
         Validator::Intish { min, max } => {
             let number = match value {
                 Value::Number(number) => number.as_f64(),
@@ -243,54 +199,6 @@ pub(crate) fn validate(
                 None
             }
         },
-        Validator::Profiles => match value {
-            Value::Array(items) => {
-                let before = issues.len();
-                let mut out = Vec::with_capacity(items.len());
-                for (index, item) in items.iter().enumerate() {
-                    path.push(index.to_string());
-                    match item {
-                        Value::String(text) if crate::service::profile::valid_id(text) => {
-                            out.push(item.clone());
-                        }
-                        Value::String(_) => issue(
-                            issues,
-                            path,
-                            "must be a profile id: lowercase letters, digits, '.', '_' and '-'",
-                        ),
-                        other => issue(
-                            issues,
-                            path,
-                            format!("Expected string, received {}", type_name(other)),
-                        ),
-                    }
-                    path.pop();
-                }
-                if issues.len() == before {
-                    Some(Value::Array(out))
-                } else {
-                    None
-                }
-            }
-            other => {
-                issue(
-                    issues,
-                    path,
-                    format!("Expected array, received {}", type_name(other)),
-                );
-                None
-            }
-        },
-        Validator::BoundedStrList {
-            item_min,
-            item_max,
-            list_max,
-            trim,
-        } => {
-            let before = issues.len();
-            validate_string_list(path, value, item_min, item_max, list_max, trim, issues);
-            store_validated(issues, before, value)
-        }
         Validator::Users => {
             let before = issues.len();
             validate_users(path, value, issues);
@@ -322,62 +230,7 @@ pub(crate) fn default_value(field: &Field) -> Option<Value> {
             };
             Some(Value::String(apply_transform(transform, value)))
         }
-        Default::Bool(value) => Some(Value::Bool(value)),
         Default::Int(value) => Some(num(value as f64)),
-        Default::EmptyList => Some(Value::Array(Vec::new())),
-    }
-}
-
-fn validate_string_list(
-    path: &mut Vec<String>,
-    value: &Value,
-    item_min: usize,
-    item_max: usize,
-    list_max: usize,
-    trim: bool,
-    issues: &mut Vec<String>,
-) {
-    let Value::Array(items) = value else {
-        issue(
-            issues,
-            path,
-            format!("Expected array, received {}", type_name(value)),
-        );
-        return;
-    };
-    if items.len() > list_max {
-        issue(
-            issues,
-            path,
-            format!("Array must contain at most {list_max} element(s)"),
-        );
-    }
-    for (index, item) in items.iter().enumerate() {
-        path.push(index.to_string());
-        match item {
-            Value::String(text) => {
-                let checked = if trim { text.trim() } else { text.as_str() };
-                if checked.len() < item_min {
-                    issue(
-                        issues,
-                        path,
-                        format!("String must contain at least {item_min} character(s)"),
-                    );
-                } else if checked.len() > item_max {
-                    issue(
-                        issues,
-                        path,
-                        format!("String must contain at most {item_max} character(s)"),
-                    );
-                }
-            }
-            other => issue(
-                issues,
-                path,
-                format!("Expected string, received {}", type_name(other)),
-            ),
-        }
-        path.pop();
     }
 }
 

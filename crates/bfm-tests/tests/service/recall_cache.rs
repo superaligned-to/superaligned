@@ -5,11 +5,12 @@ use std::sync::Arc;
 use bfm_engine::core::access::{Access, GraphName};
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::entity_alias::{AliasEntry, Verdict};
+use bfm_engine::core::ontology::GraphOntology;
 use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite, SupersessionCause};
 use bfm_engine::memory::recall::RecallResult;
 use bfm_engine::memory::service::{RecallIn, RecallOverrides, recall};
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::entity_alias::append_alias_entries;
+use bfm_engine::service::ontology::compile_document;
 use bfm_engine::service::service::{
     BatchMutation, BatchOpResult, BatchRetractOp, BatchWriteOp, Clock, MemoryService,
     MutationBatchRequest, ServiceDeps,
@@ -133,31 +134,20 @@ async fn the_cached_recall_matches_a_rebuild_per_call() {
 }
 
 #[tokio::test]
-async fn a_configured_profile_is_shared_by_writes_and_graph_reads() {
-    let dir = temp_dir("memory-profile-recall-");
-    let profile_path = dir.path().join("catalog.toml");
-    let profile = |weight| {
-        let text = format!(
-            r#"id = "catalog"
-[[categories]]
-name = "maintenance"
-desc = "Maintenance record"
-base_importance = 0.7
-[[entity_types]]
-prefix = "facility"
-desc = "A facility"
-[[edge_types]]
-name = "concerns"
-desc = "A note about a facility"
-role = "mention"
-weight = {weight}
-timeless = true
-"#
-        );
-        std::fs::write(&profile_path, text).unwrap_or_else(|e| panic!("{e}"));
-    };
-    profile(0.2);
-    let raw = serde_json::json!({"data_dir": dir.path(), "default_ontology": "catalog"});
+async fn a_graph_ontology_is_used_by_writes_and_recall() {
+    let dir = temp_dir("memory-ontology-recall-");
+    let doc = serde_json::from_value(serde_json::json!({
+        "node_types": [
+            {"name": "maintenance", "kind": "category", "base_importance": 0.7, "fallback": true},
+            {"name": "facility", "kind": "entity"}
+        ],
+        "edge_types": [
+            {"name": "concerns", "role": "mention", "weight": 0.2, "timeless": true}
+        ]
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let compiled = Arc::new(compile_document(&doc).unwrap_or_else(|e| panic!("{e}")));
+    let raw = serde_json::json!({"data_dir": dir.path()});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
     let storage = Arc::new(bfm_engine::store::testing::store_at(dir.path()));
@@ -167,11 +157,11 @@ timeless = true
         .unwrap_or_else(|e| panic!("{e}"));
     let open = || {
         let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
-        deps.profile_dir = Some(dir.path().to_owned());
+        deps.ontology = Some((Arc::clone(&compiled), GraphOntology::Unset));
         deps.clock = Clock::fixed(AT, NOW_MS);
         MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
     };
-    let access = Access::full("test-profile");
+    let access = Access::full("test-ontology");
     let graph = GraphName::parse(NS).unwrap_or_default();
     let service = open();
     let content = "The marmot boiler needs a service every April";
@@ -207,36 +197,6 @@ timeless = true
             .iter()
             .any(|m| m.id == saved_id)
     );
-
-    let view = service
-        .graph_view(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            None,
-            false,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(view["edges"][0]["kind"], "concerns");
-    assert_eq!(view["edges"][0]["weight"], 0.2);
-    profile(0.9);
-    let still_open = service
-        .graph_view(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            None,
-            false,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(still_open["edges"][0]["weight"], 0.2);
-    let reopened = open()
-        .graph_view(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            None,
-            false,
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(reopened["edges"][0]["weight"], 0.9);
 }
 
 #[tokio::test]
@@ -395,7 +355,9 @@ async fn every_write_path_is_seen_by_the_next_recall() {
         reason: None,
     };
     let (before, _) = both(&bench, "postgres replica").await;
-    append_alias_entries(dir.path(), NS, &[merge])
+    bench
+        .storage
+        .add_node(bfm_engine::store::testing::alias_node(NS, &merge))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let (after, want) = both(&bench, "postgres replica").await;

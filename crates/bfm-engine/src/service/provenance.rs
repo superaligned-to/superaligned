@@ -6,11 +6,11 @@
 use crate::core::graph::types::RELATION;
 use crate::core::temporal::parse_instant;
 use crate::core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
-use crate::core::vocab::{EdgeRole, Vocabulary};
+use crate::core::vocab::Vocabulary;
+use crate::service::ontology::default_ontology;
 use serde_json::{Map, Value};
 
 use crate::service::fault::Fault;
-use crate::service::profile::default_profile;
 use crate::service::service::memory_id_shape;
 
 pub(crate) const SOURCES_MAX: usize = 20;
@@ -140,15 +140,11 @@ fn label_shape(label: &str) -> bool {
 }
 
 pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryLink>, Fault> {
-    let kinds: Vec<_> = default_profile()
-        .edge_types
-        .iter()
-        .filter(|edge| {
-            matches!(edge.role, Some(EdgeRole::Link | EdgeRole::Contradiction))
-                && vocab.is_link(&edge.name)
-        })
-        .map(|edge| edge.name.as_str())
-        .collect();
+    let kinds = if vocab.edges().is_empty() {
+        default_ontology().vocab.link_names()
+    } else {
+        vocab.link_names()
+    };
     let mut out: Vec<MemoryLink> = Vec::new();
     for (i, o) in entries(raw, "links", LINKS_MAX, &LINK_KEYS)?
         .into_iter()
@@ -250,8 +246,7 @@ mod tests {
     const NOW: &str = "2026-03-01T00:00:00.000Z";
 
     fn vocab() -> Vocabulary {
-        crate::service::profile::compile(crate::service::profile::default_profile())
-            .unwrap_or_else(|e| panic!("{e}"))
+        crate::service::ontology::default_ontology().vocab.clone()
     }
 
     fn refusal<T: std::fmt::Debug>(res: Result<T, Fault>) -> String {
@@ -322,7 +317,7 @@ mod tests {
         let no = |raw: Value| refusal(parse_links(&raw, &vocab()));
         assert_eq!(
             no(json!([{"kind": "related_to", "targetId": "mem-aaaaaaaa"}])),
-            "links[0].kind must be one of: supports, contradicts, elaborates, corrects, relation"
+            "links[0].kind must be one of: contradicts, corrects, elaborates, relation, supports"
         );
         assert_eq!(
             no(json!([{"kind": "supports", "targetId": "../etc"}])),
@@ -356,7 +351,7 @@ mod tests {
         assert!(parse_links(&link("supports"), &vocab).is_ok());
         assert_eq!(
             refusal(parse_links(&link("rests_on"), &vocab)),
-            "links[0].kind must be one of: supports, contradicts, elaborates, corrects, relation"
+            "links[0].kind must be one of: contradicts, corrects, elaborates, relation, supports"
         );
         assert!(parse_links(&link("supersedes"), &vocab).is_err());
     }

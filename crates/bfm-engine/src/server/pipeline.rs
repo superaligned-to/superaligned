@@ -15,31 +15,10 @@ use crate::core::log;
 use crate::server::mcp::tools::{find_tool, has_graph_arg, need_of};
 use crate::server::reply::{Reply, err_reply, fail_reply, internal_reply, not_found};
 use crate::server::routes::{HEALTHZ_PRODUCT, MAX_BODY, Need, match_route};
-use crate::server::seam::{Admitted, Auth, Backend, Call, Fail, Fut, McpCall, Out};
+use crate::server::seam::{Admitted, Auth, Backend, Call, Fail, McpCall, Out};
 
 pub struct ServerCfg {
     pub policy: GuardPolicy,
-    pub ingest: IngestLimits,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct IngestLimits {
-    pub max_body: usize,
-    pub max_batch: usize,
-    pub stream_idle: std::time::Duration,
-    pub stream_max_items: usize,
-}
-
-impl IngestLimits {
-    #[must_use]
-    pub fn of(cfg: &crate::service::config::Config) -> Self {
-        Self {
-            max_body: cfg.ingest_max_body_bytes as usize,
-            max_batch: cfg.ingest_max_batch as usize,
-            stream_idle: std::time::Duration::from_secs(u64::from(cfg.ingest_stream_idle_secs)),
-            stream_max_items: cfg.ingest_stream_max_items as usize,
-        }
-    }
 }
 
 /// The HTTP/MCP request pipeline; the auth supplies identity and access, the
@@ -49,7 +28,6 @@ pub struct Server<G: Auth> {
     pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
     pub(crate) policy: GuardPolicy,
-    pub(crate) ingest: IngestLimits,
 }
 
 pub struct Head {
@@ -158,46 +136,6 @@ fn refuse(rpc: bool, body: &Value, fail: &Fail) -> Reply {
     )
 }
 
-fn is_toml_import(route_key: &str, head: &Head, url: &ParsedUrl) -> bool {
-    if route_key != "POST /v1/graphs/{graph}/ontology/import" {
-        return false;
-    }
-    let ct = head
-        .header("content-type")
-        .and_then(|v| v.split(';').next())
-        .map(|s| s.trim().to_ascii_lowercase());
-    if matches!(
-        ct.as_deref(),
-        Some("application/toml" | "text/plain" | "text/x-toml")
-    ) {
-        return true;
-    }
-    if ct.as_deref() == Some("application/json") {
-        return false;
-    }
-    url.get("format").is_some_and(|f| {
-        matches!(
-            f.trim().to_ascii_lowercase().as_str(),
-            "toml" | "profile-toml" | "profile_toml" | "application/toml"
-        )
-    })
-}
-
-async fn read_raw_body(body: Incoming, limit: usize) -> Result<String, Fail> {
-    let bytes = match Limited::new(body, limit).collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(err)
-            if err
-                .downcast_ref::<http_body_util::LengthLimitError>()
-                .is_some() =>
-        {
-            return Err(Fail::new(413, "request body too large"));
-        }
-        Err(_) => return Err(Fail::range("failed to read request body")),
-    };
-    String::from_utf8(bytes.to_vec()).map_err(|_| Fail::range("request body must be valid UTF-8"))
-}
-
 async fn read_body(
     body: Incoming,
     head: &Head,
@@ -243,7 +181,6 @@ impl<G: Auth> Server<G> {
             auth,
             backend,
             policy: cfg.policy,
-            ingest: cfg.ingest,
         }
     }
 
@@ -333,8 +270,8 @@ impl<G: Auth> Server<G> {
             .await
     }
 
-    /// Identifies the caller of one request. HTTP routes, `/mcp`, ingest
-    /// streams and ACLP events are all admitted here.
+    /// Identifies the caller of one request. HTTP routes and `/mcp` are both
+    /// admitted here.
     pub(crate) async fn admit(
         &self,
         head: &Head,
@@ -464,27 +401,8 @@ impl<G: Auth> Server<G> {
         }
 
         let require_json = method != "GET" && method != "HEAD" && !admitted.bearer;
-        let limit = if key == "POST /v1/ingest" {
-            self.ingest.max_body
-        } else {
-            MAX_BODY
-        };
-        let toml_import = hit
-            .as_ref()
-            .is_some_and(|(route, _)| is_toml_import(route.key, head, url));
-        let body = if toml_import {
-            let text = read_raw_body(body, limit).await?;
-            Value::Object(
-                vec![
-                    ("format".to_owned(), Value::String("toml".to_owned())),
-                    ("payload".to_owned(), Value::String(text)),
-                ]
-                .into_iter()
-                .collect(),
-            )
-        } else {
-            read_body(body, head, require_json, limit).await?
-        };
+        let limit = MAX_BODY;
+        let body = read_body(body, head, require_json, limit).await?;
         if !rpc && hit.is_none() {
             return Err(Fail::new(404, format!("no such route: {key}")));
         }
@@ -544,34 +462,6 @@ impl<G: Auth> Server<G> {
             Out::Json(v) => Reply::json(200, &v),
             Out::Coded(status, v) => Reply::json(status, &v),
             Out::Text(status, content_type, text) => Reply::text(status, content_type, text),
-        })
-    }
-}
-
-/// Runs JSON-RPC requests for a listener that has no HTTP request of its own
-/// to admit, such as the ACLP one.
-pub trait Rpc: Send + Sync + 'static {
-    /// Admits the caller as a loopback request without a credential, then
-    /// runs `body` under the tool table like a `POST /mcp`.
-    fn rpc<'a>(&'a self, body: &'a Value) -> Fut<'a, Result<Value, Fail>>;
-}
-
-impl<G: Auth> Rpc for Server<G> {
-    fn rpc<'a>(&'a self, body: &'a Value) -> Fut<'a, Result<Value, Fail>> {
-        Box::pin(async move {
-            let head = Head {
-                method: "POST".to_owned(),
-                target: "/mcp".to_owned(),
-                headers: Vec::new(),
-                peer_ip: "127.0.0.1".to_owned(),
-            };
-            let url = ParsedUrl::parse("/mcp", "")
-                .ok_or_else(|| Fail::other("the tool endpoint has no URL"))?;
-            let admitted = self
-                .admit(&head, &url)
-                .await
-                .map_err(|reply| Fail::new(reply.status, "the caller is not admitted"))?;
-            self.run_rpc(&admitted, &GraphName::default(), body).await
         })
     }
 }

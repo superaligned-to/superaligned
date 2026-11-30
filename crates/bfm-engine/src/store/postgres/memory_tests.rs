@@ -43,12 +43,6 @@ pub(super) fn fields(val: Value) -> Map<String, Value> {
     }
 }
 
-fn keys(fields: &Map<String, Value>) -> Vec<&str> {
-    let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    keys
-}
-
 pub(super) fn memory(id: &str, extra: Value, content: &str) -> MemoryWrite {
     let mut fm = MemoryFrontmatter::new(id, "fact", AT, AT, "test", "default");
     for (key, val) in fields(extra) {
@@ -280,163 +274,6 @@ async fn concurrent_writers_and_counter_bumps_on_one_record_lose_nothing() {
 }
 
 #[tokio::test]
-async fn a_version_six_store_serves_its_memories_unchanged_as_nodes() {
-    let Some((url, schema)) = target() else {
-        return;
-    };
-    let (client, driver) = crate::store::tests_support::v6(&url, &schema).await;
-    let held = [
-        (
-            "mem-a",
-            json!({
-                "id": "mem-a", "namespace": "default", "category": "decision", "created": AT, "updated": AT,
-                "source": "extraction", "sources": [{ "sessionKey": "s1", "observedAt": AT }],
-                "valid_at": AT, "invalid_at": LATER, "status": "active", "entityRef": "project:orbit",
-                "accessCount": 3, "lastAccessed": LATER,
-                "recurrence": { "count": 2, "firstSeen": AT, "lastSeen": LATER },
-                "links": [
-                    { "kind": "supports", "targetId": "mem-b", "label": "because" },
-                    { "kind": "supports", "targetId": "mem-b", "label": "because" },
-                    { "kind": "elaborates", "targetId": "mem-missing" },
-                    { "kind": "corrects", "targetId": "mem-a" },
-                    "not a link",
-                ],
-            }),
-            "the first",
-        ),
-        (
-            "mem-b",
-            json!({ "id": "mem-b", "namespace": "default", "category": "fact", "created": AT, "updated": AT, "source": "test" }),
-            "the second",
-        ),
-        (
-            "mem-c",
-            json!({
-                "id": "mem-c", "namespace": "default", "category": "", "valid_at": 5, "invalid_at": null,
-                "accessCount": 2.5, "lastAccessed": 7, "recurrence": { "count": 1, "extra": true },
-                "links": "none", "nested": { "source": null },
-            }),
-            "",
-        ),
-        (
-            "mem-d",
-            json!({ "id": "mem-d", "namespace": "default", "accessCount": 0, "recurrence": { "lastSeen": LATER } }),
-            "the fourth",
-        ),
-    ];
-    for (id, fm, content) in &held {
-        client
-            .execute(
-                "insert into memories(id, namespace, frontmatter, content) values ($1, 'default', $2::text::jsonb, $3)",
-                &[id, &fm.to_string(), content],
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
-    }
-    client
-        .batch_execute("update schema_version set revision = 41")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    drop(client);
-    let _ = driver.await;
-
-    let store = crate::store::tests_support::upgraded(&url, &schema).await;
-    let storage = store.storage();
-    let want: Vec<(MemoryFrontmatter, String)> = held
-        .iter()
-        .map(|(_, fm, content)| {
-            (
-                MemoryFrontmatter::from_entries(fields(fm.clone())),
-                (*content).to_owned(),
-            )
-        })
-        .collect();
-    let got: Vec<(MemoryFrontmatter, String)> =
-        ok(storage.read_all_memories(Some("default")).await)
-            .into_iter()
-            .map(|file| (file.frontmatter, file.content))
-            .collect();
-    assert_eq!(got, want);
-    assert_eq!(stored(&storage, "mem-a").await.frontmatter, want[0].0);
-    assert_eq!(
-        ok(storage.graph_facts(&["default".to_owned()]).await).map(|facts| facts.len()),
-        Some(4)
-    );
-
-    assert_eq!(ok(storage.revision().await), 41);
-    assert_eq!(ok(storage.nodes_at(Some(40)).await), []);
-    assert_eq!(ok(storage.nodes_at(Some(41)).await).len(), 4);
-    let first = node_at(&storage, "mem-a", Some(41))
-        .await
-        .unwrap_or_else(|| panic!("mem-a at the migration revision"));
-    assert_eq!(first.kind, "decision");
-    assert_eq!(first.content.as_deref(), Some("the first"));
-    assert_eq!(first.valid_at.as_deref(), Some(AT));
-    assert_eq!(first.invalid_at.as_deref(), Some(LATER));
-    assert_eq!(keys(&first.provenance), ["source", "sources"]);
-    assert_eq!(
-        keys(&first.properties),
-        [
-            "created",
-            "entityRef",
-            "links",
-            "namespace",
-            "status",
-            "updated"
-        ]
-    );
-    let odd = node_at(&storage, "mem-c", None)
-        .await
-        .unwrap_or_else(|| panic!("mem-c"));
-    assert_eq!(odd.kind, "");
-    assert_eq!(odd.valid_at, None);
-    assert_eq!(odd.properties.get("accessCount"), Some(&json!(2.5)));
-    assert_eq!(
-        count(
-            &store,
-            "select count(*) from node_counters where node_id <> $1",
-            "mem-c"
-        )
-        .await,
-        2
-    );
-    let links = ok(storage.edges_at(Some(41)).await);
-    assert_eq!(links.len(), 1, "{links:?}");
-    assert_eq!(
-        (
-            links[0].kind.as_str(),
-            links[0].from.as_str(),
-            links[0].to.as_str()
-        ),
-        ("supports", "mem-a", "mem-b")
-    );
-    assert_eq!(links[0].properties, fields(json!({ "label": "because" })));
-    assert_eq!(
-        count(
-            &store,
-            "select count(*) from information_schema.tables where table_schema = $1 and table_name = 'memories'",
-            &schema
-        )
-        .await,
-        0
-    );
-
-    let mut patch = MemoryPatch::new();
-    patch.set("status", "archived");
-    ok(storage.update_memory("mem-a", &patch, &[]).await);
-    assert_eq!(ok(storage.revision().await), 42);
-    assert_eq!(node_at(&storage, "mem-a", Some(41)).await, Some(first));
-    assert_eq!(
-        stored(&storage, "mem-a")
-            .await
-            .frontmatter
-            .get("accessCount"),
-        Some(&json!(3))
-    );
-    finish(&url, &schema, store).await;
-}
-
-#[tokio::test]
 async fn a_declared_link_is_an_edge_while_both_records_are_stored() {
     let Some((url, schema)) = target() else {
         return;
@@ -633,7 +470,7 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
 async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
     use crate::core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
     use crate::store::postgres_vectors::ensure_vector_schema;
-    use crate::store::vectors::{Owner, SpaceHeader, VectorRow};
+    use crate::store::vectors::{SpaceHeader, VectorRow};
 
     let Some((url, schema)) = target() else {
         return;
@@ -729,25 +566,16 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
         &space_a,
         vec![
             VectorRow {
-                owner: Owner::Node,
                 space_id: "space-a".to_owned(),
                 memory_id: "mem-1".to_owned(),
                 hash: None,
                 v: vec![1.0, 0.0],
             },
             VectorRow {
-                owner: Owner::Node,
                 space_id: "space-a".to_owned(),
                 memory_id: "mem-2".to_owned(),
                 hash: None,
                 v: vec![0.6, 0.8],
-            },
-            VectorRow {
-                owner: Owner::Turn,
-                space_id: "space-a".to_owned(),
-                memory_id: "mem-1".to_owned(),
-                hash: None,
-                v: vec![0.0, 1.0],
             },
         ],
     )
@@ -757,14 +585,12 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
         &space_b,
         vec![
             VectorRow {
-                owner: Owner::Node,
                 space_id: "space-b".to_owned(),
                 memory_id: "mem-1".to_owned(),
                 hash: None,
                 v: vec![1.0, 0.0],
             },
             VectorRow {
-                owner: Owner::Node,
                 space_id: "space-b".to_owned(),
                 memory_id: "mem-2".to_owned(),
                 hash: None,
@@ -797,18 +623,12 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
 
     for space in ["space-a", "space-b"] {
         let hits = vecs
-            .search(Owner::Node, space, &[1.0, 0.0], 10)
+            .search(space, &[1.0, 0.0], 10)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let hit_ids: Vec<&str> = hits.iter().map(|h| h.memory_id.as_str()).collect();
         assert_eq!(hit_ids, ["mem-2"], "space {space}");
     }
-    assert_eq!(
-        vecs.count(Owner::Turn, "space-a")
-            .await
-            .unwrap_or_else(|e| panic!("{e}")),
-        1
-    );
 
     for rev in 0..=erased_rev {
         assert_eq!(node_at(&storage, "mem-1", Some(rev)).await, None, "{rev}");

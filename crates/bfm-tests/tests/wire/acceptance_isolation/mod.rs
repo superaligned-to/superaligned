@@ -1,61 +1,24 @@
 //! END-3497 acceptance suite: two graphs, two custom ontologies, no leaks.
 //!
-//! Covers all five mission exit checks end to end over the HTTP API:
+//! Covers the mission exit checks end to end over the HTTP API:
 //! 1. Two graphs (`alpha`, `beta`) on two custom ontologies with token auth and
 //!    per-graph tokens: zero cross-graph leaks across queries, ID lookups,
-//!    caches (projection, row, ontology), vectors, recall log, ingest log,
-//!    activity, stats, metrics, and backups.
+//!    caches (projection, row, ontology), vectors, and stats.
 //! 2. Reads at revision `R` (`?revision=R`) remain stable across an in-place
-//!    property update, an alias merge, a vector search, and an ontology change.
+//!    property update, a vector search, and an ontology change.
 //! 3. Erased content (`DELETE /v1/graphs/{graph}/nodes/{id}`) is absent at
 //!    every revision `0..=erased_rev` and leaves a tombstone.
-//! 4. A credential in a direct write (`POST /v1/graphs/{graph}/mutate` or
-//!    `POST /v1/memories`) is refused and never sent to the embedding endpoint.
-//! 5. A store migrated from v6 passes recall equality on the default profile.
 
 #![recursion_limit = "256"]
 
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use bfm_engine::core::access::token_hash;
 use bfm_engine::core::compat::Env;
-use bfm_engine::core::entity_alias::{build_alias_table, parse_alias_entries};
-use bfm_engine::core::graph::store::GraphStore;
-use bfm_engine::core::namespaces::NAMESPACE;
-use bfm_engine::core::search::port::SearchHit;
-use bfm_engine::core::source::MapSource;
-use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter};
-use bfm_engine::core::vocab::Vocabulary;
-use bfm_engine::memory::recall::{
-    RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
-};
-use bfm_engine::memory::service::{RecallOverrides, graph_options_of, recall_settings};
 use bfm_engine::server::boot::{BootOpts, Booted, boot};
-use bfm_engine::service::backup::bundle::create_bundle;
-use bfm_engine::service::backup::side::Side;
-use bfm_engine::service::config::{Config, parse_config};
-use bfm_engine::service::embeddings::Embeddings;
-use bfm_engine::service::entity_alias::read_alias_table_for_namespaces;
-use bfm_engine::service::profile::{compile, default_profile};
-use bfm_engine::service::service::{ArmedSearch, arm_one, snapshot};
-use bfm_engine::store::backup::{FsSink, SharedSink};
-use bfm_engine::store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
-use bfm_engine::store::postgres_vectors::ensure_vector_schema;
-use bfm_engine::store::registry::{AnyStateStore, bind_state_store};
-use bfm_engine::store::schema::{
-    CREATE_SCHEMA_VERSION_TABLE, INSERT_SCHEMA_VERSION, VERSION_1_STATEMENTS, VERSION_2_STATEMENTS,
-    VERSION_3_STATEMENTS, VERSION_4_STATEMENTS, VERSION_5_STATEMENTS, VERSION_6_STATEMENTS,
-};
-use bfm_engine::store::testing::{database_url, url_in};
-use bfm_engine::store::vectors::AnyVectorStore;
+use bfm_engine::service::config::parse_config;
+use bfm_engine::store::postgres::Graphs;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
-use bfm_tests::recall_bench::{HashEmbeddings, hash_vector};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
 
 const ADMIN_TOK: &str = "adm-9f1e2d3c4b5a69788796a5b4c3d2e1f0a1b2c3d4";
 const ALPHA_TOK: &str = "alp-1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
@@ -64,7 +27,6 @@ const BETA_TOK: &str = "bet-4d3c2b1a0f9e8d7c6b5a4938271605f4e3d2c1b0";
 async fn start_with_env(mut extra: Value, env: Env) -> (Booted, TempDir) {
     let dir = temp_dir("acceptance-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
@@ -76,7 +38,6 @@ async fn start_with_env(mut extra: Value, env: Env) -> (Booted, TempDir) {
         BootOpts {
             port: Some(0),
             env: Some(env),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -166,59 +127,10 @@ fn hit_ids(v: &Value) -> Vec<String> {
         .collect()
 }
 
-fn collect_files_text(dir: &Path) -> String {
-    fn walk(dir: &Path, out: &mut String) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if let Ok(bytes) = std::fs::read(&path) {
-                out.push_str(&String::from_utf8_lossy(&bytes));
-                out.push('\n');
-            }
-        }
-    }
-    let mut out = String::new();
-    walk(dir, &mut out);
-    out
-}
-
-async fn read_http_body(sock: &mut TcpStream) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut chunk).await.unwrap_or(0);
-        if n == 0 {
-            return buf;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        let Some(split) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
-            continue;
-        };
-        let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
-        let len = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:"))
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        if buf.len() >= split + 4 + len {
-            return buf[split + 4..split + 4 + len].to_vec();
-        }
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn two_graphs_two_ontologies_no_leaks() {
-    let env = Env::from([("BFM_METRICS_LISTEN".to_owned(), "127.0.0.1:0".to_owned())]);
-    let (live, dir) = start_with_env(token_auth_config(), env).await;
+    let (live, _dir) = start_with_env(token_auth_config(), Env::new()).await;
     let port = live.port();
-    let metrics_port = live
-        .metrics_addr
-        .unwrap_or_else(|| panic!("metrics listener must be active"))
-        .port();
 
     // 1. Create two custom ontology graphs (metamodel) and import distinct schemas.
     for onto in ["onto_alpha", "onto_beta"] {
@@ -323,7 +235,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         ("GET", "/v1/graphs/beta"),
         ("GET", "/v1/graphs/beta/nodes"),
         ("GET", "/v1/graphs/beta/ontology"),
-        ("GET", "/v1/recalls"),
     ] {
         let (st, _, _) = req(port, method, path, None, Some(ALPHA_TOK)).await;
         assert_eq!(st, 403, "alpha token must be denied on {method} {path}");
@@ -386,7 +297,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(beta_onto.to_string().contains("service"));
     assert!(!beta_onto.to_string().contains("researcher"));
 
-    // 5. Seed distinct nodes, edges, memories, vectors, projections, aliases, and source turns.
+    // 5. Seed distinct nodes, edges, memories, vectors, and projections.
     let (st, m_alpha, _) = req(
         port,
         "POST",
@@ -518,47 +429,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     )
     .await;
     assert_eq!(st, 201, "beta projection: {v}");
-
-    // Record distinct aliases and source turns in each graph.
-    let (st, v, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/aliases",
-        Some(&json!({"entries": [{"from": "alpha_nick", "to": "Dr. Alpha Zebra", "verdict": "same"}]})),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "alpha alias: {v}");
-
-    let (st, v, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/beta/aliases",
-        Some(&json!({"entries": [{"from": "beta_nick", "to": "Beta Quartz API", "verdict": "same"}]})),
-        Some(BETA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "beta alias: {v}");
-
-    let (st, v, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/source-turns",
-        Some(&json!({"id": "turn_alpha_1", "session_key": "sess_a", "role": "user", "text": "ALPHAZEBRA turn"})),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "alpha source turn: {v}");
-
-    let (st, v, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/beta/source-turns",
-        Some(&json!({"id": "turn_beta_1", "session_key": "sess_b", "role": "user", "text": "BETAQUARTZ turn"})),
-        Some(BETA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "beta source turn: {v}");
 
     // 6. Verify queries: POST /query, POST /search/lexical, POST /vectors/search.
     let (st, qa, _) = req(
@@ -768,60 +638,8 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 400, "alpha ontology cache must still reject beta types");
 
-    // 9. Aliases, source turns, recall log, ingest log, activity, and stats.
-    let (st, al_a, _) = req(
-        port,
-        "GET",
-        "/v1/graphs/alpha/aliases",
-        None,
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{al_a}");
-    assert!(al_a.to_string().contains("alpha_nick"));
-    assert!(!al_a.to_string().contains("beta_nick"));
-
-    let (st, al_b, _) = req(port, "GET", "/v1/graphs/beta/aliases", None, Some(BETA_TOK)).await;
-    assert_eq!(st, 200, "{al_b}");
-    assert!(al_b.to_string().contains("beta_nick"));
-    assert!(!al_b.to_string().contains("alpha_nick"));
-
-    let (st, st_a, _) = req(
-        port,
-        "GET",
-        "/v1/graphs/alpha/source-turns?ids=turn_alpha_1,turn_beta_1",
-        None,
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{st_a}");
-    assert!(st_a["turns"].to_string().contains("turn_alpha_1"), "{st_a}");
-    assert!(!st_a["turns"].to_string().contains("turn_beta_1"), "{st_a}");
-    assert!(
-        st_a["missing"].to_string().contains("turn_beta_1"),
-        "{st_a}"
-    );
-
-    let (st, st_b, _) = req(
-        port,
-        "GET",
-        "/v1/graphs/beta/source-turns?ids=turn_alpha_1,turn_beta_1",
-        None,
-        Some(BETA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{st_b}");
-    assert!(st_b["turns"].to_string().contains("turn_beta_1"), "{st_b}");
-    assert!(
-        !st_b["turns"].to_string().contains("turn_alpha_1"),
-        "{st_b}"
-    );
-    assert!(
-        st_b["missing"].to_string().contains("turn_alpha_1"),
-        "{st_b}"
-    );
-
-    // Trigger a recall on default and inspect recall log, ingest log, activity, and queue stats.
+    // 9. Recall log, activity, and stats.
+    // A recall on default sees neither graph.
     let (st, rec, _) = req(
         port,
         "POST",
@@ -833,28 +651,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert_eq!(st, 200, "default recall: {rec}");
     assert!(!rec.to_string().contains("ALPHAZEBRA"));
     assert!(!rec.to_string().contains("BETAQUARTZ"));
-
-    for path in ["/v1/recalls"] {
-        let (st, body, _) = req(port, "GET", path, None, Some(ADMIN_TOK)).await;
-        assert_eq!(st, 200, "{path}: {body}");
-        let text = body.to_string();
-        assert!(
-            !text.contains(&alpha_n1),
-            "{path} leaked alpha node id: {text}"
-        );
-        assert!(
-            !text.contains(&beta_n1),
-            "{path} leaked beta node id: {text}"
-        );
-        assert!(
-            !text.contains(&alpha_mem),
-            "{path} leaked alpha mem id: {text}"
-        );
-        assert!(
-            !text.contains(&beta_mem),
-            "{path} leaked beta mem id: {text}"
-        );
-    }
 
     // Graph stats / metadata isolation: mutating alpha advances only alpha's revision.
     let (st, beta_before, _) = req(port, "GET", "/v1/graphs/beta", None, Some(BETA_TOK)).await;
@@ -877,147 +673,11 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert_eq!(st, 200, "{beta_after}");
     assert_eq!(beta_after["revision"].as_i64(), Some(beta_rev_before));
 
-    // 10. Metrics: no row content or token secrets leak into /metrics.
-    let host = format!("127.0.0.1:{metrics_port}");
-    let spec = json!({
-        "method": "GET",
-        "target": "/metrics",
-        "headers": [["Host", "{host}"]]
-    });
-    let metrics_resp = parse(&exchange(metrics_port, wire(&spec, &host)).await, &host);
-    assert_eq!(metrics_resp.status, 200, "metrics: {}", metrics_resp.body);
-    assert!(!metrics_resp.body.contains("ALPHAZEBRA"));
-    assert!(!metrics_resp.body.contains("BETAQUARTZ"));
-    assert!(!metrics_resp.body.contains(ADMIN_TOK));
-    assert!(!metrics_resp.body.contains(ALPHA_TOK));
-    assert!(!metrics_resp.body.contains(BETA_TOK));
-
-    // 11. Backups: per-graph schema backups are strictly isolated and contain no cross-graph data.
-    let graphs = Graphs::new(dir.store().clone());
-    let alpha_store = graphs
-        .open_graph("alpha")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("alpha graph store missing"));
-    let beta_store = graphs
-        .open_graph("beta")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("beta graph store missing"));
-
-    let alpha_backup_dir = dir.path().join("backup-alpha");
-    let beta_backup_dir = dir.path().join("backup-beta");
-    let alpha_sink: SharedSink = Arc::new(FsSink::new(alpha_backup_dir.clone()));
-    let beta_sink: SharedSink = Arc::new(FsSink::new(beta_backup_dir.clone()));
-
-    let alpha_side = Side::postgres("alpha", &dir.database_url(), Some(alpha_store.schema()))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let alpha_mems = alpha_side
-        .memories()
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        alpha_mems.iter().any(|m| m.content.contains("ALPHAZEBRA")),
-        "alpha backup side missing alpha memory"
-    );
-    assert!(
-        alpha_mems.iter().all(|m| !m.content.contains("BETAQUARTZ")),
-        "alpha backup side leaked beta memory"
-    );
-    create_bundle(
-        "postgres",
-        &alpha_side,
-        None,
-        &alpha_sink,
-        1_780_000_001_000.0,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    alpha_side.close().await;
-
-    let beta_side = Side::postgres("beta", &dir.database_url(), Some(beta_store.schema()))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let beta_mems = beta_side.memories().await.unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        beta_mems.iter().any(|m| m.content.contains("BETAQUARTZ")),
-        "beta backup side missing beta memory"
-    );
-    assert!(
-        beta_mems.iter().all(|m| !m.content.contains("ALPHAZEBRA")),
-        "beta backup side leaked alpha memory"
-    );
-    create_bundle(
-        "postgres",
-        &beta_side,
-        None,
-        &beta_sink,
-        1_780_000_002_000.0,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    beta_side.close().await;
-
-    let default_backup_dir = dir.path().join("backup-default");
-    let default_sink: SharedSink = Arc::new(FsSink::new(default_backup_dir.clone()));
-    let default_side = Side::postgres("default", &dir.database_url(), None)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    create_bundle(
-        "postgres",
-        &default_side,
-        None,
-        &default_sink,
-        1_780_000_003_000.0,
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    default_side.close().await;
-
-    let alpha_dump = collect_files_text(&alpha_backup_dir);
-    let beta_dump = collect_files_text(&beta_backup_dir);
-    let default_dump = collect_files_text(&default_backup_dir);
-
-    assert!(
-        !alpha_dump.contains("BETAQUARTZ"),
-        "alpha backup leaked beta content"
-    );
-    assert!(
-        !alpha_dump.contains(&beta_n1),
-        "alpha backup leaked beta node id"
-    );
-    assert!(!alpha_dump.contains(ADMIN_TOK) && !alpha_dump.contains(ALPHA_TOK));
-
-    assert!(
-        !beta_dump.contains("ALPHAZEBRA"),
-        "beta backup leaked alpha content"
-    );
-    assert!(
-        !beta_dump.contains(&alpha_n1),
-        "beta backup leaked alpha node id"
-    );
-    assert!(!beta_dump.contains(ADMIN_TOK) && !beta_dump.contains(BETA_TOK));
-
-    assert!(
-        !default_dump.contains("ALPHAZEBRA"),
-        "default backup leaked alpha content"
-    );
-    assert!(
-        !default_dump.contains("BETAQUARTZ"),
-        "default backup leaked beta content"
-    );
-    assert!(
-        !default_dump.contains(ADMIN_TOK)
-            && !default_dump.contains(ALPHA_TOK)
-            && !default_dump.contains(BETA_TOK)
-    );
-
     live.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_at_revision_is_stable_across_updates_alias_merge_vector_search_and_ontology_change() {
+async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_change() {
     let (live, _dir) = start_with_env(token_auth_config(), Env::new()).await;
     let port = live.port();
 
@@ -1192,21 +852,6 @@ async fn read_at_revision_is_stable_across_updates_alias_merge_vector_search_and
     .await;
     assert_eq!(st, 200, "{m2}");
     assert!(m2["revision"].as_i64().unwrap_or(0) > rev_r);
-
-    // 2. Alias merge.
-    let (st, al, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/aliases",
-        Some(&json!({
-            "entries": [
-                {"from": "Ada", "to": "Ada Lovelace", "verdict": "same", "reason": "full name merge"}
-            ]
-        })),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{al}");
 
     // 3. Vector attach + vector search.
     let (st, pv, _) = req(

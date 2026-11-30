@@ -40,25 +40,17 @@ fn trace_of(vector: &[f64]) -> RecallTrace {
 #[test]
 fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
     assert_eq!(
-        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), &[], 0.65),
+        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), 0.65),
         Some(0.56)
     );
-    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), &[], 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.65]), &[], 0.65), None);
-}
-
-#[test]
-fn a_close_source_turn_keeps_a_prompt_from_abstaining() {
-    let turns = trace_of(&[0.7]).vector;
-    assert_eq!(abstain_below(&trace_of(&[0.5]), &turns, 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.5]), &[], 0.65), Some(0.5));
-    assert_eq!(abstain_below(&trace_of(&[]), &turns, 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.65]), 0.65), None);
 }
 
 #[test]
 fn no_vector_evidence_or_a_zero_floor_never_abstains() {
-    assert_eq!(abstain_below(&trace_of(&[]), &[], 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.01]), &[], 0.0), None);
+    assert_eq!(abstain_below(&trace_of(&[]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[0.01]), 0.0), None);
 }
 
 #[test]
@@ -488,67 +480,6 @@ fn a_budget_too_small_to_fit_one_memory_still_traces_the_stages_that_ran() {
         "ranking ran even though nothing fit"
     );
     assert!(result.included_memories.len() < trace.selected.len() || result.truncated);
-}
-
-#[test]
-fn the_bind_verdict_names_a_ceiling_and_is_independent_of_trace() {
-    let mut files: Vec<MemoryFile> = Vec::new();
-    for index in 0..8 {
-        files.push(mem(
-            &format!("m{index}"),
-            &format!("staging runs on port {}", 3000 + index),
-            "team",
-            &[],
-        ));
-    }
-    let source = source_of(&files);
-    let capped = match run_full(
-        &source,
-        &RecallRequest {
-            bind: true,
-            ..request("team").with_limit(2).with_budget(9999, 9999)
-        },
-        None,
-        None,
-        None,
-        None,
-    ) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    let bind = match capped.bind {
-        Some(bind) => bind,
-        None => panic!("bind was requested and not returned"),
-    };
-    assert_eq!(bind.binding, crate::memory::recall_bind::Ceiling::Limit);
-    assert!(capped.trace.is_none(), "bind must not drag trace along");
-
-    let both = match run_full(
-        &source,
-        &RecallRequest {
-            bind: true,
-            trace: true,
-            ..request("team")
-        },
-        None,
-        None,
-        None,
-        None,
-    ) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert!(both.bind.is_some() && both.trace.is_some());
-}
-
-#[test]
-fn omitting_bind_leaves_the_response_as_it_was() {
-    let source = source_of(&[mem("m", "staging runs on port 3000", "team", &[])]);
-    let result = match run_full(&source, &request("team"), None, None, None, None) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert!(result.bind.is_none());
 }
 
 #[test]

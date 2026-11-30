@@ -3,73 +3,12 @@
     "operationId": "health",
     "tag": "system",
     "coverage": "full",
-    "summary": "Liveness, plus recent problems and provider settings for callers that may see them",
+    "summary": "Liveness and database schema state",
     "responses": {
       "200": {
         "ref": "Health"
       }
     }
-  },
-  "GET /v1/me": {
-    "operationId": "me",
-    "tag": "system",
-    "coverage": "full",
-    "summary": "The account the caller was admitted as",
-    "description": "A server that requires no token answers the local account, an administrator with the id local.",
-    "responses": {
-      "200": {
-        "ref": "Me"
-      }
-    }
-  },
-  "GET /v1/diagnostics": {
-    "operationId": "diagnostics",
-    "tag": "system",
-    "coverage": "partial",
-    "summary": "Data directory and configured models",
-    "responses": {
-      "200": {
-        "ref": "Diagnostics"
-      }
-    },
-    "errors": [403]
-  },
-  "GET /v1/settings": {
-    "operationId": "settings.get",
-    "tag": "settings",
-    "coverage": "partial",
-    "summary": "Effective settings, with secrets masked",
-    "responses": {
-      "200": {
-        "ref": "Settings"
-      }
-    },
-    "errors": [403]
-  },
-  "GET /v1/graph": {
-    "operationId": "graph",
-    "tag": "graph",
-    "coverage": "partial",
-    "summary": "The memory graph",
-    "description": "An edge carries its kind, weight and confidence. A relation edge also carries its label. An edge built from a written link carries the weight its writer gave it.",
-    "query": [
-      {
-        "name": "asOf",
-        "type": "string",
-        "description": "ISO instant; the graph as it was believed then."
-      },
-      {
-        "name": "attributes",
-        "type": "boolean",
-        "description": "true adds structuredAttributes to each memory node that has any."
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "Graph"
-      }
-    },
-    "errors": [400, 403]
   },
   "POST /v1/recalls": {
     "operationId": "recalls.run",
@@ -107,8 +46,7 @@
             "beamWidth": 16,
             "minScore": 0.08,
             "hopDecay": 0.75,
-            "mmrLambda": 0.7,
-            "observeEvents": ["context.resolve", "message.received", "tool.completed", "session.ended"]
+            "mmrLambda": 0.7
           },
           "memories": [
             {
@@ -120,165 +58,6 @@
       }
     },
     "errors": [400, 403, 413]
-  },
-  "GET /v1/recalls": {
-    "operationId": "recalls.list",
-    "tag": "recalls",
-    "coverage": "full",
-    "summary": "Past recalls, newest first",
-    "query": [
-      {
-        "name": "since",
-        "type": "string"
-      },
-      {
-        "name": "until",
-        "type": "string"
-      },
-      {
-        "name": "cursor",
-        "type": "string"
-      },
-      {
-        "name": "limit",
-        "type": "integer"
-      },
-      {
-        "name": "view",
-        "type": "string",
-        "enum": ["summary"],
-        "description": "summary drops context, seeds, walk and scores."
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "RecallLog"
-      }
-    },
-    "errors": [400, 403]
-  },
-  "POST /v1/recalls/diagnoses": {
-    "operationId": "recalls.diagnose",
-    "tag": "recalls",
-    "coverage": "partial",
-    "summary": "Explain why a recall returned what it did",
-    "body": {
-      "ref": "RecallDiagnose",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "RecallDiagnosis"
-      }
-    },
-    "errors": [400, 403, 413]
-  },
-  "POST /v1/turns": {
-    "operationId": "turns.send",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Record one conversation turn and wait for the extracted count",
-    "description": "Goes through the ingest queue and waits for extraction. Use POST /v1/ingest to hand items over without waiting.",
-    "body": {
-      "ref": "TurnRequest",
-      "required": true,
-      "example": {
-        "sessionKey": "s1",
-        "role": "user",
-        "content": "We chose sqlite for the cache."
-      }
-    },
-    "responses": {
-      "200": {
-        "ref": "TurnResult",
-        "example": {
-          "extracted": 0
-        }
-      }
-    },
-    "errors": [400, 403, 413, 429]
-  },
-  "POST /v1/ingest": {
-    "operationId": "ingest.send",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Hand one item or a batch to the ingest queue and return at once",
-    "description": "The body is one item or {items: [...]}. Each item names its source, its kind (turn, document, fact or event) and a payload. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as duplicate afterwards. 202 means no item was rejected, 207 means some were, 422 means all were. 429 carries Retry-After when the queue is full.",
-    "body": {
-      "ref": "IngestBatch",
-      "required": true,
-      "alsoOneOf": "IngestItem",
-      "example": {
-        "items": [
-          {
-            "source": "billing",
-            "kind": "fact",
-            "externalId": "inv-1",
-            "payload": {
-              "content": "The invoice export runs nightly at 02:00.",
-              "category": "fact"
-            }
-          },
-          {
-            "source": "ci",
-            "kind": "event",
-            "payload": {
-              "text": "build 77 passed on main"
-            }
-          }
-        ]
-      }
-    },
-    "responses": {
-      "202": {
-        "ref": "IngestResult",
-        "example": {
-          "results": [
-            {
-              "index": 0,
-              "status": "accepted",
-              "id": 41
-            },
-            {
-              "index": 1,
-              "status": "accepted",
-              "id": 42
-            }
-          ],
-          "accepted": 2,
-          "duplicate": 0,
-          "rejected": 0,
-          "depth": 2,
-          "credit": 498
-        }
-      },
-      "207": {
-        "ref": "IngestResult"
-      },
-      "422": {
-        "ref": "IngestResult"
-      }
-    },
-    "errors": [400, 403, 413, 429]
-  },
-  "POST /v1/ingest/stream": {
-    "operationId": "ingest.stream",
-    "tag": "ingest",
-    "coverage": "full",
-    "summary": "Stream items as NDJSON over one request",
-    "description": "The request body is NDJSON, one item per line, sent chunked. The reply is NDJSON too: an ack per item {line, status, id?, reason?}, {credit} lines after each batch (with retryAfter when the queue is full), and a final {done, accepted, duplicate, rejected, retry}. A bad line is rejected and the stream continues. The stream ends early with idle_timeout or stream_item_limit.",
-    "body": {
-      "ref": "IngestItem",
-      "required": true,
-      "contentType": "application/x-ndjson"
-    },
-    "responses": {
-      "200": {
-        "ref": "IngestStreamLine",
-        "contentType": "application/x-ndjson"
-      }
-    },
-    "errors": [400, 403, 429]
   },
   "GET /v1/graphs": {
     "operationId": "graphs.list",
@@ -556,13 +335,8 @@
     "operationId": "graphs.ontology.export",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Export a graph's ontology as JSON or profile TOML",
+    "summary": "Export a graph's ontology as JSON",
     "query": [
-      {
-        "name": "format",
-        "type": "string",
-        "enum": ["json", "toml"]
-      },
       {
         "name": "revision",
         "type": "integer"
@@ -579,14 +353,7 @@
     "operationId": "graphs.ontology.import",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Import an ontology document (JSON or profile TOML) into an ontology graph",
-    "query": [
-      {
-        "name": "format",
-        "type": "string",
-        "enum": ["json", "toml"]
-      }
-    ],
+    "summary": "Import a JSON ontology document into an ontology graph",
     "body": {
       "ref": "OntologyImportRequest",
       "required": true
@@ -700,139 +467,6 @@
     "responses": {
       "200": {
         "ref": "ResolvedProjection"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/aliases": {
-    "operationId": "graphs.aliases.list",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Read the entity alias decision log for a graph",
-    "responses": {
-      "200": {
-        "ref": "AliasLogResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "POST /v1/graphs/{graph}/aliases": {
-    "operationId": "graphs.aliases.commit",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Append entity alias decisions to a graph's alias log",
-    "body": {
-      "ref": "CommitAliasesRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "CommitAliasesResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "POST /v1/graphs/{graph}/source-turns": {
-    "operationId": "graphs.sourceTurns.record",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Record a conversation source turn in a graph",
-    "body": {
-      "ref": "RecordSourceTurnRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "RecordSourceTurnResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/source-turns": {
-    "operationId": "graphs.sourceTurns.list",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Look up source turns in a graph by id or session",
-    "query": [
-      {
-        "name": "ids",
-        "type": "string",
-        "description": "Comma separated turn ids (or repeated ids parameter)."
-      },
-      {
-        "name": "session_key",
-        "type": "string"
-      },
-      {
-        "name": "limit",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "SourceTurnListResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/source-turns/{id}": {
-    "operationId": "graphs.sourceTurns.get",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Read a single source turn from a graph",
-    "responses": {
-      "200": {
-        "ref": "SourceTurn"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "POST /v1/graphs/{graph}/nodes/{id}/recurrence": {
-    "operationId": "graphs.nodes.bumpRecurrence",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Increment the recurrence counter of a current memory node",
-    "body": {
-      "ref": "BumpRecurrenceRequest",
-      "required": false
-    },
-    "responses": {
-      "200": {
-        "ref": "RecurrenceBumpResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "POST /v1/graphs/{graph}/corrections/candidates": {
-    "operationId": "graphs.corrections.candidates",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Scored lexical and vector candidate search filtered by session",
-    "body": {
-      "ref": "ProvenanceSearchRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "ProvenanceSearchResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404, 503]
-  },
-  "GET /v1/graphs/{graph}/extraction/snapshot": {
-    "operationId": "graphs.extraction.snapshot",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Read the stored memory corpus, entities, and alias log for extraction lookup",
-    "query": [
-      {
-        "name": "include_superseded",
-        "type": "boolean"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "ExtractionSnapshotResponse"
       }
     },
     "errors": [400, 401, 403, 404]

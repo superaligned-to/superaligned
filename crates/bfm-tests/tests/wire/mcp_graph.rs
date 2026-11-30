@@ -80,7 +80,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("mcp-graph-");
     let mut raw = json!({
         "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "postgres",
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
@@ -94,7 +93,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         BootOpts {
             port: Some(0),
             env: Some(Env::new()),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -215,17 +213,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     )
     .await;
     assert_eq!(onto_json["node_types"].as_array().map(Vec::len), Some(2));
-    let onto_toml = call_ok(
-        port,
-        ADMIN_TOK,
-        "graph_ontology_get",
-        json!({"graph": "onto_svc", "format": "toml"}),
-    )
-    .await;
-    assert!(
-        onto_toml.as_str().is_some_and(|t| t.contains("depends_on")),
-        "{onto_toml}"
-    );
 
     let created_alpha = call_ok(
         port,
@@ -602,9 +589,9 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names_default, vec!["system_diagnostics"], "{list_default}");
+    assert!(names_default.is_empty(), "{list_default}");
 
-    // With params.graph = "alpha", only `read` tools on `alpha` appear (no default-graph legacy memory tools, no write/erase/ontology-admin/admin).
+    // With params.graph = "alpha", only `read` tools on `alpha` appear (no default-graph memory tools, no write/erase/ontology-admin/admin).
     let list_alpha = mcp_rpc(
         port,
         Some(ALPHA_READ_TOK),
@@ -641,7 +628,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(names_beta, vec!["system_diagnostics"], "{list_beta}");
+    assert!(names_beta.is_empty(), "{list_beta}");
 
     // Default read token sees default-profile read tools and graph read tools, not write or admin.
     let list_def_read = mcp_rpc(port, Some(DEFAULT_READ_TOK), "tools/list", json!({})).await;
@@ -653,13 +640,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .collect();
     assert!(names_def_read.contains(&"graph_nodes_list"));
     assert!(names_def_read.contains(&"recall_run"));
-    for hidden in [
-        "graph_mutate",
-        "settings_get",
-        "memory_write",
-        "turn_observe",
-        "memory_forget",
-    ] {
+    for hidden in ["graph_mutate", "graph_list"] {
         assert!(
             !names_def_read.contains(&hidden),
             "{hidden}: {names_def_read:?}"

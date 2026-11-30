@@ -4,7 +4,6 @@ use crate::core::access::{Access, Admin, CatalogPermit, Denied, GraphName, Need,
 use serde_json::Value;
 
 pub mod dispatch;
-pub mod legacy;
 pub mod tools;
 
 pub use dispatch::{

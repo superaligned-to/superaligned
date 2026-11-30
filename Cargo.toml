@@ -1,10 +1,10 @@
 # Memory — the Rust workspace.
 #
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
-# `apps/*` never sees `crates/`). Two shipped crates — `bfm-engine` (the
-# publishable embeddable runtime: core, store, service, memory, llm, server,
-# pg) and `bfm-cli` (the `bfm` and `bfm-server` binaries) — plus one unpublished
-# tool crate (`bfm-tests`). One lockfile, one `target/`, one toolchain pin.
+# `apps/*` never sees `crates/`). Three unpublished crates: `bfm-engine` (the
+# embeddable runtime: core, store, service, memory, server, pg), `bfm-cli`
+# (the `bfm` and `bfm-server` binaries) and `bfm-tests`. One lockfile, one
+# `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry
 # names the crate that consumes it, with its reason and rejected alternative
@@ -45,12 +45,9 @@ expect_used = "warn"
 # The workspace's own crates, declared once: a path dependency carries a
 # version so it is not a wildcard requirement (cargo-deny), and
 # the dependency direction stays in one place.
-bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
+bfm-engine = { path = "crates/bfm-engine" }
 bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
-# ACLP over loopback HTTP: the callback server `bfm serve` hosts.
-# Loopback HTTP only, so the `tls` feature is off.
-aclp = { version = "0.1", default-features = false }
-# Async runtime: net, time, signal, process (managed PostgreSQL, daemon, graceful
+# Async runtime: net, time, signal, process (docker, pg_dump, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [
   "rt-multi-thread",
@@ -68,7 +65,7 @@ tokio = { version = "1.53", features = [
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Outbound HTTP (LLM and embeddings): rustls, no OpenSSL.
+# Outbound HTTP (embeddings): rustls, no OpenSSL.
 # `rustls-no-provider` keeps aws-lc-rs (cmake + C build system) out of the
 # graph; the `ring` provider this workspace pins is installed once at boot.
 reqwest = { version = "0.13", default-features = false, features = [

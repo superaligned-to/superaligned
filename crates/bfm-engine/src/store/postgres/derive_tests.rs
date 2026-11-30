@@ -142,98 +142,6 @@ fn set(lines: &[&str]) -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn a_migrated_store_gets_its_entities_and_edges_from_the_assembly_once() {
-    let Some((url, schema)) = target() else {
-        return;
-    };
-    let (client, driver) = crate::store::tests_support::v6(&url, &schema).await;
-    let records = [
-        json!({ "id": "m1", "category": "fact", "created": AT, "entityRef": "project:Orbit", "threadId": "t1" }),
-        json!({ "id": "m2", "category": "fact", "created": LATER, "entityRef": "orbit", "threadId": "t1", "supersededBy": "m3" }),
-        json!({ "id": "m3", "created": LAST, "entityRef": "Ann", "threadId": "t1", "valid_at": AT,
-            "relations": [{ "type": "works_on", "target": "project:orbit" }],
-            "links": [{ "kind": "supports", "targetId": "m1" }] }),
-        json!({ "id": "m4", "category": "fact", "created": AT, "entityRef": "ghost", "status": "archived" }),
-    ];
-    for mut fm in records {
-        fm["namespace"] = json!("default");
-        client
-            .execute(
-                "insert into memories(id, namespace, frontmatter, content) values ($1, 'default', $2::text::jsonb, 'body')",
-                &[&fm["id"].as_str(), &fm.to_string()],
-            )
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    }
-    let merge = AliasEntry {
-        from: "project:orbit".to_owned(),
-        to: "orbit".to_owned(),
-        verdict: Verdict::Same,
-        at: AT.to_owned(),
-        reason: None,
-    };
-    client
-        .execute(
-            "insert into stream_entries(key, body) values ('default/aliases.jsonl', convert_to($1, 'UTF8'))",
-            &[&crate::core::entity_alias::alias_line(&merge)],
-        )
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    drop(client);
-    let _ = driver.await;
-
-    let store = crate::store::tests_support::upgraded(&url, &schema).await;
-    assert_eq!(held(&store).await, (BTreeSet::new(), BTreeSet::new()));
-    assert!(!in_step(&store).await);
-    ok(store.close().await);
-
-    let store = open(&url, &schema).await;
-    let storage = store.storage();
-    let about = vocab("about");
-    let before = ok(storage.revision().await);
-    assert!(ok(storage.materialize(&about).await));
-    let after = ok(storage.revision().await);
-    assert_eq!(after, before + 1, "the whole derivation is one revision");
-    assert!(in_step(&store).await);
-    let third = (1.0_f64 / 3.0).to_string();
-    let want = (
-        set(&["ann ", "orbit project"]),
-        set(&[
-            "about m1 orbit - - 1.0 -",
-            "about m2 orbit - - 1.0 -",
-            "about m3 ann - - 1.0 -",
-            "supersedes m3 m2 - - 1.0 -",
-            "co_occurs m1 m2 - - 0.5 -",
-            &format!("co_occurs m1 m3 - - {third} -"),
-            "co_occurs m2 m3 - - 0.5 -",
-            &format!("relation ann orbit works_on m3 0.8 {AT}"),
-        ]),
-    );
-    assert_eq!(held(&store).await, want);
-    assert_eq!(assembled(&store, &about).await, want);
-    assert_eq!(
-        count(
-            &store,
-            "select (select count(*) from nodes where provenance = $1::text::jsonb) + (select count(*) from edges where provenance = $1::text::jsonb)",
-            r#"{"derived":"migration"}"#
-        )
-        .await,
-        10
-    );
-    assert_eq!(ok(storage.edges_at(Some(before)).await).len(), 1);
-
-    assert!(!ok(storage.materialize(&about).await));
-    assert_eq!(ok(storage.revision().await), after);
-
-    let mentions = vocab("mentions");
-    assert!(ok(storage.materialize(&mentions).await));
-    let renamed = held(&store).await;
-    assert_eq!(renamed, assembled(&store, &mentions).await);
-    assert!(renamed.1.contains("mentions m1 orbit - - 1.0 -"));
-    finish(&url, &schema, store).await;
-}
-
-#[tokio::test]
 async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
     let Some((url, schema)) = target() else {
         return;
@@ -286,7 +194,9 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
         at: AT.to_owned(),
         reason: None,
     };
-    ok(store.state().add_aliases("default", &[merge]).await);
+    ok(storage
+        .add_node(crate::store::testing::alias_node("default", &merge))
+        .await);
     check("an alias decision").await;
     assert_eq!(held(&store).await.0, set(&["acme project", "ann "]));
 

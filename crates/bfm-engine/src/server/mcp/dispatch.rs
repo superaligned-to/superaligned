@@ -5,7 +5,6 @@ use crate::core::access::GraphName;
 use crate::core::json::obj;
 use serde_json::{Map, Value};
 
-use super::legacy::run_legacy;
 use super::tools::{
     LIST_BUDGET_WINDOW_MS, LIST_ROW_BUDGET, find_tool, has_graph_arg, known_args, need_of, tools,
 };
@@ -62,7 +61,7 @@ struct RouteTool {
     body: &'static [&'static str],
 }
 
-const fn legacy_route(
+const fn plain_route(
     name: &'static str,
     key: &'static str,
     id: Option<&'static str>,
@@ -96,21 +95,28 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 31] = [
-    legacy_route("system_health", "GET /v1/health", None, &[], &[]),
-    legacy_route("system_diagnostics", "GET /v1/diagnostics", None, &[], &[]),
-    legacy_route("settings_get", "GET /v1/settings", None, &[], &[]),
-    legacy_route("ingest", "POST /v1/ingest", None, &[], &["items"]),
-    legacy_route(
-        "recall_history",
-        "GET /v1/recalls",
+const ROUTE_TOOLS: [RouteTool; 27] = [
+    plain_route(
+        "recall_run",
+        "POST /v1/recalls",
         None,
-        &["since", "until", "cursor", "limit"],
         &[],
+        &[
+            "prompt",
+            "sessionKey",
+            "semanticBudgetMs",
+            "asOf",
+            "limit",
+            "withMemories",
+            "workspace",
+            "includeSource",
+            "trace",
+            "abstain",
+        ],
     ),
     // Generic graph-scoped API tools.
-    legacy_route("graph_list", "GET /v1/graphs", None, &[], &[]),
-    legacy_route(
+    plain_route("graph_list", "GET /v1/graphs", None, &[], &[]),
+    plain_route(
         "graph_create",
         "POST /v1/graphs",
         None,
@@ -123,7 +129,7 @@ const ROUTE_TOOLS: [RouteTool; 31] = [
         "graph_ontology_get",
         "GET /v1/graphs/{graph}/ontology",
         None,
-        &["revision", "format"],
+        &["revision"],
         &[],
     ),
     graph_route(
@@ -131,7 +137,7 @@ const ROUTE_TOOLS: [RouteTool; 31] = [
         "POST /v1/graphs/{graph}/ontology/import",
         None,
         &[],
-        &["format", "payload", "name", "node_types", "edge_types"],
+        &["name", "node_types", "edge_types"],
     ),
     graph_route(
         "graph_nodes_list",
@@ -579,24 +585,6 @@ async fn run_tool<B: McpBackend>(
     name: &str,
     a: &Args<'_>,
 ) -> McpResult {
-    if name == "system_diagnostics" {
-        let target = match a.s("section").as_deref() {
-            None | Some("diagnostics") => "system_diagnostics",
-            Some("health") => "system_health",
-            Some(_) => {
-                return Err(McpError::bad_request(
-                    "section must be one of diagnostics, health",
-                ));
-            }
-        };
-        return match ROUTE_TOOLS.iter().find(|t| t.name == target) {
-            Some(tool) => run_route(backend, principal, tool, a).await,
-            None => Err(McpError::bad_request(format!("unknown tool: {target}"))),
-        };
-    }
-    if let Some(res) = run_legacy(backend, principal, name, a).await {
-        return res;
-    }
     match ROUTE_TOOLS.iter().find(|t| t.name == name) {
         Some(tool) => run_route(backend, principal, tool, a).await,
         None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
@@ -734,15 +722,11 @@ mod tests {
 
     #[test]
     fn every_route_tool_aligns_with_routes_and_schemas() {
-        let legacy_names = ["recall_diagnose", "turn_observe", "recall_run"];
         for rt in &ROUTE_TOOLS {
             let route = ROUTES
                 .iter()
                 .find(|r| r.key == rt.key)
                 .unwrap_or_else(|| panic!("missing route for {}: {}", rt.name, rt.key));
-            if matches!(rt.name, "system_health" | "system_diagnostics") {
-                continue;
-            }
             let tool = find_tool(rt.name)
                 .unwrap_or_else(|| panic!("missing tools.json entry for {}", rt.name));
             assert_eq!(
@@ -770,7 +754,7 @@ mod tests {
         for tool in tools() {
             let name = tool["name"].as_str().unwrap_or_default();
             assert!(
-                ROUTE_TOOLS.iter().any(|rt| rt.name == name) || legacy_names.contains(&name),
+                ROUTE_TOOLS.iter().any(|rt| rt.name == name),
                 "tool {name} has no dispatcher"
             );
         }
@@ -808,7 +792,7 @@ mod tests {
             .flatten()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names_default, vec!["system_diagnostics"]);
+        assert!(names_default.is_empty(), "{names_default:?}");
 
         let params_alpha = obj(vec![("graph", text("alpha"))]);
         let list_alpha = dispatch_mcp(

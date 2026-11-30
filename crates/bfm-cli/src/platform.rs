@@ -46,16 +46,6 @@ pub(crate) fn set_file_mode(f: &File, mode: u32) -> io::Result<()> {
     }
 }
 
-pub(crate) fn chown(p: &Path, uid: Option<u32>, gid: Option<u32>) -> io::Result<()> {
-    #[cfg(unix)]
-    return std::os::unix::fs::chown(p, uid, gid);
-    #[cfg(not(unix))]
-    {
-        let _ = (p, uid, gid);
-        Ok(())
-    }
-}
-
 /// The owner's user id, or `None` where the platform has no Unix uid.
 #[must_use]
 pub fn uid(m: &Metadata) -> Option<u32> {
@@ -68,58 +58,9 @@ pub fn uid(m: &Metadata) -> Option<u32> {
     }
 }
 
-#[must_use]
-pub(crate) fn is_executable(p: &Path) -> bool {
-    let Ok(m) = std::fs::metadata(p) else {
-        return false;
-    };
-    #[cfg(unix)]
-    return m.is_file() && m.permissions().mode() & 0o111 != 0;
-    #[cfg(not(unix))]
-    m.is_file()
-}
-
-#[must_use]
-pub(crate) fn exe_names(cmd: &str, pathext: Option<&str>) -> Vec<String> {
-    #[cfg(unix)]
-    {
-        let _ = pathext;
-        vec![cmd.to_owned()]
-    }
-    #[cfg(not(unix))]
-    with_exts(cmd, pathext.unwrap_or(".COM;.EXE;.BAT;.CMD"))
-}
-
-#[cfg(any(not(unix), test))]
-fn with_exts(cmd: &str, pathext: &str) -> Vec<String> {
-    if Path::new(cmd).extension().is_some() {
-        return vec![cmd.to_owned()];
-    }
-    pathext
-        .split(';')
-        .filter(|e| !e.is_empty())
-        .map(|e| format!("{cmd}{e}"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pathext_skips_the_bare_name_unless_it_has_an_extension() {
-        assert_eq!(
-            with_exts("node", ".COM;.EXE;;.CMD"),
-            ["node.COM", "node.EXE", "node.CMD"]
-        );
-        assert_eq!(with_exts("node.exe", ".COM;.EXE"), ["node.exe"]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_looks_up_only_the_bare_name() {
-        assert_eq!(exe_names("node", Some(".EXE")), ["node"]);
-    }
 
     #[cfg(unix)]
     #[test]
@@ -136,9 +77,6 @@ mod tests {
         let f = d.join("x");
         assert!(set_mode(&d, 0o700).is_ok());
         assert!(private_opts().write(true).create_new(true).open(&f).is_ok());
-        assert!(!is_executable(&f));
-        assert!(set_mode(&f, 0o755).is_ok());
-        assert!(is_executable(&f));
         let h = File::open(&f).unwrap_or_else(|e| panic!("{e}"));
         assert!(set_file_mode(&h, 0o600).is_ok());
         let m = std::fs::metadata(&f).unwrap_or_else(|e| panic!("{e}"));

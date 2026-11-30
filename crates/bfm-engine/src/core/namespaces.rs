@@ -27,47 +27,45 @@ pub fn namespace_set_key(set: &[String]) -> String {
 #[must_use]
 pub fn encode_namespace(namespace: &str) -> String {
     let mut encoded = String::with_capacity(namespace.len());
+    let mut units = [0_u16; 2];
     for character in namespace.chars() {
         if character.is_ascii_alphanumeric() || character == '_' || character == '-' {
             encoded.push(character);
         } else {
-            encoded.push_str(&format!("~{:04x}", u32::from(character)));
+            for unit in character.encode_utf16(&mut units) {
+                encoded.push_str(&format!("~{unit:04x}"));
+            }
         }
     }
     encoded
 }
 
 /// The reader of `encode_namespace`.
-///
-/// Two properties are carried over from the Node implementation deliberately:
-/// an astral character encodes to five hex digits and the decoder consumes
-/// four, so it does not round-trip (the recorded case is `"🎈"`); and a
-/// `~d800`-style surrogate decodes to U+FFFD here because a Rust `String`
-/// cannot hold a lone surrogate. Both are defects preserved for file
-/// format compatibility rather than silently corrected.
 #[must_use]
 pub fn decode_namespace(encoded: &str) -> String {
     let mut decoded = String::with_capacity(encoded.len());
+    let mut units: Vec<u16> = Vec::new();
     let mut rest = encoded;
-    while let Some(index) = rest.find('~') {
-        let candidate = &rest[index + 1..];
-        if candidate.len() >= 4 {
-            let hex = &candidate[..4];
-            if hex
-                .chars()
-                .all(|character| matches!(character, '0'..='9' | 'a'..='f'))
-            {
-                decoded.push_str(&rest[..index]);
-                let code_point = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
-                decoded.push(code_point.unwrap_or('\u{fffd}'));
-                rest = &candidate[4..];
-                continue;
-            }
+    loop {
+        let unit = rest
+            .strip_prefix('~')
+            .and_then(|tail| tail.get(..4))
+            .filter(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            .and_then(|hex| u16::from_str_radix(hex, 16).ok());
+        if let Some(unit) = unit {
+            units.push(unit);
+            rest = &rest[5..];
+            continue;
         }
-        decoded.push_str(&rest[..=index]);
-        rest = &rest[index + 1..];
+        decoded.extend(
+            char::decode_utf16(units.drain(..)).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
+        let Some(character) = rest.chars().next() else {
+            break;
+        };
+        decoded.push(character);
+        rest = &rest[character.len_utf8()..];
     }
-    decoded.push_str(rest);
     decoded
 }
 
@@ -87,7 +85,9 @@ mod tests {
 
     #[test]
     fn namespace_encoding_is_reversible_and_collision_free() {
-        for namespace in ["team", "team/eu", "team eu", "team.eu", "équipe", "a~b"] {
+        for namespace in [
+            "team", "team/eu", "team eu", "team.eu", "équipe", "a~b", "🎈",
+        ] {
             assert_eq!(
                 decode_namespace(&encode_namespace(namespace)),
                 namespace,
@@ -99,15 +99,6 @@ mod tests {
         assert_ne!(encode_namespace("a-b"), encode_namespace("a_b"));
         assert_eq!(encode_namespace("team/eu"), "team~002feu");
         assert_eq!(encode_namespace("équipe"), "~00e9quipe");
-    }
-
-    #[test]
-    fn astral_namespaces_keep_the_legacy_lossy_round_trip() {
-        // Preserved defect (see `decode_namespace`): the encoder must write
-        // the same directory markers existing stores use.
-        assert_eq!(encode_namespace("🎈"), "~1f388");
-        assert_eq!(decode_namespace("~1f388"), "Ἰ8");
-        assert_eq!(decode_namespace("~d800"), "\u{fffd}");
     }
 
     #[test]

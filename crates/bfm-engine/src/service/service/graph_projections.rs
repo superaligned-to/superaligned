@@ -8,9 +8,7 @@ use crate::store::port::{StorageLike, StoredProjection};
 use serde_json::Value;
 
 use super::MemoryService;
-use super::write::ensure_screened;
 use crate::service::fault::Fault;
-use crate::service::sanitize::{screen_content, screen_value};
 
 /// A projection resolved at one graph revision.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +39,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     ///
     /// # Errors
     ///
-    /// A 400 for a bad name, a never-store match, or a definition that does not
+    /// A 400 for a bad name or a definition that does not
     /// parse; a 403 when the permit is for another graph.
     pub async fn put_projection(
         &self,
@@ -50,12 +48,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         definition: &Value,
     ) -> Result<(StoredProjection, bool), Fault> {
         self.check_graph(admin)?;
-        let policy = self.ingest_policy()?;
-        ensure_screened(screen_content(name, &policy.never_store))?;
-        ensure_screened(screen_value(definition, &policy.never_store))?;
         let name = checked_name(name)?;
         let parsed = ProjectionDefinition::parse(definition).map_err(Fault::bad_request)?;
-        ensure_screened(screen_value(&parsed.to_value(), &policy.never_store))?;
         let actor = admin.actor().origin().principal;
         Ok(self
             .storage()
@@ -205,7 +199,7 @@ mod tests {
     use crate::service::test_support::temp_dir;
 
     fn open_service(dir: &TempDir) -> MemoryService<PostgresStorage> {
-        let raw = json!({"data_dir": dir.path(), "default_ontology": "none"});
+        let raw = json!({"data_dir": dir.path()});
         let cfg =
             parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
         let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));

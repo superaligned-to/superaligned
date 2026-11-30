@@ -1,16 +1,14 @@
-#![recursion_limit = "256"]
-
 use bfm_engine::memory::service::RecallIn;
 use bfm_engine::service::service::{
-    BatchMutation, BatchOpResult, BatchWriteOp, Clock, MutationBatchRequest, ObserveRequest, Role,
+    BatchAddEdgeOp, BatchAddNodeOp, BatchMutation, BatchOpResult, BatchWriteOp, Clock,
+    MutationBatchRequest,
 };
-use bfm_engine::store::port::StorageLike;
 use bfm_tests::recall_bench::{Bench, open_bench};
 use bfm_tests::temp_dir;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 const NOW_MS: f64 = 1_790_000_000_000.0;
-const NS: &str = "team";
+const NS: &str = "default";
 
 async fn open(dir: &std::path::Path) -> Bench {
     let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
@@ -19,27 +17,50 @@ async fn open(dir: &std::path::Path) -> Bench {
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
-async fn say(bench: &Bench, session: &str, text: &str, at: &str) {
-    let req = ObserveRequest {
-        session_key: session.to_owned(),
-        role: Role::User,
-        content: text.to_owned(),
-        flush: false,
-        agent: None,
-        observed_at: Some(at.to_owned()),
-        turn_id: None,
-        workspace: None,
+fn turn(i: usize, text: &str) -> BatchMutation {
+    let props = json!({
+        "session": "s1",
+        "role": "user",
+        "content": text,
+        "at": format!("2026-03-02T10:00:0{i}.000Z"),
+    });
+    let Value::Object(properties) = props else {
+        unreachable!()
     };
+    BatchMutation::AddNode(BatchAddNodeOp {
+        ref_id: Some(format!("t{i}")),
+        kind: "turn".to_owned(),
+        properties,
+        ..Default::default()
+    })
+}
+
+fn source(from: &str, to: &str) -> BatchMutation {
+    BatchMutation::AddEdge(BatchAddEdgeOp {
+        kind: "source".to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        properties: Map::new(),
+        ..Default::default()
+    })
+}
+
+async fn mutate(bench: &Bench, operations: Vec<BatchMutation>) -> Vec<BatchOpResult> {
     let access = bench.access();
     let graph = bench.graph();
     bench
         .svc
-        .observe(
-            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
-            &req,
+        .mutate_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &MutationBatchRequest {
+                operations,
+                ..Default::default()
+            },
         )
         .await
-        .unwrap_or_else(|e| panic!("{}", e.message()));
+        .unwrap_or_else(|e| panic!("{}", e.message()))
+        .results
 }
 
 async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
@@ -58,25 +79,35 @@ async fn recall(bench: &Bench, prompt: &str, source: Option<bool>) -> String {
     .context
 }
 
-#[tokio::test]
-async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request() {
-    let dir = temp_dir("memory-source-turns-");
-    let bench = open(dir.path()).await;
-    let at = "2026-03-02T10:00:00.000Z";
-    say(&bench, "s1", "Dana: did the deploy go out?", at).await;
-    say(
-        &bench,
-        "s1",
-        "Raj: yes the zeppelin hangar opens at nine",
-        at,
+async fn seed(bench: &Bench) -> String {
+    let mut w = BatchWriteOp::new("The zeppelin hangar opens at nine", "fact");
+    w.ref_id = Some("m".to_owned());
+    let results = mutate(
+        bench,
+        vec![
+            turn(0, "Dana: did the deploy go out?"),
+            turn(1, "Raj: yes the zeppelin hangar opens at nine"),
+            turn(2, "Dana: great, thanks"),
+            turn(3, "Dana: lunch at noon?"),
+            BatchMutation::Write(w),
+            source("m", "t1"),
+        ],
     )
     .await;
-    say(&bench, "s1", "Dana: great, thanks", at).await;
-    say(&bench, "s1", "Raj: key AKIAIOSFODNN7EXAMPLE leaked", at).await;
-    say(&bench, "s1", "Dana: lunch at noon?", at).await;
+    match &results[4] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_recalled_memory_brings_its_source_turn_and_neighbours() {
+    let dir = temp_dir("memory-source-turns-");
+    let bench = open(dir.path()).await;
+    seed(&bench).await;
 
     let off = recall(&bench, "zeppelin hangar", Some(false)).await;
-    assert!(!off.contains("Source turns"));
+    assert!(!off.contains("Source turns"), "{off:?}");
 
     let on = recall(&bench, "zeppelin hangar", None).await;
     let pos = |needle: &str| {
@@ -89,164 +120,29 @@ async fn every_observed_turn_is_kept_and_recalled_with_its_neighbours_on_request
         pos("- Dana: great, thanks"),
     );
     assert!(a < b && b < c);
+    assert!(!on.contains("lunch at noon"), "{on:?}");
     assert!(on.contains("### Monday 2 March 2026"));
-    assert!(!on.contains("AKIA"));
-
-    drop(bench);
-    let again = open(dir.path()).await;
-    say(&again, "s1", "Raj: the zeppelin hangar moved to ten", at).await;
-    let on = recall(&again, "zeppelin hangar", Some(true)).await;
-    assert!(on.contains("- Raj: yes the zeppelin hangar opens at nine"));
-    assert!(on.contains("- Raj: the zeppelin hangar moved to ten"));
-}
-
-async fn turn_id_of(bench: &Bench, needle: &str) -> String {
-    bfm_engine::service::sources::read(&bench.data_dir, NS)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .into_iter()
-        .find(|t| t.text.contains(needle))
-        .unwrap_or_else(|| panic!("no source turn contains {needle:?}"))
-        .id
-}
-
-async fn cite(bench: &Bench, content: &str, turns: &[&str]) -> String {
-    let access = bench.access();
-    let graph = bench.graph();
-    let out = bench
-        .svc
-        .mutate_batch(
-            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
-            None,
-            &MutationBatchRequest {
-                idempotency_key: None,
-                session_key: None,
-                operations: vec![BatchMutation::Write(BatchWriteOp::new(content, "fact"))],
-            },
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.message()));
-    let id = match &out.results[0] {
-        BatchOpResult::Written { id, .. } => id.clone(),
-        other => panic!("expected Written, got {other:?}"),
-    };
-    let mut patch = bfm_engine::store::port::MemoryPatch::new();
-    patch.set(
-        "sourceTurnIds",
-        Value::Array(
-            turns
-                .iter()
-                .map(|t| Value::String((*t).to_owned()))
-                .collect(),
-        ),
-    );
-    bench
-        .storage
-        .update_memory(&id, &patch, &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    id
-}
-
-async fn forget(bench: &Bench, id: &str) {
-    let access = bench.access();
-    let graph = bench.graph();
-    bench
-        .svc
-        .erase_node(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), id)
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.message()));
-}
-
-async fn say_all(bench: &Bench) {
-    let at = "2026-03-02T10:00:00.000Z";
-    say(bench, "s1", "Dana: did the deploy go out?", at).await;
-    say(
-        bench,
-        "s1",
-        "Raj: yes the zeppelin hangar opens at nine",
-        at,
-    )
-    .await;
-    say(bench, "s1", "Dana: lunch at the quokka cafe?", at).await;
 }
 
 #[tokio::test]
-async fn forgetting_the_only_memory_that_cites_a_turn_removes_the_turn() {
-    let dir = temp_dir("memory-source-forget-");
-    let bench = open(dir.path()).await;
-    say_all(&bench).await;
-    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
-    let id = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
-    assert!(
-        recall(&bench, "zeppelin hangar", None)
-            .await
-            .contains("zeppelin hangar opens at nine")
-    );
-
-    forget(&bench, &id).await;
-    let after = recall(&bench, "zeppelin hangar", None).await;
-    assert!(!after.contains("zeppelin hangar"), "{after:?}");
-    let kept = recall(&bench, "quokka cafe", None).await;
-    assert!(kept.contains("quokka cafe"), "{kept:?}");
-
-    drop(bench);
-    let again = open(dir.path()).await;
-    let after = recall(&again, "zeppelin hangar", None).await;
-    assert!(!after.contains("zeppelin hangar"), "{after:?}");
-    let on_disk = bfm_engine::service::sources::read(dir.path(), NS)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(on_disk.iter().all(|t| !t.text.contains("zeppelin")));
-}
-
-#[tokio::test]
-async fn a_turn_cited_by_two_memories_stays_until_both_are_forgotten() {
-    let dir = temp_dir("memory-source-shared-");
-    let bench = open(dir.path()).await;
-    say_all(&bench).await;
-    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
-    let a = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
-    let b = cite(&bench, "Raj confirmed the hangar schedule", &[&hangar]).await;
-
-    forget(&bench, &a).await;
-    assert!(
-        recall(&bench, "zeppelin hangar", None)
-            .await
-            .contains("zeppelin hangar opens at nine")
-    );
-    forget(&bench, &b).await;
-    let after = recall(&bench, "zeppelin hangar", None).await;
-    assert!(!after.contains("zeppelin hangar"), "{after:?}");
-}
-
-#[tokio::test]
-async fn erasing_a_memory_removes_the_turn_only_it_cited() {
+async fn erasing_a_memory_drops_its_sources_from_recall() {
     let dir = temp_dir("memory-source-erase-");
     let bench = open(dir.path()).await;
-    say_all(&bench).await;
-    let hangar = turn_id_of(&bench, "zeppelin hangar").await;
-    let id = cite(&bench, "The zeppelin hangar opens at nine", &[&hangar]).await;
+    let id = seed(&bench).await;
     assert!(
         recall(&bench, "zeppelin hangar", None)
             .await
-            .contains("zeppelin hangar")
+            .contains("Source turns")
     );
 
     let access = bench.access();
     let graph = bench.graph();
-    let erase = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
     let erased = bench
         .svc
-        .erase_node(erase, &id)
+        .erase_node(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &id)
         .await
         .unwrap_or_else(|e| panic!("{}", e.message()));
     assert!(erased);
     let after = recall(&bench, "zeppelin hangar", None).await;
-    assert!(!after.contains("zeppelin hangar"), "{after:?}");
-    assert!(
-        recall(&bench, "quokka cafe", None)
-            .await
-            .contains("quokka cafe")
-    );
+    assert!(!after.contains("Source turns"), "{after:?}");
 }

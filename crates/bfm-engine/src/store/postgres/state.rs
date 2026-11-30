@@ -50,11 +50,10 @@ impl Backend {
     {
         resource_key(key)?;
         let lock_key = format!("state:{key}");
-        let projection = key.ends_with("/aliases.jsonl");
         self.locked_transaction(&lock_key, || async {
             let client = self.active_client()?;
             work(client).await?;
-            self.mark_dirty(projection);
+            self.mark_dirty(false);
             Ok(())
         })
         .await

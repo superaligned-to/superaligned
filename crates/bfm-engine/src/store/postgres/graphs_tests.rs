@@ -4,7 +4,6 @@ use crate::core::types::{MemoryFrontmatter, MemoryWrite};
 
 use super::{Graph, Graphs, PostgresOptions, PostgresStore, open_postgres_storage};
 use crate::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
-use crate::store::ingest_queue::IngestQueueStore;
 use crate::store::port::{StateStore, StorageLike};
 
 const AT: &str = "2026-03-01T00:00:00.000Z";
@@ -96,27 +95,28 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     };
     let store = open(&url, &schema, None).await;
     let graphs = Graphs::new(store.clone());
-    let named = |name: &str, ontology: Option<&[&str]>| Graph {
+    let named = |name: &str| Graph {
         name: name.to_owned(),
-        ontology: ontology.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
         ontology_ref: crate::core::ontology::GraphOntology::Unset,
     };
     assert_eq!(store.graph(), "default");
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [named("default", None)]
+        [named("default")]
     );
 
-    let ontology = ["default".to_owned(), "coding".to_owned()];
     let research = graphs
-        .create_graph("research", &ontology)
+        .create_graph("research")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(research.graph(), "research");
     assert_eq!(research.schema(), format!("{schema}_g_research"));
     assert_eq!(
         research.storage().schema_version().await.ok(),
-        Some(Some((7, 7))),
+        Some(Some((
+            i64::from(crate::store::schema::CURRENT_VERSION),
+            i64::from(crate::store::schema::CURRENT_VERSION)
+        ))),
         "the graph ran its own ladder"
     );
     assert!(
@@ -127,17 +127,14 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     );
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [
-            named("default", None),
-            named("research", Some(&["default", "coding"]))
-        ]
+        [named("default"), named("research")]
     );
     assert_eq!(
-        refusal(graphs.create_graph("research", &ontology).await),
+        refusal(graphs.create_graph("research").await),
         "graph research already exists"
     );
     assert_eq!(
-        refusal(graphs.create_graph("default", &ontology).await),
+        refusal(graphs.create_graph("default").await),
         "graph default already exists"
     );
 
@@ -169,7 +166,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     assert_eq!(count(&store, SCHEMAS, research.schema()).await, 0);
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [named("default", None)]
+        [named("default")]
     );
     assert!(
         research
@@ -200,7 +197,7 @@ async fn an_invalid_graph_name_is_refused_before_any_statement() {
         &long,
     ] {
         assert_eq!(
-            refusal(graphs.create_graph(name, &[]).await),
+            refusal(graphs.create_graph(name).await),
             "Invalid graph name",
             "{name:?}"
         );
@@ -216,7 +213,7 @@ async fn an_invalid_graph_name_is_refused_before_any_statement() {
         );
     }
     assert_eq!(
-        refusal(graphs.create_graph("research", &[]).await),
+        refusal(graphs.create_graph("research").await),
         "Database storage operation failed",
         "a valid name reaches the closed store"
     );
@@ -233,7 +230,7 @@ async fn two_graphs_keep_the_same_memory_id_apart_in_storage_and_in_the_row_cach
     )));
     let store = open(&url, &schema, Some(Arc::clone(&cache))).await;
     let twin = Graphs::new(store.clone())
-        .create_graph("twin", &[])
+        .create_graph("twin")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_ne!(twin.identity(), store.identity());
@@ -300,7 +297,7 @@ async fn each_graph_counts_its_own_revisions() {
     let store = open(&url, &schema, None).await;
     let graphs = Graphs::new(store.clone());
     let other = graphs
-        .create_graph("other", &[])
+        .create_graph("other")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let revisions = |s: &PostgresStore| {
@@ -351,91 +348,5 @@ async fn each_graph_counts_its_own_revisions() {
     );
 
     assert_eq!(graphs.drop_graph("other").await.ok(), Some(true));
-    finish(&url, &schema, store).await;
-}
-
-#[tokio::test]
-async fn a_version_six_store_migrates_in_place_and_is_the_default_graph() {
-    let Some((url, schema)) = target() else {
-        return;
-    };
-    let (client, driver) = crate::store::tests_support::v6(&url, &schema).await;
-    let fm = format!(
-        r#"{{"id":"mem-1","type":"fact","created":"{AT}","updated":"{AT}","source":"test","namespace":"default"}}"#
-    );
-    client
-        .batch_execute(&format!(
-            "insert into memories(id, namespace, frontmatter, content) values ('mem-1', 'default', '{fm}', 'kept'); \
-             insert into graph_nodes(id, namespace, indexable, importance, confidence) values ('mem-1', 'default', true, 0.4, 0.6); \
-             insert into documents(key, body) values ('default/documents.json', convert_to('{{}}', 'UTF8')); \
-             insert into ingest_queue(namespace, source, kind, external_id, at, payload, created_ms, updated_ms) values ('default', 'observe', 'turn', 'o1', '{AT}', '{{}}', 0, 0)"
-        ))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let identity: String = client
-        .query_one("select identity::text from schema_version", &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .get(0);
-    drop(client);
-    let _ = driver.await;
-
-    let store = crate::store::tests_support::upgraded(&url, &schema).await;
-    assert_eq!(store.graph(), "default");
-    assert_eq!(store.identity(), identity);
-    assert_eq!(
-        store.storage().schema_version().await.ok(),
-        Some(Some((7, 7)))
-    );
-    assert_eq!(
-        count(
-            &store,
-            "select count(*) from information_schema.columns where table_schema = $1 and column_name = 'namespace' and table_name in ('memories', 'graph_nodes', 'ingest_queue')",
-            &schema,
-        )
-        .await,
-        0
-    );
-    assert_eq!(content(&store, "mem-1").await.as_deref(), Some("kept"));
-    let facts = store
-        .storage()
-        .graph_facts(&["default".to_owned()])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_default();
-    assert_eq!(facts.len(), 1);
-    assert_eq!(facts[0].namespace, "default");
-    assert_eq!(
-        store
-            .state()
-            .read("default/documents.json")
-            .await
-            .ok()
-            .flatten()
-            .as_deref(),
-        Some("{}")
-    );
-    assert_eq!(store.state().stats().await.map(|s| s.queued).ok(), Some(1));
-
-    let graphs = Graphs::new(store.clone());
-    let default = |ontology: Option<&str>| {
-        vec![Graph {
-            name: "default".to_owned(),
-            ontology: ontology.map(|id| vec![id.to_owned()]),
-            ontology_ref: crate::core::ontology::GraphOntology::Unset,
-        }]
-    };
-    assert_eq!(graphs.list().await.ok(), Some(default(None)));
-    for ids in [["default".to_owned()], ["coding".to_owned()]] {
-        graphs
-            .record_default_ontology(&ids)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            graphs.list().await.ok(),
-            Some(default(Some("default"))),
-            "the first recorded ontology stays"
-        );
-    }
     finish(&url, &schema, store).await;
 }

@@ -158,7 +158,6 @@ impl Bench {
             budget_chars: (settings.budget_tokens * 4.0) as i64,
             budget_tokens: settings.budget_tokens as i64,
             trace: true,
-            bind: false,
             count_access: None,
             include_derived: false,
             workspace: None,

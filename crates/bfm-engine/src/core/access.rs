@@ -278,8 +278,7 @@ impl Grants {
 
 /// The principal ids the engine keeps for callers that hold no stored account.
 pub const LOCAL: &str = "local";
-pub const WORKER: &str = "worker";
-pub const RESERVED_IDS: [&str; 2] = [LOCAL, WORKER];
+pub const RESERVED_IDS: [&str; 1] = [LOCAL];
 
 /// The account and token a request was submitted with. The values are ids,
 /// never secrets.
@@ -818,8 +817,8 @@ mod tests {
     fn acting_on_behalf_keeps_only_what_both_hold_and_names_both() {
         let worker = Access {
             actor: Actor {
-                principal: WORKER.to_owned(),
-                token: WORKER.to_owned(),
+                principal: "svc".to_owned(),
+                token: "svc".to_owned(),
                 on_behalf_of: None,
             },
             grants: Grants::new(
@@ -842,7 +841,7 @@ mod tests {
         assert!(acting.grants.on(&graph("y")).is_empty());
         assert!(acting.catalog_permit::<Admin>().is_err());
         assert!(!acting.delegate);
-        assert_eq!(acting.actor.principal, WORKER);
+        assert_eq!(acting.actor.principal, "svc");
         assert_eq!(
             acting.actor.on_behalf_of,
             Some(Origin {
@@ -851,7 +850,7 @@ mod tests {
             })
         );
         assert_eq!(acting.actor.origin().principal, "ada");
-        assert_eq!(worker.actor.origin().principal, WORKER);
+        assert_eq!(worker.actor.origin().principal, "svc");
 
         assert!(acting.on_behalf(&origin).is_err(), "no second hop");
         assert!(origin.on_behalf(&worker).is_err(), "no delegate flag");

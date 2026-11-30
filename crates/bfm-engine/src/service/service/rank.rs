@@ -6,17 +6,14 @@ use std::sync::Arc;
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::rank::{RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage};
-use crate::core::search::port::SearchHit;
 
 use crate::store::port::StorageLike;
 
 use crate::service::fault::Fault;
-use crate::service::recall::log::RecallInput;
 
 use super::projection::Projection;
 use super::recorder::Served;
-use super::sources::TurnIndex;
-use super::vectors::{ArmedSearch, EXCEEDED, arm_one, arm_with_turns};
+use super::vectors::{ArmedSearch, EXCEEDED, arm_one};
 use super::{MemoryService, MsFn};
 
 pub type Stages = Vec<(&'static str, f64)>;
@@ -62,8 +59,6 @@ pub struct RankIn {
     /// How many candidates diversification keeps.
     pub depth: i64,
     pub include_derived: bool,
-    /// Seed the read set's source turns beside its memories.
-    pub with_turns: bool,
     pub graph: TraversalOptions,
     pub weights: Weights,
     /// Optional derived community run id to boost candidates sharing a community
@@ -75,18 +70,10 @@ pub struct RankIn {
     pub community_weight: Option<f64>,
 }
 
-/// The read set's source turns and the hits the prompt drew from them.
-pub struct TurnHits {
-    pub index: Arc<TurnIndex>,
-    pub lexical: Vec<SearchHit>,
-    pub vector: Vec<SearchHit>,
-}
-
 pub struct RankOut {
     pub ranking: Ranking,
     /// The read projection the ranking ran over.
     pub proj: Arc<Projection>,
-    pub turns: Option<TurnHits>,
     pub laps: Laps,
 }
 
@@ -134,12 +121,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         };
         laps.lap("context");
         let width = req.width;
-        let turn_idx = if req.with_turns {
-            self.turn_index(&read).await
-        } else {
-            None
-        };
-        let with_turns = turn_idx.is_some();
         let embed = {
             let warming = self.embeddings.is_some() && self.is_warming();
             let (dir, emb, mono) = (
@@ -150,17 +131,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let text = req.prompt.clone();
             tokio::spawn(async move {
                 let at = mono();
-                if let (false, true, Some(emb)) = (warming, with_turns, emb.as_deref()) {
-                    let (vectors, turns) =
-                        arm_with_turns(&dir, emb, &text, width, semantic_deadline).await;
-                    return (vectors, turns.ok(), mono() - at);
-                }
                 let vectors = if warming {
                     HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
                 } else {
                     arm_one(&dir, emb.as_deref(), &text, width, semantic_deadline).await
                 };
-                (vectors, None, mono() - at)
+                (vectors, mono() - at)
             })
         };
         let at = (self.clock.mono_ms)();
@@ -171,13 +147,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&req.prompt, width);
         let prep_ms = (self.clock.mono_ms)() - at;
-        let (mut vectors, turn_vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
+        let (mut vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
             let failed = format!("query embedding failed: {e}");
-            (
-                HashMap::from([(req.prompt.clone(), Err(failed))]),
-                None,
-                0.0,
-            )
+            (HashMap::from([(req.prompt.clone(), Err(failed))]), 0.0)
         });
         let warming = matches!(vectors.get(&req.prompt), Some(Err(e)) if e == super::warm::WARMING);
         if late && self.embeddings.is_some() && !warming {
@@ -185,16 +157,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
         let now_ms = (self.clock.wall_ms)();
-        let turns = turn_idx.map(|index| TurnHits {
-            lexical: index
-                .bm25
-                .search(&req.prompt, width)
-                .into_iter()
-                .map(|(id, score)| SearchHit { id, score })
-                .collect(),
-            vector: turn_vectors.unwrap_or_default(),
-            index,
-        });
         let ranking = {
             let mut search = ArmedSearch::new(&proj.snap, vectors)
                 .primed(proj.key.clone(), proj.bm25.clone())
@@ -214,19 +176,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(RankOut {
             ranking,
             proj,
-            turns,
             laps,
         })
     }
 
-    /// Queues the record of what a recall served: access for the selected ids
-    /// at `accessed`, then the log line. A full queue costs the record, never
-    /// the answer.
-    pub fn record_recall(&self, accessed: String, input: RecallInput) {
-        self.recorder.record(Served {
-            ids: input.selected_ids.clone(),
-            at: accessed,
-            input,
-        });
+    /// Queues access for the ids a recall served, at `accessed`. A full queue
+    /// costs the record, never the answer.
+    pub fn record_recall(&self, accessed: String, ids: Vec<String>) {
+        self.recorder.record(Served { ids, at: accessed });
     }
 }

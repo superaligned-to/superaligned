@@ -49,54 +49,13 @@ fn text_of(b: &Value) -> Value {
 }
 
 #[test]
-fn stored_settings_refuse_the_start_and_print_what_to_copy() {
+fn recall_takes_abstain_and_refuses_harness_vocabulary() {
     let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {
-        let dir = temp_dir("memory-boot-stored-settings-");
-        let raw = json!({
-            "data_dir": dir.path().to_string_lossy(),
-            "storage_driver": "postgres",
-            "database_url": dir.database_url(),
-            "listen_address": "127.0.0.1",
-        });
-        let cfg = parse_config(&raw, &Env::new(), "/home/test")
-            .unwrap_or_else(|error| panic!("{error:?}"));
-        bfm_engine::store::registry::write_state_file(
-            &dir.path().join("state").join("settings.toml"),
-            "model_fast = \"m-stored\"\nllm_api_key = \"sk-stored\"\n",
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-        let err = boot(
-            cfg,
-            BootOpts {
-                port: Some(0),
-                env: Some(Env::new()),
-                ..BootOpts::default()
-            },
-        )
-        .await
-        .err()
-        .map(|e| e.0)
-        .unwrap_or_else(|| panic!("a stored settings document must refuse the start"));
-        assert!(err.contains("model_fast = \"m-stored\""), "{err}");
-        assert!(!err.contains("sk-stored"), "{err}");
-        assert!(
-            err.contains(".documents where key in ('state/settings.toml'"),
-            "{err}"
-        );
-    });
-}
-
-#[test]
-fn an_unknown_harness_event_is_refused() {
-    let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
-    rt.block_on(async {
-        let dir = temp_dir("memory-boot-harness-event-");
+        let dir = temp_dir("memory-boot-abstain-");
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "postgres",
                 "database_url": dir.database_url(),
                 "listen_address": "127.0.0.1",
             })
@@ -116,21 +75,18 @@ fn an_unknown_harness_event_is_refused() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
+        let ok = text_of(&tool(port, "recall_run", json!({"prompt": "x", "abstain": true})).await);
+        assert!(ok["context"].is_string(), "{ok}");
         let bad = tool(
             port,
-            "turn_observe",
-            json!({
-                "sessionKey": "s",
-                "role": "user",
-                "content": "x",
-                "harnessEvent": "session-end"
-            }),
+            "recall_run",
+            json!({"prompt": "x", "harnessEvent": "context.resolve"}),
         )
         .await;
         assert!(
             bad["error"]["message"]
                 .as_str()
-                .is_some_and(|message| message.contains("harnessEvent")),
+                .is_some_and(|message| message.contains("unknown argument")),
             "{bad}"
         );
         live.stop().await;
@@ -149,7 +105,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path().to_string_lossy(),
-                "storage_driver": "postgres",
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
@@ -164,7 +119,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             BootOpts {
                 port: Some(0),
                 env: Some(Env::new()),
-                quiet: true,
                 ..BootOpts::default()
             },
         )
@@ -182,22 +136,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let (status, ready) = call(port, "GET", "/readyz", None).await;
         assert_eq!(status, 200, "{ready}");
         assert_eq!(ready, json!({"ok": true}));
-        assert!(health["alerts"]["providers"].is_object(), "{health}");
-
-        for (method, target, body) in [
-            ("GET", "/v1/capabilities", None),
-            ("PATCH", "/v1/settings", Some(json!({"llm_base_url": "http://x.test"}))),
-            ("POST", "/v1/settings/connection-tests", Some(json!({}))),
-        ] {
-            let (status, gone) = call(port, method, target, body).await;
-            assert_eq!(status, 404, "{method} {target}: {gone}");
-        }
-        for name in ["system_diagnostics", "settings_get", "recall_history"] {
-            let res = tool(port, name, json!({})).await;
-            assert!(res.get("error").is_none(), "{name}: {res}");
-        }
-        let res = tool(port, "system_diagnostics", json!({"section": "health"})).await;
-        assert!(res.get("error").is_none(), "health: {res}");
 
         let written = text_of(
             &tool(
@@ -242,32 +180,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             &tool(port, "graph_node_get", json!({"graph": "default", "id": id})).await,
         );
         assert_eq!(got["id"], id, "{got}");
-        let bad = tool(port, "system_diagnostics", json!({"section": "nope"})).await;
-        assert!(bad["error"].is_object(), "{bad}");
-        let gone = tool(port, "system_health", json!({})).await;
-        assert!(gone["error"].is_object(), "{gone}");
-
-        let marker = "The beta project capture belongs only to beta.";
-        let observed = text_of(
-            &tool(
-                port,
-                "turn_observe",
-                json!({
-                    "sessionKey": "beta-capture",
-                    "role": "user", "content": marker
-                }),
-            )
-            .await,
-        );
-        assert_eq!(observed, json!({"extracted": 0}));
-        let logged = bfm_engine::service::ingest_log::read_log(dir.path(), "default", usize::MAX)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        assert!(
-            logged
-                .iter()
-                .any(|entry| entry.stage == "observed" && entry.text.as_deref() == Some(marker))
-        );
 
         let (status, _) = call(
             port,
@@ -296,20 +208,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         keys.sort_unstable();
         assert_eq!(keys, ["graph", "nodes", "revision"], "{page}");
 
-        let (status, refused) = call(
-            port,
-            "POST",
-            "/v1/turns",
-            Some(json!({"sessionKey": "s", "role": "user", "content": "hi", "observedAt": "8 May, 2023"})),
-        )
-        .await;
-        assert_eq!(status, 400, "{refused}");
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("observedAt")),
-            "{refused}"
-        );
         live.stop().await;
     });
 }

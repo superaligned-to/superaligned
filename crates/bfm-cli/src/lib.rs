@@ -9,11 +9,9 @@ pub mod harness;
 pub mod http;
 pub mod install_paths;
 pub mod mcp_bridge;
-pub use bfm_engine::pg as pg_embedded;
 pub mod platform;
 pub mod private_file;
 pub mod result;
-pub mod server_guard;
 pub mod sys;
 
 use std::io::Write as _;

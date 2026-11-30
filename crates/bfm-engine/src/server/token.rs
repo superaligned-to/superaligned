@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::server::pipeline::Head;
 use crate::server::reply::{Reply, err_reply};
-use crate::server::seam::{Admitted, Auth, Fut, Identity, Me};
+use crate::server::seam::{Admitted, Auth, Fut};
 use crate::server::transport::ParsedUrl;
 
 /// Admits a request whose bearer token hashes to a stored token that is not
@@ -45,16 +45,6 @@ fn lookup_unavailable(err: &StoreError) -> Reply {
         &[("error", Value::String(err.to_string()))],
     );
     err_reply(503, "authentication is unavailable")
-}
-
-impl Identity for Caller {
-    fn me(&self) -> Me<'_> {
-        Me {
-            id: &self.user,
-            name: &self.name,
-            kind: self.kind,
-        }
-    }
 }
 
 impl Auth for TokenAuth {
@@ -100,7 +90,7 @@ mod tests {
     fn head(authorization: Option<&str>) -> Head {
         Head {
             method: "GET".to_owned(),
-            target: "/v1/me".to_owned(),
+            target: "/v1/graphs".to_owned(),
             headers: authorization
                 .map(|val| ("authorization".to_owned(), val.to_owned()))
                 .into_iter()

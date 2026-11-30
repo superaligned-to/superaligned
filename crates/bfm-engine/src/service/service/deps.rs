@@ -5,36 +5,25 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use crate::core::access::{GraphName, Need, Permit};
-use crate::core::log;
 use crate::core::ontology::{CompiledOntology, GraphOntology};
 use crate::core::vocab::Vocabulary;
 use crate::store::port::StorageLike;
 use crate::store::schema::DEFAULT_GRAPH;
-use serde_json::Value;
 
 use super::clock::Clock;
 use super::communities::CommunityRuntime;
-use super::{Eff, IngestPolicy, PolicyReader, projection, recorder, sources};
+use super::{Eff, SEMANTIC_DEDUP_THRESHOLD, WritePolicy, projection, recorder};
 use crate::service::config::Config;
 use crate::service::embeddings::Embeddings;
 use crate::service::fault::{Fault, ServiceCode};
-use crate::service::http::TransportFuture;
-use crate::service::ingest_log::{LogEntry, append_log_entry};
-use crate::service::profile::{self, Vocabulary as ProfileVocabulary};
-use crate::service::sanitize::NeverStoreRule;
-
-pub type LogSink =
-    Arc<dyn Fn(LogEntry) -> TransportFuture<'static, Result<(), String>> + Send + Sync>;
+use crate::service::ontology::default_ontology;
 
 pub(crate) type SharedOntologyCache = Arc<RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>>;
 
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
-    pub profile_dir: Option<PathBuf>,
     pub storage: Arc<S>,
     pub embeddings: Option<Arc<dyn Embeddings>>,
-    pub never_store: Vec<NeverStoreRule>,
-    pub log: Option<LogSink>,
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
@@ -45,11 +34,8 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
     pub fn new(cfg: Config, storage: Arc<S>) -> Self {
         Self {
             cfg,
-            profile_dir: None,
             storage,
             embeddings: None,
-            never_store: Vec::new(),
-            log: None,
             clock: Clock::system(),
             ontology: None,
             ontology_cache: None,
@@ -61,11 +47,8 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
     fn clone(&self) -> Self {
         Self {
             cfg: self.cfg.clone(),
-            profile_dir: self.profile_dir.clone(),
             storage: Arc::clone(&self.storage),
             embeddings: self.embeddings.clone(),
-            never_store: self.never_store.clone(),
-            log: self.log.clone(),
             clock: self.clock.clone(),
             ontology: self
                 .ontology
@@ -82,17 +65,13 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) data_dir: PathBuf,
     pub(crate) storage: Arc<S>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
-    pub(crate) sink: LogSink,
     pub(crate) settings: Eff,
-    pub(crate) policy: PolicyReader,
     pub(crate) clock: Clock,
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
     pub(crate) ontology_binding: GraphOntology,
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
-    profile: ProfileVocabulary,
     pub(crate) projections: Arc<projection::Projections>,
-    pub(crate) sources: sources::SourceStore,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) communities: Arc<CommunityRuntime>,
     pub(crate) warming: std::sync::atomic::AtomicBool,
@@ -116,50 +95,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .ok_or_else(|| Fault::bad_request(format!("{graph} is not a graph name")))?;
         let settings = Eff(crate::service::config::effective(&deps.cfg));
         let data_dir = PathBuf::from(&deps.cfg.data_dir);
-        let sink: LogSink = match deps.log {
-            Some(sink) => sink,
-            None => {
-                let dir = data_dir.clone();
-                Arc::new(move |entry: LogEntry| {
-                    let dir = dir.clone();
-                    Box::pin(async move {
-                        append_log_entry(&dir, &entry).await;
-                        Ok(())
-                    })
-                })
-            }
-        };
-        let (profile, profile_vocab) =
-            profile::load_configured(&deps.cfg, deps.profile_dir.as_deref())
-                .map_err(Fault::internal)?;
-        let (ontology, ontology_binding, vocab) = match deps.ontology {
-            Some((compiled, binding)) => {
-                let vocab = Arc::new(compiled.vocab.clone());
-                (compiled, binding, vocab)
-            }
-            None => {
-                let compiled = Arc::new(CompiledOntology::from_vocab(profile_vocab.clone()));
-                (compiled, GraphOntology::Unset, Arc::new(profile_vocab))
-            }
-        };
-        let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage), data_dir.clone());
+        let (ontology, ontology_binding) = deps
+            .ontology
+            .unwrap_or_else(|| (Arc::new(default_ontology().clone()), GraphOntology::Unset));
+        let vocab = Arc::new(ontology.vocab.clone());
+        let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage));
         Ok(Self {
             graph: name,
             data_dir,
             cfg: deps.cfg,
             storage: deps.storage,
             embeddings: deps.embeddings,
-            sink,
             settings,
-            policy: PolicyReader::new(deps.never_store, Arc::clone(&vocab)),
             clock: deps.clock,
-            projections: projection::Projections::new(graph, Arc::clone(&vocab), budget),
+            projections: projection::Projections::new(Arc::clone(&vocab), budget),
             vocab,
             ontology,
             ontology_binding,
             ontology_cache: deps.ontology_cache,
-            profile,
-            sources: sources::SourceStore::default(),
             recorder,
             communities: Arc::new(CommunityRuntime::new()),
             warming: std::sync::atomic::AtomicBool::new(false),
@@ -229,11 +182,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
-    pub fn profile(&self) -> &ProfileVocabulary {
-        &self.profile
-    }
-
-    #[must_use]
     pub fn cfg(&self) -> &Config {
         &self.cfg
     }
@@ -276,22 +224,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         (self.clock.wall_ms)() as i64
     }
 
-    pub fn ingest_policy(&self) -> Result<IngestPolicy, Fault> {
-        let eff = &self.settings;
-        self.policy.read(eff).map_err(Fault::internal)
-    }
-
-    pub async fn log_entry(&self, entry: LogEntry) {
-        let stage = entry.stage.clone();
-        if let Err(reason) = (self.sink)(entry).await {
-            log::warn(
-                "service",
-                "ingest log entry dropped",
-                &[
-                    ("stage", Value::String(stage.to_string())),
-                    ("reason", Value::String(reason.to_string())),
-                ],
-            );
+    pub fn write_policy(&self) -> WritePolicy {
+        WritePolicy {
+            semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
+            vocab: Arc::clone(&self.vocab),
         }
     }
 
@@ -323,7 +259,6 @@ mod tests {
         let cfg = parse_config(
             &serde_json::json!({
                 "data_dir": dir.path(),
-                "storage_driver": "postgres",
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
             }),
@@ -348,9 +283,9 @@ mod tests {
     async fn new_service_methods_refuse_wrong_graph_permit() {
         use super::super::{
             GraphPageRankRequest, GraphPathRequest, GraphTraverseRequest, HybridQuery, NodeQuery,
-            NodeView, Probe, ProvenanceSearchRequest, RecordTurnInput,
+            NodeView, Probe,
         };
-        use crate::core::access::{Access, Read, Write};
+        use crate::core::access::{Access, Read};
 
         let dir = temp_dir("memory-wrong-graph-");
         let storage = Arc::new(dir.storage());
@@ -361,7 +296,6 @@ mod tests {
         let cfg = parse_config(
             &serde_json::json!({
                 "data_dir": dir.path(),
-                "storage_driver": "postgres",
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
             }),
@@ -376,8 +310,6 @@ mod tests {
         let other = GraphName::parse("other").unwrap_or_else(|| panic!("valid graph name"));
         let wrong_read =
             || -> Permit<'_, Read> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
-        let wrong_write =
-            || -> Permit<'_, Write> { access.permit(&other).unwrap_or_else(|e| panic!("{e}")) };
         let assert_forbidden = |label: &str, res: Result<(), Fault>| {
             let Err(err) = res else {
                 panic!("{label}: expected forbidden error");
@@ -457,63 +389,6 @@ mod tests {
         assert_forbidden(
             "pagerank_graph",
             svc.pagerank_graph(wrong_read(), &GraphPageRankRequest::default(), None)
-                .await
-                .map(|_| ()),
-        );
-        assert_forbidden(
-            "bump_recurrence",
-            svc.bump_recurrence(wrong_write(), "n1", None)
-                .await
-                .map(|_| ()),
-        );
-        assert_forbidden(
-            "search_provenance_candidates",
-            svc.search_provenance_candidates(
-                wrong_read(),
-                ProvenanceSearchRequest {
-                    query: "q".to_owned(),
-                    sessions: None,
-                    exclude_ids: vec![],
-                    limit: Some(1),
-                    as_of: None,
-                },
-            )
-            .await
-            .map(|_| ()),
-        );
-        assert_forbidden(
-            "extraction_snapshot",
-            svc.extraction_snapshot(wrong_read(), false)
-                .await
-                .map(|_| ()),
-        );
-        assert_forbidden("alias_log", svc.alias_log(wrong_read()).await.map(|_| ()));
-        assert_forbidden(
-            "commit_aliases",
-            svc.commit_aliases(wrong_write(), &[]).await.map(|_| ()),
-        );
-        assert_forbidden(
-            "record_source_turn",
-            svc.record_source_turn(
-                wrong_write(),
-                RecordTurnInput {
-                    id: "t-1".to_owned(),
-                    session_key: "s-1".to_owned(),
-                    role: "user".to_owned(),
-                    text: "hi".to_owned(),
-                    at: None,
-                },
-            )
-            .await
-            .map(|_| ()),
-        );
-        assert_forbidden(
-            "get_source_turn",
-            svc.get_source_turn(wrong_read(), "t-1").await.map(|_| ()),
-        );
-        assert_forbidden(
-            "list_source_turns",
-            svc.list_source_turns(wrong_read(), None, None, None)
                 .await
                 .map(|_| ()),
         );

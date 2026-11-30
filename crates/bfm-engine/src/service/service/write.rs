@@ -8,7 +8,6 @@ use serde_json::{Map, Value};
 use crate::service::agent_identity::AgentIdentity;
 use crate::service::fault::Fault;
 use crate::service::provenance::{ATTRIBUTES_MAX, AttributePatch, LINKS_MAX};
-use crate::service::sanitize::ScrubVerdict;
 
 use super::MemoryService;
 
@@ -173,12 +172,4 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .ok_or_else(missing)?;
         Ok((file, true))
     }
-}
-
-pub(crate) fn ensure_screened(verdict: ScrubVerdict) -> Result<(), Fault> {
-    if verdict.store {
-        return Ok(());
-    }
-    let reason = verdict.reason.unwrap_or_else(|| "refused".to_owned());
-    Err(Fault::bad_request(format!("write refused: {reason}")))
 }

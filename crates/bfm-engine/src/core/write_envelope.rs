@@ -47,7 +47,6 @@ pub struct MemoryWriteInput {
     pub supersedes: Option<String>,
     /// Ids this claim was concluded from. Present only on a derived memory.
     pub derived_from: Option<Vec<String>>,
-    pub source_turn_ids: Option<Vec<String>>,
     /// The authenticated actor (`principal`, `token`, `on_behalf_of`) that submitted this write.
     pub actor: Option<crate::core::access::Actor>,
 }
@@ -357,12 +356,6 @@ pub fn compose_memory_envelope_in(
                     .map(|(key, value)| (key.clone(), Value::String(value.clone())))
                     .collect(),
             ),
-        );
-    }
-    if let Some(ids) = input.source_turn_ids.as_ref().filter(|ids| !ids.is_empty()) {
-        frontmatter.set(
-            "sourceTurnIds",
-            Value::Array(ids.iter().cloned().map(Value::String).collect()),
         );
     }
     if let Some(importance) = &input.importance {

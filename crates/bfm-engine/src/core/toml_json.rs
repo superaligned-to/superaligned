@@ -60,7 +60,7 @@ fn fill(t: &mut Table, entries: &serde_json::Map<String, Json>) {
     }
 }
 
-fn json_to_item(v: &Json) -> Option<Item> {
+pub fn json_to_item(v: &Json) -> Option<Item> {
     match v {
         Json::Null => None,
         Json::Object(entries) => {

@@ -288,7 +288,7 @@ async fn a_token_holds_the_grants_declared_for_it_and_a_dropped_graph_takes_its_
 
     let graphs = super::Graphs::new(store.clone());
     graphs
-        .create_graph(&name, &[])
+        .create_graph(&name)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     graphs

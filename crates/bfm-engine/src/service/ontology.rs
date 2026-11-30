@@ -1,236 +1,35 @@
-//! Conversion between BFM profile TOML / `OntologyDocument` and atomic
-//! mutation batch operations for ontology graphs.
+//! Ontology documents: compiling them, the built-in default, and the
+//! mutation batch that writes one into an ontology graph.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{
-    EdgeTypeSpec, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES, META_DOMAIN, META_EDGE_TYPE,
-    META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE, META_PROPERTY_DEF, META_RANGE, NodeTypeSpec,
-    OntologyDocument, compile_ontology, edge_role_str,
+    CompiledOntology, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES, META_DOMAIN, META_EDGE_TYPE,
+    META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE, META_PROPERTY_DEF, META_RANGE,
+    OntologyDocument, compile_ontology,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::parse::parse_profile;
-use super::types::Vocabulary as ProfileVocabulary;
 use crate::service::service::{
     BatchAddEdgeOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp, BatchMutation,
 };
 
-/// Wire format accepted by ontology import and produced by ontology export.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum OntologyFormat {
-    Json,
-    ProfileToml,
-}
+pub const DEFAULT_ONTOLOGY_GRAPH: &str = "ontology_default";
 
-impl OntologyFormat {
-    #[must_use]
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "json" | "application/json" => Some(Self::Json),
-            "toml" | "profile-toml" | "profile_toml" | "application/toml" => {
-                Some(Self::ProfileToml)
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Parses an ontology import payload in the given format into an [`OntologyDocument`].
-pub fn parse_ontology_payload(
-    format: OntologyFormat,
-    payload: &str,
-) -> Result<OntologyDocument, String> {
-    match format {
-        OntologyFormat::Json => serde_json::from_str::<OntologyDocument>(payload)
-            .map_err(|e| format!("invalid ontology JSON: {e}")),
-        OntologyFormat::ProfileToml => parse_profile_toml_to_document(payload),
-    }
-}
-
-/// Parses a profile TOML string into an [`OntologyDocument`].
-pub fn parse_profile_toml_to_document(toml_text: &str) -> Result<OntologyDocument, String> {
-    let profile = parse_profile(toml_text, None).map_err(|e| e.to_string())?;
-    let vocab = ProfileVocabulary {
-        instructions: profile.instructions,
-        entity_types: profile.entity_types,
-        categories: profile.categories,
-        edge_types: profile.edge_types,
-    };
-    Ok(profile_to_document(&vocab, Some(&profile.id)))
-}
-
-/// Converts a resolved [`ProfileVocabulary`] into an [`OntologyDocument`].
 #[must_use]
-pub fn profile_to_document(profile: &ProfileVocabulary, name: Option<&str>) -> OntologyDocument {
-    let mut node_types = Vec::new();
-    let mut node_names = HashSet::new();
-
-    for (idx, cat) in profile.categories.iter().enumerate() {
-        if !node_names.insert(cat.name.clone()) {
-            continue;
-        }
-        node_types.push(NodeTypeSpec {
-            name: cat.name.clone(),
-            description: (!cat.desc.is_empty()).then(|| cat.desc.clone()),
-            extends: Vec::new(),
-            properties: Vec::new(),
-            kind: Some("category".to_owned()),
-            base_importance: Some(cat.base_importance),
-            actor: None,
-            dashed: None,
-            extract: Some(cat.extract),
-            fallback: idx == 0,
-        });
-    }
-
-    for ent in &profile.entity_types {
-        if !node_names.insert(ent.prefix.clone()) {
-            continue;
-        }
-        node_types.push(NodeTypeSpec {
-            name: ent.prefix.clone(),
-            description: (!ent.desc.is_empty()).then(|| ent.desc.clone()),
-            extends: Vec::new(),
-            properties: Vec::new(),
-            kind: Some("entity".to_owned()),
-            base_importance: None,
-            actor: Some(ent.actor),
-            dashed: Some(ent.dashed),
-            extract: Some(ent.extract),
-            fallback: false,
-        });
-    }
-
-    let mut edge_types = Vec::new();
-    let mut edge_names = HashSet::new();
-    for edge in &profile.edge_types {
-        if !edge_names.insert(edge.name.clone()) {
-            continue;
-        }
-        let domain: Vec<String> = edge
-            .from
-            .iter()
-            .filter(|n| node_names.contains(*n))
-            .cloned()
-            .collect();
-        let range: Vec<String> = edge
-            .to
-            .iter()
-            .filter(|n| node_names.contains(*n))
-            .cloned()
-            .collect();
-        edge_types.push(EdgeTypeSpec {
-            name: edge.name.clone(),
-            description: (!edge.desc.is_empty()).then(|| edge.desc.clone()),
-            extends: Vec::new(),
-            domain,
-            range,
-            properties: Vec::new(),
-            weight: Some(edge.weight),
-            timeless: Some(edge.timeless),
-            role: edge.role.map(|r| edge_role_str(r).to_owned()),
-        });
-    }
-
-    OntologyDocument {
-        name: name.map(str::to_owned),
-        node_types,
-        edge_types,
-    }
+pub fn default_document() -> OntologyDocument {
+    serde_json::from_str(include_str!("default-ontology.json")).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// Exports an [`OntologyDocument`] to JSON or profile TOML text.
-pub fn render_ontology_payload(
-    format: OntologyFormat,
-    doc: &OntologyDocument,
-) -> Result<String, String> {
-    match format {
-        OntologyFormat::Json => {
-            serde_json::to_string_pretty(doc).map_err(|e| format!("serialize ontology JSON: {e}"))
-        }
-        OntologyFormat::ProfileToml => Ok(document_to_profile_toml(doc)),
-    }
-}
-
-/// Renders an [`OntologyDocument`] in BFM profile TOML format.
 #[must_use]
-pub fn document_to_profile_toml(doc: &OntologyDocument) -> String {
-    let mut out = String::new();
-    let id = doc.name.as_deref().unwrap_or("exported");
-    out.push_str(&format!("id = {}\n", toml_quote(id)));
-
-    for nt in &doc.node_types {
-        if nt.kind.as_deref() == Some("category") {
-            out.push_str("\n[[categories]]\n");
-            out.push_str(&format!("name = {}\n", toml_quote(&nt.name)));
-            let desc = nt.description.as_deref().unwrap_or(&nt.name);
-            out.push_str(&format!("desc = {}\n", toml_quote(desc)));
-            if let Some(imp) = nt.base_importance {
-                out.push_str(&format!("base_importance = {imp}\n"));
-            }
-            if nt.extract == Some(false) {
-                out.push_str("extract = false\n");
-            }
-        }
-    }
-
-    for nt in &doc.node_types {
-        if nt.kind.as_deref() != Some("category") {
-            out.push_str("\n[[entity_types]]\n");
-            out.push_str(&format!("prefix = {}\n", toml_quote(&nt.name)));
-            let desc = nt.description.as_deref().unwrap_or(&nt.name);
-            out.push_str(&format!("desc = {}\n", toml_quote(desc)));
-            if nt.actor == Some(true) {
-                out.push_str("actor = true\n");
-            }
-            if nt.dashed == Some(true) {
-                out.push_str("dashed = true\n");
-            }
-            if nt.extract == Some(false) {
-                out.push_str("extract = false\n");
-            }
-        }
-    }
-
-    for et in &doc.edge_types {
-        out.push_str("\n[[edge_types]]\n");
-        out.push_str(&format!("name = {}\n", toml_quote(&et.name)));
-        let desc = et.description.as_deref().unwrap_or(&et.name);
-        out.push_str(&format!("desc = {}\n", toml_quote(desc)));
-        if let Some(role) = &et.role {
-            out.push_str(&format!("role = {}\n", toml_quote(role)));
-        }
-        if !et.domain.is_empty() {
-            let items: Vec<String> = et.domain.iter().map(|d| toml_quote(d)).collect();
-            out.push_str(&format!("from = [{}]\n", items.join(", ")));
-        }
-        if !et.range.is_empty() {
-            let items: Vec<String> = et.range.iter().map(|r| toml_quote(r)).collect();
-            out.push_str(&format!("to = [{}]\n", items.join(", ")));
-        }
-        if let Some(w) = et.weight {
-            out.push_str(&format!("weight = {w}\n"));
-        }
-        if et.timeless == Some(true) {
-            out.push_str("timeless = true\n");
-        }
-    }
-
-    out
+pub fn default_ontology() -> &'static CompiledOntology {
+    static DEFAULT: LazyLock<CompiledOntology> =
+        LazyLock::new(|| compile_document(&default_document()).unwrap_or_else(|e| panic!("{e}")));
+    &DEFAULT
 }
 
-fn toml_quote(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
-}
-
-/// Translates an [`OntologyDocument`] into atomic [`BatchMutation`] operations
-/// that replace the current ontology graph snapshot while preserving prior
-/// revisions as history.
-#[must_use]
 pub fn document_to_batch_ops(
     doc: &OntologyDocument,
     existing_nodes: &[Node],
@@ -435,10 +234,9 @@ pub fn document_to_batch_ops(
     ops
 }
 
-/// Validates an [`OntologyDocument`] in memory (type/property caps, metamodel
-/// schemas, cycles, inheritance depth, and dangling type references) before
-/// translating it into batch mutations against storage.
-pub fn validate_ontology_document(doc: &OntologyDocument) -> Result<(), String> {
+/// Compiles an [`OntologyDocument`] in memory, checking type/property caps,
+/// metamodel schemas, cycles, inheritance depth and dangling type references.
+pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, String> {
     if doc.node_types.len() > MAX_NODE_TYPES {
         return Err(format!(
             "ontology exceeds max node types ({MAX_NODE_TYPES})"
@@ -509,17 +307,31 @@ pub fn validate_ontology_document(doc: &OntologyDocument) -> Result<(), String> 
             _ => {}
         }
     }
-    compile_ontology(&nodes, &edges, None, None).map(|_| ())
+    compile_ontology(&nodes, &edges, None, None)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::core::ontology::{MAX_INHERITANCE_DEPTH, PropertyDef, PropertyType};
+    use crate::core::ontology::{MAX_INHERITANCE_DEPTH, NodeTypeSpec, PropertyDef, PropertyType};
 
     use super::*;
 
     #[test]
-    fn validate_ontology_document_checks_limits_in_memory() {
+    fn the_default_ontology_compiles_its_vocabulary() {
+        let v = &default_ontology().vocab;
+        assert_eq!(v.names().len(), 10);
+        assert_eq!(v.fallback(), "fact");
+        assert_eq!(v.base_importance("decision"), 0.75);
+        assert_eq!(v.entities().len(), 4);
+        assert!(v.is_actor("person"));
+        assert!(v.is_link("supports"));
+        assert!(!v.is_link("about"));
+        assert_eq!(v.weight("corrects"), 0.9);
+        assert!(!v.timeless("relation"));
+    }
+
+    #[test]
+    fn compile_document_checks_limits_in_memory() {
         let mut doc = OntologyDocument {
             name: None,
             node_types: (0..=MAX_NODE_TYPES)
@@ -538,7 +350,7 @@ mod tests {
                 .collect(),
             edge_types: Vec::new(),
         };
-        let err = validate_ontology_document(&doc)
+        let err = compile_document(&doc)
             .err()
             .unwrap_or_else(|| panic!("expected max node types error"));
         assert!(err.contains("max node types"), "{err}");
@@ -561,7 +373,7 @@ mod tests {
                 fallback: false,
             })
             .collect();
-        let err = validate_ontology_document(&doc)
+        let err = compile_document(&doc)
             .err()
             .unwrap_or_else(|| panic!("expected inheritance depth error"));
         assert!(err.contains("inheritance depth"), "{err}");
@@ -585,7 +397,7 @@ mod tests {
             extract: None,
             fallback: false,
         }];
-        let err = validate_ontology_document(&doc)
+        let err = compile_document(&doc)
             .err()
             .unwrap_or_else(|| panic!("expected max properties error"));
         assert!(err.contains("max properties"), "{err}");

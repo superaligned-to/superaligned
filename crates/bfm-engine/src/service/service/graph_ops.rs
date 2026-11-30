@@ -20,9 +20,7 @@ use crate::store::port::StorageLike;
 
 use super::MemoryService;
 use super::clock::Clock;
-use super::write::ensure_screened;
 use crate::service::fault::Fault;
-use crate::service::sanitize::{NeverStoreRule, screen_content};
 
 pub const MAX_SEEDS: usize = 256;
 
@@ -244,29 +242,6 @@ fn validate_edge_rules(
     Ok(())
 }
 
-fn screen_seeds(rules: &[NeverStoreRule], seeds: &[Seed]) -> Result<(), Fault> {
-    for s in seeds {
-        ensure_screened(screen_content(&s.id, rules))?;
-    }
-    Ok(())
-}
-
-fn screen_edge_rules(
-    rules: &[NeverStoreRule],
-    edge_types: Option<&BTreeSet<String>>,
-    edge_weights: &BTreeMap<String, f64>,
-) -> Result<(), Fault> {
-    if let Some(types) = edge_types {
-        for t in types {
-            ensure_screened(screen_content(t, rules))?;
-        }
-    }
-    for k in edge_weights.keys() {
-        ensure_screened(screen_content(k, rules))?;
-    }
-    Ok(())
-}
-
 fn validate_as_of_ms(as_of_ms: Option<f64>, clock: &Clock) -> Result<(f64, String), Fault> {
     let ms = as_of_ms.unwrap_or_else(|| (clock.wall_ms)());
     if !ms.is_finite() {
@@ -366,13 +341,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<GraphTraverseOutcome, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        screen_seeds(&policy.never_store, &req.seeds)?;
-        screen_edge_rules(
-            &policy.never_store,
-            req.edge_types.as_ref(),
-            &req.edge_weights,
-        )?;
         validate_seeds(&req.seeds)?;
         validate_edge_rules(req.edge_types.as_ref(), &req.edge_weights)?;
 
@@ -480,14 +448,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<GraphPathOutcome, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        ensure_screened(screen_content(&req.from, &policy.never_store))?;
-        ensure_screened(screen_content(&req.to, &policy.never_store))?;
-        screen_edge_rules(
-            &policy.never_store,
-            req.edge_types.as_ref(),
-            &req.edge_weights,
-        )?;
         let from = req.from.trim();
         let to = req.to.trim();
         if from.is_empty() {
@@ -602,13 +562,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<GraphPageRankOutcome, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        screen_seeds(&policy.never_store, &req.seeds)?;
-        screen_edge_rules(
-            &policy.never_store,
-            req.edge_types.as_ref(),
-            &req.edge_weights,
-        )?;
         validate_seeds(&req.seeds)?;
         validate_edge_rules(req.edge_types.as_ref(), &req.edge_weights)?;
 

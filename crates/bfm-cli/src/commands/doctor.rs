@@ -1,214 +1,36 @@
-use bfm_engine::core::compat::Env;
-use bfm_engine::llm::select::{
-    describe_provider, keyless_public_endpoint, provider_version, select_transport,
-};
-use bfm_engine::llm::{
-    CompleteRequest, LlmClient, LlmOptions, Tier, create_llm_client, user_message,
-};
 use bfm_engine::service::config::Config;
-use bfm_engine::service::doctor::{
-    ProbeFetch, ProbeOutcome, ProbeRequest, RateSample, ReqwestProbeFetch, error_of,
-    is_throttle_message, probe_once, refusal,
-};
 use bfm_engine::service::embeddings::{EmbeddingConfig, create_embeddings, describe_embeddings};
-use serde_json::Value;
-use url::Url;
 
-use crate::harness::settings::{parse_settings_with, settings_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
-use crate::sys::now_ms;
 
 pub mod harness;
-pub mod profiles;
 pub mod storage;
 
 use super::verify;
-use harness::{Install, check_install};
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
-type AclpRun = Box<dyn Fn(&[String]) -> Result<String, String> + Send + Sync>;
 
-pub struct HarnessProbe<F> {
+pub struct HarnessProbe {
     pub home: String,
-    pub env: Env,
     pub read_text: Reader,
-    pub aclp_base: Result<Vec<String>, String>,
-    pub aclp_run: AclpRun,
-    pub fetch: F,
-    pub timeout_ms: u64,
 }
 
-pub fn real_harness_probe(
-    home: &str,
-    env: &Env,
-) -> Result<HarnessProbe<ReqwestProbeFetch>, String> {
-    bfm_engine::service::tls::install_crypto_provider();
-    let fetch = ReqwestProbeFetch::new().map_err(|e| e.message)?;
-    let path = env.get("PATH").cloned().unwrap_or_default();
-    let run_home = home.to_owned();
-    Ok(HarnessProbe {
+pub fn real_harness_probe(home: &str) -> HarnessProbe {
+    HarnessProbe {
         home: home.to_owned(),
-        env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
-        aclp_base: crate::harness::aclp_cli::base(env),
-        aclp_run: Box::new(move |a| crate::harness::install::run_command(a, &run_home, &path)),
-        fetch,
-        timeout_ms: 5000,
-    })
-}
-
-pub struct DoctorOpts {
-    pub now: Box<dyn Fn() -> f64 + Send + Sync>,
-    pub rate_probe_calls: u32,
-    pub ollama_keep_alive: bool,
-}
-
-impl Default for DoctorOpts {
-    fn default() -> Self {
-        Self {
-            now: Box::new(now_ms),
-            rate_probe_calls: 5,
-            ollama_keep_alive: false,
-        }
     }
 }
 
-async fn probe_get<F: ProbeFetch>(
-    deps: &HarnessProbe<F>,
-    url: &str,
-    method: Option<&str>,
-) -> ProbeOutcome {
-    probe_once(
-        &deps.fetch,
-        url,
-        &ProbeRequest {
-            method: method.map(str::to_owned),
-            headers: Vec::new(),
-            body: None,
-        },
-        deps.timeout_ms,
-    )
-    .await
+fn check_harness(deps: &HarnessProbe, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
+    harness::check_mcp(&deps.home, &|p| (deps.read_text)(p), out, err)
 }
 
-pub async fn check_harness<F: ProbeFetch>(
-    deps: &HarnessProbe<F>,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let read = |p: &str| (deps.read_text)(p);
-    let aclp = crate::harness::aclp_cli::probe(&deps.aclp_base, &*deps.aclp_run);
-    let install = Install {
-        home: &deps.home,
-        env: &deps.env,
-        read: &read,
-        aclp: &aclp,
-    };
-    let Some(mut failed) = check_install(&install, out, err) else {
-        return true;
-    };
-    let default = settings_path(&deps.env, &deps.home);
-    let selected = harness::installed(&install)
-        .iter()
-        .all(|h| crate::harness::aclp::IDS.contains(h));
-    failed |= check_bridge(deps, &default, selected, out, err).await;
-    failed
-}
-
-async fn check_bridge<F: ProbeFetch>(
-    deps: &HarnessProbe<F>,
-    configured: &str,
-    selected: bool,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let isolated_env = selected.then(|| {
-        let mut env = deps.env.clone();
-        env.remove("BFM_URL");
-        env
-    });
-    let env = isolated_env.as_ref().unwrap_or(&deps.env);
-    let settings = parse_settings_with(env, (deps.read_text)(configured).as_deref());
-    let Some(base) = settings.url.clone() else {
-        err.push(format!(
-            "bridge reachability: {configured} carries no url, so the bridge has nothing to call"
-        ));
-        return true;
-    };
-    let probe = match Url::parse(&base).and_then(|u| u.join("/v1/graphs/default/nodes")) {
-        Ok(u) => u.to_string(),
-        Err(_) => {
-            err.push(format!(
-                "bridge reachability: {configured} carries url {}, which is not a URL (a scheme such as http:// is required), so the bridge has nothing to call",
-                Value::String(base)
-            ));
-            return true;
-        }
-    };
-
-    let res = match probe_get(deps, &probe, None).await {
-        ProbeOutcome::Unreachable(m) => {
-            err.push(format!("bridge reachability: {m}"));
-            return true;
-        }
-        ProbeOutcome::Answered(r) => r,
-    };
-    if res.ok {
-        out.push(format!(
-            "bridge reachability: {probe} answered {}",
-            res.status
-        ));
-        return match &settings.aclp_url {
-            Some(aclp) => check_aclp(deps, aclp, out, err).await,
-            None => false,
-        };
-    }
-    err.push(format!(
-        "bridge reachability: {}",
-        refusal(&probe, res.status, error_of(&res).as_deref())
-    ));
-    true
-}
-
-async fn check_aclp<F: ProbeFetch>(
-    deps: &HarnessProbe<F>,
-    aclp: &str,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
-) -> bool {
-    let body =
-        r#"{"jsonrpc":"2.0","method":"session.started","params":{"sessionId":"memory-doctor"}}"#;
-    let req = ProbeRequest {
-        method: Some("POST".to_owned()),
-        headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
-        body: Some(body.to_owned()),
-    };
-    match probe_once(&deps.fetch, aclp, &req, deps.timeout_ms).await {
-        ProbeOutcome::Answered(res) if res.status == 202 => {
-            out.push(format!(
-                "aclp endpoint: {aclp} admitted a session.started notification"
-            ));
-            false
-        }
-        ProbeOutcome::Answered(res) => {
-            err.push(format!(
-                "aclp endpoint: {aclp} answered {} instead of 202, so hooks get no memory; is `bfm serve` current?",
-                res.status
-            ));
-            true
-        }
-        ProbeOutcome::Unreachable(m) => {
-            err.push(format!("aclp endpoint: {m}"));
-            true
-        }
-    }
-}
-
-pub async fn run_harness_doctor_with<F: ProbeFetch>(deps: &HarnessProbe<F>) -> CommandResult {
+pub fn run_harness_doctor_with(deps: &HarnessProbe) -> CommandResult {
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let failed = check_harness(deps, &mut out, &mut err).await;
+    let failed = check_harness(deps, &mut out, &mut err);
     CommandResult {
         exit_code: u32::from(failed),
         out,
@@ -217,64 +39,13 @@ pub async fn run_harness_doctor_with<F: ProbeFetch>(deps: &HarnessProbe<F>) -> C
     }
 }
 
-pub async fn run_harness_doctor(sys: &Sys) -> CommandResult {
-    match real_harness_probe(&sys.home, &sys.env) {
-        Ok(d) => run_harness_doctor_with(&d).await,
-        Err(e) => CommandResult::fail(vec![e]),
-    }
+pub fn run_harness_doctor(sys: &Sys) -> CommandResult {
+    run_harness_doctor_with(&real_harness_probe(&sys.home))
 }
 
-pub async fn probe_sustained_rate(
-    client: &LlmClient,
-    calls: u32,
-    now: &(dyn Fn() -> f64 + Send + Sync),
-) -> Result<RateSample, String> {
-    let started = now();
-    let mut succeeded = 0;
-    let mut throttled = 0;
-    for _ in 0..calls {
-        let req = CompleteRequest::new(
-            Tier::Fast,
-            vec![user_message("reply with the single word: ok")],
-        );
-        match client.complete(&req).await {
-            Ok(_) => succeeded += 1,
-            Err(e) if is_throttle_message(&e.message) => throttled += 1,
-            Err(e) => return Err(e.message),
-        }
-    }
-    Ok(RateSample {
-        attempted: calls,
-        succeeded,
-        throttled,
-        elapsed_ms: now() - started,
-    })
-}
-
-pub async fn run_doctor_with<F: ProbeFetch>(
-    cfg: &Config,
-    harness: &HarnessProbe<F>,
-) -> CommandResult {
-    let mut out = vec![format!("provider: {}", describe_provider(cfg))];
+pub fn run_doctor_with(cfg: &Config, harness: &HarnessProbe) -> CommandResult {
+    let mut out = Vec::new();
     let mut err: Vec<String> = Vec::new();
-    let mut failed = false;
-    match provider_version(cfg).await {
-        Some(Ok(v)) => out.push(format!("provider version: {v}")),
-        Some(Err(e)) => {
-            err.push(format!("provider: {}", e.message));
-            failed = true;
-        }
-        None => {}
-    }
-    if let Some(k) = keyless_public_endpoint(cfg) {
-        out.push(format!("warning: {k}"));
-    }
-    out.extend(bfm_engine::service::config::describe_routes(
-        &bfm_engine::service::config::effective(cfg),
-    ));
-    let run = verify::Run::pending(cfg);
-    run.report(&mut out, &mut err);
-    failed |= run.failed();
     if cfg.embedding_driver.as_str() == "none" {
         out.push("embeddings: disabled — recall falls back to lexical search alone".to_owned());
     } else {
@@ -282,13 +53,9 @@ pub async fn run_doctor_with<F: ProbeFetch>(
             "embeddings: {}",
             describe_embeddings(&embedding_config(cfg))
         ));
+        out.push(verify::line(cfg, &verify::Outcome::Skipped));
     }
-    if check_harness(harness, &mut out, &mut err).await {
-        failed = true;
-    }
-    if profiles::check(cfg, &harness.home, &mut out, &mut err) {
-        failed = true;
-    }
+    let failed = check_harness(harness, &mut out, &mut err);
     CommandResult {
         exit_code: u32::from(failed),
         out,
@@ -310,36 +77,27 @@ pub fn embedding_config(cfg: &Config) -> EmbeddingConfig {
     }
 }
 
-pub fn build_client(cfg: &Config) -> Result<LlmClient, String> {
-    bfm_engine::service::tls::install_crypto_provider();
-    let transport = select_transport(cfg, None).map_err(|e| e.message)?;
-    Ok(create_llm_client(LlmOptions {
-        transport,
-        model: cfg.model_fast.clone(),
-    }))
-}
-
-pub async fn run_doctor(cfg: &Config, sys: &Sys) -> CommandResult {
-    let harness = match real_harness_probe(&sys.home, &sys.env) {
-        Ok(h) => h,
-        Err(e) => return CommandResult::fail(vec![e]),
+async fn verify_embeddings(cfg: &Config, res: &mut CommandResult) {
+    let r = match create_embeddings(embedding_config(cfg)) {
+        Ok(emb) => verify::run(cfg, emb.as_deref()).await,
+        Err(e) => {
+            res.err.push(e.to_string());
+            res.exit_code = 1;
+            return;
+        }
     };
-    run_doctor_with(cfg, &harness).await
-}
-
-async fn ensure_dist(home: &str, data_dir: &str) -> Result<Vec<String>, String> {
-    let l = crate::pg_embedded::Layout::at(home, data_dir);
-    let ready = crate::pg_embedded::read_install(&l)?
-        .is_some_and(|i| crate::pg_embedded::dist::installed(&l.dist(&i.pg, &i.target)));
-    if ready {
-        return Ok(Vec::new());
+    let l = verify::line(cfg, &r);
+    if r.is_failed() {
+        res.err.push(l);
+        res.exit_code = 1;
+    } else {
+        res.out.push(l);
     }
-    crate::pg_embedded::run_install(&l).await
 }
 
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
-    let mut res = run_doctor(cfg, sys).await;
-    if argv.iter().any(|a| a == "--verify") {
+    let mut res = run_doctor_with(cfg, &real_harness_probe(&sys.home));
+    if argv.iter().any(|a| a == "--verify") && cfg.embedding_driver.as_str() != "none" {
         let code = res.exit_code;
         crate::emit(&res);
         res = CommandResult {
@@ -348,52 +106,18 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
             err: Vec::new(),
             linger: false,
         };
-        let rate = argv.iter().any(|a| a == "--rate");
-        let opts = DoctorOpts {
-            ollama_keep_alive: true,
-            ..DoctorOpts::default()
-        };
-        match create_embeddings(embedding_config(cfg)) {
-            Err(e) => {
-                res.err.push(e.to_string());
-                res.exit_code = 1;
-            }
-            Ok(emb) => {
-                let deps = verify::Deps {
-                    opts: &opts,
-                    client: &build_client,
-                    emb: emb.as_deref(),
-                };
-                let items = verify::items(cfg);
-                for l in verify::disclose(cfg, &items, rate, &opts) {
-                    println!("{l}");
-                }
-                let run = verify::run(cfg, items, rate, &deps).await;
-                run.report(&mut res.out, &mut res.err);
-                if run.failed() {
-                    res.exit_code = 1;
-                }
-            }
-        }
+        println!("{}", verify::disclose(cfg));
+        println!("{}", verify::NO_DATA);
+        verify_embeddings(cfg, &mut res).await;
     }
-    let embedded =
-        cfg.storage_driver == bfm_engine::service::config::StorageDriver::PostgresEmbedded;
-    if embedded && argv.iter().any(|a| a == "--fix") {
-        match ensure_dist(&sys.home, &cfg.data_dir).await {
-            Ok(lines) => res.out.extend(lines),
-            Err(e) => res.err.push(format!("doctor --fix: {e}")),
-        }
-    }
-    let r = storage::report(cfg, &sys.home).await;
+    let r = storage::report(cfg).await;
     res.out.extend(r.out);
     if !r.err.is_empty() {
         res.err.extend(r.err);
         res.exit_code = 1;
     }
-    if cfg!(target_os = "macos")
-        && let Ok(c) = super::service::real_ctx(sys)
-    {
-        let (out, err) = super::service::doctor_report(cfg, &c).await;
+    if cfg!(target_os = "macos") {
+        let (out, err) = super::service::doctor_report(cfg, &super::service::real_ctx(sys)).await;
         res.out.extend(out);
         if !err.is_empty() {
             res.err.extend(err);

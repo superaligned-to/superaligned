@@ -28,25 +28,15 @@ use crate::core::rank::{
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{is_derived, iso_instant, parse_instant};
-use crate::core::types::MemoryFile;
+use crate::core::types::{MemoryFile, SourceNode};
 use crate::core::vocab::Vocabulary;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::memory::entity_recall::{build_entity_section, build_entity_section_indexed};
-use crate::memory::recall_bind::{BindInput, BindVerdict, analyse_bind};
 use crate::memory::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
 };
 use crate::memory::recall_sections::SectionId;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Surface {
-    Hook,
-    Aclp,
-    Mcp,
-}
 
 #[must_use]
 pub fn skipped(prompt: &str) -> bool {
@@ -54,22 +44,17 @@ pub fn skipped(prompt: &str) -> bool {
     p.is_empty() || p.starts_with("<task-notification")
 }
 
-/// The best query cosine, against a memory or a source turn, when it is under
-/// `floor`: a prompt whose closest memory or turn is that far away has nothing
-/// to recall, so a prompt-time caller injects nothing. No vector evidence, or a
-/// zero floor, never abstains.
+/// The best query cosine against a memory when it is under `floor`: a prompt
+/// whose closest memory is that far away has nothing to recall, so a
+/// prompt-time caller injects nothing. No vector evidence, or a zero floor,
+/// never abstains.
 #[must_use]
-pub fn abstain_below(trace: &RecallTrace, turn_vector: &[SearchHit], floor: f64) -> Option<f64> {
+pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<f64> {
     if floor <= 0.0 {
         return None;
     }
 
-    let best = trace
-        .vector
-        .iter()
-        .chain(turn_vector)
-        .map(|hit| hit.score)
-        .reduce(f64::max)?;
+    let best = trace.vector.iter().map(|hit| hit.score).reduce(f64::max)?;
 
     (best < floor).then_some(best)
 }
@@ -147,8 +132,6 @@ pub struct RecallRequest {
     /// Collect the per-stage record. Costs an object per candidate, so it is
     /// opt-in rather than always collected.
     pub trace: bool,
-    /// Ask which ceiling decided the result. Independent of `trace`.
-    pub bind: bool,
     /// False for a replay on an agent's behalf. The service applies it when it
     /// records access; the pipeline itself only reports what was included.
     pub count_access: Option<bool>,
@@ -178,7 +161,6 @@ impl RecallRequest {
             budget_chars: 4000,
             budget_tokens: 1000,
             trace: false,
-            bind: false,
             count_access: None,
             include_derived: false,
             workspace: None,
@@ -229,7 +211,6 @@ pub struct RecallResult {
     /// Candidates the traversal added on top of the seeds.
     pub expanded_count: usize,
     pub trace: Option<RecallTrace>,
-    pub bind: Option<BindVerdict>,
 }
 
 /// Everything a recall reads. The graph is passed as the *view* for the
@@ -390,13 +371,12 @@ pub fn substitute_derived(selected: &[Ranked]) -> Vec<Ranked> {
         .collect()
 }
 
-/// Ranks and packs in one call. `turns` packs the source turns of the winning
-/// memories, and the turns that matched the prompt themselves, ahead of the
-/// memories.
+/// Ranks and packs in one call. `sources` packs the source nodes of the
+/// winning memories ahead of the memories.
 pub fn recall(
     deps: RecallDeps<'_>,
     request: &RecallRequest,
-    turns: Option<&TurnSeeds<'_>>,
+    sources: Option<&[SourceNode]>,
 ) -> Result<RecallResult, RankError> {
     let ranking = rank(
         RankDeps {
@@ -429,7 +409,7 @@ pub fn recall(
         entities: deps.entities,
         vocab: deps.vocab,
     };
-    Ok(pack(&deps, request, ranking, turns))
+    Ok(pack(&deps, request, ranking, sources))
 }
 
 /// The stages after the ranking: thread neighbours, conclusions in place of
@@ -439,14 +419,13 @@ pub fn pack(
     deps: &PackDeps<'_>,
     request: &RecallRequest,
     ranking: Ranking,
-    turns: Option<&TurnSeeds<'_>>,
+    sources: Option<&[SourceNode]>,
 ) -> RecallResult {
     let Ranking {
         lexical,
         vector,
         merged,
         walk,
-        telemetry,
         dropped,
         ranked: scored,
         picked: diversified,
@@ -572,8 +551,8 @@ pub fn pack(
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
     };
-    if let Some(seeds) = turns {
-        let chunks = sources::source_chunks(&selected, seeds, budget.tokens);
+    if let Some(nodes) = sources {
+        let chunks = sources::source_chunks(&selected, nodes, budget.tokens);
         if !chunks.is_empty() {
             buckets.push(SectionBucket::new(SectionId::Transcript, chunks));
         }
@@ -605,41 +584,6 @@ pub fn pack(
     if lost_conclusion && selected.len() != diversified.len() {
         assembled = assemble_sections(&rebuild(&buckets, &grouped(&diversified)), budget);
     }
-
-    let bind = if request.bind {
-        Some(analyse_bind(&BindInput {
-            limit: request.limit,
-            budget_tokens: request.budget_tokens,
-            min_score: deps
-                .graph_options
-                .as_ref()
-                .map_or(0.0, |options| options.min_score),
-            hop_decay: deps
-                .graph_options
-                .as_ref()
-                .map_or(1.0, |options| options.hop_decay),
-            max_hops: deps
-                .graph_options
-                .as_ref()
-                .map_or(0, |options| options.max_hops),
-            beam_width: deps
-                .graph_options
-                .as_ref()
-                .map_or(0, |options| options.beam_width as i64),
-            max_nodes: deps
-                .graph_options
-                .as_ref()
-                .map_or(0, |options| options.max_nodes),
-            ranked_count: scored.len(),
-            selected_count: selected.len(),
-            packed_count: assembled.included_memories.len(),
-            truncated: assembled.truncated,
-            scores: scored.iter().map(|entry| entry.score).collect(),
-            telemetry,
-        }))
-    } else {
-        None
-    };
 
     let seed_count = merged.len();
     let trace = if request.trace {
@@ -678,12 +622,11 @@ pub fn pack(
         seed_count,
         expanded_count,
         trace,
-        bind,
     }
 }
 
 mod sources;
-pub use sources::TurnSeeds;
+pub use sources::SOURCE_RADIUS;
 
 #[cfg(test)]
 mod fixtures;

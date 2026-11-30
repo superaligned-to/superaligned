@@ -21,20 +21,6 @@ pub fn default_url(cfg: &Config) -> String {
     format!("http://{}:{}", bracketed, cfg.listen_port)
 }
 
-/// The loopback ACLP endpoint that pairs with `server`, when `server` is this machine.
-pub fn aclp_url(server: &str, cfg: Option<&Config>) -> Option<String> {
-    let url = Url::parse(server).ok()?;
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if !local {
-        return None;
-    }
-    let port = match cfg.and_then(Config::aclp_port) {
-        Some(port) => port,
-        None => url.port_or_known_default()?.checked_add(1)?,
-    };
-    Some(format!("http://127.0.0.1:{port}/aclp"))
-}
-
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let url = Url::parse(raw)
         .map_err(|_| format!("not a URL: {raw} (a scheme such as http:// is required)"))?;
@@ -53,39 +39,4 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let origin = url.origin().ascii_serialization();
     let path = url.path().trim_end_matches('/');
     Ok(format!("{origin}{path}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use bfm_engine::core::compat::Env;
-    use bfm_engine::service::config::parse_config;
-
-    use super::*;
-
-    fn cfg(raw: &str) -> Config {
-        let raw = bfm_engine::core::toml_json::parse(raw).unwrap_or_else(|e| panic!("{e}"));
-        parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"))
-    }
-
-    #[test]
-    fn the_aclp_endpoint_follows_the_local_server_port_or_its_override() {
-        assert_eq!(
-            aclp_url("http://127.0.0.1:8787", None).as_deref(),
-            Some("http://127.0.0.1:8788/aclp")
-        );
-        assert_eq!(
-            aclp_url("http://localhost:9000", Some(&cfg("listen_port = 9000\n"))).as_deref(),
-            Some("http://127.0.0.1:9001/aclp")
-        );
-        assert_eq!(
-            aclp_url(
-                "http://127.0.0.1:8787",
-                Some(&cfg("aclp_listen_port = 7000\n"))
-            )
-            .as_deref(),
-            Some("http://127.0.0.1:7000/aclp")
-        );
-        assert_eq!(aclp_url("https://memory.example.com", None), None);
-        assert_eq!(aclp_url("not a url", None), None);
-    }
 }

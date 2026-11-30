@@ -52,13 +52,6 @@ impl Backend for Stub {
                     }
                     Ok(Out::Json(obj(vec![("id", id.map_or(Value::Null, s))])))
                 }
-                "GET /v1/graph" => {
-                    let opts = ["namespace", "asOf"]
-                        .iter()
-                        .filter_map(|name| call.url.get(name).map(|v| ((*name).to_owned(), s(v))))
-                        .collect();
-                    Ok(Out::Json(obj(vec![("opts", Value::Object(opts))])))
-                }
                 other => Err(Fail::new(404, format!("no stub for {other}"))),
             }
         })
@@ -79,7 +72,6 @@ pub fn server_cfg() -> ServerCfg {
     let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {
         policy: guard_policy_for(&cfg),
-        ingest: bfm_engine::server::IngestLimits::of(&cfg),
     }
 }
 

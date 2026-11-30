@@ -25,7 +25,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-aclp = { workspace = true }
 tokio-postgres = { workspace = true }
 # A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
 # `tests/*.rs`, so every lane names its target here.
@@ -58,18 +57,6 @@ name = "service_source_turns"
 path = "tests/service/source_turns.rs"
 
 [[test]]
-name = "parity_recall_sources"
-path = "tests/parity/recall_sources.rs"
-
-[[test]]
-name = "parity_recall_floors"
-path = "tests/parity/recall_floors.rs"
-
-[[test]]
-name = "embedded_pg"
-path = "tests/lifecycle/embedded_pg.rs"
-
-[[test]]
 name = "contract_pg_round_trip"
 path = "tests/contract/pg_round_trip.rs"
 
@@ -78,32 +65,12 @@ name = "contract_stored_graph"
 path = "tests/contract/stored_graph.rs"
 
 [[test]]
-name = "contract_migrate_v6"
-path = "tests/contract/migrate_v6.rs"
-
-[[test]]
-name = "contract_backup"
-path = "tests/contract/backup.rs"
-
-[[test]]
 name = "contract_pg_vectors"
 path = "tests/contract/pg_vectors.rs"
 
 [[test]]
 name = "config_round_trip"
 path = "tests/config/round_trip.rs"
-
-[[test]]
-name = "config_settings_round_trip"
-path = "tests/config/settings_round_trip.rs"
-
-[[test]]
-name = "config_doctor_golden"
-path = "tests/config/doctor_golden.rs"
-
-[[test]]
-name = "curation_ledgers"
-path = "tests/curation/ledgers.rs"
 
 [[test]]
 name = "wire_access_log"
@@ -134,18 +101,6 @@ name = "wire_boot_admin"
 path = "tests/wire/boot_admin.rs"
 
 [[test]]
-name = "wire_ingest_front_door"
-path = "tests/wire/ingest_front_door.rs"
-
-[[test]]
-name = "wire_no_worker"
-path = "tests/wire/no_worker.rs"
-
-[[test]]
-name = "wire_aclp_endpoint"
-path = "tests/wire/aclp_endpoint.rs"
-
-[[test]]
 name = "wire_recall_budget"
 path = "tests/wire/recall_budget.rs"
 
@@ -162,8 +117,8 @@ name = "wire_token_auth"
 path = "tests/wire/token_auth.rs"
 
 [[test]]
-name = "wire_worker_routes"
-path = "tests/wire/worker_routes.rs"
+name = "wire_worker_writes"
+path = "tests/wire/worker_writes.rs"
 
 [[test]]
 name = "wire_mcp_graph"

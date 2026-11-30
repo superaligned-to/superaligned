@@ -1,6 +1,6 @@
 [package]
 name = "bfm-cli"
-description = "The `bfm` and `bfm-server` binaries: setup, daemon/service lifecycle, harness install, doctor, ingest, backup, and MCP stdio bridge."
+description = "The `bfm` and `bfm-server` binaries: setup, service lifecycle, MCP harness install, doctor, and MCP stdio bridge."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -29,5 +29,6 @@ reqwest = { workspace = true }
 url = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
+toml_edit = { workspace = true }
 chrono = { workspace = true }
 rustls = { workspace = true }

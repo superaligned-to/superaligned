@@ -30,28 +30,6 @@ async fn cli(a: &[&str], home: &Path, cwd: &Path) -> CommandResult {
     main_fn(&args(a), &sys_in(home, cwd)).await
 }
 
-#[cfg(unix)]
-fn aclp_tools() -> TempDir {
-    let bin = temp_dir("cli-smoke-bin-");
-    std::fs::write(bin.path().join("node"), "").unwrap_or_else(|e| panic!("{e}"));
-    let aclp = bin.path().join("aclp");
-    std::fs::write(
-        &aclp,
-        "#!/bin/sh\ncase \"$*\" in *\"server list\"*) echo '[]';; *) echo ok;; esac\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    bfm_cli::platform::set_mode(&aclp, 0o755).unwrap_or_else(|e| panic!("{e}"));
-    bin
-}
-
-#[cfg(unix)]
-async fn cli_with_tools(a: &[&str], home: &Path, cwd: &Path, bin: &Path) -> CommandResult {
-    let mut sys = sys_in(home, cwd);
-    sys.env
-        .insert("PATH".to_owned(), bin.to_string_lossy().into_owned());
-    main_fn(&args(a), &sys).await
-}
-
 struct Ws {
     dir: TempDir,
     home: TempDir,
@@ -85,7 +63,7 @@ fn workspace_with_port(port: u16) -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nlisten_port = {port}\nstorage_driver = \"postgres\"\ndatabase_url = \"{u}\"\nembedding_api_key = \"sk-test\"\n",
+        "data_dir = \"{d}/data\"\nlisten_port = {port}\ndatabase_url = \"{u}\"\n",
         d = dir.path().display(),
         u = dir.database_url()
     );
@@ -163,20 +141,13 @@ async fn the_command_table_returns_expected_exit_codes() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
+async fn install_writes_every_harness_and_refuses_the_retired_token() {
     let ws = workspace();
     let url = mode_server("none").await;
     use_home_config(&ws);
     let cwd = temp_dir("cli-install-cwd-");
-    let bin = aclp_tools();
-    for h in ["claude-code", "codex", "opencode", "openclaw"] {
-        let r = cli_with_tools(
-            &["install", h, "--url", &url],
-            ws.home.path(),
-            cwd.path(),
-            bin.path(),
-        )
-        .await;
+    for h in ["claude-code", "cursor", "gemini-cli"] {
+        let r = cli(&["install", h, "--url", &url], ws.home.path(), cwd.path()).await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
     }
     let harness = ws.home.path().join(".bfm").join("harness.toml");
@@ -189,11 +160,10 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
             && !body.contains("scope"),
         "{body}"
     );
-    let dry = cli_with_tools(
-        &["install", "codex", "--url", &url, "--dry-run"],
+    let dry = cli(
+        &["install", "cursor", "--url", &url, "--dry-run"],
         ws.home.path(),
         cwd.path(),
-        bin.path(),
     )
     .await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
@@ -209,19 +179,16 @@ async fn install_writes_four_harnesses_and_refuses_the_retired_token() {
 }
 
 #[tokio::test]
-async fn a_stopped_daemon_reports_itself_and_init_writes_config() {
+async fn init_writes_config_for_a_given_database() {
     let ws = workspace();
-    let cfg = ws.cfg();
-    let status = ws.run(&["status", "--config", &cfg]).await;
-    assert_eq!(status.exit_code, 1);
-    assert!(joined(&status.out).contains("BFM is not running"));
     let init_cfg = ws.dir.path().join("init-out.toml");
     let init = ws
         .run(&[
             "init",
             "--path",
             &init_cfg.to_string_lossy(),
-            "--no-postgres",
+            "--database-url",
+            "postgres://bfm@127.0.0.1:5432/bfm",
         ])
         .await;
     assert_eq!(init.exit_code, 0, "{:?}", init.err);
@@ -259,10 +226,7 @@ async fn help_and_usage_leave_the_home_untouched() {
     let dir = home.path().join(".bfm");
     let _ = std::fs::create_dir_all(dir.join("data/team"));
     let cfg = dir.join("bfm.toml");
-    let raw = format!(
-        "data_dir = \"{}/data\"\nembedding_api_key = \"sk-test\"\n",
-        dir.display()
-    );
+    let raw = format!("data_dir = \"{}/data\"\n", dir.display());
     let _ = std::fs::write(&cfg, raw);
     let _ = bfm_cli::platform::set_mode(&cfg, 0o600);
     let before = snapshot(home.path());
@@ -284,7 +248,7 @@ fn write_cfg(file: &Path, data: &Path) {
         let _ = std::fs::create_dir_all(dir);
     }
     let raw = format!(
-        "data_dir = \"{}\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{}\"\nembedding_api_key = \"sk-test\"\n",
+        "data_dir = \"{}\"\ndatabase_url = \"{}\"\n",
         data.display(),
         bfm_engine::store::testing::fresh_url()
     );
@@ -309,67 +273,9 @@ async fn the_bfm_env_name_is_read() {
     let out = exports(
         home.path(),
         cwd.path(),
-        &[("BFM_STORAGE_DRIVER", "filesystem")],
+        &[("BFM_CACHE_DRIVER", "filesystem")],
     )
     .await;
     assert_eq!(out.exit_code, 1);
     assert!(joined(&out.err).contains("filesystem"), "{:?}", out.err);
-}
-
-#[cfg(unix)]
-async fn healthz_server(body: &'static str) -> (u16, tokio::task::JoinHandle<()>) {
-    let listener = match TcpListener::bind("127.0.0.1:0").await {
-        Ok(l) => l,
-        Err(e) => panic!("{e}"),
-    };
-    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    let handle = tokio::spawn(async move {
-        loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
-                continue;
-            };
-            tokio::spawn(async move {
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                let res = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = sock.write_all(res.as_bytes()).await;
-                let _ = sock.shutdown().await;
-            });
-        }
-    });
-    (port, handle)
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn status_reports_running_when_bfm_answers_healthz() {
-    let (port, handle) = healthz_server(r#"{"ok":true,"product":"bfm"}"#).await;
-    let ws = workspace_with_port(port);
-    let cfg = ws.cfg();
-
-    let status = ws.run(&["status", "--config", &cfg]).await;
-    assert_eq!(status.exit_code, 0, "{:?}", status.err);
-    let out = joined(&status.out);
-    assert!(out.contains("BFM is running and answering"), "{out}");
-
-    handle.abort();
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn status_reports_foreign_listener_when_non_bfm_answers_port() {
-    let (port, handle) = healthz_server(r#"{"ok":true}"#).await;
-    let ws = workspace_with_port(port);
-    let cfg = ws.cfg();
-
-    let status = ws.run(&["status", "--config", &cfg]).await;
-    assert_eq!(status.exit_code, 1);
-    let out = joined(&status.out);
-    assert!(out.contains("BFM is not running"), "{out}");
-    assert!(out.contains("another program is answering"), "{out}");
-
-    handle.abort();
 }

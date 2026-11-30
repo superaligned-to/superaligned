@@ -5,7 +5,6 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 
 use crate::store::port::StorageLike;
-use crate::store::vectors::Owner;
 
 use crate::service::embeddings::vector_store::vector_store_for;
 
@@ -47,7 +46,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         at = now;
         if let Some(space) = self.embeddings.as_ref().and_then(|e| e.space().ok()) {
             let probe = vec![1.0; space.dimensions as usize];
-            let nodes = vector_store_for(&self.data_dir, Owner::Node, &space);
+            let nodes = vector_store_for(&self.data_dir, &space);
             if let Err(err) = nodes.search(&probe, 1).await {
                 log::warn(
                     "service",

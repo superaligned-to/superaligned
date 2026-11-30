@@ -1,23 +1,19 @@
 [package]
 name = "bfm-engine"
-description = "Embeddable BFM memory and knowledge-graph engine: core graph, PostgreSQL storage, recall, optional LLM client, HTTP/MCP server, and embedded PostgreSQL lifecycle."
-version = "0.2.0"
+description = "Embeddable BFM memory and knowledge-graph engine: core graph, PostgreSQL storage, recall, and the HTTP/MCP server."
+version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme = "README.md"
-keywords = ["bfm", "memory", "knowledge-graph", "agents", "postgres"]
-categories = ["database", "asynchronous"]
 
 [lints]
 workspace = true
 
 [features]
-default = ["llm", "server", "postgres-embedded"]
-llm = []
-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:aclp"]
-postgres-embedded = []
+default = ["server"]
+server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 
 [dependencies]
 serde = { workspace = true }
@@ -39,7 +35,6 @@ url = { workspace = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
-aclp = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio-postgres = { workspace = true }

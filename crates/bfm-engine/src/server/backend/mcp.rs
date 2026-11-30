@@ -8,10 +8,10 @@ use crate::server::mcp::{
     Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode, dispatch_mcp,
 };
 use crate::server::routes::match_route;
-use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Identity, McpCall, Out};
+use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, McpCall, Out};
 use crate::server::transport::ParsedUrl;
 
-struct Adapter<'a, S: StorageLike + 'static, P: Identity + Send + Sync + 'static> {
+struct Adapter<'a, S: StorageLike + 'static, P: Send + Sync + 'static> {
     b: &'a ServiceBackend<S>,
     principal: &'a P,
     agent: Option<&'a crate::service::agent_identity::AgentIdentity>,
@@ -53,7 +53,7 @@ fn invalid_id_segment(id: &str) -> bool {
         || id.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
-impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Adapter<'_, S, P> {
+impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
     /// Routes one MCP call in-process through the public HTTP route table,
     /// enforcing route matching, graph/catalog scope checks, and worker availability.
     async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
@@ -123,9 +123,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Adapter<'_, 
     }
 }
 
-impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> McpBackend
-    for Adapter<'_, S, P>
-{
+impl<S: StorageLike + 'static, P: Send + Sync + 'static> McpBackend for Adapter<'_, S, P> {
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
         self.call(ctx, call).await
     }
@@ -135,7 +133,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> McpBackend
     }
 }
 
-pub(super) async fn dispatch<S: StorageLike + 'static, P: Identity + Send + Sync + 'static>(
+pub(super) async fn dispatch<S: StorageLike + 'static, P: Send + Sync + 'static>(
     b: &ServiceBackend<S>,
     call: &McpCall<'_, P>,
 ) -> Result<Value, Fail> {

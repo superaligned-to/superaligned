@@ -1,6 +1,10 @@
 use crate::core::graph::types::Node;
+use crate::core::types::SourceNode;
+use serde_json::Value;
 
-use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of};
+use super::aliases::ALIAS;
+use super::derive::Scope;
+use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of, object};
 use super::{Backend, PostgresStorage, store_error};
 use crate::store::port::StoreError;
 use crate::store::schema::METADATA_MISSING;
@@ -33,6 +37,21 @@ insert into node_tombstones(id, erased_at_revision) \
 select id, -1 from gone_node \
 on conflict (id) do update set erased_at_revision = excluded.erased_at_revision \
 returning id";
+
+const SELECT_SOURCES: &str = "with cited as (select dst as id, array_agg(src order by src) as cites from edges \
+where type = 'source' and revision_to is null and src = any($1) group by dst), \
+hit as (select n.id, n.type, n.properties->>'session' as session, n.properties, c.cites from nodes n join cited c on c.id = n.id \
+where n.revision_to is null), \
+seq as (select n.id, n.type, n.properties->>'session' as session, \
+row_number() over (partition by n.type, n.properties->>'session' order by n.properties->>'at', n.id) as pos \
+from nodes n where n.content is null and n.revision_to is null \
+and n.properties->>'session' in (select session from hit) and n.type in (select type from hit)), \
+core as (select s.type, s.session, s.pos from seq s join cited c on c.id = s.id), \
+near as (select distinct s.id, s.pos from seq s join core k on k.type = s.type and k.session = s.session \
+and s.pos between k.pos - $2 and k.pos + $2) \
+select n.id, m.properties::text, n.pos, coalesce(c.cites, '{}') from near n \
+join nodes m on m.id = n.id and m.revision_to is null left join cited c on c.id = n.id \
+union all select id, properties::text, 0, cites from hit where session is null";
 
 const SELECT_TOMBSTONE: &str = "select erased_at_revision from node_tombstones where id = $1";
 
@@ -165,6 +184,39 @@ impl PostgresStorage {
         rows.iter().map(node_of).collect()
     }
 
+    pub async fn source_nodes(
+        &self,
+        ids: &[String],
+        radius: i64,
+    ) -> Result<Vec<SourceNode>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self
+            .backend
+            .work_client()
+            .await?
+            .client()
+            .query(SELECT_SOURCES, &[&ids, &radius])
+            .await
+            .map_err(store_error)?;
+        rows.iter()
+            .map(|row| {
+                let props = object(&row.get::<_, String>(1))?;
+                let text = |k: &str| props.get(k).and_then(Value::as_str).map(str::to_owned);
+                Ok(SourceNode {
+                    id: row.get(0),
+                    session: text("session"),
+                    pos: row.get(2),
+                    role: text("role"),
+                    at: text("at"),
+                    content: text("content").unwrap_or_default(),
+                    cites: row.get(3),
+                })
+            })
+            .collect()
+    }
+
     /// Adds `node` under an id minted here and answers it with that id.
     ///
     /// # Errors
@@ -179,7 +231,10 @@ impl PostgresStorage {
         backend
             .transaction_result(|| async {
                 backend.insert_node(&node).await?;
-                backend.mark_dirty(false);
+                backend.mark_dirty(node.kind == ALIAS);
+                if node.kind == ALIAS {
+                    backend.derive(Scope::All).await?;
+                }
                 Ok(())
             })
             .await?;
@@ -208,7 +263,10 @@ impl PostgresStorage {
                     return Ok(false);
                 }
                 backend.replace_node(node).await?;
-                backend.mark_dirty(false);
+                backend.mark_dirty(node.kind == ALIAS);
+                if node.kind == ALIAS {
+                    backend.derive(Scope::All).await?;
+                }
                 Ok(true)
             })
             .await

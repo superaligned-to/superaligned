@@ -83,7 +83,6 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
             let config = serde_json::from_str::<Value>(
                 &json!({
                     "data_dir": dir.path(),
-                    "storage_driver": "postgres",
                     "database_url": dir.database_url(),
                     "embedding_driver": "none",
                     "listen_address": "127.0.0.1"
@@ -97,7 +96,6 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
                 cfg,
                 BootOpts {
                     port: Some(0),
-                    quiet: true,
                     ..BootOpts::default()
                 },
             )
@@ -235,7 +233,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let config = serde_json::from_str::<Value>(
             &json!({
                 "data_dir": dir.path(),
-                "storage_driver": "postgres",
                     "database_url": dir.database_url(),
                 "embedding_driver": "openai-compatible",
                 "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
@@ -255,7 +252,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             BootOpts {
                 port: Some(0),
                 env: Some(Env::new()),
-                quiet: true,
                 ..BootOpts::default()
             },
         )
@@ -348,42 +344,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
                 "budgeted query embedding must make one attempt"
             );
         }
-        delay_ms.store(6000, Ordering::SeqCst);
-        let before = calls.load(Ordering::SeqCst);
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            request(
-                live.aclp_addr.map_or(0, |addr| addr.port()),
-                "/aclp",
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": "budget-recall",
-                    "method": "input.submitted",
-                    "params": {
-                        "sessionId": "budget-recall",
-                        "content": [{"type": "text", "text": "find the cobalt deployment guide"}]
-                    }
-                }),
-            ),
-        )
-        .await
-        .expect("ACLP recall must finish before the caller deadline");
-        assert_eq!(response.status, 200, "{}", response.body);
-        assert!(
-            response
-                .json
-                .as_ref()
-                .and_then(|value| value.pointer("/result/context"))
-                .and_then(Value::as_array)
-                .is_some_and(|items| items.iter().any(|item| item["id"] == id)),
-            "ACLP must inject the lexical match: {}",
-            response.body
-        );
-        assert_eq!(
-            calls.load(Ordering::SeqCst) - before,
-            2,
-            "one query embedding for the recall and one for the captured prompt"
-        );
         live.stop().await;
         provider.abort();
     });

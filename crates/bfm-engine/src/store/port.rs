@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, Node};
-use crate::core::types::{MemoryFile, MemoryWrite};
+use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use serde_json::Value;
 
 /// Which backend a store is, as `StateStore.kind` is in the Node port.
@@ -343,6 +343,15 @@ pub trait StorageLike: Send + Sync {
         rev: Option<i64>,
     ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
         let _ = rev;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn source_nodes(
+        &self,
+        ids: &[String],
+        radius: i64,
+    ) -> impl Future<Output = Result<Vec<SourceNode>, StoreError>> + Send {
+        let _ = (ids, radius);
         std::future::ready(Ok(Vec::new()))
     }
 

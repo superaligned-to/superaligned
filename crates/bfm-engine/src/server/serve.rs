@@ -7,7 +7,6 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use crate::core::json::num;
-use crate::core::metrics;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
@@ -26,7 +25,6 @@ use crate::server::pipeline::{Head, Server, panic_reply};
 use crate::server::reply::{Reply, err_reply};
 use crate::server::routes::match_route;
 use crate::server::seam::Auth;
-use crate::server::stream::{STREAM_PATH, StreamOpen};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
@@ -98,19 +96,6 @@ async fn respond<G: Auth>(
     let head = head_of(&req, peer);
     let head_only = head.method == "HEAD";
     let body = req.into_body();
-    if head.method == "POST" && head.target.split('?').next() == Some(STREAM_PATH) {
-        return Ok(match Arc::clone(&server).open_stream(head, body).await {
-            StreamOpen::Refused(reply) => to_response(reply, false),
-            StreamOpen::Open(acks) => {
-                let mut res = Response::new(acks.boxed());
-                res.headers_mut().insert(
-                    hyper::header::CONTENT_TYPE,
-                    hyper::header::HeaderValue::from_static("application/x-ndjson"),
-                );
-                res
-            }
-        });
-    }
     let handler = tokio::time::timeout(limit, server.handle(head, body));
     tokio::pin!(handler);
     let result = std::future::poll_fn(|cx| {
@@ -149,7 +134,7 @@ fn route_label<G: Auth>(server: &Server<G>, method: &str, path: &str) -> String 
         return route.key.to_owned();
     }
     match key.as_str() {
-        "POST /mcp" | "POST /v1/ingest/stream" | "GET /healthz" => key,
+        "POST /mcp" | "GET /healthz" => key,
         _ => "other".to_owned(),
     }
 }
@@ -186,16 +171,6 @@ async fn observed<G: Auth>(
         r.headers_mut().insert("x-request-id", v);
     }
     let status = res.as_ref().map_or(500, |r| r.status().as_u16());
-    metrics::add(
-        "bfm_http_requests_total",
-        &[("route", &route), ("status", &status.to_string())],
-        1.0,
-    );
-    metrics::observe(
-        "bfm_http_request_duration_seconds",
-        &[("route", &route)],
-        started.elapsed().as_secs_f64(),
-    );
     log::scoped(&mut scope, || {
         log::info(
             "server",
@@ -389,7 +364,6 @@ mod tests {
             backend.clone(),
             crate::server::ServerCfg {
                 policy: crate::server::transport::guard_policy_for(&cfg),
-                ingest: crate::server::IngestLimits::of(&cfg),
             },
         ));
         let (stop, stopped) = oneshot::channel();
@@ -411,36 +385,6 @@ mod tests {
             .write_all(format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes())
             .await?;
         Ok(stream)
-    }
-
-    #[tokio::test]
-    async fn health_is_counted_by_template_and_metrics_is_not_public() -> Result<(), BoxErr> {
-        let (address, backend, stop, task) = start(2, Duration::from_secs(1)).await?;
-        let mut stream = request(address).await?;
-        backend.entered.acquire().await?.forget();
-        backend.release.notify_one();
-        let mut buf = [0; 1024];
-        let n = stream.read(&mut buf).await?;
-        assert!(buf[..n].starts_with(b"HTTP/1.1 200"));
-        let mut other = TcpStream::connect(address).await?;
-        other
-            .write_all(
-                format!("GET /metrics HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
-                    .as_bytes(),
-            )
-            .await?;
-        let mut res = String::new();
-        other.read_to_string(&mut res).await?;
-        assert!(res.starts_with("HTTP/1.1 404"), "{res}");
-        let text = metrics::render();
-        assert!(
-            text.contains("bfm_http_requests_total{route=\"GET /v1/health\",status=\"200\"}"),
-            "{text}"
-        );
-        assert!(!text.contains("route=\"GET /metrics\""));
-        assert!(stop.send(()).is_ok());
-        tokio::time::timeout(Duration::from_secs(1), task).await??;
-        Ok(())
     }
 
     #[tokio::test]

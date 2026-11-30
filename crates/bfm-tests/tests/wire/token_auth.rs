@@ -1,7 +1,6 @@
 #![recursion_limit = "256"]
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use bfm_engine::core::access::{
     CatalogScope, CatalogScopes, Grants, Scope, Scopes, Token, User, UserKind, token_hash,
@@ -14,8 +13,6 @@ use bfm_engine::store::postgres::Accounts;
 use bfm_tests::http_bridge::{Parsed, exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::TcpStream;
 
 const ADMIN: &str = "adm-4f1c9a7e2b6d4c0f8a3e5b7d9c1f2a4e6b8d0c2f";
 const SERVICE: &str = "svc-7a3e5b9d1c2f4a6e8b0d2c4f6a8e0b2d4c6f8a0e";
@@ -130,7 +127,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("token-auth-");
     let mut raw = json!({
         "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "postgres",
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
@@ -144,7 +140,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         BootOpts {
             port: Some(0),
             env: Some(Env::new()),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -188,11 +183,7 @@ fn requests() -> Vec<Req> {
             label: key.to_owned(),
             method,
             target: path.replace("{graph}", "default").replace("{id}", "x"),
-            kind: if path == "/v1/ingest/stream" {
-                "application/x-ndjson"
-            } else {
-                "application/json"
-            },
+            kind: "application/json",
             body: if method == "GET" {
                 String::new()
             } else {
@@ -258,12 +249,14 @@ fn get(target: &str) -> Req {
     }
 }
 
-async fn me(port: u16, token: &str) -> (u16, Value) {
-    let res = send(port, &get("/v1/me"), &bearer(token)).await;
-    (
-        res.status,
-        serde_json::from_str(&res.body).unwrap_or(Value::Null),
+async fn admitted(port: u16, token: &str) -> u16 {
+    send(
+        port,
+        &rpc("tools/list", "tools/list", json!({})),
+        &bearer(token),
     )
+    .await
+    .status
 }
 
 fn assert_refused(res: &Parsed, label: &str, case: &str) {
@@ -292,7 +285,6 @@ fn assert_refused(res: &Parsed, label: &str, case: &str) {
 async fn every_route_and_mcp_call_needs_a_live_token() {
     let (live, _dir) = start(auth_config()).await;
     let port = live.port();
-    assert!(live.aclp_addr.is_none(), "ACLP must stay off");
     let cases = [
         ("no token", Vec::new()),
         ("a malformed header", vec![format!("Basic {ADMIN}")]),
@@ -333,14 +325,17 @@ async fn a_malformed_authorization_header_is_never_a_credential() {
         vec![format!("Basic {ADMIN}")],
         vec![format!("Bearer {ADMIN}"), format!("Bearer {ADMIN}")],
     ];
-    for req in [get("/v1/me"), rpc("tools/list", "tools/list", json!({}))] {
+    for req in [
+        get("/v1/graphs"),
+        rpc("tools/list", "tools/list", json!({})),
+    ] {
         for authorization in &malformed {
             let case = format!("{} header(s)", authorization.len());
             assert_refused(&send(port, &req, authorization).await, &req.label, &case);
         }
         let lower = send(port, &req, &[format!("bearer {ADMIN}")]).await;
         assert_eq!(lower.status, 200, "{}: {}", req.label, lower.body);
-        let query = get(&format!("/v1/me?access_token={ADMIN}"));
+        let query = get(&format!("/v1/graphs?access_token={ADMIN}"));
         assert_refused(
             &send(port, &query, &[]).await,
             &query.label,
@@ -352,47 +347,17 @@ async fn a_malformed_authorization_header_is_never_a_credential() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn me_names_the_account_and_only_the_admin_scope_opens_admin_routes() {
+async fn only_the_admin_scope_opens_admin_routes() {
     let (live, _dir) = start(auth_config()).await;
     let port = live.port();
-    assert_eq!(
-        me(port, ADMIN).await,
-        (
-            200,
-            json!({"id": "ada", "name": "Ada Lovelace", "kind": "user", "admin": true})
-        )
-    );
-    assert_eq!(
-        me(port, SERVICE).await,
-        (
-            200,
-            json!({"id": "ci", "name": "CI runner", "kind": "service", "admin": false})
-        )
-    );
-    assert_eq!(
-        me(port, DOOMED).await.1,
-        json!({"id": "ada", "name": "Ada Lovelace", "kind": "user", "admin": false})
-    );
-
-    let settings = send(port, &get("/v1/settings"), &bearer(SERVICE)).await;
-    assert_eq!(settings.status, 403, "{}", settings.body);
-    let settings = send(port, &get("/v1/settings"), &bearer(ADMIN)).await;
-    assert_eq!(settings.status, 200, "{}", settings.body);
-    let view: Value = serde_json::from_str(&settings.body).unwrap_or(Value::Null);
-    assert_eq!(view["secrets"]["tokens"], "set", "{view}");
-    assert_eq!(view["readOnly"]["auth_mode"], "tokens", "{view}");
-    for secret in SECRETS {
-        assert!(!settings.body.contains(&token_hash(secret)));
-    }
-
-    let diagnostics = send(port, &get("/v1/diagnostics"), &bearer(SERVICE)).await;
-    assert_eq!(diagnostics.status, 403, "{}", diagnostics.body);
-    let diagnostics = send(port, &get("/v1/diagnostics"), &bearer(ADMIN)).await;
-    assert_eq!(diagnostics.status, 200, "{}", diagnostics.body);
+    let graphs = send(port, &get("/v1/graphs"), &bearer(SERVICE)).await;
+    assert_eq!(graphs.status, 403, "{}", graphs.body);
+    let graphs = send(port, &get("/v1/graphs"), &bearer(ADMIN)).await;
+    assert_eq!(graphs.status, 200, "{}", graphs.body);
     let call = rpc(
-        "settings_get",
+        "graph_list",
         "tools/call",
-        json!({"name": "settings_get", "arguments": {}}),
+        json!({"name": "graph_list", "arguments": {}}),
     );
     let list = rpc("tools/list", "tools/list", json!({}));
     for (token, admin) in [(SERVICE, false), (ADMIN, true)] {
@@ -405,7 +370,7 @@ async fn me_names_the_account_and_only_the_admin_scope_opens_admin_routes() {
         );
         assert_eq!(body["result"].is_object(), admin, "{body}");
         let listed = send(port, &list, &bearer(token)).await.body;
-        assert_eq!(listed.contains("\"settings_get\""), admin, "{listed}");
+        assert_eq!(listed.contains("\"graph_list\""), admin, "{listed}");
     }
 
     let named = get("/v1/graphs/default/nodes?namespace=default");
@@ -421,102 +386,33 @@ async fn a_revoked_token_and_a_disabled_user_are_refused_on_the_next_request() {
     let port = live.port();
     let list = rpc("tools/list", "tools/list", json!({}));
     for token in [DOOMED, EVE] {
-        assert_eq!(me(port, token).await.0, 200);
+        assert_eq!(admitted(port, token).await, 200);
         assert_eq!(send(port, &list, &bearer(token)).await.status, 200);
     }
 
     redeclare(&dir, &["ada-old", "ada-doomed"], &["old"]).await;
-    for req in [get("/v1/me"), rpc("tools/list", "tools/list", json!({}))] {
+    for req in [
+        get("/v1/graphs"),
+        rpc("tools/list", "tools/list", json!({})),
+    ] {
         let res = send(port, &req, &bearer(DOOMED)).await;
         assert_refused(&res, &req.label, "a token revoked a moment ago");
     }
-    assert_eq!(me(port, ADMIN).await.0, 200, "the user's other token");
-    assert_eq!(me(port, EVE).await.0, 200);
+    assert_eq!(admitted(port, ADMIN).await, 200, "the user's other token");
+    assert_eq!(admitted(port, EVE).await, 200);
 
     redeclare(&dir, &["ada-old", "ada-doomed"], &["old", "eve"]).await;
-    for req in [get("/v1/me"), rpc("tools/list", "tools/list", json!({}))] {
+    for req in [
+        get("/v1/graphs"),
+        rpc("tools/list", "tools/list", json!({})),
+    ] {
         let res = send(port, &req, &bearer(EVE)).await;
         assert_refused(&res, &req.label, "a user disabled a moment ago");
     }
 
     redeclare(&dir, &["ada-old"], &["old"]).await;
-    assert_eq!(me(port, DOOMED).await.0, 200);
-    assert_eq!(me(port, EVE).await.0, 200);
-    assert_nothing_secret_was_logged();
-    live.stop().await;
-}
-
-fn chunk(text: &str) -> Vec<u8> {
-    format!("{:x}\r\n{text}\r\n", text.len()).into_bytes()
-}
-
-async fn read_until(stream: &mut TcpStream, raw: &mut Vec<u8>, needle: &str) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while !String::from_utf8_lossy(raw).contains(needle) {
-        assert!(
-            Instant::now() < end,
-            "never saw {needle} in {}",
-            String::from_utf8_lossy(raw)
-        );
-        let mut buf = [0u8; 4096];
-        if let Ok(Ok(n)) =
-            tokio::time::timeout(Duration::from_millis(200), stream.read(&mut buf)).await
-        {
-            assert!(n > 0, "closed before {needle}");
-            raw.extend_from_slice(&buf[..n]);
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_open_stream_stops_writing_once_its_token_is_revoked() {
-    let (live, dir) = start(auth_config()).await;
-    let port = live.port();
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let head = format!(
-        "POST /v1/ingest/stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {DOOMED}\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
-    );
-    let event = |n: usize| {
-        json!({"source": "ci", "kind": "event", "externalId": format!("e-{n}"), "payload": {"text": format!("step {n}")}})
-            .to_string()
-            + "\n"
-    };
-    stream
-        .write_all(head.as_bytes())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    stream
-        .write_all(&chunk(&event(1)))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mut raw = Vec::new();
-    read_until(&mut stream, &mut raw, "\"credit\"").await;
-    let seen = String::from_utf8_lossy(&raw).into_owned();
-    assert!(seen.starts_with("HTTP/1.1 200"), "{seen}");
-    assert!(
-        seen.contains("\"line\":1,\"status\":\"accepted\""),
-        "{seen}"
-    );
-
-    redeclare(&dir, &["ada-old", "ada-doomed"], &["old"]).await;
-    stream
-        .write_all(&chunk(&event(2)))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    stream
-        .write_all(b"0\r\n\r\n")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    read_until(&mut stream, &mut raw, "\"done\"").await;
-    let seen = String::from_utf8_lossy(&raw).into_owned();
-    assert!(
-        seen.contains("\"line\":2,\"status\":\"rejected\",\"reason\":\"unauthenticated\""),
-        "{seen}"
-    );
-    assert!(seen.contains("\"accepted\":1"), "{seen}");
-    assert!(!seen.contains(DOOMED), "{seen}");
+    assert_eq!(admitted(port, DOOMED).await, 200);
+    assert_eq!(admitted(port, EVE).await, 200);
     assert_nothing_secret_was_logged();
     live.stop().await;
 }
@@ -525,20 +421,20 @@ async fn an_open_stream_stops_writing_once_its_token_is_revoked() {
 async fn a_failed_token_lookup_admits_no_one() {
     let (live, dir) = start(auth_config()).await;
     let port = live.port();
-    assert_eq!(me(port, ADMIN).await.0, 200);
+    assert_eq!(admitted(port, ADMIN).await, 200);
     bfm_engine::store::testing::drop_schema(
         &bfm_engine::store::testing::database_url(),
         dir.schema(),
     )
     .await;
-    let res = send(port, &get("/v1/me"), &bearer(ADMIN)).await;
+    let res = send(port, &get("/v1/graphs"), &bearer(ADMIN)).await;
     assert_eq!(res.status, 503, "{}", res.body);
     let body: Value = serde_json::from_str(&res.body).unwrap_or(Value::Null);
     assert_eq!(body["error"]["code"], "unavailable", "{}", res.body);
     assert!(!res.body.contains(ADMIN), "{}", res.body);
     assert_refused(
-        &send(port, &get("/v1/me"), &[]).await,
-        "GET /v1/me",
+        &send(port, &get("/v1/graphs"), &[]).await,
+        "GET /v1/graphs",
         "no token",
     );
     assert!(
@@ -555,55 +451,17 @@ async fn a_failed_token_lookup_admits_no_one() {
 async fn without_auth_the_caller_is_the_local_administrator() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
-    assert!(live.aclp_addr.is_some());
-    let res = send(port, &get("/v1/me"), &[]).await;
+    let res = send(port, &get("/v1/graphs"), &[]).await;
     assert_eq!(res.status, 200, "{}", res.body);
-    assert_eq!(
-        serde_json::from_str::<Value>(&res.body).unwrap_or(Value::Null),
-        json!({"id": "local", "name": "local", "kind": "user", "admin": true})
-    );
-    let ignored = send(port, &get("/v1/me"), &bearer(UNKNOWN)).await;
+    let ignored = send(port, &get("/v1/graphs"), &bearer(UNKNOWN)).await;
     assert_eq!(ignored.status, 200, "{}", ignored.body);
     live.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_metrics_address_off_loopback_is_refused_without_auth() {
-    let dir = temp_dir("token-auth-metrics-");
-    let raw = json!({
-        "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "postgres",
-        "database_url": dir.database_url(),
-        "embedding_driver": "none",
-        "listen_address": "127.0.0.1",
-    });
-    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
-    let err = boot(
-        cfg,
-        BootOpts {
-            port: Some(0),
-            env: Some(bfm_engine::core::compat::env_of([(
-                "BFM_METRICS_LISTEN",
-                "0.0.0.0:0",
-            )])),
-            quiet: true,
-            ..BootOpts::default()
-        },
-    )
-    .await
-    .err()
-    .map(|e| e.0)
-    .unwrap_or_else(|| panic!("an open metrics listener must be refused"));
-    assert!(
-        err.starts_with("BFM_METRICS_LISTEN 0.0.0.0:0 is not a loopback address"),
-        "{err}"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
     let (live, dir) = start(auth_config()).await;
-    assert_eq!(me(live.port(), SERVICE).await.0, 200);
+    assert_eq!(admitted(live.port(), SERVICE).await, 200);
     live.stop().await;
 
     let mut next = auth_config();
@@ -616,7 +474,6 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
         .collect();
     next["tokens"] = Value::Array(kept);
     next["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    next["storage_driver"] = json!("postgres");
     next["database_url"] = Value::String(dir.database_url());
     next["embedding_driver"] = json!("none");
     let cfg = parse_config(&next, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
@@ -625,20 +482,19 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
         BootOpts {
             port: Some(0),
             env: Some(Env::new()),
-            quiet: true,
             ..BootOpts::default()
         },
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    let res = send(live.port(), &get("/v1/me"), &bearer(SERVICE)).await;
-    assert_refused(&res, "GET /v1/me", "a token removed from the config");
-    assert_eq!(me(live.port(), ADMIN).await.0, 200);
+    let res = send(live.port(), &get("/v1/graphs"), &bearer(SERVICE)).await;
+    assert_refused(&res, "GET /v1/graphs", "a token removed from the config");
+    assert_eq!(admitted(live.port(), ADMIN).await, 200);
     live.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surfaces() {
+async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     let other_secret = "oth-3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d";
     let read_only_secret = "rdo-7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d3f5a";
     let full_default_secret = "ful-1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d3f5a7c9e";
@@ -682,7 +538,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
             },
         ],
     });
-    let (live, dir) = start(cfg).await;
+    let (live, _dir) = start(cfg).await;
     let port = live.port();
 
     // 1. Token for graph `alpha` gets 403 on `default` across HTTP routes and MCP tools.
@@ -728,7 +584,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         200
     );
     assert_eq!(
-        send(port, &get("/v1/settings"), &bearer(read_only_secret))
+        send(port, &get("/v1/graphs"), &bearer(read_only_secret))
             .await
             .status,
         403
@@ -800,7 +656,7 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
         "provenance actor token must come from token, not body: {got}"
     );
 
-    // 4. `erase` writes audit entries with `actor` and `graph`.
+    // 4. The same token can erase what it wrote.
     let erase_res = send(
         port,
         &Req {
@@ -814,16 +670,6 @@ async fn per_graph_scopes_provenance_actor_and_audit_are_enforced_across_surface
     )
     .await;
     assert_eq!(erase_res.status, 200, "{}", erase_res.body);
-
-    let audit = bfm_engine::service::audit::read_audit_tail(&dir.path().to_string_lossy(), 10)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(!audit.is_empty(), "{audit:?}");
-    for entry in &audit {
-        assert_eq!(entry["actor"]["principal"], "bob", "{entry}");
-        assert_eq!(entry["actor"]["token"], "bob-full-default", "{entry}");
-        assert_eq!(entry["graph"], "default", "{entry}");
-    }
 
     live.stop().await;
 }

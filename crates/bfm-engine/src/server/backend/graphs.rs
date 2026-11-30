@@ -5,7 +5,6 @@ use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
 use crate::core::types::SupersessionCause;
 use crate::service::embeddings::EmbeddingSpace;
 use crate::service::fault::Fault;
-use crate::service::profile::{OntologyFormat, render_ontology_payload};
 use crate::service::service::{
     BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp, BatchCloseNodeOp,
     BatchMutation, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp, BatchUpdateAttributesOp,
@@ -307,6 +306,7 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
             let content = req_str(obj, "content", &ctx)?.to_owned();
             let category = req_str(obj, "category", &ctx)?.to_owned();
             let mut w = BatchWriteOp::new(&content, &category);
+            w.ref_id = opt_str(obj, "ref_id")?;
             w.subject = opt_str(obj, "subject")?;
             w.session_key = opt_str(obj, "session_key")?;
             w.entity_ref = opt_str(obj, "entity_ref")?;
@@ -348,8 +348,6 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchMutat
                 .unwrap_or(SupersessionCause::Direct);
             let mut r = BatchRetractOp::new(target_id, cause);
             r.reason = opt_str(obj, "reason")?;
-            r.session_key = opt_str(obj, "session_key")?;
-            r.trigger = opt_str(obj, "trigger")?;
             Ok(BatchMutation::Retract(r))
         }
         "add_links" => {
@@ -455,34 +453,18 @@ fn parse_embedding_space(val: Option<&Value>, vec_len: usize) -> Result<Embeddin
     })
 }
 
-fn parse_ontology_import(c: &Call<'_>) -> Result<(OntologyFormat, String), Fail> {
-    let query_format = match c.url.get("format") {
-        None => None,
-        Some(raw) => Some(
-            OntologyFormat::parse(raw)
-                .ok_or_else(|| Fail::range(format!("unsupported ontology format: {raw}")))?,
-        ),
-    };
+fn parse_ontology_import(c: &Call<'_>) -> Result<OntologyDocument, Fail> {
     let body = c
         .body
         .as_object()
-        .ok_or_else(|| Fail::range("request body must be an object or TOML payload"))?;
-    if let Some(payload) = body.get("payload").and_then(Value::as_str) {
-        let fmt = match body.get("format").and_then(Value::as_str) {
-            Some(raw) => OntologyFormat::parse(raw)
-                .ok_or_else(|| Fail::range(format!("unsupported ontology format: {raw}")))?,
-            None => query_format.unwrap_or(OntologyFormat::Json),
-        };
-        return Ok((fmt, payload.to_owned()));
+        .ok_or_else(|| Fail::range("request body must be a JSON ontology document"))?;
+    if !body.contains_key("node_types") && !body.contains_key("edge_types") {
+        return Err(Fail::range(
+            "ontology import requires a JSON ontology document with node_types or edge_types",
+        ));
     }
-    if body.contains_key("node_types") || body.contains_key("edge_types") {
-        let text = serde_json::to_string(c.body)
-            .map_err(|e| Fail::range(format!("invalid ontology JSON: {e}")))?;
-        return Ok((OntologyFormat::Json, text));
-    }
-    Err(Fail::range(
-        "ontology import requires either a JSON ontology document or {\"format\", \"payload\"}",
-    ))
+    serde_json::from_value(c.body.clone())
+        .map_err(|e| Fail::range(format!("invalid ontology JSON: {e}")))
 }
 
 pub(super) async fn handle<S: StorageLike + 'static>(
@@ -769,12 +751,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/graphs/{graph}/ontology" => {
             async {
                 let _read = c.permit::<Read>()?;
-                let format = match c.url.get("format") {
-                    None => OntologyFormat::Json,
-                    Some(raw) => OntologyFormat::parse(raw).ok_or_else(|| {
-                        Fail::range(format!("unsupported ontology format: {raw}"))
-                    })?,
-                };
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let meta = b
                     .graphs
@@ -813,28 +789,19 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         edge_types: Vec::new(),
                     },
                 };
-                match format {
-                    OntologyFormat::Json => {
-                        let val = serde_json::to_value(&doc)
-                            .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
-                        Ok(Out::Json(val))
-                    }
-                    OntologyFormat::ProfileToml => {
-                        let text = render_ontology_payload(OntologyFormat::ProfileToml, &doc)
-                            .map_err(Fail::other)?;
-                        Ok(Out::Text(200, "application/toml", text))
-                    }
-                }
+                let val = serde_json::to_value(&doc)
+                    .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
+                Ok(Out::Json(val))
             }
             .await
         }
         "POST /v1/graphs/{graph}/ontology/import" => {
             async {
                 let admin = c.permit::<OntologyAdmin>()?;
-                let (format, payload) = parse_ontology_import(c)?;
+                let doc = parse_ontology_import(c)?;
                 let outcome = b
                     .graphs
-                    .import_ontology_as_admin(graph_name, format, &payload, admin)
+                    .import_ontology_as_admin(graph_name, &doc, admin)
                     .await
                     .map_err(fault)?;
                 let val = serde_json::to_value(&outcome)

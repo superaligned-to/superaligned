@@ -4,16 +4,14 @@ use crate::core::access::{Permit, Read};
 use crate::core::json::num;
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
-use crate::ctxpack::estimate_tokens;
 use crate::service::fault::Fault;
-use crate::service::recall::log::{RecallInput, RecallParams, RecordedWalk};
 use crate::service::service::{MemoryService, RankIn, RankOut, Stages, require_text};
 use crate::store::port::StorageLike;
 use serde_json::Value;
 
 use crate::memory::recall::{
-    PackDeps, RecallRequest, RecallResult, Surface, TurnSeeds, abstain_below, cap_of, mmr_depth,
-    pack, seed_width, weights,
+    PackDeps, RecallRequest, RecallResult, SOURCE_RADIUS, abstain_below, cap_of, mmr_depth, pack,
+    seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -31,7 +29,7 @@ pub struct RecallIn {
 
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
-    pub surface: Option<Surface>,
+    pub abstain: bool,
     /// Return each packed memory's id and content with the result.
     pub with_memories: bool,
     /// The caller's repository or directory; its memories rank first on a tie.
@@ -48,7 +46,7 @@ impl RecallIn {
 
             overrides: RecallOverrides::default(),
             as_of: None,
-            surface: None,
+            abstain: false,
             with_memories: false,
             workspace: None,
         }
@@ -120,7 +118,6 @@ pub async fn recall<S: StorageLike + 'static>(
     p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<RecallOut, Fault> {
-    let entered = std::time::Instant::now();
     let namespace = p.graph().as_str();
     let semantic_budget_ms = match req.semantic_budget_ms.as_ref() {
         None => None,
@@ -148,7 +145,6 @@ pub async fn recall<S: StorageLike + 'static>(
         .unwrap_or_default()
         .to_owned();
     let settings = recall_settings(&req.overrides);
-    let started = (svc.clock().mono_ms)();
     let as_of_ms = match &req.as_of {
         None => None,
         Some(raw) => Some(parse_as_of_timestamp(Some(raw)).map_err(|e| Fault::range(e.message()))?),
@@ -163,7 +159,6 @@ pub async fn recall<S: StorageLike + 'static>(
         budget_chars: (settings.budget_tokens * 4.0) as i64,
         budget_tokens: settings.budget_tokens as i64,
         trace: true,
-        bind: req.overrides.bind,
         count_access: None,
         include_derived: req.overrides.include_derived,
         workspace: req.workspace.clone(),
@@ -172,7 +167,6 @@ pub async fn recall<S: StorageLike + 'static>(
     let RankOut {
         ranking,
         proj,
-        turns,
         mut laps,
     } = svc
         .rank(
@@ -184,7 +178,6 @@ pub async fn recall<S: StorageLike + 'static>(
                 width: seed_width(limit, rreq.budget_tokens),
                 depth: mmr_depth(limit, rreq.budget_tokens),
                 include_derived: rreq.include_derived,
-                with_turns: req.overrides.include_source.unwrap_or(true),
                 graph: graph_options,
                 weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
                 community_run_id: None,
@@ -193,17 +186,17 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
-    let (index, hits) = turns
-        .map(|found| (found.index, (found.lexical, found.vector)))
-        .unzip();
-    let turn_seeds = index
-        .as_deref()
-        .zip(hits)
-        .map(|(index, (lexical, vector))| TurnSeeds {
-            turns: &index.turns,
-            lexical,
-            vector,
-        });
+    let sources = if req.overrides.include_source.unwrap_or(true) {
+        let ids: Vec<String> = ranking
+            .ranked
+            .iter()
+            .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+            .collect();
+        Some(svc.storage.source_nodes(&ids, SOURCE_RADIUS).await?)
+    } else {
+        None
+    };
+    laps.lap("sources");
     let mut result = pack(
         &PackDeps {
             source: &proj.snap,
@@ -216,16 +209,14 @@ pub async fn recall<S: StorageLike + 'static>(
         },
         &rreq,
         ranking,
-        turn_seeds.as_ref(),
+        sources.as_deref(),
     );
     laps.lap("assembly");
-    let turn_vector = turn_seeds
-        .as_ref()
-        .map_or(&[][..], |seeds| seeds.vector.as_slice());
-    let abstained = matches!(req.surface, Some(Surface::Hook | Surface::Aclp))
+    let abstained = req
+        .abstain
         .then_some(PROMPT_MIN_SIMILARITY)
         .and_then(|floor| {
-            let best = abstain_below(result.trace.as_ref()?, turn_vector, floor)?;
+            let best = abstain_below(result.trace.as_ref()?, floor)?;
             Some((best, floor))
         });
     if abstained.is_some() {
@@ -234,69 +225,14 @@ pub async fn recall<S: StorageLike + 'static>(
         result.truncated = false;
     }
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
-    let session_key = req
-        .session_key
-        .as_ref()
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let latency = ((svc.clock().mono_ms)() - started).ceil();
-    let policy = svc.ingest_policy()?;
-    let trace = result.trace.as_ref();
-    let input = RecallInput {
-        at: svc.now(),
-        token_id: p.actor().origin().token,
-        namespace: namespace.to_owned(),
-        session_key,
-        context: Some(result.context.clone()),
-        prompt,
-        params: RecallParams {
-            budget_tokens: settings.budget_tokens,
-            limit: settings.limit,
-            max_hops: settings.max_hops,
-            beam_width: settings.beam_width,
-            min_score: settings.min_score,
-            hop_decay: settings.hop_decay,
-            mmr_lambda: settings.mmr_lambda,
-        },
-        seeds: trace.map(|t| t.merged.clone()).unwrap_or_default(),
-        selected_ids: result
+    svc.record_recall(
+        accessed,
+        result
             .included_memories
             .iter()
             .map(|m| m.id.clone())
             .collect(),
-        walk: Some(
-            trace
-                .map(|t| {
-                    t.walk
-                        .iter()
-                        .map(|w| RecordedWalk {
-                            id: w.id.clone(),
-                            score: w.score,
-                            hops: w.hops as f64,
-                            from: w.from.clone(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        ),
-        ranked: trace
-            .map(|t| t.ranked.iter().map(|r| (r.id.clone(), r.score)).collect())
-            .unwrap_or_default(),
-        packed_tokens: estimate_tokens(&result.context) as f64,
-        truncated: result.truncated,
-        latency_ms: latency,
-        never_store: policy.never_store,
-    };
-    crate::core::metrics::observe(
-        "bfm_recall_duration_seconds",
-        &[],
-        entered.elapsed().as_secs_f64(),
     );
-    if abstained.is_some() {
-        crate::core::metrics::add("bfm_recall_abstained_total", &[], 1.0);
-    }
-    crate::core::metrics::add("bfm_recall_packed_tokens_total", &[], input.packed_tokens);
-    svc.record_recall(accessed, input);
     laps.lap("queue");
     let memories = req.with_memories.then(|| {
         result

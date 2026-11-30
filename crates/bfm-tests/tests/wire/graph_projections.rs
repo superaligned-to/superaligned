@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("graph-projections-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     extra["embedding_driver"] = json!("none");
     extra["listen_address"] = json!("127.0.0.1");
@@ -20,7 +19,6 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -544,9 +542,8 @@ async fn projection_routes_enforce_read_and_ontology_admin_scopes_per_graph() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn projection_routes_screen_never_store_and_erase_omits_nodes() {
-    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
-    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_proj"]})).await;
+async fn projection_resolve_omits_erased_nodes() {
+    let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
     let (st, _, _) = req(
@@ -559,39 +556,7 @@ async fn projection_routes_screen_never_store_and_erase_omits_nodes() {
     .await;
     assert_eq!(st, 201);
 
-    // 1. Never-store rejects projection name or definition before persisting.
-    for (name, def) in [
-        (
-            "top_secret_proj",
-            json!({"node_types": ["person"], "edge_types": {}, "temporal": {"kind": "any"}}),
-        ),
-        (
-            "valid_name",
-            json!({"node_types": [secret], "edge_types": {}, "temporal": {"kind": "any"}}),
-        ),
-        (
-            "valid_name_2",
-            json!({"node_types": ["person"], "edge_types": {"top_secret_proj": 1.0}, "temporal": {"kind": "any"}}),
-        ),
-    ] {
-        let (st, resp, _) = req(
-            port,
-            "PUT",
-            &format!("/v1/graphs/proj_sec/projections/{name}"),
-            Some(&def),
-            None,
-        )
-        .await;
-        assert_eq!(
-            st, 400,
-            "projection {name} {def} must refuse never-store: {resp}"
-        );
-    }
-    let (st, list_p, _) = req(port, "GET", "/v1/graphs/proj_sec/projections", None, None).await;
-    assert_eq!(st, 200);
-    assert_eq!(list_p["projections"], json!([]));
-
-    // 2. Seed person nodes, edge, and memory node, save projection, then erase node and memory.
+    // Seed person nodes, edge, and memory node, save projection, then erase node and memory.
     let (st, mut_res, _) = req(
         port,
         "POST",

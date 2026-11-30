@@ -219,8 +219,8 @@ impl MemoryLink {
     }
 }
 
-/// Internal memory-profile / migration frontmatter map: the six required
-/// strings plus any key the writer or a legacy file carried, in key order.
+/// Internal memory-profile frontmatter map: the six required strings plus
+/// any other key the writer carried, in key order.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFrontmatter {
@@ -365,6 +365,17 @@ pub struct MemoryFile {
 pub struct MemoryWrite {
     pub frontmatter: MemoryFrontmatter,
     pub content: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceNode {
+    pub id: String,
+    pub session: Option<String>,
+    pub pos: i64,
+    pub role: Option<String>,
+    pub at: Option<String>,
+    pub content: String,
+    pub cites: Vec<String>,
 }
 
 #[cfg(test)]

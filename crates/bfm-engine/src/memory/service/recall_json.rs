@@ -71,13 +71,6 @@ fn trace(t: &RecallTrace) -> Value {
     ])
 }
 
-fn from_serde<T: serde::Serialize>(val: &T) -> Value {
-    serde_json::to_string(val)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .unwrap_or(Value::Null)
-}
-
 pub(super) fn recall_json(
     result: &RecallResult,
     settings: &ResolvedSettings,
@@ -107,9 +100,6 @@ pub(super) fn recall_json(
     }
     out.push(("seedCount", n(result.seed_count as f64)));
     out.push(("expandedCount", n(result.expanded_count as f64)));
-    if let Some(bind) = &result.bind {
-        out.push(("bind", from_serde(bind)));
-    }
     if with_trace && let Some(t) = &result.trace {
         out.push(("trace", trace(t)));
     }

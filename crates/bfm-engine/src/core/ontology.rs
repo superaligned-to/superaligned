@@ -76,7 +76,7 @@ pub struct OntologyRef {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum GraphOntology {
-    /// No ontology binding has been recorded yet (legacy/uninitialized default graph).
+    /// No ontology binding has been recorded yet.
     #[default]
     Unset,
     /// Explicitly schemaless (`none`).
@@ -648,8 +648,8 @@ impl CompiledOntology {
         }
     }
 
-    /// Wraps a legacy profile-compiled [`Vocabulary`] with a schemaless node/edge
-    /// schema for backwards-compatible standalone `MemoryService::open` callers.
+    /// A profile-compiled [`Vocabulary`] with a schemaless node/edge schema, for
+    /// standalone `MemoryService::open` callers.
     #[must_use]
     pub fn from_vocab(vocab: Vocabulary) -> Self {
         Self {

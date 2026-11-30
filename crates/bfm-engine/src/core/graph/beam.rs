@@ -7,28 +7,6 @@
 //!
 //! Deterministic against a fixed graph. Scores decay monotonically along a
 //! path, so ties break on id and the same graph always yields the same result.
-//!
-//! ```
-//! use bfm_engine::beam::{Edge, Graph, Options, Seed, search};
-//!
-//! struct Chain;
-//!
-//! impl Graph for Chain {
-//!     type Id = u32;
-//!     type Label = ();
-//!
-//!     fn edges(&self, from: &u32, out: &mut Vec<Edge<u32, ()>>) {
-//!         if *from < 3 {
-//!             out.push(Edge { to: from + 1, weight: 0.9, label: () });
-//!         }
-//!     }
-//! }
-//!
-//! let opts = Options { max_hops: 4, beam_width: 8, min_score: 0.01, max_nodes: 100, hop_decay: 1.0 };
-//! let hits = search(&Chain, &[Seed { id: 0, score: 1.0 }], &opts, None);
-//! assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [0, 1, 2, 3]);
-//! assert_eq!(hits[3].hops, 3);
-//! ```
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +94,7 @@ fn by_score_then_id<Id: Ord, Label>(a: &Hit<Id, Label>, b: &Hit<Id, Label>) -> O
 /// Hit list returned by a walk over `G`.
 pub type Hits<G> = Vec<Hit<<G as Graph>::Id, <G as Graph>::Label>>;
 
+#[cfg(test)]
 #[must_use]
 pub fn search<G: Graph>(
     g: &G,
@@ -147,13 +126,7 @@ pub struct WalkSummary {
     pub stopped_by_max_edges: bool,
 }
 
-/// [`search`], polling `cancel` before each node is expanded. A caller whose
-/// future is dropped (a request timeout) flips a flag the closure reads, so
-/// the thread running the walk stops instead of finishing for nobody.
-///
-/// # Errors
-///
-/// [`Cancelled`] when `cancel` answered true.
+#[cfg(test)]
 pub fn search_until<G: Graph>(
     g: &G,
     seeds: &[Seed<G::Id>],
@@ -164,8 +137,10 @@ pub fn search_until<G: Graph>(
     search_bounded(g, seeds, opts, None, telemetry, cancel).map(|(hits, _)| hits)
 }
 
-/// [`search_until`] with an optional hard ceiling `max_edges` on edges
-/// examined across the entire walk.
+/// The walk, polling `cancel` before each node is expanded, with an optional
+/// hard ceiling `max_edges` on edges examined across the entire walk. A caller
+/// whose future is dropped (a request timeout) flips a flag the closure reads,
+/// so the thread running the walk stops instead of finishing for nobody.
 ///
 /// # Errors
 ///

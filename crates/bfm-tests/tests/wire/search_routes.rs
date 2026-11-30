@@ -17,7 +17,6 @@ use tokio::net::{TcpListener, TcpStream};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("search-routes-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
@@ -29,7 +28,6 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
         BootOpts {
             port: Some(0),
             env: Some(Env::new()),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -661,7 +659,6 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
         .unwrap_or_else(|e| panic!("{e}"));
     let graph_vectors = bfm_engine::service::embeddings::vector_store::vector_store_for(
         &dir.path().join("graphs").join("g_embed"),
-        bfm_engine::store::vectors::Owner::Node,
         &emb_space,
     );
     graph_vectors
@@ -892,61 +889,6 @@ async fn search_and_query_enforce_per_graph_read_scopes() {
         )
         .await;
         assert_eq!(st, 403, "x_writer on graph_x/{suffix}: {resp}");
-    }
-
-    live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn search_routes_reject_never_store_queries() {
-    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
-    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_query"]})).await;
-    let port = live.port();
-
-    let (st, _) = req(
-        port,
-        "POST",
-        "/v1/graphs",
-        Some(&json!({"name": "g_ns", "ontology": "none"})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 201);
-
-    for (suffix, body) in [
-        ("search/lexical", json!({"text": secret, "limit": 5})),
-        (
-            "search/lexical",
-            json!({"text": "top_secret_query", "limit": 5}),
-        ),
-        (
-            "search/hybrid",
-            json!({"text": secret, "space": "s1", "vector": [1.0, 0.0], "limit": 5}),
-        ),
-        (
-            "search/hybrid",
-            json!({"text": "ok", "space": "top_secret_query", "vector": [1.0, 0.0], "limit": 5}),
-        ),
-        (
-            "vectors/search",
-            json!({"space": "top_secret_query", "vector": [1.0, 0.0], "limit": 5}),
-        ),
-        (
-            "query",
-            json!({"where": {"secret_field": secret}, "limit": 5}),
-        ),
-        ("query", json!({"type": "top_secret_query", "limit": 5})),
-        ("query", json!({"order_by": "top_secret_query", "limit": 5})),
-    ] {
-        let (st, resp) = req(
-            port,
-            "POST",
-            &format!("/v1/graphs/g_ns/{suffix}"),
-            Some(&body),
-            None,
-        )
-        .await;
-        assert_eq!(st, 400, "{suffix} {body} should refuse never-store: {resp}");
     }
 
     live.stop().await;

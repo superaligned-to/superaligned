@@ -1,10 +1,9 @@
 #![recursion_limit = "256"]
 #![allow(clippy::unwrap_used)]
 
-//! End-to-end integration tests for END-3488:
-//! storing ontologies as graphs, compiling to cached vocabularies,
-//! validating mutation batches, tri-state graph creation, boot import,
-//! import/export (profile TOML + JSON), provenance stamping, and never-store screening.
+//! End-to-end integration tests: storing ontologies as graphs, compiling to
+//! cached vocabularies, validating mutation batches, tri-state graph creation,
+//! boot import, JSON import/export and provenance stamping.
 
 use std::sync::Arc;
 
@@ -15,11 +14,10 @@ use bfm_engine::core::ontology::{
     MAX_PROPERTIES, META_EXTENDS, META_NODE_TYPE, OntologyDocument, OntologyRef,
 };
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::profile::OntologyFormat;
-use bfm_engine::service::sanitize::never_store_rule;
+use bfm_engine::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 use bfm_engine::service::service::{
     BatchAddEdgeOp, BatchAddNodeOp, BatchMutation, BatchOpResult, BatchWriteOp, GraphServices,
-    MutationBatchRequest, ServiceDeps, default_ontology_graph_name,
+    MutationBatchRequest, ServiceDeps,
 };
 use bfm_engine::store::postgres::Graphs;
 use bfm_tests::temp_dir;
@@ -40,6 +38,10 @@ fn access_for(graph: &str) -> (Access, GraphName) {
     (access, gn)
 }
 
+fn doc(v: Value) -> OntologyDocument {
+    serde_json::from_value(v).unwrap_or_else(|e| panic!("{e}"))
+}
+
 fn props(v: Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
@@ -48,10 +50,7 @@ fn props(v: Value) -> Map<String, Value> {
 async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     let dir = temp_dir("bfm-ontology-e2e-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let raw = json!({
-        "data_dir": dir.path(),
-        "default_ontology": "default",
-    });
+    let raw = json!({"data_dir": dir.path()});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
     let deps = ServiceDeps::new(cfg.clone(), Arc::new(dir.storage()));
@@ -65,7 +64,7 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     assert_eq!(onto_row.ontology_ref, GraphOntology::Metamodel);
 
     // 2. Import v1 ontology via JSON (goes through mutation batch -> nodes/edges, revisions, provenance).
-    let v1_json = json!({
+    let v1_doc = doc(json!({
         "name": "team",
         "node_types": [
             {
@@ -116,15 +115,14 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
                 ]
             }
         ]
-    })
-    .to_string();
+    }));
 
     let (onto_access, onto_gn) = access_for("onto_team");
     let write_p = onto_access
         .permit::<Write>(&onto_gn)
         .unwrap_or_else(|e| panic!("{e}"));
     let v1 = services
-        .import_ontology("onto_team", OntologyFormat::Json, &v1_json, write_p)
+        .import_ontology("onto_team", &v1_doc, write_p)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(v1.node_types, 4);
@@ -412,28 +410,13 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         "{bad_domain}"
     );
 
-    // 6. Export ontology (JSON + Profile TOML) and check historical as-of export after v2 import.
-    let exported_json = services
-        .export_ontology("onto_team", OntologyFormat::Json, Some(v1.revision))
+    // 6. Export the ontology and check historical as-of export after v2 import.
+    let parsed_doc = services
+        .export_ontology_document("onto_team", Some(v1.revision))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let parsed_doc: OntologyDocument =
-        serde_json::from_str(&exported_json).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(parsed_doc.node_types.len(), 4);
     assert_eq!(parsed_doc.edge_types.len(), 1);
-
-    let exported_toml = services
-        .export_ontology("onto_team", OntologyFormat::ProfileToml, Some(v1.revision))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        exported_toml.contains("prefix = \"employee\""),
-        "{exported_toml}"
-    );
-    assert!(
-        exported_toml.contains("name = \"works_at\""),
-        "{exported_toml}"
-    );
 
     // Clean up sibling graphs
     drop(services);
@@ -446,37 +429,31 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 }
 
 #[tokio::test]
-async fn tri_state_graph_creation_boot_import_and_never_store_screening() {
+async fn tri_state_graph_creation_and_boot_import() {
     let dir = temp_dir("bfm-ontology-tristate-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let raw = json!({
-        "data_dir": dir.path(),
-        "default_ontology": "default",
-    });
+    let raw = json!({"data_dir": dir.path()});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
-    let mut deps = ServiceDeps::new(cfg.clone(), Arc::new(dir.storage()));
-    deps.never_store =
-        vec![never_store_rule("TOP_SECRET_MARKER").unwrap_or_else(|e| panic!("{e}"))];
+    let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
-    // Boot imports the default profile through the public import path (idempotent on second call).
+    // Boot imports the default ontology through the public import path (idempotent on second call).
     let b1 = services
-        .ensure_default_ontology(&cfg)
+        .ensure_default_ontology()
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let b2 = services
-        .ensure_default_ontology(&cfg)
+        .ensure_default_ontology()
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(b1, b2);
-    let default_onto_name = default_ontology_graph_name("default");
     assert!(matches!(
         &b1,
-        GraphOntology::Pinned(r) if r.graph == default_onto_name && r.revision > 0
+        GraphOntology::Pinned(r) if r.graph == DEFAULT_ONTOLOGY_GRAPH && r.revision > 0
     ));
 
-    // Tri-state 1: Absent (Default) resolves default_ontology.
+    // Tri-state 1: Absent (Default) pins the built-in default ontology.
     let g_default = services
         .create_graph("uses_default", CreateGraphOntology::Default)
         .await
@@ -515,41 +492,8 @@ async fn tri_state_graph_creation_boot_import_and_never_store_screening() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    // Never-store screening covers ontology text (descriptions, property names/values, etc.).
-    services
-        .create_ontology_graph("onto_screened")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let (sc_acc, sc_gn) = access_for("onto_screened");
-    let bad_toml = r#"
-id = "leaked"
-[[entity_types]]
-prefix = "secret_thing"
-desc = "Contains TOP_SECRET_MARKER in description"
-"#;
-    let err = services
-        .import_ontology(
-            "onto_screened",
-            OntologyFormat::ProfileToml,
-            bad_toml,
-            sc_acc
-                .permit::<Write>(&sc_gn)
-                .unwrap_or_else(|e| panic!("{e}")),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("write refused"),
-        "expected never-store refusal, got: {err}"
-    );
-
     drop(services);
-    for name in [
-        "uses_default",
-        "freeform",
-        "onto_screened",
-        &default_onto_name,
-    ] {
+    for name in ["uses_default", "freeform", DEFAULT_ONTOLOGY_GRAPH] {
         graphs
             .drop_graph(name)
             .await
@@ -577,15 +521,13 @@ async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
     let outcome = services
         .import_ontology(
             "onto_cache",
-            OntologyFormat::Json,
-            &json!({
+            &doc(json!({
                 "node_types": [
                     {"name": "person", "properties": []},
                     {"name": "secret_type", "properties": []}
                 ],
                 "edge_types": []
-            })
-            .to_string(),
+            })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await
@@ -648,9 +590,7 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
         "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
-    deps.never_store =
-        vec![never_store_rule("TOP_SECRET_MARKER").unwrap_or_else(|e| panic!("{e}"))];
+    let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
     services
         .create_ontology_graph("onto_limits")
@@ -660,12 +600,10 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
     let initial = services
         .import_ontology(
             "onto_limits",
-            OntologyFormat::Json,
-            &json!({
+            &doc(json!({
                 "node_types": [{ "name": "existing_type", "properties": [] }],
                 "edge_types": []
-            })
-            .to_string(),
+            })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await
@@ -680,7 +618,7 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
         .map(|i| {
             json!({
                 "name": format!("nt_{i}"),
-                "description": if i == 0 { "TOP_SECRET_MARKER" } else { "ok" },
+                "description": "ok",
                 "properties": []
             })
         })
@@ -688,8 +626,7 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
     let err = services
         .import_ontology(
             "onto_limits",
-            OntologyFormat::Json,
-            &json!({ "node_types": too_many_nodes, "edge_types": [] }).to_string(),
+            &doc(json!({ "node_types": too_many_nodes, "edge_types": [] })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await
@@ -703,8 +640,7 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
     let err = services
         .import_ontology(
             "onto_limits",
-            OntologyFormat::Json,
-            &json!({ "node_types": [], "edge_types": too_many_edges }).to_string(),
+            &doc(json!({ "node_types": [], "edge_types": too_many_edges })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await
@@ -718,12 +654,10 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
     let err = services
         .import_ontology(
             "onto_limits",
-            OntologyFormat::Json,
-            &json!({
+            &doc(json!({
                 "node_types": [{ "name": "wide", "properties": too_many_props }],
                 "edge_types": []
-            })
-            .to_string(),
+            })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await
@@ -744,8 +678,7 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
     let err = services
         .import_ontology(
             "onto_limits",
-            OntologyFormat::Json,
-            &json!({ "node_types": deep_chain, "edge_types": [] }).to_string(),
+            &doc(json!({ "node_types": deep_chain, "edge_types": [] })),
             acc.permit::<Write>(&gn).unwrap_or_else(|e| panic!("{e}")),
         )
         .await

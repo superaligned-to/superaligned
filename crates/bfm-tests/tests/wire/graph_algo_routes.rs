@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("graph-algo-routes-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     extra["embedding_driver"] = json!("none");
     extra["listen_address"] = json!("127.0.0.1");
@@ -20,7 +19,6 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -649,52 +647,5 @@ async fn read_scopes_control_traversal_paths_and_pagerank_per_graph() {
         )
         .await;
     }
-    live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn graph_algo_routes_reject_never_store_inputs() {
-    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456";
-    let (live, _dir) = start(json!({"never_store_patterns": ["top_secret_algo"]})).await;
-    let port = live.port();
-
-    let (st, _, _) = req(
-        port,
-        "POST",
-        "/v1/graphs",
-        Some(&json!({"name": "g_algo_ns", "ontology": "none"})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 201);
-
-    for (suffix, body) in [
-        ("traverse", json!({"seeds": [secret]})),
-        (
-            "traverse",
-            json!({"seeds": ["n1"], "edge_types": ["top_secret_algo"]}),
-        ),
-        (
-            "traverse",
-            json!({"seeds": ["n1"], "edge_weights": {"top_secret_algo": 1.0}}),
-        ),
-        ("paths", json!({"from": secret, "to": "n2"})),
-        (
-            "paths",
-            json!({"from": "n1", "to": "n2", "edge_types": ["top_secret_algo"]}),
-        ),
-        ("pagerank", json!({"seeds": ["top_secret_algo"]})),
-    ] {
-        let (st, resp, _) = req(
-            port,
-            "POST",
-            &format!("/v1/graphs/g_algo_ns/{suffix}"),
-            Some(&body),
-            None,
-        )
-        .await;
-        assert_eq!(st, 400, "{suffix} {body} should refuse never-store: {resp}");
-    }
-
     live.stop().await;
 }

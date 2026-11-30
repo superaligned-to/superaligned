@@ -1,11 +1,4 @@
-//! The observe event names and the clamp for numeric request settings.
-
-pub const OBSERVE_EVENTS: [&str; 4] = [
-    "context.resolve",
-    "message.received",
-    "tool.completed",
-    "session.ended",
-];
+//! The clamp for numeric request settings.
 
 /// `val` held inside `lo..=hi`, or `fallback` when it is absent or not finite.
 #[must_use]

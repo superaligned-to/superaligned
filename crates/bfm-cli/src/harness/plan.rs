@@ -2,22 +2,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::openclaw;
-
-pub const HARNESS_IDS: [&str; 12] = [
-    "claude-code",
-    "codex",
-    "opencode",
-    "openclaw",
-    "omp",
-    "cursor",
-    "gemini-cli",
-    "copilot-cli",
-    "kiro-cli",
-    "amp",
-    "cline-cli",
-    "devin-cli",
-];
+pub const HARNESS_IDS: [&str; 5] = ["claude-code", "cursor", "gemini-cli", "codex", "opencode"];
 
 pub fn is_harness_id(raw: &str) -> bool {
     HARNESS_IDS.contains(&raw)
@@ -26,14 +11,16 @@ pub fn is_harness_id(raw: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merge {
     Replace,
-    JsonMergeMcp,
+    Json(&'static [&'static str]),
+    Toml(&'static [&'static str]),
 }
 
 impl Merge {
     pub fn as_str(self) -> &'static str {
         match self {
             Merge::Replace => "replace",
-            Merge::JsonMergeMcp => "json-merge-mcp",
+            Merge::Json(_) => "json-merge-mcp",
+            Merge::Toml(_) => "toml-merge-mcp",
         }
     }
 }
@@ -60,7 +47,6 @@ pub struct InstallOpts {
     pub url: String,
     pub home: String,
     pub settings_file: Option<String>,
-    pub aclp_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,9 +145,6 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
     require_absolute("home", &opts.home)?;
     if let Some(sf) = &opts.settings_file {
         require_absolute("settings file", sf)?;
-        if opts.harness == "openclaw" {
-            return err("--settings-file is not supported for openclaw".to_owned());
-        }
     }
     match url::Url::parse(&opts.url) {
         Ok(u) if u.scheme() == "http" || u.scheme() == "https" => Ok(()),
@@ -200,10 +183,7 @@ fn pretty(v: &Value) -> String {
 }
 
 pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
-    let mut entries = vec![("version", Value::from(2_i64)), ("url", s(&opts.url))];
-    if let Some(aclp) = &opts.aclp_url {
-        entries.push(("aclp_url", s(aclp)));
-    }
+    let entries = vec![("version", Value::from(2_i64)), ("url", s(&opts.url))];
     InstallTarget {
         path: opts.settings_file.clone().unwrap_or_else(|| {
             path_join(&[
@@ -219,15 +199,45 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
 
 pub const MCP_NAME: &str = "bfm";
 
-pub fn claude_code_mcp_servers(bin: &str) -> Value {
-    obj(vec![(
-        MCP_NAME,
-        obj(vec![
+pub fn mcp_key(harness: &str) -> &'static [&'static str] {
+    match harness {
+        "codex" => &["mcp_servers"],
+        "opencode" => &["mcp", "servers"],
+        _ => &["mcpServers"],
+    }
+}
+
+pub fn mcp_entry(harness: &str, bin: &str) -> Value {
+    let bridge = s("mcp-bridge");
+    match harness {
+        "codex" => obj(vec![
+            ("command", s(bin)),
+            ("args", Value::Array(vec![bridge])),
+        ]),
+        "opencode" => obj(vec![
+            ("type", s("local")),
+            ("command", Value::Array(vec![s(bin), bridge])),
+        ]),
+        _ => obj(vec![
             ("type", s("stdio")),
             ("command", s(bin)),
-            ("args", Value::Array(vec![s("mcp-bridge")])),
+            ("args", Value::Array(vec![bridge])),
         ]),
-    )])
+    }
+}
+
+pub fn mcp_config_path(harness: &str, home: &str) -> String {
+    match harness {
+        "cursor" => path_join(&[home, ".cursor", "mcp.json"]),
+        "gemini-cli" => path_join(&[home, ".gemini", "settings.json"]),
+        "codex" => path_join(&[home, ".codex", "config.toml"]),
+        "opencode" => path_join(&[home, ".config", "opencode", "opencode.json"]),
+        _ => path_join(&[home, ".claude.json"]),
+    }
+}
+
+fn nest(key: &[&str], v: Value) -> Value {
+    key.iter().rev().fold(v, |acc, k| obj(vec![(*k, acc)]))
 }
 
 fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTarget {
@@ -239,10 +249,6 @@ fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTar
     }
 }
 
-fn notes(items: &[&str]) -> Vec<String> {
-    items.iter().map(|n| (*n).to_owned()).collect()
-}
-
 pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
     plan_for_env(opts, &bfm_engine::core::compat::Env::default())
 }
@@ -252,74 +258,46 @@ pub fn plan_for_env(
     env: &bfm_engine::core::compat::Env,
 ) -> Result<InstallPlan, InstallError> {
     validate(opts)?;
-    if super::aclp::IDS.contains(&opts.harness.as_str()) {
-        let mut resolved = opts.clone();
-        resolved.settings_file = Some(
-            opts.settings_file
-                .clone()
-                .unwrap_or_else(|| super::settings::settings_path(env, &opts.home)),
-        );
-        validate(&resolved)?;
-        let secret = secret_target(&resolved);
-        let mut targets = vec![secret];
-        let mut notes = vec![format!(
-            "{} hooks come from aclp (`aclp install {}`), and BFM is registered as an ACLP server; restart the host after installation.",
-            opts.harness, opts.harness
-        )];
-        if opts.harness == "claude-code" {
-            targets.push(target(
-                path_join(&[&opts.home, ".claude.json"]),
-                pretty(&obj(vec![(
-                    "mcpServers",
-                    claude_code_mcp_servers(&opts.bin),
-                )])),
-                0o600,
-                Merge::JsonMergeMcp,
-            ));
-            notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: bfm doctor and /mcp".into());
-        }
-        let plan = InstallPlan {
-            harness: opts.harness.clone(),
-            targets,
-            notes,
-        };
-        return Ok(plan);
+    let mut resolved = opts.clone();
+    resolved.settings_file = Some(
+        opts.settings_file
+            .clone()
+            .unwrap_or_else(|| super::settings::settings_path(env, &opts.home)),
+    );
+    validate(&resolved)?;
+    let mut notes = vec![format!(
+        "{} reaches BFM through the MCP server `bfm mcp-bridge`; restart it after installation.",
+        opts.harness
+    )];
+    if opts.harness == "claude-code" {
+        notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: bfm doctor and /mcp".into());
     }
-    let secret = secret_target(opts);
-    let home = opts.home.as_str();
-    let plan = {
-        let dir = path_join(&[home, ".openclaw", "extensions", "memory"]);
-        InstallPlan {
-            harness: "openclaw".to_owned(),
-            targets: vec![
-                secret,
-                target(
-                    path_join(&[&dir, "index.mjs"]),
-                    openclaw::BUNDLE.to_owned(),
-                    0o644,
-                    Merge::Replace,
-                ),
-                target(
-                    path_join(&[&dir, "package.json"]),
-                    pretty(&openclaw::package()),
-                    0o644,
-                    Merge::Replace,
-                ),
-                target(
-                    path_join(&[&dir, "openclaw.plugin.json"]),
-                    pretty(&openclaw::manifest()),
-                    0o644,
-                    Merge::Replace,
-                ),
-            ],
-            notes: notes(&[
-                "OpenClaw loads the plugin from ~/.openclaw/extensions/memory; it reaches BFM through its local ACLP endpoint.",
-                "Activation sets plugins.slots.memory, the plugin entry, conversation access and its config with openclaw config set, which needs the gateway stopped.",
-                "Restart the gateway, then confirm with: openclaw plugins inspect memory --runtime --json",
-            ]),
-        }
+    let key = mcp_key(&opts.harness);
+    let doc = nest(
+        key,
+        obj(vec![(MCP_NAME, mcp_entry(&opts.harness, &opts.bin))]),
+    );
+    let (contents, merge) = if opts.harness == "codex" {
+        (
+            bfm_engine::core::toml_json::to_string(&doc),
+            Merge::Toml(key),
+        )
+    } else {
+        (pretty(&doc), Merge::Json(key))
     };
-    Ok(plan)
+    Ok(InstallPlan {
+        harness: opts.harness.clone(),
+        targets: vec![
+            secret_target(&resolved),
+            target(
+                mcp_config_path(&opts.harness, &opts.home),
+                contents,
+                0o600,
+                merge,
+            ),
+        ],
+        notes,
+    })
 }
 
 #[cfg(test)]
@@ -327,30 +305,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn harness_settings_carry_the_aclp_endpoint_only_when_one_is_known() {
-        let opts = InstallOpts {
+    fn every_harness_gets_the_bridge_in_its_own_mcp_config_and_the_settings_file() {
+        for (h, file) in [
+            ("claude-code", "/home/test/.claude.json"),
+            ("cursor", "/home/test/.cursor/mcp.json"),
+            ("gemini-cli", "/home/test/.gemini/settings.json"),
+        ] {
+            let plan = plan_for(&InstallOpts {
+                harness: h.to_owned(),
+                bin: "/opt/bin/bfm".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                home: "/home/test".to_owned(),
+                settings_file: None,
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(plan.targets.len(), 2, "{h}");
+            let settings = bfm_engine::core::toml_json::parse(&plan.targets[0].contents)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                settings,
+                obj(vec![
+                    ("version", Value::from(2_i64)),
+                    ("url", s("http://127.0.0.1:8787"))
+                ])
+            );
+            assert_eq!(plan.targets[1].path, file);
+            assert_eq!(plan.targets[1].merge, Merge::Json(&["mcpServers"]));
+            assert!(plan.targets[1].contents.contains("mcp-bridge"), "{h}");
+        }
+    }
+
+    fn plan_of(h: &str) -> InstallPlan {
+        plan_for(&InstallOpts {
+            harness: h.to_owned(),
+            bin: "/opt/bin/bfm".to_owned(),
             url: "http://127.0.0.1:8787".to_owned(),
             home: "/home/test".to_owned(),
-            aclp_url: Some("http://127.0.0.1:8788/aclp".to_owned()),
-            ..InstallOpts::default()
-        };
+            settings_file: None,
+        })
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
 
-        let body = bfm_engine::core::toml_json::parse(&secret_target(&opts).contents)
-            .unwrap_or_else(|e| panic!("{e}"));
-
+    #[test]
+    fn codex_gets_an_mcp_servers_table_in_its_config_toml() {
+        let plan = plan_of("codex");
+        let t = &plan.targets[1];
+        assert_eq!(t.path, "/home/test/.codex/config.toml");
+        assert_eq!(t.merge, Merge::Toml(&["mcp_servers"]));
+        let doc = bfm_engine::core::toml_json::parse(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            body.get("aclp_url").and_then(Value::as_str),
-            Some("http://127.0.0.1:8788/aclp")
+            doc,
+            serde_json::json!({"mcp_servers": {"bfm": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
         );
+    }
 
-        let remote = InstallOpts {
-            aclp_url: None,
-            ..opts
-        };
-
-        let body = bfm_engine::core::toml_json::parse(&secret_target(&remote).contents)
-            .unwrap_or_else(|e| panic!("{e}"));
-
-        assert!(body.get("aclp_url").is_none());
+    #[test]
+    fn opencode_gets_a_local_server_under_mcp_servers() {
+        let plan = plan_of("opencode");
+        let t = &plan.targets[1];
+        assert_eq!(t.path, "/home/test/.config/opencode/opencode.json");
+        assert_eq!(t.merge, Merge::Json(&["mcp", "servers"]));
+        let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            doc,
+            serde_json::json!({"mcp": {"servers": {"bfm": {"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]}}}})
+        );
     }
 }

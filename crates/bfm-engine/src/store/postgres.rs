@@ -34,14 +34,11 @@ mod nodes_tests;
 mod projections;
 #[cfg(test)]
 mod projections_tests;
-mod queue;
-#[cfg(test)]
-mod queue_tests;
 mod record;
 mod state;
 pub use crate::store::port::StoredProjection;
 pub use accounts::Accounts;
-pub use aliases::{ALIAS, IMPORTED};
+pub use aliases::ALIAS;
 pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
@@ -67,7 +64,7 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::store::cache::AnyCache;
-use crate::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
+use crate::store::port::{MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
@@ -320,7 +317,6 @@ impl Drop for PooledConn {
         // A connection that was not kept is dropped: it is the only handle, so
         // the socket closes and the server rolls any open transaction back.
         drop(self.permit.take());
-        crate::core::metrics::add("bfm_pg_pool_connections_in_use", &[], -1.0);
     }
 }
 
@@ -401,7 +397,6 @@ impl Pool {
         if self.is_closed() {
             return Err(closed_error());
         }
-        let waited = std::time::Instant::now();
         let permit =
             tokio::time::timeout(POOL_ACQUIRE_TIMEOUT, self.permits.clone().acquire_owned())
                 .await
@@ -412,18 +407,12 @@ impl Pool {
                     ))
                 })?
                 .map_err(|_| closed_error())?;
-        crate::core::metrics::observe(
-            "bfm_pg_pool_wait_seconds",
-            &[],
-            waited.elapsed().as_secs_f64(),
-        );
         if self.is_closed() {
             return Err(closed_error());
         }
         if let Some(client) = self.idle().pop()
             && !client.is_closed()
         {
-            crate::core::metrics::add("bfm_pg_pool_connections_in_use", &[], 1.0);
             return Ok(PooledConn {
                 pool: Arc::clone(self),
                 client: Some(client),
@@ -432,7 +421,6 @@ impl Pool {
             });
         }
         let client = self.connect().await?;
-        crate::core::metrics::add("bfm_pg_pool_connections_in_use", &[], 1.0);
         Ok(PooledConn {
             pool: Arc::clone(self),
             client: Some(Arc::new(client)),
@@ -489,12 +477,9 @@ struct ActiveTx {
     derived: Option<String>,
     versions: bool,
     rollback: bool,
-    vector_ops: Vec<crate::store::vectors::VectorOp>,
-    vector_commit: Option<VectorCommit>,
+    vectors: bool,
     changed: Vec<String>,
 }
-
-type VectorCommit = Box<dyn FnOnce(i64, Vec<crate::store::vectors::VectorOp>) + Send>;
 
 tokio::task_local! {
     static ACTIVE_TX: RefCell<Option<ActiveTx>>;
@@ -623,34 +608,12 @@ impl Backend {
         self.active_client_if_any().is_some()
     }
 
-    pub(crate) fn push_vector_op(&self, op: crate::store::vectors::VectorOp) {
+    pub(crate) fn mark_vectors(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
-                tx.vector_ops.push(op);
+                tx.vectors = true;
             }
         });
-    }
-
-    pub(crate) fn on_vector_commit(
-        &self,
-        f: impl FnOnce(i64, Vec<crate::store::vectors::VectorOp>) + Send + 'static,
-    ) {
-        let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
-                tx.vector_commit.get_or_insert_with(|| Box::new(f));
-            }
-        });
-    }
-
-    pub(crate) fn vector_ops(&self) -> Vec<crate::store::vectors::VectorOp> {
-        ACTIVE_TX
-            .try_with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .map(|tx| tx.vector_ops.clone())
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default()
     }
 
     /// Records that this transaction must bump the shared revision row at
@@ -747,28 +710,15 @@ impl Backend {
             derived: None,
             versions: false,
             rollback: false,
-            vector_ops: Vec::new(),
-            vector_commit: None,
+            vectors: false,
             changed: Vec::new(),
         }));
-        let (
-            value,
-            (dirty, projection, derived, versions, rollback, changed, vector_ops, vector_commit),
-        ) = ACTIVE_TX
+        let (value, (dirty, projection, derived, versions, rollback, changed, vectors)) = ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (
-                            false,
-                            false,
-                            None,
-                            false,
-                            false,
-                            Vec::new(),
-                            Vec::new(),
-                            None,
-                        ),
+                        (false, false, None, false, false, Vec::new(), false),
                         |tx| {
                             (
                                 tx.dirty,
@@ -777,8 +727,7 @@ impl Backend {
                                 tx.versions,
                                 tx.rollback,
                                 std::mem::take(&mut tx.changed),
-                                std::mem::take(&mut tx.vector_ops),
-                                tx.vector_commit.take(),
+                                tx.vectors,
                             )
                         },
                     )
@@ -809,15 +758,10 @@ impl Backend {
                         .map_err(store_error)?;
                 }
             }
-            let vectors = if vector_ops.is_empty() {
-                None
-            } else {
-                Some(crate::store::postgres_vectors::bump_revision(&client).await?)
-            };
-            client.execute(COMMIT, &[]).await.map_err(store_error)?;
-            if let (Some(rev), Some(f)) = (vectors, vector_commit) {
-                f(rev, vector_ops);
+            if vectors {
+                crate::store::postgres_vectors::bump_revision(&client).await?;
             }
+            client.execute(COMMIT, &[]).await.map_err(store_error)?;
             if let Some(rev) = moved {
                 self.changes.record(rev, changed);
             }
@@ -962,16 +906,6 @@ impl PostgresStore {
 
     pub(crate) fn backend(&self) -> Arc<Backend> {
         Arc::clone(&self.storage.backend)
-    }
-
-    pub async fn stored_settings(&self) -> Result<Option<(&'static str, String)>, StoreError> {
-        let st = self.state();
-        for key in ["state/settings.toml", "state/settings.json"] {
-            if let Some(body) = st.read(key).await? {
-                return Ok(Some((key, body)));
-            }
-        }
-        Ok(None)
     }
 
     #[must_use]
@@ -1195,6 +1129,14 @@ impl StorageLike for PostgresStorage {
         rev: Option<i64>,
     ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
         self.edges_at(rev).await
+    }
+
+    async fn source_nodes(
+        &self,
+        ids: &[String],
+        radius: i64,
+    ) -> Result<Vec<crate::core::types::SourceNode>, StoreError> {
+        self.source_nodes(ids, radius).await
     }
 
     async fn add_node(

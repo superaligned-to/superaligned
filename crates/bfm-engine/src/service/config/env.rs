@@ -17,16 +17,13 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 17] = [
-    ek("BFM_STORAGE_DRIVER", "storage_driver", true),
+pub(super) const ENV_KEYS: [EnvKey; 13] = [
     ek("BFM_CACHE_DRIVER", "cache_driver", true),
     ek("BFM_LOG_LEVEL", "log_level", true),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
     ek("BFM_AUTH_MODE", "auth_mode", false),
     ek("BFM_PUBLIC_URL", "public_url", false),
-    ek("BFM_LLM_BASE_URL", "llm_base_url", false),
-    ek("BFM_MODEL_FAST", "model_fast", false),
     ek("BFM_EMBEDDING_DRIVER", "embedding_driver", false),
     ek("BFM_EMBEDDING_MODEL", "embedding_model", false),
     ek("BFM_EMBEDDING_BASE_URL", "embedding_base_url", false),
@@ -34,7 +31,6 @@ pub(super) const ENV_KEYS: [EnvKey; 17] = [
     ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
     ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
     ek("BFM_PROJECTION_MEMORY_MB", "projection_memory_mb", false),
-    ek("BFM_DEFAULT_ONTOLOGY", "default_ontology", false),
 ];
 
 pub const ADMIN_TOKEN_ENV: &str = "BFM_ADMIN_TOKEN";
@@ -48,10 +44,9 @@ pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn env_config(env: &Env, data_dir: &str, storage_driver: &str) -> Value {
+pub fn env_config(env: &Env, data_dir: &str) -> Value {
     let mut m: Map<String, Value> = vec![
         ("data_dir".to_owned(), s(data_dir)),
-        ("storage_driver".to_owned(), s(storage_driver)),
         ("listen_address".to_owned(), s("0.0.0.0")),
         ("listen_port".to_owned(), num(8787.0)),
     ]
@@ -103,21 +98,7 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        parse_config(
-            &env_config(&env, "/data", "postgres-embedded"),
-            &env,
-            "/home/x",
-        )
-        .map_err(|e| e.text().to_owned())
-    }
-
-    #[test]
-    fn the_namespace_variable_is_refused() {
-        let e = cfg_of(&[("BFM_NAMESPACE", "team")])
-            .err()
-            .unwrap_or_else(|| panic!("BFM_NAMESPACE must be refused"));
-        assert!(e.starts_with("namespaces were removed"), "{e}");
-        assert!(e.contains("unset BFM_NAMESPACE"), "{e}");
+        parse_config(&env_config(&env, "/data"), &env, "/home/x").map_err(|e| e.text().to_owned())
     }
 
     #[test]
@@ -179,12 +160,12 @@ mod tests {
             ("BFM_LISTEN_PORT", "18787"),
             ("BFM_AUTH_MODE", "tokens"),
             ("BFM_PUBLIC_URL", "http://bfm.test"),
+            ("BFM_EMBEDDING_DRIVER", "openai-compatible"),
             ("BFM_EMBEDDING_BASE_URL", "http://emb.test/v1"),
             ("BFM_EMBEDDING_DIMENSIONS", "768"),
             ("BFM_PG_POOL_MAX", "20"),
             ("BFM_HTTP_MAX_CONNECTIONS", "128"),
             ("BFM_PROJECTION_MEMORY_MB", "512"),
-            ("BFM_DEFAULT_ONTOLOGY", "none"),
         ])
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "127.0.0.1");
@@ -195,7 +176,6 @@ mod tests {
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
         assert_eq!(cfg.projection_memory_mb, 512);
-        assert_eq!(cfg.default_ontology, "none");
     }
 
     #[test]
@@ -226,32 +206,11 @@ mod tests {
                 "projection_memory_mb",
             ),
         ] {
-            let e = cfg_of(&[(name, val)]).err().unwrap_or_default();
+            let e = cfg_of(&[("BFM_EMBEDDING_DRIVER", "openai-compatible"), (name, val)])
+                .err()
+                .unwrap_or_default();
             assert!(e.contains(key), "{name}={val}: {e}");
         }
-    }
-
-    #[test]
-    fn the_driver_is_the_callers() {
-        let raw = env_config(&env_of([]), "/data", "postgres-embedded");
-        assert_eq!(
-            raw.get("storage_driver").and_then(Value::as_str),
-            Some("postgres-embedded")
-        );
-    }
-
-    #[test]
-    fn a_padded_storage_driver_is_accepted() {
-        let env = env_of([
-            ("BFM_STORAGE_DRIVER", " postgres "),
-            ("BFM_DATABASE_URL", "postgres://u:p@db/bfm"),
-        ]);
-        let cfg = parse_config(&env_config(&env, "/data", "postgres"), &env, "/home/x")
-            .unwrap_or_else(|e| panic!("{}", e.text()));
-        assert_eq!(
-            cfg.storage_driver,
-            crate::service::config::StorageDriver::Postgres
-        );
     }
 
     #[test]

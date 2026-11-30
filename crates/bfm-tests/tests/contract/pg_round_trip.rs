@@ -23,7 +23,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bfm_engine::core::graph::build::{GraphFacts, graph_facts};
 use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
 use bfm_engine::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
 use bfm_engine::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
@@ -61,44 +60,6 @@ async fn admin_client(url: &str) -> Client {
         let _ = connection.await;
     });
     client
-}
-
-/// The statements that put a current schema's records back in the `memories`
-/// table of the versions before the graph, and drop every later table.
-fn before_the_graph(schema: &str) -> Vec<String> {
-    let mut out = vec![
-        format!(
-            "create table {schema}.memories (id text primary key, namespace text not null default 'default', frontmatter jsonb not null, content text not null)"
-        ),
-        format!(
-            "insert into {schema}.memories(id, frontmatter, content) \
-             select id, properties || provenance || jsonb_build_object('id', id, 'category', type), content \
-             from {schema}.nodes where revision_to is null"
-        ),
-    ];
-    for table in [
-        "community_memberships",
-        "community_levels",
-        "community_runs",
-        "graph_projections",
-        "vectors",
-        "vector_spaces",
-        "entity_relations",
-        "ingest_queue",
-        "graph_edges",
-        "graph_nodes",
-        "edges",
-        "node_counters",
-        "node_tombstones",
-        "nodes",
-        "node_ids",
-    ] {
-        out.push(format!("drop table {schema}.{table}"));
-    }
-    out.push(format!(
-        "alter table {schema}.schema_version drop column if exists vector_mode, drop column if exists vector_revision"
-    ));
-    out
 }
 
 async fn drop_schema(admin: &Client, schema: &str) {
@@ -198,7 +159,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
     let projection = ok(a.state().projection_revision().await, "projection")
         .unwrap_or_else(|| panic!("the postgres state store answers a projection revision"));
     ok(
-        a.state().append("alpha/ingest-log.jsonl", "{}\n").await,
+        a.state().append("alpha/recall-log.jsonl", "{}\n").await,
         "append queue",
     );
     ok(
@@ -242,17 +203,6 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         ok(a.state().projection_revision().await, "projection"),
         Some(projection.clone()),
         "access bumps are not projection moves"
-    );
-
-    // An aliases append *is* a projection move.
-    ok(
-        a.state().append("alpha/aliases.jsonl", "{}\n").await,
-        "append aliases",
-    );
-    assert_ne!(
-        ok(a.state().projection_revision().await, "projection"),
-        Some(projection),
-        "an aliases write must move the projection revision"
     );
 
     // Namespace-scoped reads, patch and clear.
@@ -388,15 +338,10 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
 
     // One with_lock batch is one revision move, however many writes it makes.
     let before = revision_number(&ok(a.state().revision().await, "revision"));
-    let before_projection = revision_number(
-        &ok(a.state().projection_revision().await, "projection")
-            .unwrap_or_else(|| panic!("projection")),
-    );
     ok(
         a.state()
             .with_lock_result("batch", || async {
                 a.state().write("batch/first", "one").await?;
-                a.state().append("alpha/aliases.jsonl", "{}\n").await?;
                 a.state().write("batch/second", "two").await?;
                 Ok(())
             })
@@ -407,14 +352,6 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         revision_number(&ok(a.state().revision().await, "revision")),
         before + 1,
         "a batch is one revision bump"
-    );
-    assert_eq!(
-        revision_number(
-            &ok(a.state().projection_revision().await, "projection")
-                .unwrap_or_else(|| panic!("projection"))
-        ),
-        before_projection + 1,
-        "a batch touching aliases is one projection bump"
     );
 
     // The advisory lock serializes a read/modify/write across both stores.
@@ -477,7 +414,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
 }
 
 /// The Node suite's second test: migration serialization, version isolation,
-/// cached installations, the version-1 upgrade, and the newer-version refusal.
+/// cached installations, reopening, and the newer-version refusal.
 #[tokio::test]
 async fn migrations_serialize_reject_future_versions_and_isolate_installations() {
     let Some(url) = database_url() else {
@@ -568,42 +505,24 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         "a closed installation must fail reads, even with a warm cache"
     );
 
-    // Recreate a version-1 payload and let the ladder upgrade it: data stays,
-    // and a NUL append works afterwards (the bytea conversion).
-    let mut downgrade = before_the_graph(&schema);
-    downgrade.extend([
-        format!(
-            "alter table {schema}.documents alter column body type text using convert_from(body, 'UTF8')"
-        ),
-        format!(
-            "alter table {schema}.stream_entries alter column body type text using convert_from(body, 'UTF8')"
-        ),
-        format!("alter table {schema}.schema_version drop column projection_revision"),
-        format!("update {schema}.schema_version set version = 1"),
-    ]);
-    for statement in downgrade {
-        admin
-            .execute(&statement, &[])
-            .await
-            .unwrap_or_else(|error| panic!("downgrade to version 1: {error}"));
-    }
-    let upgraded = open(&url, &schema, None).await;
+    // Reopening keeps the data, and a NUL append works (bytea bodies).
+    let reopened = open(&url, &schema, None).await;
     assert_eq!(
-        ok(upgraded.state().read("nested").await, "read nested").as_deref(),
+        ok(reopened.state().read("nested").await, "read nested").as_deref(),
         Some("safe")
     );
     ok(
-        upgraded.state().append("nested", "\0preserved").await,
-        "append after upgrade",
+        reopened.state().append("nested", "\0preserved").await,
+        "append after reopen",
     );
     assert_eq!(
-        ok(upgraded.state().read("nested").await, "read nested").as_deref(),
+        ok(reopened.state().read("nested").await, "read nested").as_deref(),
         Some("safe\0preserved")
     );
     assert_eq!(
         ok(
-            upgraded.storage().get_memory_by_id("same-id", None).await,
-            "read after upgrade"
+            reopened.storage().get_memory_by_id("same-id", None).await,
+            "read after reopen"
         )
         .map(|file| file.content),
         Some("installation A".to_owned())
@@ -633,96 +552,10 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
 
     ok(b.close().await, "close b");
     ok(other.close().await, "close other");
-    ok(upgraded.close().await, "close upgraded");
+    ok(reopened.close().await, "close reopened");
     cache.close().await;
     drop_schema(&admin, &schema).await;
     drop_schema(&admin, &other_schema).await;
-}
-
-async fn stored_and_derived(store: &PostgresStore) -> (Vec<GraphFacts>, Vec<GraphFacts>) {
-    let ns = ["team".to_owned()];
-    let sorted = |mut v: Vec<GraphFacts>| {
-        v.sort_by(|a, b| a.id.cmp(&b.id));
-        v
-    };
-    let stored = ok(store.storage().graph_facts(&ns).await, "graph facts")
-        .unwrap_or_else(|| panic!("PostgreSQL keeps graph rows"));
-    let derived = ok(
-        store.storage().read_all_memories(Some("team")).await,
-        "read",
-    )
-    .iter()
-    .filter_map(graph_facts)
-    .collect();
-    (sorted(stored), sorted(derived))
-}
-
-/// A version-3 store gains its graph rows on open: written in committed
-/// batches, so a backfill cut short resumes on the next open, and a complete
-/// one is left alone.
-#[tokio::test]
-async fn opening_a_version_three_store_backfills_its_graph_and_resumes() {
-    let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
-    let schema = format!("test_{}", unique_suffix());
-    let admin = admin_client(&url).await;
-    ok(open(&url, &schema, None).await.close().await, "close fresh");
-    let mut downgrade = before_the_graph(&schema);
-    downgrade.extend([
-        format!("update {schema}.schema_version set version = 3"),
-        format!(
-            "insert into {schema}.memories(id, frontmatter, content) \
-             select 'g' || lpad(i::text, 4, '0'), jsonb_build_object( \
-               'id', 'g' || lpad(i::text, 4, '0'), 'namespace', 'team', 'category', 'fact', \
-               'created', '2026-03-01T00:00:00.000Z', 'updated', '2026-03-01T00:00:00.000Z', \
-               'source', 'test', 'entityRef', 'svc-' || (i / 20), 'threadId', 't' || (i / 4), \
-               'status', case when i % 50 = 0 then 'archived' else 'active' end, \
-               'supersededBy', case when i % 7 = 0 then 'g' || lpad((i + 1)::text, 4, '0') end, \
-               'links', case when i % 3 = 0 and i > 0 then jsonb_build_array(jsonb_build_object( \
-                 'kind', 'supports', 'targetId', 'g' || lpad((i - 1)::text, 4, '0'))) else '[]'::jsonb end), \
-               'content ' || i from generate_series(0, 1233) as i"
-        ),
-    ]);
-    for statement in downgrade {
-        admin
-            .execute(&statement, &[])
-            .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
-    }
-
-    let store = open(&url, &schema, None).await;
-    let (stored, derived) = stored_and_derived(&store).await;
-    assert_eq!(stored.len(), 1234);
-    assert_eq!(stored, derived);
-    let version = admin
-        .query_one(&format!("select version from {schema}.schema_version"), &[])
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(
-        version.get::<_, i32>(0),
-        bfm_engine::store::schema::CURRENT_VERSION
-    );
-    ok(store.close().await, "close backfilled");
-
-    admin
-        .execute(
-            &format!("delete from {schema}.graph_nodes where id >= 'g0600'"),
-            &[],
-        )
-        .await
-        .unwrap_or_else(|error| panic!("cut the backfill short: {error}"));
-    let store = open(&url, &schema, None).await;
-    let (stored, derived) = stored_and_derived(&store).await;
-    assert_eq!(stored, derived, "the resumed backfill fills the rest");
-    ok(store.close().await, "close resumed");
-
-    let store = open(&url, &schema, None).await;
-    let (again, _) = stored_and_derived(&store).await;
-    assert_eq!(again, stored, "a complete backfill is left alone");
-    ok(store.close().await, "close again");
-    drop_schema(&admin, &schema).await;
 }
 
 /// The Node suite's third test: a held workflow lock must not block unrelated
@@ -820,7 +653,7 @@ async fn a_bound_postgres_state_store_serves_registry_access() {
         error.is_persistence(),
         "the registry must wrap (or pass) the database class: {error}"
     );
-    let queue = root.join("state").join("ingest-log.jsonl");
+    let queue = root.join("state").join("recall-log.jsonl");
     assert!(
         bfm_engine::store::ledger::read_jsonl_tail::<Value>(&queue, |rows| rows.len() >= 10)
             .await

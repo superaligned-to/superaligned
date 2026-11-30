@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::port::StateStore as _;
 
 #[test]
 fn uri_encoding_matches_the_node_vectors() {
@@ -465,7 +466,10 @@ async fn schema_version_reports_current_stale_and_closed() {
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         store.storage().schema_version().await.ok(),
-        Some(Some((7, 7)))
+        Some(Some((
+            i64::from(crate::store::schema::CURRENT_VERSION),
+            i64::from(crate::store::schema::CURRENT_VERSION)
+        )))
     );
     store
         .backend()
@@ -478,7 +482,7 @@ async fn schema_version_reports_current_stale_and_closed() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         store.storage().schema_version().await.ok(),
-        Some(Some((5, 7)))
+        Some(Some((5, i64::from(crate::store::schema::CURRENT_VERSION))))
     );
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
     assert!(store.storage().schema_version().await.is_err());

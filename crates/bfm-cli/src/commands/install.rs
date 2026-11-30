@@ -1,10 +1,7 @@
 use bfm_engine::service::config::Config;
 
 use crate::args::read_flag;
-use crate::harness::aclp_cli;
-use crate::harness::install::{Run, apply, run_command};
-use crate::harness::openclaw::{activate, activation, run_quiet};
-use crate::harness::plan::shell_quote;
+use crate::harness::install::apply;
 use crate::harness::plan::{HARNESS_IDS, InstallOpts, is_absolute, is_harness_id, plan_for_env};
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, hook_binary_path, normalize_server_url};
@@ -19,26 +16,12 @@ pub fn install_usage() -> Vec<String> {
         "  --settings-file <path>  settings path for the harness login".to_owned(),
         "  --dry-run             print what would be written and change nothing".to_owned(),
         String::new(),
-        "openclaw installs into ~/.openclaw.".to_owned(),
-        "Every other harness gets the ACLP hook from `aclp install <harness>` and BFM".to_owned(),
-        "registered with `aclp server add bfm`; that needs Node.js 22+ and `aclp` or npx."
+        "Registers `bfm mcp-bridge` as the harness's `bfm` MCP server. Settings paths must be absolute."
             .to_owned(),
-        "Settings paths must be absolute.".to_owned(),
     ]
 }
 
 pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
-    let path = sys.env.get("PATH").cloned().unwrap_or_default();
-    let run = |a: &[String]| run_command(a, &sys.home, &path);
-    run_install_with(cfg, argv, sys, &run)
-}
-
-pub fn run_install_with(
-    cfg: Option<&Config>,
-    argv: &[String],
-    sys: &Sys,
-    run: Run,
-) -> CommandResult {
     let Some(harness) = argv.first().map(String::as_str) else {
         return CommandResult {
             exit_code: 1,
@@ -58,7 +41,7 @@ pub fn run_install_with(
         e.extend(install_usage());
         return fail(e);
     }
-    match install_inner(cfg, harness, &argv[1..], sys, run) {
+    match install_inner(cfg, harness, &argv[1..], sys) {
         Ok(r) => r,
         Err(e) => fail(vec![e]),
     }
@@ -69,39 +52,27 @@ fn install_inner(
     harness: &str,
     rest: &[String],
     sys: &Sys,
-    run: Run,
 ) -> Result<CommandResult, String> {
     for flag in rest.iter().filter(|arg| arg.starts_with("--")) {
         if !matches!(flag.as_str(), "--url" | "--settings-file" | "--dry-run") {
             return Err(format!("unknown install option: {flag}"));
         }
     }
-    let supported = crate::harness::aclp::IDS.contains(&harness);
     let requested_settings = read_flag(rest, "settings-file")?;
-    let custom_settings = supported
-        && (requested_settings.is_some()
-            || sys
-                .env
-                .get("BFM_HARNESS_CONFIG")
-                .is_some_and(|path| !path.is_empty()));
-    let settings_file = requested_settings.or_else(|| {
-        supported.then(|| crate::harness::settings::settings_path(&sys.env, &sys.home))
-    });
-    if let Some(f) = &settings_file
-        && !is_absolute(f)
-    {
-        return Err(format!("--settings-file must be an absolute path: {f}"));
+    let custom_settings = requested_settings.is_some()
+        || sys
+            .env
+            .get("BFM_HARNESS_CONFIG")
+            .is_some_and(|path| !path.is_empty());
+    let settings_file = requested_settings
+        .unwrap_or_else(|| crate::harness::settings::settings_path(&sys.env, &sys.home));
+    if !is_absolute(&settings_file) {
+        return Err(format!(
+            "--settings-file must be an absolute path: {settings_file}"
+        ));
     }
-    let settings_env = if supported {
-        let mut env = sys.env.clone();
-        env.insert(
-            "BFM_HARNESS_CONFIG".into(),
-            settings_file.clone().unwrap_or_default(),
-        );
-        env
-    } else {
-        sys.env.clone()
-    };
+    let mut settings_env = sys.env.clone();
+    settings_env.insert("BFM_HARNESS_CONFIG".into(), settings_file.clone());
     let settings = read_settings(&settings_env, &sys.home);
     let url = match read_flag(rest, "url")?
         .or_else(|| custom_settings.then(|| settings.url.clone()).flatten())
@@ -115,269 +86,99 @@ fn install_inner(
         }
     };
     let server = normalize_server_url(&url)?;
-    let aclp = custom_settings
-        .then(|| settings.aclp_url.clone())
-        .flatten()
-        .or_else(|| crate::install_paths::aclp_url(&server, cfg));
+    let plan = plan_for_env(
+        &InstallOpts {
+            harness: harness.to_owned(),
+            bin: hook_binary_path(),
+            url: server.clone(),
+            home: sys.home.clone(),
+            settings_file: Some(settings_file),
+        },
+        &sys.env,
+    )
+    .map_err(|e| e.0)?;
     let dry = rest.iter().any(|a| a == "--dry-run");
-    let via_aclp = supported;
-    let plan = || {
-        plan_for_env(
-            &InstallOpts {
-                harness: harness.to_owned(),
-                bin: hook_binary_path(),
-                url: server.clone(),
-                home: sys.home.clone(),
-                settings_file: settings_file.clone(),
-                aclp_url: aclp.clone(),
-            },
-            &sys.env,
-        )
-        .map_err(|e| e.0)
-    };
-    if dry {
-        let plan = plan()?;
-        let mut out = vec![format!("would connect {} to BFM:", plan.harness)];
-        out.extend(
+    let (head, written): (String, Vec<String>) = if dry {
+        (
+            format!("would connect {} to BFM:", plan.harness),
             plan.targets
                 .iter()
-                .map(|t| format!("  {} ({:o}, {})", t.path, t.mode, t.merge.as_str())),
-        );
-        if via_aclp {
-            match aclp_cli::base(&sys.env) {
-                Ok(base) => out.extend(aclp_cli::dry_lines(&base, harness, aclp.as_deref(), run)),
-                Err(e) => out.push(format!("  warning: {e}")),
-            }
-        }
-        out.push(String::new());
-        out.push(format!("local service: {server}"));
-        if let Some(a) = &aclp {
-            out.push(format!("aclp endpoint: {a}"));
-        }
-        out.push(String::new());
-        out.extend(plan.notes.iter().map(|n| format!("  {n}")));
-        if harness == "openclaw" {
-            out.push(String::new());
-            out.push("would activate with:".to_owned());
-            out.extend(activation(aclp.as_deref()).iter().map(|c| {
-                format!(
-                    "  {}",
-                    c.iter()
-                        .map(|a| shell_quote(a, false))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                )
-            }));
-        }
-        return Ok(ok(out));
-    }
-    let plan = plan()?;
-    let base = if via_aclp {
-        Some(aclp_cli::base(&sys.env)?)
+                .map(|t| format!("{} ({:o}, {})", t.path, t.mode, t.merge.as_str()))
+                .collect(),
+        )
     } else {
-        None
+        let res = apply(&plan).map_err(|e| e.0)?;
+        (format!("connected {} to BFM:", plan.harness), res.written)
     };
-    let res = apply(&plan).map_err(|e| e.0)?;
-    let mut out = vec![format!("connected {} to BFM:", plan.harness)];
-    out.extend(res.written.iter().map(|p| format!("  {p}")));
-    if let Some(base) = &base {
-        let done = aclp_cli::connect(run, base, harness, aclp.as_deref())?;
-        out.extend(done.into_iter().map(|l| format!("  {l}")));
-    }
+    let mut out = vec![head];
+    out.extend(written.iter().map(|p| format!("  {p}")));
     out.push(String::new());
     out.push(format!("local service: {server}"));
-    if let Some(a) = &aclp {
-        out.push(format!("aclp endpoint: {a}"));
-    }
     out.push(String::new());
-    out.extend(res.notes.iter().map(|n| format!("  {n}")));
-    if harness == "openclaw" {
-        out.push(String::new());
-        out.extend(activate(
-            &activation(aclp.as_deref()),
-            sys.env.get("PATH").map(String::as_str),
-            &mut |a| run_quiet(a, &sys.home),
-        ));
-    }
+    out.extend(plan.notes.iter().map(|n| format!("  {n}")));
     Ok(ok(out))
 }
 
 #[cfg(test)]
 mod tests {
-
-    use bfm_engine::core::compat::Env;
-
     use super::*;
 
     fn home(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!("memory-install-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".config/aclp")).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::create_dir_all(dir.join("bin")).unwrap_or_else(|e| panic!("{e}"));
-        for tool in ["node", "aclp"] {
-            std::fs::write(dir.join("bin").join(tool), "").unwrap_or_else(|e| panic!("{e}"));
-        }
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let h = dir.to_string_lossy().into_owned();
         Sys {
             home: h.clone(),
-            cwd: h.clone(),
-            env: bfm_engine::core::compat::env_of([("PATH", format!("{h}/bin").as_str())]),
+            cwd: h,
+            env: bfm_engine::core::compat::Env::default(),
         }
     }
-
-    const REGISTERED: &str = r#"[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["session.started","session.ended","input.submitted","tool.finished"],"requests":[],"auth":{"type":"none"}}]"#;
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    const ADD: &str = "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness claude-code --events session.started,session.ended,input.submitted,tool.finished";
-
     #[test]
-    fn install_runs_aclp_and_records_the_endpoint() {
+    fn install_writes_the_settings_and_the_mcp_server_only() {
         let sys = home("real");
-        let seen = std::cell::RefCell::new(Vec::new());
-        let run = |a: &[String]| -> Result<String, String> {
-            seen.borrow_mut()
-                .push(a.join(" ").replace(&format!("{}/bin/", sys.home), ""));
-            Ok(if a.iter().any(|x| x == "list") {
-                "[]".to_owned()
-            } else {
-                String::new()
-            })
-        };
-        let r = run_install_with(
+        let r = run_install(
             None,
-            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &args(&["cursor", "--url", "http://127.0.0.1:8787"]),
             &sys,
-            &run,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(
-            *seen.borrow(),
-            vec![
-                "aclp install claude-code --yes".to_owned(),
-                "aclp server list --json".to_owned(),
-                ADD.to_owned()
-            ]
-        );
         let settings =
             std::fs::read_to_string(format!("{}/.bfm/harness.toml", sys.home)).unwrap_or_default();
         assert!(
-            settings.contains("aclp_url = \"http://127.0.0.1:8788/aclp\""),
+            settings.contains("url = \"http://127.0.0.1:8787\""),
             "{settings}"
         );
-        assert!(
-            r.out
-                .iter()
-                .any(|l| l == "aclp endpoint: http://127.0.0.1:8788/aclp")
-        );
+        let mcp =
+            std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
+        assert!(mcp.contains("mcp-bridge"), "{mcp}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
     #[test]
-    fn a_second_install_adds_nothing_when_memory_is_already_registered() {
-        let sys = home("again");
-        let seen = std::cell::RefCell::new(Vec::new());
-        let run = |a: &[String]| -> Result<String, String> {
-            seen.borrow_mut().push(a.join(" "));
-            Ok(if a.iter().any(|x| x == "list") {
-                REGISTERED.to_owned()
-            } else {
-                String::new()
-            })
-        };
-        let r = run_install_with(
-            None,
-            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
-            &sys,
-            &run,
-        );
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert!(!seen.borrow().iter().any(|c| c.contains("server add")));
-        assert!(
-            r.out
-                .iter()
-                .any(|l| l.contains("BFM is already registered with aclp for claude-code"))
-        );
-        let _ = std::fs::remove_dir_all(&sys.home);
-    }
-
-    #[test]
-    fn a_remote_server_installs_the_hook_but_registers_nothing() {
-        let sys = home("remote");
-        let seen = std::cell::RefCell::new(Vec::new());
-        let run = |a: &[String]| -> Result<String, String> {
-            seen.borrow_mut().push(a.join(" "));
-            Ok(String::new())
-        };
-        let r = run_install_with(
-            None,
-            &args(&["claude-code", "--url", "https://memory.example.com"]),
-            &sys,
-            &run,
-        );
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(seen.borrow().len(), 1, "{:?}", seen.borrow());
-        assert!(
-            r.out
-                .iter()
-                .any(|l| l.contains("no loopback ACLP endpoint")),
-            "{:?}",
-            r.out
-        );
-        let _ = std::fs::remove_dir_all(&sys.home);
-    }
-
-    #[test]
-    fn a_missing_node_fails_before_anything_is_written() {
-        let mut sys = home("nonode");
-        sys.env = Env::default();
-        let run = |_: &[String]| -> Result<String, String> { unreachable!() };
-        let r = run_install_with(
-            None,
-            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
-            &sys,
-            &run,
-        );
-        assert_eq!(r.exit_code, 1);
-        assert!(r.err.join("\n").contains("Node.js 22+"), "{:?}", r.err);
-        assert!(!std::path::Path::new(&format!("{}/.bfm/harness.json", sys.home)).exists());
-        let _ = std::fs::remove_dir_all(&sys.home);
-    }
-
-    #[test]
-    fn dry_run_prints_the_commands_and_changes_nothing() {
+    fn dry_run_prints_the_targets_and_changes_nothing() {
         let sys = home("dry");
-        let seen = std::cell::RefCell::new(Vec::new());
-        let run = |a: &[String]| -> Result<String, String> {
-            seen.borrow_mut().push(a.join(" "));
-            Ok("would write the hook".to_owned())
-        };
-        let r = run_install_with(
+        let r = run_install(
             None,
-            &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787", "--dry-run"]),
             &sys,
-            &run,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
-        assert!(
-            text.contains("server add bfm --url http://127.0.0.1:8788/aclp --harness codex"),
-            "{text}"
-        );
-        assert!(
-            text.contains("aclp endpoint: http://127.0.0.1:8788/aclp"),
-            "{text}"
-        );
-        assert!(
-            seen.borrow()
-                .iter()
-                .all(|c| c.ends_with("install codex --dry-run")),
-            "{:?}",
-            seen.borrow()
-        );
-        assert!(!std::path::Path::new(&format!("{}/.bfm/harness.json", sys.home)).exists());
+        assert!(text.contains(".claude.json"), "{text}");
+        assert!(!std::path::Path::new(&format!("{}/.bfm/harness.toml", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn an_unknown_harness_is_refused() {
+        let r = run_install(None, &args(&["nope"]), &home("unknown"));
+        assert_eq!(r.exit_code, 1);
+        assert!(r.err[0].starts_with("unknown harness: nope"), "{:?}", r.err);
     }
 }

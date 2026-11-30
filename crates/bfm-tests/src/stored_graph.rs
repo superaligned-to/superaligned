@@ -190,7 +190,7 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
 
 fn projections() -> Arc<Projections> {
     let budget = Arc::new(Budget::megabytes(4096));
-    Projections::new("default", Arc::new(crate::vocab()), budget)
+    Projections::new(Arc::new(crate::vocab()), budget)
 }
 
 /// A projection held across steps and refreshed from what changed must equal

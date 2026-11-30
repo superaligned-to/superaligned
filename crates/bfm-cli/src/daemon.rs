@@ -5,7 +5,6 @@ use std::time::Duration;
 use bfm_engine::service::config::Config;
 use serde_json::Value;
 
-use crate::result::CommandResult;
 use crate::sys::now_ms;
 
 const POLL_MS: u64 = 100;
@@ -105,34 +104,5 @@ pub async fn await_answer(cfg: &Config, ops: &impl Ops, timeout_ms: f64) -> Heal
             return h;
         }
         ops.wait(POLL_MS).await;
-    }
-}
-
-pub async fn run_status(cfg: &Config) -> CommandResult {
-    let port = cfg.listen_port as u16;
-    match RealOps.probe(&cfg.listen_address, port).await {
-        Health::Answering => CommandResult::ok(vec![
-            "BFM is running and answering".to_owned(),
-            format!("address: {}:{}", cfg.listen_address, port),
-        ]),
-        Health::Foreign => CommandResult {
-            exit_code: 1,
-            out: vec![
-                "BFM is not running".to_owned(),
-                format!("address: {}:{}", cfg.listen_address, port),
-                "health: another program is answering on this port".to_owned(),
-            ],
-            err: Vec::new(),
-            linger: false,
-        },
-        Health::Silent => CommandResult {
-            exit_code: 1,
-            out: vec![
-                "BFM is not running".to_owned(),
-                format!("address: {}:{}", cfg.listen_address, port),
-            ],
-            err: Vec::new(),
-            linger: false,
-        },
     }
 }

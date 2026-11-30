@@ -26,7 +26,7 @@ async fn a_log_body_written_whole_is_split_into_rows_in_order_and_survives_a_rol
         return;
     };
     let schema = format!("test_chunk_{}", uuid::Uuid::new_v4().simple());
-    let key = "team/ingest-log.jsonl";
+    let key = "team/recall-log.jsonl";
     let lines = 30_000;
     let head: String = (0..lines).map(log_line).collect();
     assert!(head.len() > crate::store::chunking::SLICE);
@@ -143,7 +143,7 @@ async fn a_large_log_is_split_and_read_back_by_window() {
         return;
     };
     let schema = format!("test_chunk_big_{}", uuid::Uuid::new_v4().simple());
-    let key = "team/ingest-log.jsonl";
+    let key = "team/recall-log.jsonl";
     let lines = 1_300_000usize;
     let line = |n: usize| {
         let pad = if n.is_multiple_of(4) { 540 } else { 20 };

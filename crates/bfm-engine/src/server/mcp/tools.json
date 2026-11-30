@@ -1,68 +1,8 @@
 [
   {
-    "name": "turn_observe",
-    "scope": "write",
-    "description": "Record one conversation turn. Buffering and extraction are server-side.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["sessionKey", "role", "content"],
-      "additionalProperties": false,
-      "properties": {
-        "sessionKey": {
-          "type": "string",
-          "description": "stable key for this conversation"
-        },
-        "role": {
-          "type": "string",
-          "enum": ["user", "assistant"]
-        },
-        "content": {
-          "type": "string",
-          "description": "the turn text"
-        },
-        "flush": {
-          "type": "boolean",
-          "description": "extract now regardless of the trigger"
-        },
-        "observedAt": {
-          "type": "string",
-          "description": "ISO 8601 instant the turn was said; defaults to now"
-        },
-        "turnId": {
-          "type": "string",
-          "description": "idempotency key for this turn within the session; a repeated turnId is a no-op"
-        },
-        "harnessEvent": {
-          "type": "string",
-          "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
-          "description": "the harness lifecycle event behind this call"
-        },
-        "workspace": {
-          "type": "string",
-          "description": "the repository or directory the session works in; memories drawn from the turn carry it"
-        }
-      }
-    }
-  },
-  {
-    "name": "recall_diagnose",
-    "scope": "read",
-    "description": "Explain why a recall returned what it did: which ceiling bound the result, which memories were selected and whether the context was truncated. Use it to debug a recall; retrieve with recall_run, and use graph_search for an explicit lookup.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "prompt": {
-          "type": "string",
-          "description": "the prompt to diagnose"
-        }
-      }
-    }
-  },
-  {
     "name": "recall_run",
     "scope": "read",
-    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search covers explicit lookups and recall_diagnose explains a recall.",
+    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search covers explicit lookups.",
     "inputSchema": {
       "type": "object",
       "required": ["prompt"],
@@ -90,11 +30,6 @@
           "maximum": 30000,
           "description": "optional soft millisecond budget for recall setup and one query embedding attempt; exhausted budgets use degraded lexical and graph recall, not an overall response deadline"
         },
-        "harnessEvent": {
-          "type": "string",
-          "enum": ["context.resolve", "message.received", "tool.completed", "session.ended"],
-          "description": "the harness lifecycle event behind this call"
-        },
         "workspace": {
           "type": "string",
           "description": "the caller's repository or directory; memories captured there rank first on a near tie"
@@ -105,114 +40,15 @@
         },
         "includeSource": {
           "type": "boolean",
-          "description": "also pack the conversation turns the matching memories came from, with the turns next to them, and turns that match the prompt themselves, inside the same token budget"
-        }
-      }
-    }
-  },
-  {
-    "name": "system_diagnostics",
-    "scope": "open",
-    "description": "System state by section. diagnostics (the default, admin only): the data directory and the configured models. health: liveness, plus the recent problems and provider settings for an admin caller. ingest: the ingest funnel over windowHours (observations in, buffer verdicts, extractions, facts produced and written, rejections by reason, last-write timestamp, yield percentage, duplicate share, dropped appends), which says whether memory is being formed.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "section": {
-          "type": "string",
-          "enum": ["diagnostics", "health", "ingest"]
+          "description": "also pack the nodes the matching memories cite over source edges, with their same-session neighbours, inside the same token budget"
         },
-        "windowHours": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "ingest only: how far back to summarise; defaults to 24 hours"
-        }
-      }
-    }
-  },
-  {
-    "name": "settings_get",
-    "scope": "admin",
-    "description": "Effective settings, where each value comes from, and the settings audit trail. Secrets are masked.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {}
-    }
-  },
-  {
-    "name": "ingest",
-    "scope": "write",
-    "description": "Hands a batch of items to the ingest queue and returns at once, without waiting for extraction. Each item names its source (a free-text label for who sent it), its kind (turn, document, fact or event) and a payload for that kind. A turn takes session plus payload {role, content}; a document takes payload {text, title?, slug?}; a fact takes payload {content, category, subject?, entityRef?, structuredAttributes?}; an event only enters the ingest log. Send externalId to make a retry safe: the same source and externalId is accepted once and reported as a duplicate afterwards. The result lists accepted, duplicate or rejected per item, with a reason for each rejection, plus the queue depth and the credit left for the next batch.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["items"],
-      "properties": {
-        "items": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["source", "kind", "payload"],
-            "properties": {
-              "source": {
-                "type": "string",
-                "description": "Free-text label for the sender."
-              },
-              "kind": {
-                "type": "string",
-                "enum": ["turn", "document", "fact", "event"]
-              },
-              "externalId": {
-                "type": "string",
-                "description": "Idempotency key within the source."
-              },
-              "at": {
-                "type": "string",
-                "description": "ISO 8601 time of the item; defaults to now."
-              },
-              "session": {
-                "type": "string",
-                "description": "Required for a turn."
-              },
-              "actor": {
-                "type": "string"
-              },
-              "payload": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      }
-    }
-  },
-  {
-    "name": "recall_history",
-    "scope": "read",
-    "description": "Past recalls, newest first: prompt, packed memories, latency and scores.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "since": {
-          "type": "string",
-          "description": "ISO instant; entries at or after it"
+        "trace": {
+          "type": "boolean",
+          "description": "also return how the recall moved through the graph: lexical and vector seeds, the walk (each node with its score, hops, and the node and edge kind it was reached from), what was dropped and why, the ranking, the selection, and stage timings"
         },
-        "until": {
-          "type": "string",
-          "description": "ISO instant; entries at or before it"
-        },
-        "cursor": {
-          "type": "string",
-          "description": "nextCursor from the previous page"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "default 200, clamped at 1000"
+        "abstain": {
+          "type": "boolean",
+          "description": "return no context when nothing in the graph is close enough to the prompt, instead of the best weak matches"
         }
       }
     }
@@ -295,11 +131,6 @@
           "type": "integer",
           "minimum": 0,
           "description": "optional non-negative ontology revision"
-        },
-        "format": {
-          "type": "string",
-          "enum": ["json", "toml"],
-          "description": "output format (default json)"
         }
       }
     }
@@ -307,7 +138,7 @@
   {
     "name": "graph_ontology_import",
     "scope": "ontology-admin",
-    "description": "Import node and edge type definitions into an ontology graph from JSON fields or a serialized payload.",
+    "description": "Import node and edge type definitions into an ontology graph.",
     "inputSchema": {
       "type": "object",
       "required": ["graph"],
@@ -317,26 +148,17 @@
           "type": "string",
           "description": "target ontology graph name"
         },
-        "format": {
-          "type": "string",
-          "enum": ["json", "toml", "profile-toml"],
-          "description": "payload format when passing payload"
-        },
-        "payload": {
-          "type": "string",
-          "description": "serialized JSON or TOML ontology document"
-        },
         "name": {
           "type": "string",
-          "description": "optional ontology document name when passing inline node_types/edge_types"
+          "description": "optional ontology document name"
         },
         "node_types": {
           "type": "array",
-          "description": "inline JSON node type specifications"
+          "description": "node type specifications"
         },
         "edge_types": {
           "type": "array",
-          "description": "inline JSON edge type specifications"
+          "description": "edge type specifications"
         }
       }
     }

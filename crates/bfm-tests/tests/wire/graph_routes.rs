@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("graph-routes-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
@@ -22,7 +21,6 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -49,33 +47,6 @@ async fn req(
         spec["body"] = Value::String(b.to_string());
     }
     spec["headers"] = Value::Array(headers);
-    let parsed = parse(&exchange(port, wire(&spec, &host)).await, &host);
-    let val = serde_json::from_str(&parsed.body).unwrap_or(Value::Null);
-    (parsed.status, val, parsed)
-}
-
-async fn req_raw(
-    port: u16,
-    method: &str,
-    target: &str,
-    content_type: &str,
-    body: &str,
-    token: Option<&str>,
-) -> (u16, Value, Parsed) {
-    let host = format!("127.0.0.1:{port}");
-    let mut headers = vec![
-        json!(["Host", "{host}"]),
-        json!(["Content-Type", content_type]),
-    ];
-    if let Some(tok) = token {
-        headers.push(json!(["Authorization", format!("Bearer {tok}")]));
-    }
-    let spec = json!({
-        "method": method,
-        "target": target,
-        "headers": headers,
-        "body": body,
-    });
     let parsed = parse(&exchange(port, wire(&spec, &host)).await, &host);
     let val = serde_json::from_str(&parsed.body).unwrap_or(Value::Null);
     (parsed.status, val, parsed)
@@ -161,40 +132,11 @@ async fn graph_crud_ontology_mutate_temporal_vectors_and_erase() {
     assert_eq!(v["node_types"], 2);
     assert_eq!(v["edge_types"], 1);
 
-    // Export ontology as JSON and TOML
+    // Export ontology as JSON
     let (st, doc_json, _) = req(port, "GET", "/v1/graphs/onto_app/ontology", None, None).await;
     assert_eq!(st, 200, "{doc_json}");
     assert_eq!(doc_json["node_types"].as_array().map(Vec::len), Some(2));
     assert_eq!(doc_json["edge_types"].as_array().map(Vec::len), Some(1));
-
-    let (st, _, raw_toml) = req(
-        port,
-        "GET",
-        "/v1/graphs/onto_app/ontology?format=toml",
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{}", raw_toml.body);
-    assert!(
-        raw_toml.body.contains("[[entity_types]]"),
-        "{}",
-        raw_toml.body
-    );
-    assert!(raw_toml.body.contains("works_on"), "{}", raw_toml.body);
-
-    // Re-import via raw application/toml body
-    let (st, v, _) = req_raw(
-        port,
-        "POST",
-        "/v1/graphs/onto_app/ontology/import",
-        "application/toml",
-        &raw_toml.body,
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{v}");
-    assert_eq!(v["node_types"], 2);
 
     // 3. Create a data graph pinned to onto_app revision 1 (which has required properties)
     let (st, v, _) = req(

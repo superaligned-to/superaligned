@@ -111,18 +111,9 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 53] = [
+pub const ROUTES: [Route; 36] = [
     open("GET /v1/health"),
-    open("GET /v1/me"),
-    admin("GET /v1/diagnostics"),
-    admin("GET /v1/settings"),
-    read("GET /v1/graph"),
     read("POST /v1/recalls"),
-    read("GET /v1/recalls"),
-    read("POST /v1/recalls/diagnoses"),
-    write("POST /v1/turns"),
-    write("POST /v1/ingest"),
-    write("POST /v1/ingest/stream"),
     admin("GET /v1/graphs"),
     graph_create("POST /v1/graphs"),
     read("GET /v1/graphs/{graph}"),
@@ -147,15 +138,6 @@ pub const ROUTES: [Route; 53] = [
     ontology_admin("DELETE /v1/graphs/{graph}/projections/{id}"),
     read("GET /v1/graphs/{graph}/projections/{id}/versions"),
     read("GET /v1/graphs/{graph}/projections/{id}/resolve"),
-    // Worker and CLI graph-scoped routes (END-3493).
-    read("GET /v1/graphs/{graph}/aliases"),
-    write("POST /v1/graphs/{graph}/aliases"),
-    write("POST /v1/graphs/{graph}/source-turns"),
-    read("GET /v1/graphs/{graph}/source-turns"),
-    read("GET /v1/graphs/{graph}/source-turns/{id}"),
-    write("POST /v1/graphs/{graph}/nodes/{id}/recurrence"),
-    read("POST /v1/graphs/{graph}/corrections/candidates"),
-    read("GET /v1/graphs/{graph}/extraction/snapshot"),
     // END-3492: traversal, path discovery, and PageRank
     read("POST /v1/graphs/{graph}/traverse"),
     read("POST /v1/graphs/{graph}/paths"),

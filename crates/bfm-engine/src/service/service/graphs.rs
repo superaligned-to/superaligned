@@ -24,11 +24,9 @@ use super::batch::MutationBatchRequest;
 use super::deps::SharedOntologyCache;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
-use crate::service::config::Config;
 use crate::service::fault::{Fault, ServiceCode};
-use crate::service::profile::{
-    OntologyFormat, document_to_batch_ops, document_to_profile_toml, parse_ontology_payload,
-    profile_to_document, render_ontology_payload, validate_ontology_document,
+use crate::service::ontology::{
+    DEFAULT_ONTOLOGY_GRAPH, compile_document, default_document, document_to_batch_ops,
 };
 
 /// Result of importing an ontology document into an ontology graph.
@@ -38,21 +36,6 @@ pub struct OntologyImportOutcome {
     pub revision: i64,
     pub node_types: usize,
     pub edge_types: usize,
-}
-
-/// Maps a profile id (such as `"default"` or `"coding"`) to its ontology graph
-/// name in the catalog (e.g. `"ontology_default"`).
-#[must_use]
-pub fn default_ontology_graph_name(profile_id: &str) -> String {
-    let mut sanitized = String::with_capacity(profile_id.len());
-    for ch in profile_id.chars() {
-        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
-            sanitized.push(ch);
-        } else {
-            sanitized.push('_');
-        }
-    }
-    format!("ontology_{sanitized}")
 }
 
 struct Open {
@@ -140,7 +123,7 @@ impl GraphServices {
     /// Creates a new graph with tri-state ontology selection:
     /// - `Ref { graph, revision }` pins that ontology graph and revision (or its current revision).
     /// - `None` creates a schemaless graph.
-    /// - `Default` resolves `cfg.default_ontology`.
+    /// - `Default` pins the built-in default ontology graph.
     /// - `Metamodel` creates an ontology graph governed by the fixed metamodel.
     pub async fn create_graph(
         &self,
@@ -149,7 +132,7 @@ impl GraphServices {
     ) -> Result<Graph, Fault> {
         let binding = self.resolve_create_ontology(ontology).await?;
         self.graphs
-            .create_graph_with(name, &[], &binding)
+            .create_graph_with(name, &binding)
             .await
             .map_err(|err| {
                 let msg = err.to_string();
@@ -203,9 +186,6 @@ impl GraphServices {
                 Fault::from(err)
             }
         })?;
-        if dropped {
-            crate::core::metrics::remove_graph(name);
-        }
         Ok(dropped)
     }
 
@@ -220,21 +200,7 @@ impl GraphServices {
                 self.pin_ontology_ref(&graph, revision).await
             }
             CreateGraphOntology::Default => {
-                let default_id = self.deps.cfg.default_ontology.trim();
-                if default_id == "none" {
-                    return Ok(GraphOntology::None);
-                }
-                let candidate = if self
-                    .graphs
-                    .get(default_id)
-                    .await?
-                    .is_some_and(|g| g.ontology_ref.is_metamodel())
-                {
-                    default_id.to_owned()
-                } else {
-                    default_ontology_graph_name(default_id)
-                };
-                self.pin_ontology_ref(&candidate, None).await
+                self.pin_ontology_ref(DEFAULT_ONTOLOGY_GRAPH, None).await
             }
         }
     }
@@ -270,14 +236,12 @@ impl GraphServices {
         }))
     }
 
-    /// Imports an ontology payload (JSON or profile TOML) into `ontology_graph`
-    /// through the atomic mutation batch, validating against the metamodel and
-    /// screening every string against never-store rules.
+    /// Imports an ontology document into `ontology_graph` through the atomic
+    /// mutation batch, validating against the metamodel.
     pub async fn import_ontology(
         &self,
         ontology_graph: &str,
-        format: OntologyFormat,
-        payload: &str,
+        doc: &OntologyDocument,
         write: Permit<'_, Write>,
     ) -> Result<OntologyImportOutcome, Fault> {
         if write.graph().as_str() != ontology_graph {
@@ -295,12 +259,11 @@ impl GraphServices {
             )));
         }
 
-        let doc = parse_ontology_payload(format, payload).map_err(Fault::bad_request)?;
-        validate_ontology_document(&doc).map_err(Fault::bad_request)?;
+        compile_document(doc).map_err(Fault::bad_request)?;
         let svc = self.get(ontology_graph).await?;
         let existing_nodes = svc.storage().nodes_at(None).await?;
         let existing_edges = svc.storage().edges_at(None).await?;
-        let ops = document_to_batch_ops(&doc, &existing_nodes, &existing_edges);
+        let ops = document_to_batch_ops(doc, &existing_nodes, &existing_edges);
 
         if !ops.is_empty() {
             svc.mutate_batch(
@@ -325,13 +288,12 @@ impl GraphServices {
         })
     }
 
-    /// Imports an ontology payload into `ontology_graph` under an
+    /// Imports an ontology document into `ontology_graph` under an
     /// `ontology-admin` permit for that graph, preserving the caller's actor.
     pub async fn import_ontology_as_admin(
         &self,
         ontology_graph: &str,
-        format: OntologyFormat,
-        payload: &str,
+        doc: &OntologyDocument,
         admin: Permit<'_, OntologyAdmin>,
     ) -> Result<OntologyImportOutcome, Fault> {
         if admin.graph().as_str() != ontology_graph {
@@ -352,8 +314,7 @@ impl GraphServices {
         let write = access
             .permit::<Write>(admin.graph())
             .map_err(|e| Fault::internal(e.to_string()))?;
-        self.import_ontology(ontology_graph, format, payload, write)
-            .await
+        self.import_ontology(ontology_graph, doc, write).await
     }
 
     /// Exports an ontology graph at `revision` (or its current revision when `None`)
@@ -381,41 +342,13 @@ impl GraphServices {
         ))
     }
 
-    /// Exports an ontology graph at `revision` (or its current revision when `None`)
-    /// in the requested wire format (`Json` or `ProfileToml`).
-    pub async fn export_ontology(
-        &self,
-        ontology_graph: &str,
-        format: OntologyFormat,
-        revision: Option<i64>,
-    ) -> Result<String, Fault> {
-        let doc = self
-            .export_ontology_document(ontology_graph, revision)
-            .await?;
-        render_ontology_payload(format, &doc).map_err(Fault::internal)
-    }
-
-    /// Ensures the configured `default_ontology` is imported into an ontology graph
-    /// via the public import path (when not already present) and records the
-    /// resulting binding on the `default` graph if unset.
-    pub async fn ensure_default_ontology(&self, cfg: &Config) -> Result<GraphOntology, Fault> {
-        let default_id = cfg.default_ontology.trim();
-        if default_id == "none" {
-            self.graphs
-                .record_default_ontology_binding(&GraphOntology::None)
-                .await?;
-            return Ok(GraphOntology::None);
-        }
-
-        let target = default_ontology_graph_name(default_id);
-        if self.graphs.get(&target).await?.is_none() {
-            self.create_ontology_graph(&target).await?;
-            let (profile, _) =
-                crate::service::profile::load_configured(cfg, self.deps.profile_dir.as_deref())
-                    .map_err(Fault::internal)?;
-            let doc = profile_to_document(&profile, Some(default_id));
-            let toml = document_to_profile_toml(&doc);
-            let graph_name = GraphName::parse(&target)
+    /// Seeds the built-in default ontology into its ontology graph when absent
+    /// and records the binding on the `default` graph.
+    pub async fn ensure_default_ontology(&self) -> Result<GraphOntology, Fault> {
+        let target = DEFAULT_ONTOLOGY_GRAPH;
+        if self.graphs.get(target).await?.is_none() {
+            self.create_ontology_graph(target).await?;
+            let graph_name = GraphName::parse(target)
                 .ok_or_else(|| Fault::bad_request(format!("invalid ontology graph {target}")))?;
             let access = Access {
                 actor: Actor {
@@ -430,11 +363,11 @@ impl GraphServices {
             let permit = access
                 .permit::<Write>(&graph_name)
                 .map_err(|e| Fault::internal(e.to_string()))?;
-            self.import_ontology(&target, OntologyFormat::ProfileToml, &toml, permit)
+            self.import_ontology(target, &default_document(), permit)
                 .await?;
         }
 
-        let binding = self.pin_ontology_ref(&target, None).await?;
+        let binding = self.pin_ontology_ref(target, None).await?;
         self.graphs
             .record_default_ontology_binding(&binding)
             .await?;
@@ -549,7 +482,7 @@ mod tests {
         let graphs = Arc::new(Graphs::new(dir.store().clone()));
         let name = format!("g{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         graphs
-            .create_graph(&name, &[])
+            .create_graph(&name)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let raw = serde_json::json!({"data_dir": dir.path(), "projection_memory_mb": megabytes});
@@ -592,13 +525,6 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read(&named).await.bm25.size(), 1);
         assert_eq!(read(&default).await.bm25.size(), 0);
-        let text = crate::core::metrics::render();
-        for line in [
-            format!("bfm_projection_builds_total{{graph=\"{name}\",kind=\"full\"}} 1"),
-            format!("bfm_memories{{graph=\"{name}\"}} 1"),
-        ] {
-            assert!(text.lines().any(|l| l == line), "{line} not in:\n{text}");
-        }
 
         write_state_file(&named.data_dir().join("state").join("probe.json"), "{}")
             .await
@@ -666,11 +592,7 @@ mod tests {
         let named_dir = named.data_dir().to_path_buf();
         let space = crate::service::embeddings::make_space("stub", 3.0, None)
             .unwrap_or_else(|e| panic!("{e}"));
-        let vs = crate::service::embeddings::vector_store::vector_store_for(
-            &named_dir,
-            crate::store::vectors::Owner::Node,
-            &space,
-        );
+        let vs = crate::service::embeddings::vector_store::vector_store_for(&named_dir, &space);
 
         assert!(
             services.drop_graph(DEFAULT_GRAPH).await.is_err(),
@@ -712,34 +634,6 @@ mod tests {
             )
             .await
             .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn drop_graph_removes_graph_metric_series() {
-        let dir = temp_dir("memory-graph-drop-metrics-");
-        let (_graphs, name, services) = open(&dir, 64).await;
-        let named = service(&services, &name).await;
-        named
-            .storage()
-            .write_memory(mem("mem-0000009b", "metric graph node"))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(read(&named).await.bm25.size(), 1);
-        let needle = format!("graph=\"{name}\"");
-        assert!(crate::core::metrics::render().contains(&needle));
-
-        assert!(
-            services
-                .drop_graph(&name)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"))
-        );
-
-        let after = crate::core::metrics::render();
-        assert!(
-            !after.contains(&needle),
-            "dropped graph metrics leaked after drop_graph:\n{after}"
         );
     }
 }

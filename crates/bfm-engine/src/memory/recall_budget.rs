@@ -7,8 +7,8 @@
 
 use std::collections::BTreeMap;
 
-pub use crate::ctxpack::{Budget, SEPARATOR};
-use crate::ctxpack::{Fill, Group, Heuristic, Item, Section, pack};
+pub use crate::memory::ctxpack::{Budget, SEPARATOR};
+use crate::memory::ctxpack::{Fill, Group, Heuristic, Item, Section, pack};
 
 use crate::memory::recall_sections::{SECTIONS, SectionId};
 
@@ -136,7 +136,7 @@ pub fn assemble_sections(buckets: &[SectionBucket], budget: Budget) -> AssembleR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ctxpack::estimate_tokens;
+    use crate::memory::ctxpack::estimate_tokens;
 
     fn memory(id: &str, text: &str) -> SectionChunk {
         SectionChunk::memory(text, id, format!("ns/memories/2026-03-01/{id}.md"))

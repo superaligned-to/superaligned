@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::core::entity_alias::{AliasTable, normalize_entity};
 use crate::core::graph::traverse::{
-    GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, empty_telemetry, traverse,
+    GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, traverse,
 };
 use crate::core::graph::types::{ENTITY_PREFIX, NodeKind};
 use crate::core::search::bm25::words;
@@ -158,7 +158,6 @@ pub struct Ranking {
     pub vector: Vec<SearchHit>,
     pub merged: Vec<SearchHit>,
     pub walk: Vec<TraversalHit>,
-    pub telemetry: TraversalTelemetry,
     pub dropped: Vec<DroppedCandidate>,
     /// Every candidate that survived filtering, best first.
     pub ranked: Vec<Ranked>,
@@ -529,14 +528,13 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             from: None,
         })
         .collect();
-    let mut telemetry = empty_telemetry();
     let mut seeds = expand_via_graph(
         deps.graph,
         request.graph.as_ref(),
         &[raw_seeds.as_slice(), named.as_slice()].concat(),
         as_of_ms,
         Some(&mut walk),
-        Some(&mut telemetry),
+        None,
     );
     seeds.retain(|hit| {
         deps.graph
@@ -596,7 +594,6 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         vector: seeded.vector,
         merged: raw_seeds,
         walk,
-        telemetry,
         dropped,
         ranked,
         picked,

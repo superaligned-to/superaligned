@@ -1,87 +1,12 @@
-#![allow(clippy::expect_used)]
-
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
 use bfm_engine::core::compat::Env;
-use bfm_engine::llm::{
-    CompletionResult, LlmError, LlmOptions, Transport, TransportFuture, TransportRequest,
-    create_llm_client,
-};
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::embeddings::{EmbeddingError, EmbeddingSpace};
+use bfm_engine::service::http::TransportFuture;
+use serde_json::Value;
 
 use super::*;
 
-type Log = Arc<Mutex<Vec<String>>>;
-
-const FACTS: &str = r#"{"facts":[{"text":"standup is at 10am on Tuesdays"}]}"#;
-
-struct Stub {
-    log: Log,
-    now: Arc<AtomicUsize>,
-    peak: Arc<AtomicUsize>,
-    answer: Result<String, String>,
-}
-
-impl Transport for Stub {
-    fn complete<'a>(
-        &'a self,
-        req: TransportRequest,
-    ) -> TransportFuture<'a, Result<CompletionResult, LlmError>> {
-        Box::pin(async move {
-            let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
-            self.peak.fetch_max(n, Ordering::SeqCst);
-            if let Ok(mut l) = self.log.lock() {
-                l.push(format!("text:{}", req.model));
-            }
-            tokio::task::yield_now().await;
-            self.now.fetch_sub(1, Ordering::SeqCst);
-            match &self.answer {
-                Ok(c) => Ok(CompletionResult { content: c.clone() }),
-                Err(m) => Err(LlmError::message(m.clone())),
-            }
-        })
-    }
-}
-
-struct Rig {
-    log: Log,
-    peak: Arc<AtomicUsize>,
-    answer: Result<String, String>,
-}
-
-impl Rig {
-    fn new(answer: Result<&str, &str>) -> Self {
-        Self {
-            log: Log::default(),
-            peak: Arc::default(),
-            answer: answer.map(str::to_owned).map_err(str::to_owned),
-        }
-    }
-
-    fn client(&self) -> impl Fn(&Config) -> Result<LlmClient, String> + Send + Sync + use<> {
-        let (log, peak, answer) = (self.log.clone(), self.peak.clone(), self.answer.clone());
-        let now: Arc<AtomicUsize> = Arc::default();
-        move |c: &Config| {
-            Ok(create_llm_client(LlmOptions {
-                transport: Arc::new(Stub {
-                    log: log.clone(),
-                    now: now.clone(),
-                    peak: peak.clone(),
-                    answer: answer.clone(),
-                }),
-                model: c.model_fast.clone(),
-            }))
-        }
-    }
-
-    fn calls(&self) -> Vec<String> {
-        self.log.lock().map(|l| l.clone()).unwrap_or_default()
-    }
-}
-
-struct Emb(Vec<f64>);
+struct Emb(Result<Vec<f64>, EmbeddingError>);
 
 impl Embeddings for Emb {
     fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
@@ -93,19 +18,14 @@ impl Embeddings for Emb {
         _texts: &'a [String],
         _opts: EmbedOpts,
     ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
-        let v = self.0.clone();
-        Box::pin(async move { Ok(vec![v]) })
+        let r = self.0.clone().map(|v| vec![v]);
+        Box::pin(async move { r })
     }
 }
 
 fn cfg(extra: &str) -> Config {
-    let driver = if extra.contains("embedding_driver") {
-        ""
-    } else {
-        "embedding_driver = \"none\"\n"
-    };
     let raw = format!(
-        "data_dir = \"/tmp/nm-verify-none\"\nllm_api_key = \"k\"\n{driver}model_fast = \"m-a\"\n{extra}"
+        "data_dir = \"/tmp/nm-verify-none\"\nembedding_driver = \"openai-compatible\"\nembedding_model = \"e1\"\n{extra}"
     );
     let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
     match parse_config(&v, &Env::new(), "/home/x") {
@@ -114,232 +34,97 @@ fn cfg(extra: &str) -> Config {
     }
 }
 
-async fn tools_ok() -> super::super::test_http::Stub {
-    super::super::test_http::serve(|_| {
-        (
-            200,
-            r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"a","function":{"name":"ping","arguments":"{}"}}]}}]}"#
-                .to_owned(),
-        )
-    })
-    .await
-}
-
-async fn go(c: &Config, rig: &Rig, emb: Option<&dyn Embeddings>) -> Run {
-    let opts = DoctorOpts::default();
-    let client = rig.client();
-    let deps = Deps {
-        opts: &opts,
-        client: &client,
-        emb,
-    };
-    run(c, items(c), false, &deps).await
-}
-
-fn failed(r: &Run) -> (Kind, String) {
-    match r.res.first() {
-        Some(Outcome::Failed { kind, detail, fix }) => {
-            assert!(!fix.is_empty());
-            (*kind, detail.clone())
-        }
+fn kind(r: &Outcome) -> Kind {
+    match r {
+        Outcome::Failed { kind, .. } => *kind,
         o => panic!("{o:?}"),
     }
 }
 
 #[tokio::test]
-async fn extraction_route_makes_one_text_call_and_one_tools_call() {
-    let stub = tools_ok().await;
-    let c = cfg(&format!("llm_base_url = \"{}\"\n", stub.url));
-    let rig = Rig::new(Ok(FACTS));
-    let r = go(&c, &rig, None).await;
-    assert_eq!(r.items.len(), 1);
-    assert_eq!(r.items[0].jobs, vec!["extraction"]);
-    assert!(matches!(r.res[0], Outcome::Verified(_)), "{:?}", r.res);
-    assert_eq!(rig.calls(), vec!["text:m-a"]);
-    assert_eq!(stub.requests().len(), 1);
-}
-
-#[tokio::test]
-async fn extraction_model_overrides_model_fast() {
-    let stub = tools_ok().await;
-    let c = cfg(&format!(
-        "llm_base_url = \"{}\"\nextraction_model = \"e1\"\n",
-        stub.url
-    ));
-    let rig = Rig::new(Ok(FACTS));
-    let r = go(&c, &rig, None).await;
-    assert_eq!(r.items.len(), 1);
-    assert_eq!(rig.calls(), vec!["text:e1"]);
-    assert_eq!(rig.peak.load(Ordering::SeqCst), 1);
-    assert!(!r.failed(), "{:?}", r.res);
-}
-
-#[tokio::test]
-async fn the_embedding_route_makes_one_call_of_its_own() {
-    let stub = tools_ok().await;
-    let c = cfg(&format!(
-        "llm_base_url = \"{}\"\nembedding_driver = \"openai-compatible\"\nembedding_base_url = \"http://127.0.0.1:1/v1\"\nembedding_model = \"e1\"\nembedding_dimensions = 4\n",
-        stub.url
-    ));
-    let rig = Rig::new(Ok(FACTS));
-    let emb = Emb(vec![0.1; 4]);
-    let r = go(&c, &rig, Some(&emb)).await;
-    assert_eq!(r.items.len(), 2);
-    assert_eq!(r.res[1], Outcome::Verified("4 dimensions".to_owned()));
-    assert_eq!(rig.calls().len(), 1);
+async fn a_vector_of_the_configured_width_is_verified() {
+    let c = cfg("embedding_dimensions = 4\n");
+    let r = run(&c, Some(&Emb(Ok(vec![0.1; 4])))).await;
+    assert_eq!(r, Outcome::Verified("4 dimensions".to_owned()));
+    assert_eq!(line(&c, &r), "embeddings e1: verified (4 dimensions)");
 }
 
 #[tokio::test]
 async fn a_dimension_mismatch_is_incompatible() {
-    let c = cfg(
-        "embedding_driver = \"openai-compatible\"\nembedding_base_url = \"http://127.0.0.1:1/v1\"\nembedding_model = \"e1\"\nembedding_dimensions = 1536\n",
-    );
-    let rig = Rig::new(Ok(FACTS));
-    let emb = Emb(vec![0.1; 768]);
-    let opts = DoctorOpts::default();
-    let client = rig.client();
-    let deps = Deps {
-        opts: &opts,
-        client: &client,
-        emb: Some(&emb),
+    let c = cfg("embedding_dimensions = 1536\n");
+    let r = run(&c, Some(&Emb(Ok(vec![0.1; 768])))).await;
+    assert_eq!(kind(&r), Kind::Incompatible);
+    let Outcome::Failed { detail, .. } = r else {
+        panic!("not failed");
     };
-    let its: Vec<Item> = items(&c)
-        .into_iter()
-        .filter(|i| i.jobs == ["embeddings"])
-        .collect();
-    let r = run(&c, its, false, &deps).await;
-    let (k, d) = failed(&r);
-    assert_eq!(k, Kind::Incompatible);
-    assert!(d.contains("768") && d.contains("1536"), "{d}");
-    assert!(rig.calls().is_empty());
+    assert!(
+        detail.contains("768") && detail.contains("1536"),
+        "{detail}"
+    );
 }
 
 #[tokio::test]
 async fn failures_are_classified() {
+    let c = cfg("");
+    let status = |s: u16| {
+        let mut e = EmbeddingError::rejected("refused");
+        e.status = Some(s);
+        e
+    };
     let cases = [
-        ("HTTP 401: invalid api key", Kind::Credentials),
+        (status(401), Kind::Credentials),
+        (status(404), Kind::Config),
+        (status(429), Kind::Throttled),
+        (status(503), Kind::Unavailable),
         (
-            "error sending request: tcp connect error: Connection refused (os error 61)",
+            EmbeddingError::unreachable("connection refused", "os error 61"),
             Kind::Unavailable,
         ),
-        ("HTTP 404: the model `x` does not exist", Kind::Config),
-        ("HTTP 429: too many requests", Kind::Throttled),
+        (
+            EmbeddingError::rejected("HTTP 401: invalid api key"),
+            Kind::Credentials,
+        ),
+        (
+            EmbeddingError::rejected("the model `x` does not exist"),
+            Kind::Config,
+        ),
+        (EmbeddingError::malformed("bad body"), Kind::Incompatible),
     ];
-    for (msg, want) in cases {
-        let c = cfg("");
-        let rig = Rig::new(Err(msg));
-        let opts = DoctorOpts::default();
-        let client = rig.client();
-        let deps = Deps {
-            opts: &opts,
-            client: &client,
-            emb: None,
-        };
-        let r = run(&c, items(&c), false, &deps).await;
-        assert_eq!(failed(&r).0, want, "{msg}");
+    for (e, want) in cases {
+        let msg = e.message.clone();
+        assert_eq!(kind(&run(&c, Some(&Emb(Err(e)))).await), want, "{msg}");
     }
-}
-
-#[tokio::test]
-async fn prose_to_the_json_task_is_incompatible() {
-    let c = cfg("");
-    let rig = Rig::new(Ok("Sure! The standup is at 10am."));
-    let opts = DoctorOpts::default();
-    let client = rig.client();
-    let deps = Deps {
-        opts: &opts,
-        client: &client,
-        emb: None,
-    };
-    let r = run(&c, items(&c), false, &deps).await;
-    assert_eq!(failed(&r).0, Kind::Incompatible);
+    assert_eq!(kind(&run(&c, None).await), Kind::Config);
 }
 
 #[tokio::test]
 async fn a_token_in_a_provider_error_never_reaches_the_output() {
     let token = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
     let c = cfg("");
-    let rig = Rig::new(Err(&format!("HTTP 401: bad key {token}")));
-    let r = go(&c, &rig, None).await;
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    r.report(&mut out, &mut err);
-    let text = format!("{out:?}{err:?}");
+    let e = EmbeddingError::rejected(format!("HTTP 401: bad key {token}"));
+    let text = line(&c, &run(&c, Some(&Emb(Err(e)))).await);
     assert!(!text.contains(token), "{text}");
     assert!(text.contains("failed (credentials)"), "{text}");
 }
 
 #[test]
-fn the_disclosure_names_destination_billing_and_makes_no_call() {
-    let rig = Rig::new(Ok(FACTS));
-    let c = cfg("");
-    let opts = DoctorOpts::default();
-    let lines = disclose(&c, &items(&c), false, &opts);
-    let text = lines.join("\n");
-    assert!(
-        text.contains("2 calls to m-a, remote (api.openai.com), billing: API key"),
-        "{text}"
-    );
-    assert_eq!(lines.last().map(String::as_str), Some(NO_DATA));
-
-    let c = cfg("llm_base_url = \"http://127.0.0.1:9/v1\"\n");
-    let text = disclose(&c, &items(&c), true, &opts).join("\n");
-    assert!(text.contains("local (127.0.0.1), billing: none"), "{text}");
-    assert!(text.contains("rate sample: 5 extra calls"), "{text}");
-
-    assert!(rig.calls().is_empty());
-}
-
-#[tokio::test]
-async fn a_harness_provider_is_verified_with_one_call_and_no_tools_probe() {
-    let rig = Rig::new(Ok(FACTS));
-    let raw = "data_dir = \"/tmp/nm-verify-none\"\nembedding_driver = \"none\"\nllm_provider = \"claude-code\"\n";
-    let v = bfm_engine::core::toml_json::parse(raw).unwrap_or(Value::Null);
-    let c = parse_config(&v, &Env::new(), "/home/x").unwrap_or_else(|e| panic!("{}", e.text()));
-    let lines = disclose(&c, &items(&c), false, &DoctorOpts::default());
+fn the_disclosure_names_destination_and_billing() {
+    let c = cfg("embedding_base_url = \"https://api.openai.com/v1\"\nembedding_api_key = \"k\"\n");
     assert_eq!(
-        lines.first().map(String::as_str),
-        Some(
-            "extraction claude-code/default: 1 call to the default model, the claude-code CLI, billing: your claude-code login"
-        )
+        disclose(&c),
+        "embeddings e1: 1 call to remote (api.openai.com), billing: API key"
     );
-    let r = go(&c, &rig, None).await;
+    let c = cfg("embedding_base_url = \"http://127.0.0.1:11434/v1\"\n");
     assert_eq!(
-        r.res,
-        [Outcome::Verified("answered the structured task".to_owned())]
+        disclose(&c),
+        "embeddings e1: 1 call to local (127.0.0.1), billing: none"
     );
-    assert_eq!(rig.calls(), ["text:"]);
 }
 
 #[test]
-fn pending_routes_read_configured_not_verified() {
-    let c = cfg("");
-    let r = Run::pending(&c);
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    r.report(&mut out, &mut err);
-    assert!(err.is_empty());
+fn an_unverified_route_reads_configured_not_verified() {
     assert_eq!(
-        out,
-        vec!["extraction openai/m-a: configured, not verified (run bfm doctor --verify)"]
+        line(&cfg(""), &Outcome::Skipped),
+        "embeddings e1: configured, not verified (run bfm doctor --verify)"
     );
-}
-
-#[tokio::test]
-async fn the_rate_sample_runs_only_after_the_routes_pass() {
-    let stub = tools_ok().await;
-    let c = cfg(&format!("llm_base_url = \"{}\"\n", stub.url));
-    let rig = Rig::new(Ok(FACTS));
-    let opts = DoctorOpts {
-        rate_probe_calls: 3,
-        ..DoctorOpts::default()
-    };
-    let client = rig.client();
-    let deps = Deps {
-        opts: &opts,
-        client: &client,
-        emb: None,
-    };
-    let r = run(&c, items(&c), true, &deps).await;
-    assert!(!r.failed(), "{:?}", r.err);
-    assert!(r.out.iter().any(|l| l.contains("3/3")), "{:?}", r.out);
-    assert_eq!(rig.calls().len(), 4);
 }

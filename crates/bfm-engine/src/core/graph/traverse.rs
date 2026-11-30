@@ -16,9 +16,9 @@ use crate::core::temporal::{
 };
 use crate::core::types::MemoryFrontmatter;
 
-pub type Seed = crate::beam::Seed<String>;
-pub type TraversalTelemetry = crate::beam::Telemetry;
-pub use crate::beam::{Cancelled, NoPath, WalkSummary};
+pub type Seed = crate::core::graph::beam::Seed<String>;
+pub type TraversalTelemetry = crate::core::graph::beam::Telemetry;
+pub use crate::core::graph::beam::{Cancelled, NoPath, WalkSummary};
 
 /// Which direction stored edges are walked in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,11 +133,11 @@ struct AsOf<'a> {
     rules: &'a EdgeRules,
 }
 
-impl crate::beam::Graph for AsOf<'_> {
+impl crate::core::graph::beam::Graph for AsOf<'_> {
     type Id = String;
     type Label = String;
 
-    fn edges(&self, from: &String, out: &mut Vec<crate::beam::Edge<String, String>>) {
+    fn edges(&self, from: &String, out: &mut Vec<crate::core::graph::beam::Edge<String, String>>) {
         for edge in self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice) {
             if !self.rules.admits(edge)
                 || !is_edge_valid_as_of(
@@ -158,7 +158,7 @@ impl crate::beam::Graph for AsOf<'_> {
             if !(weight.is_finite() && weight > 0.0) {
                 continue;
             }
-            out.push(crate::beam::Edge {
+            out.push(crate::core::graph::beam::Edge {
                 to: to.clone(),
                 weight,
                 label: edge.kind.clone(),
@@ -229,7 +229,7 @@ pub fn traverse_bounded(
         as_of_ms: opts.as_of_ms,
         rules,
     };
-    let beam = crate::beam::Options {
+    let beam = crate::core::graph::beam::Options {
         max_hops: usize::try_from(opts.max_hops).unwrap_or(0),
         beam_width: opts.beam_width,
         min_score: opts.min_score,
@@ -237,7 +237,7 @@ pub fn traverse_bounded(
         hop_decay: opts.hop_decay,
     };
     let (hits, summary) =
-        crate::beam::search_bounded(&g, seeds, &beam, max_edges, telemetry, cancel)?;
+        crate::core::graph::beam::search_bounded(&g, seeds, &beam, max_edges, telemetry, cancel)?;
     let hits = hits
         .into_iter()
         .map(|h| TraversalHit {
@@ -297,12 +297,18 @@ pub fn shortest_path(
         as_of_ms: opts.as_of_ms,
         rules,
     };
-    let limits = crate::beam::PathLimits {
+    let limits = crate::core::graph::beam::PathLimits {
         max_hops: opts.max_hops,
         max_nodes: opts.max_nodes,
         max_edges: opts.max_edges,
     };
-    let path = crate::beam::shortest_path(&g, &from.to_owned(), &to.to_owned(), &limits, cancel)?;
+    let path = crate::core::graph::beam::shortest_path(
+        &g,
+        &from.to_owned(),
+        &to.to_owned(),
+        &limits,
+        cancel,
+    )?;
     Ok(GraphPath {
         nodes: path.nodes,
         via: path.labels,

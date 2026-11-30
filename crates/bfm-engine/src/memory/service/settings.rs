@@ -2,7 +2,7 @@
 
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::json::num;
-use crate::service::service::{OBSERVE_EVENTS, clamp};
+use crate::service::service::clamp;
 use serde_json::Value;
 
 const RANGES: [(&str, f64, f64); 7] = [
@@ -26,7 +26,6 @@ pub struct ResolvedSettings {
     pub min_score: f64,
     pub hop_decay: f64,
     pub mmr_lambda: f64,
-    pub observe_events: Vec<String>,
 }
 
 impl ResolvedSettings {
@@ -42,15 +41,6 @@ impl ResolvedSettings {
                 ("minScore".to_owned(), num(self.min_score)),
                 ("hopDecay".to_owned(), num(self.hop_decay)),
                 ("mmrLambda".to_owned(), num(self.mmr_lambda)),
-                (
-                    "observeEvents".to_owned(),
-                    Value::Array(
-                        self.observe_events
-                            .iter()
-                            .map(|e| Value::String(e.clone()))
-                            .collect(),
-                    ),
-                ),
             ]
             .into_iter()
             .collect(),
@@ -69,7 +59,6 @@ pub struct RecallOverrides {
     pub hop_decay: Option<f64>,
     pub mmr_lambda: Option<f64>,
     pub trace: bool,
-    pub bind: bool,
     pub include_derived: bool,
     pub include_source: Option<bool>,
 }
@@ -98,7 +87,6 @@ fn global_settings() -> ResolvedSettings {
         min_score: GRAPH_MIN_SCORE,
         hop_decay: GRAPH_HOP_DECAY,
         mmr_lambda: MMR_LAMBDA,
-        observe_events: OBSERVE_EVENTS.iter().map(|e| (*e).to_owned()).collect(),
     }
 }
 
@@ -117,7 +105,6 @@ pub fn recall_settings(req: &RecallOverrides) -> ResolvedSettings {
         min_score: one("minScore", req.min_score, base.min_score),
         hop_decay: one("hopDecay", req.hop_decay, base.hop_decay),
         mmr_lambda: one("mmrLambda", req.mmr_lambda, base.mmr_lambda),
-        observe_events: base.observe_events,
     }
 }
 

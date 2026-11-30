@@ -288,7 +288,7 @@ async fn two_graphs_keep_their_own_nodes_and_revisions() {
     };
     let store = open(&url, &schema).await;
     let graphs = Graphs::new(store.clone());
-    let other = ok(graphs.create_graph("other", &[]).await);
+    let other = ok(graphs.create_graph("other").await);
     let (here, there) = (store.storage(), other.storage());
 
     let ann = ok(here.add_node(entity("person", "ann")).await);

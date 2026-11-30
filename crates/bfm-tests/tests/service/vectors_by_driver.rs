@@ -1,44 +1,34 @@
 //! The service vector store: one script of upserts, lookups, searches,
 //! forgets, a removed node and a space switch, with a pinned transcript;
-//! vectors the caller computed itself; and the sidecar import.
+//! and vectors the caller computed itself.
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::graph::types::Node;
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::embeddings::vector_store::{
-    ScoredId, VectorStore, import_pg_sidecars, vector_store_for,
-};
+use bfm_engine::service::embeddings::vector_store::{ScoredId, VectorStore, vector_store_for};
 use bfm_engine::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
 };
 use bfm_engine::service::http::TransportFuture;
 use bfm_engine::service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
-use bfm_engine::store::port::StateStore as _;
-use bfm_engine::store::postgres::{PostgresOptions, PostgresStorage, open_postgres_storage};
-use bfm_engine::store::postgres_vectors::ensure_vector_schema;
+use bfm_engine::store::postgres::PostgresStorage;
 use bfm_engine::store::testing::seed_nodes;
-use bfm_engine::store::vectors::Owner;
 use bfm_tests::temp_dir;
-use tokio_postgres::NoTls;
 
-const WANT: [&str; 15] = [
+const WANT: [&str; 12] = [
     "wrong width refused: true",
     "missing: [\"m2\", \"m7\"]",
     "vectors_for: [(\"m1\", [1.0, 0.0, 0.0])]",
     "nodes: m1=1.000000,m4=1.000000,m3=0.707107",
-    "turns: turn-5=0.948683",
     "dims: err: refusing to search: the query vector has 2 dimensions and the space fixture-model@3 is 3",
     "zero limit: ",
     "forgot m2: m3=0.707107,m1=0.000000,m4=0.000000",
     "removed m3: m1=0.000000,m4=0.000000",
-    "turns after: turn-5=0.316228",
     "reembed: true",
     "stale: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
-    "stale turns: err: refusing to search: stored vectors are fixture-model@3 and the configured space is fixture-model@3+r2. Re-embed the corpus, or point the config back at the previous model and dimensionality.",
     "reembed after: false",
     "new space: m1=1.000000",
 ];
@@ -67,8 +57,7 @@ fn hits(res: Result<Vec<ScoredId>, String>) -> String {
 
 async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
     let base = space(None);
-    let nodes = vector_store_for(dir, Owner::Node, &base);
-    let turns = vector_store_for(dir, Owner::Turn, &base);
+    let nodes = vector_store_for(dir, &base);
     let mut out = Vec::new();
     seed_nodes(storage, &["m1", "m2", "m3", "m4"]).await;
     nodes
@@ -78,10 +67,6 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
             ("m3", "gamma", [0.5, 0.5, 0.0]),
             ("m4", "delta", [1.0, 0.0, 0.0]),
         ]))
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.message));
-    turns
-        .upsert(&rows(&[("turn-5", "epsilon", [0.75, 0.25, 0.0])]))
         .await
         .unwrap_or_else(|e| panic!("{}", e.message));
     let wide = vec![("m1".to_owned(), "x".to_owned(), vec![1.0, 0.0])];
@@ -112,10 +97,6 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
         hits(nodes.search(&[1.0, 0.0, 0.0], 3).await)
     ));
     out.push(format!(
-        "turns: {}",
-        hits(turns.search(&[1.0, 0.0, 0.0], 10).await)
-    ));
-    out.push(format!(
         "dims: {}",
         hits(nodes.search(&[1.0, 0.0], 3).await)
     ));
@@ -138,25 +119,13 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
         "removed m3: {}",
         hits(nodes.search(&[0.0, 1.0, 0.0], 10).await)
     ));
-    out.push(format!(
-        "turns after: {}",
-        hits(turns.search(&[0.0, 1.0, 0.0], 10).await)
-    ));
 
     let next = space(Some("r2"));
-    let moved = VectorStore::open(dir, Owner::Node, &next);
+    let moved = VectorStore::open(dir, &next);
     out.push(format!("reembed: {}", moved.needs_reembedding().await));
     out.push(format!(
         "stale: {}",
         hits(moved.search(&[1.0, 0.0, 0.0], 3).await)
-    ));
-    out.push(format!(
-        "stale turns: {}",
-        hits(
-            VectorStore::open(dir, Owner::Turn, &next)
-                .search(&[1.0, 0.0, 0.0], 3)
-                .await
-        )
     ));
     moved
         .upsert(&rows(&[("m1", "alpha", [0.0, 0.0, 1.0])]))
@@ -319,94 +288,6 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
         hits(Ok(found)),
         format!("{entity}=0.600000,record=0.000000"),
         "a refused write changes nothing"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_postgres_state_table_sidecar_moves_into_the_vector_tables() {
-    let Some(url) = bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
-        eprintln!("note: PostgreSQL driver skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let schema = format!("test_sidecar_{nanos:x}");
-    let store = open_postgres_storage(PostgresOptions {
-        url: url.clone(),
-        schema: Some(schema.clone()),
-        cache: None,
-        pool_max: None,
-    })
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    let state = store.state();
-    seed_nodes(&store.storage(), &["m1", "m2"]).await;
-    let raw = |ids: [&str; 2]| {
-        format!(
-            concat!(
-                r#"{{"version":2,"space":{{"id":"s1","model":"fixture-model","dimensions":3}}}}"#,
-                "\n",
-                r#"{{"hash":"h1","id":"{}","v":[1,0,0]}}"#,
-                "\n",
-                r#"{{"hash":"h2","id":"{}","v":[0,1,0]}}"#,
-                "\n"
-            ),
-            ids[0], ids[1]
-        )
-    };
-    let (nodes, turns, old) = (
-        "default/vectors.jsonl",
-        "sources~003adefault/vectors.jsonl",
-        "team/vectors.jsonl",
-    );
-    for (key, ids) in [
-        (nodes, ["m1", "m2"]),
-        (turns, ["turn-1", "turn-2"]),
-        (old, ["m1", "m2"]),
-    ] {
-        state
-            .write(key, &raw(ids))
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    let vecs = ensure_vector_schema(&store)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let n = import_pg_sidecars(&state, &vecs)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mut counts = Vec::new();
-    for owner in [Owner::Node, Owner::Turn] {
-        counts.push(
-            vecs.count(owner, "s1")
-                .await
-                .unwrap_or_else(|e| panic!("{e}")),
-        );
-    }
-    let mut left = Vec::new();
-    for key in [nodes, turns, old] {
-        left.push(
-            state
-                .read(key)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"))
-                .is_some(),
-        );
-    }
-    let again = import_pg_sidecars(&state, &vecs)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let _ = store.close().await;
-    if let Ok((client, conn)) = tokio_postgres::connect(&url, NoTls).await {
-        tokio::spawn(conn);
-        let _ = client
-            .execute(&format!("drop schema if exists {schema} cascade"), &[])
-            .await;
-    }
-    assert_eq!(
-        (n, counts, left, again),
-        (2, vec![2, 2], vec![false, false, true], 0)
     );
 }
 

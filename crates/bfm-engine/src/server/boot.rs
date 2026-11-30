@@ -3,13 +3,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::core::compat::{Env, env_value, process_env};
+use crate::core::compat::{Env, process_env};
 use crate::core::json::num;
 use crate::core::scrub::scrub_text;
-use crate::service::config::{AuthMode, CacheDriver, Config, StorageDriver};
-use crate::service::embeddings::vector_store::import_pg_sidecars;
+use crate::service::config::{AuthMode, CacheDriver, Config};
 use crate::service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
-use crate::service::sanitize::{NeverStoreRule, parse_never_store};
 use crate::service::service::{Clock, GraphServices, MemoryService, ServiceDeps};
 use crate::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use crate::store::port::StorageLike;
@@ -25,15 +23,13 @@ use tokio::task::JoinHandle;
 
 use crate::core::log;
 use crate::server::backend::ServiceBackend;
-use crate::server::boot_observe;
 use crate::server::local::LocalAuth;
-use crate::server::pipeline::{Rpc, Server, ServerCfg};
-use crate::server::seam::{Auth, Identity};
+use crate::server::pipeline::{Server, ServerCfg};
+use crate::server::seam::Auth;
 use crate::server::serve::{listen, serve};
 use crate::server::token::TokenAuth;
 use crate::server::transport::guard_policy_for;
 
-const OBSERVABILITY_MINUTES: u64 = 60;
 const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
@@ -54,16 +50,11 @@ fn phase(name: &str, at: &mut std::time::Instant) {
 
 #[derive(Clone, Default)]
 pub struct BootOpts {
-    pub container: bool,
     pub env: Option<Env>,
     pub port: Option<u16>,
     pub clock: Option<Clock>,
-    pub quiet: bool,
-    /// The ACLP callback port; unset follows `aclp_listen_port`, then the HTTP port plus one.
-    pub aclp_port: Option<u16>,
     /// Host-supplied embeddings used instead of the configured embedding driver.
     pub embeddings: Option<Arc<dyn Embeddings>>,
-    pub no_worker: bool,
 }
 
 #[derive(Debug)]
@@ -83,9 +74,6 @@ fn fail<E: std::fmt::Display>(e: E) -> BootError {
 
 pub struct Booted {
     pub addr: SocketAddr,
-    /// `None` when requests need a token: the ACLP listener then stays off.
-    pub aclp_addr: Option<SocketAddr>,
-    pub metrics_addr: Option<SocketAddr>,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     closer: Option<Box<dyn FnOnce() -> JoinHandle<()> + Send>>,
@@ -154,90 +142,61 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
     if cfg.auth_mode == AuthMode::Tokens && !cfg.has_admin() {
         return Err(BootError(NO_ADMIN.to_owned()));
     }
+    if cfg.database_url.is_empty() {
+        return Err(BootError(
+            crate::service::config::NO_DATABASE_URL.to_owned(),
+        ));
+    }
     log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
-    crate::service::backup::open_sink(&cfg).map_err(BootError)?;
     opts.env = Some(env);
     crate::service::tls::install_crypto_provider();
     let dir = PathBuf::from(&cfg.data_dir);
     let mut at = std::time::Instant::now();
-    match cfg.storage_driver {
-        StorageDriver::PostgresEmbedded => Err(BootError(
-            "postgres-embedded storage must be resolved to its socket DSN before boot".into(),
-        )),
-        StorageDriver::Postgres => {
-            let url = cfg
-                .database_url
-                .clone()
-                .ok_or_else(|| BootError("database_url is required for postgres storage".into()))?;
-            let cache: AnyCache = match cfg.cache_driver {
-                CacheDriver::Memory => {
-                    AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default()))
-                }
-                CacheDriver::None => AnyCache::Noop(NoopCache),
-            };
-            let cache = Arc::new(cache);
-            let store = crate::service::backup::open_postgres_for(
-                &cfg,
-                PostgresOptions {
-                    url,
-                    schema: None,
-                    cache: Some(Arc::clone(&cache)),
-                    pool_max: Some(cfg.pg_pool_max as usize),
-                },
-            )
-            .await
-            .map_err(fail)?;
-            if let Some((key, body)) = store.stored_settings().await.map_err(fail)? {
-                return Err(BootError(crate::service::config::stored_settings_refusal(
-                    key,
-                    &body,
-                    store.schema(),
-                )));
-            }
-            let accounts = match cfg.auth_mode {
-                AuthMode::None => None,
-                AuthMode::Tokens => {
-                    let accounts = Accounts::new(store.clone());
-                    accounts
-                        .load(&cfg.users, &cfg.tokens)
-                        .await
-                        .map_err(|e| BootError(scrub_text(&e.to_string())))?;
-                    Some(accounts)
-                }
-            };
-            phase("store open", &mut at);
-            let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
-            phase("vector schema", &mut at);
-            import_pg_sidecars(&store.state(), &vectors)
+    let url = cfg.database_url.clone();
+    let cache: AnyCache = match cfg.cache_driver {
+        CacheDriver::Memory => AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default())),
+        CacheDriver::None => AnyCache::Noop(NoopCache),
+    };
+    let cache = Arc::new(cache);
+    let store = crate::store::postgres::open_postgres_storage(PostgresOptions {
+        url,
+        schema: None,
+        cache: Some(Arc::clone(&cache)),
+        pool_max: Some(cfg.pg_pool_max as usize),
+    })
+    .await
+    .map_err(fail)?;
+    let accounts = match cfg.auth_mode {
+        AuthMode::None => None,
+        AuthMode::Tokens => {
+            let accounts = Accounts::new(store.clone());
+            accounts
+                .load(&cfg.users, &cfg.tokens)
                 .await
-                .map_err(fail)?;
-            phase("sidecar import", &mut at);
-            let binding = bind_state_store(
-                &dir,
-                AnyStateStore::Postgres(store.state()),
-                Some(AnyVectorStore::Postgres(vectors)),
-            );
-            let storage = Arc::new(store.storage());
-            let graphs = Arc::new(Graphs::new(store.clone()));
-            let ontology = cfg.profile_ids();
-            let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
-                tokio::spawn(async move {
-                    drop(binding);
-                    let _ = store.close().await;
-                    cache.close().await;
-                })
-            });
-            let booted =
-                assemble(cfg, opts, storage, Arc::clone(&graphs), accounts, closer).await?;
-            graphs
-                .record_default_ontology(&ontology)
-                .await
-                .map_err(fail)?;
-            Ok(booted)
+                .map_err(|e| BootError(scrub_text(&e.to_string())))?;
+            Some(accounts)
         }
-    }
+    };
+    phase("store open", &mut at);
+    let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
+    phase("vector schema", &mut at);
+    let binding = bind_state_store(
+        &dir,
+        AnyStateStore::Postgres(store.state()),
+        Some(AnyVectorStore::Postgres(vectors)),
+    );
+    let storage = Arc::new(store.storage());
+    let graphs = Arc::new(Graphs::new(store.clone()));
+    let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
+        tokio::spawn(async move {
+            drop(binding);
+            let _ = store.close().await;
+            cache.close().await;
+        })
+    });
+    assemble(cfg, opts, storage, graphs, accounts, closer).await
 }
 
 fn loopback(addr: &str) -> bool {
@@ -261,75 +220,34 @@ fn open_network(key: &str, addr: &str) -> BootError {
     ))
 }
 
-async fn listen_aclp(cfg: &Config, opts: &BootOpts, port: u16) -> Result<TcpListener, BootError> {
-    let aclp_port = match opts.aclp_port {
-        Some(p) => p,
-        None if cfg.aclp_listen_port.is_some() => cfg
-            .aclp_port()
-            .ok_or_else(|| fail("aclp_listen_port is out of range"))?,
-        None if port == 0 => 0,
-        None => port
-            .checked_add(1)
-            .ok_or_else(|| fail("set aclp_listen_port: listen_port has no next port"))?,
-    };
-    listen("127.0.0.1", aclp_port).await.map_err(|e| {
-        fail(format!(
-            "ACLP endpoint 127.0.0.1:{aclp_port} (aclp_listen_port): {e}"
-        ))
-    })
-}
-
-/// Serves HTTP, and ACLP when its listener is bound, as `auth` admits.
+/// Serves HTTP as `auth` admits.
 fn spawn_listeners<S, G>(
     auth: G,
     backend: ServiceBackend<S>,
     http: TcpListener,
-    aclp: Option<TcpListener>,
     cfg: &Config,
     rx: &watch::Receiver<bool>,
 ) -> Vec<JoinHandle<()>>
 where
     S: StorageLike + 'static,
     G: Auth,
-    G::Principal: Identity,
 {
     let server = Arc::new(Server::new(
         auth,
         Arc::new(backend),
         ServerCfg {
             policy: guard_policy_for(cfg),
-            ingest: crate::server::IngestLimits::of(cfg),
         },
     ));
     let mut stop = rx.clone();
-    let mut tasks = vec![tokio::spawn(serve(
+    vec![tokio::spawn(serve(
         http,
-        Arc::clone(&server),
+        server,
         async move {
             stopped(&mut stop).await;
         },
         cfg.http_max_connections as usize,
-    ))];
-    if let Some(listener) = aclp {
-        let mut stop = rx.clone();
-        let rpc: Arc<dyn Rpc> = server;
-        tasks.push(tokio::spawn(crate::server::aclp::serve(
-            listener,
-            rpc,
-            async move {
-                stopped(&mut stop).await;
-            },
-        )));
-    }
-    tasks
-}
-
-fn never_store_of(cfg: &Config) -> Result<Vec<NeverStoreRule>, BootError> {
-    let Some(path) = &cfg.never_store_patterns_path else {
-        return Ok(Vec::new());
-    };
-    let text = std::fs::read_to_string(path).map_err(fail)?;
-    parse_never_store(&text).map_err(fail)
+    ))]
 }
 
 fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError> {
@@ -360,18 +278,12 @@ async fn assemble(
         Some(e) => Some(Arc::clone(e)),
         None => embeddings_of(&cfg)?,
     };
-    let never_store = never_store_of(&cfg)?;
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
-    crate::service::ingest_log::set_clock(opts.clock.as_ref().map(|c| Arc::clone(&c.now)));
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
-    deps.profile_dir = crate::core::compat::home_dir(&env)
-        .as_deref()
-        .map(crate::service::profile::directory);
     deps.embeddings = embeddings.clone();
-    deps.never_store = never_store;
     deps.clock = clock.clone();
     let graphs = Arc::new(GraphServices::new(catalog, deps));
-    graphs.ensure_default_ontology(&cfg).await.map_err(fail)?;
+    graphs.ensure_default_ontology().await.map_err(fail)?;
     let svc: Arc<MemoryService<PostgresStorage>> = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
     svc.begin_warm();
     phase("service", &mut at);
@@ -381,37 +293,6 @@ async fn assemble(
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
     let listener = listen(&cfg.listen_address, port).await.map_err(fail)?;
     let addr = listener.local_addr().map_err(fail)?;
-    let aclp_listener = match accounts {
-        Some(_) => None,
-        None => Some(listen_aclp(&cfg, &opts, port).await?),
-    };
-    let aclp_addr = aclp_listener
-        .as_ref()
-        .map(TcpListener::local_addr)
-        .transpose()
-        .map_err(fail)?;
-    let metrics_listener = match env_value(&env, "BFM_METRICS_LISTEN") {
-        Some(a) if cfg.auth_mode == AuthMode::None && !loopback(&a) => {
-            return Err(open_network("BFM_METRICS_LISTEN", &a));
-        }
-        Some(a) => {
-            let l = TcpListener::bind(a.as_str())
-                .await
-                .map_err(|e| fail(format!("BFM_METRICS_LISTEN {a}: {e}")))?;
-            if cfg.auth_mode == AuthMode::None
-                && !l.local_addr().is_ok_and(|s| s.ip().is_loopback())
-            {
-                return Err(open_network("BFM_METRICS_LISTEN", &a));
-            }
-            Some(l)
-        }
-        None => None,
-    };
-    let metrics_addr = metrics_listener
-        .as_ref()
-        .map(TcpListener::local_addr)
-        .transpose()
-        .map_err(fail)?;
     phase("listen", &mut at);
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
@@ -420,57 +301,13 @@ async fn assemble(
         embeddings,
         clock,
         env,
-        worker: !opts.no_worker,
     };
     let (stop, rx) = watch::channel(false);
-    let metrics_auth = accounts.clone().map(|a| {
-        Arc::new(crate::server::metrics::AccountsMetricsAuth::new(a))
-            as Arc<dyn crate::server::metrics::MetricsAuthorizer>
-    });
-    let mut tasks = match accounts {
-        None => spawn_listeners(
-            LocalAuth::new(),
-            backend,
-            listener,
-            aclp_listener,
-            &cfg,
-            &rx,
-        ),
-        Some(accounts) => spawn_listeners(
-            TokenAuth::new(accounts),
-            backend,
-            listener,
-            aclp_listener,
-            &cfg,
-            &rx,
-        ),
+    let tasks = match accounts {
+        None => spawn_listeners(LocalAuth::new(), backend, listener, &cfg, &rx),
+        Some(accounts) => spawn_listeners(TokenAuth::new(accounts), backend, listener, &cfg, &rx),
     };
     let warm_namespaces = vec![DEFAULT_GRAPH.to_owned()];
-    if let Some(listener) = metrics_listener {
-        let mut rx = rx.clone();
-        let scrape_svc = Arc::clone(&svc);
-        tasks.push(tokio::spawn(crate::server::metrics::serve_metrics(
-            listener,
-            metrics_auth,
-            move || {
-                let svc = Arc::clone(&scrape_svc);
-                async move {
-                    svc.publish_queue_gauges().await;
-                    crate::core::metrics::render()
-                }
-            },
-            async move {
-                stopped(&mut rx).await;
-            },
-        )));
-    }
-    if !opts.quiet {
-        tasks.push(spawn_observability(
-            cfg.clone(),
-            !opts.container,
-            rx.clone(),
-        ));
-    }
     {
         let svc = Arc::clone(&svc);
         tokio::spawn(async move {
@@ -502,8 +339,6 @@ async fn assemble(
     });
     Ok(Booted {
         addr,
-        aclp_addr,
-        metrics_addr,
         stop,
         tasks,
         closer: Some(closer),
@@ -516,25 +351,6 @@ async fn stopped(rx: &mut watch::Receiver<bool>) {
             return;
         }
     }
-}
-
-fn spawn_observability(
-    cfg: Config,
-    scheduled: bool,
-    mut rx: watch::Receiver<bool>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let minutes = OBSERVABILITY_MINUTES;
-        boot_observe::pass(&cfg, scheduled).await;
-        let mut tick = tokio::time::interval(Duration::from_secs(minutes * 60));
-        tick.tick().await;
-        loop {
-            tokio::select! {
-                () = stopped(&mut rx) => return,
-                _ = tick.tick() => boot_observe::pass(&cfg, scheduled).await,
-            }
-        }
-    })
 }
 
 #[cfg(test)]
@@ -571,7 +387,6 @@ mod tests {
     async fn refusal(extra: serde_json::Value) -> String {
         let mut raw = serde_json::json!({
             "data_dir": "/nonexistent",
-            "storage_driver": "postgres",
             "database_url": "postgres://u@127.0.0.1:1/x",
             "listen_address": "0.0.0.0",
         });

@@ -12,7 +12,6 @@ use bfm_engine::core::access::{Access, GraphName, Permit, Read};
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::json::num;
 use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
-use bfm_engine::memory::recall::Surface;
 use bfm_engine::memory::service::{RecallIn, RecallOut, recall};
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::embeddings::vector_store::vector_store_for;
@@ -25,7 +24,6 @@ use bfm_engine::service::http::TransportFuture;
 use bfm_engine::service::service::{MemoryService, ServiceDeps};
 use bfm_engine::store::port::{MemoryPatch, StorageLike, StoreError};
 use bfm_engine::store::postgres::PostgresStorage;
-use bfm_engine::store::vectors::Owner;
 use bfm_tests::temp_dir;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
@@ -193,7 +191,7 @@ async fn seed(storage: &impl StorageLike, dir: &Path) {
             .expect("seed real scoped memories");
     }
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, Owner::Node, &space)
+    vector_store_for(dir, &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),
@@ -213,7 +211,7 @@ async fn service<S: StorageLike + 'static>(
         .await
         .expect("initialize memory storage");
     let raw = serde_json::from_str::<Value>(&serde_json::json!({
-        "data_dir": dir.to_string_lossy(), "storage_driver": "postgres", "database_url": "postgres://u@127.0.0.1:1/x", "listen_address": "127.0.0.1"
+        "data_dir": dir.to_string_lossy(), "database_url": "postgres://u@127.0.0.1:1/x", "listen_address": "127.0.0.1"
     }).to_string()).expect("service config JSON");
     let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");
     let mut deps = ServiceDeps::new(cfg, storage);
@@ -602,7 +600,7 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
 
 async fn restore_semantic_vector(dir: &Path, vector: Vec<f64>) {
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, Owner::Node, &space)
+    vector_store_for(dir, &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),
@@ -612,14 +610,14 @@ async fn restore_semantic_vector(dir: &Path, vector: Vec<f64>) {
         .expect("store the candidate vector");
 }
 
-fn on(surface: Option<Surface>) -> RecallIn {
+fn on(abstain: bool) -> RecallIn {
     let mut req = request("quartz gateway", None);
-    req.surface = surface;
+    req.abstain = abstain;
     req
 }
 
 #[tokio::test]
-async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() {
+async fn a_prompt_with_no_close_memory_injects_nothing_when_asked_to_abstain() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-far-");
     let storage = Arc::new(dir.storage());
@@ -628,10 +626,10 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
     restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
     svc.begin_warm();
     svc.warm(&["team".to_owned()]).await;
-    for surface in [Surface::Hook, Surface::Aclp] {
-        let out = recall(&svc, permit(), &on(Some(surface)))
+    {
+        let out = recall(&svc, permit(), &on(true))
             .await
-            .expect("prompt-time recall succeeds");
+            .expect("abstaining recall succeeds");
         let (similarity, floor) = out.abstained.expect("nothing close enough to inject");
         assert!(similarity < floor, "{similarity} vs {floor}");
         assert!((floor - 0.55).abs() < 1e-9);
@@ -639,8 +637,8 @@ async fn a_prompt_with_no_close_memory_injects_nothing_on_the_prompt_surfaces() 
         assert!(out.result.included_memories.is_empty());
         assert!(out.to_json().get("abstained").is_some());
     }
-    for surface in [Some(Surface::Mcp), None] {
-        let out = recall(&svc, permit(), &on(surface))
+    {
+        let out = recall(&svc, permit(), &on(false))
             .await
             .expect("explicit recall succeeds");
         assert!(out.abstained.is_none());
@@ -658,7 +656,7 @@ async fn a_prompt_with_a_close_memory_still_gets_context() {
     seed(storage.as_ref(), dir.path()).await;
     svc.begin_warm();
     svc.warm(&["team".to_owned()]).await;
-    let out = recall(&svc, permit(), &on(Some(Surface::Aclp)))
+    let out = recall(&svc, permit(), &on(true))
         .await
         .expect("prompt-time recall succeeds");
     assert!(out.abstained.is_none());
@@ -679,7 +677,7 @@ async fn a_recall_without_vector_evidence_never_abstains() {
     seed(storage.as_ref(), dir.path()).await;
     restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
     svc.begin_warm();
-    let out = recall(&svc, permit(), &on(Some(Surface::Hook)))
+    let out = recall(&svc, permit(), &on(true))
         .await
         .expect("cold recall succeeds");
     assert!(out.abstained.is_none());

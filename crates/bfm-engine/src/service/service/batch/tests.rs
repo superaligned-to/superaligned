@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::core::access::{
     Access, CatalogScopes, Grants, GraphName, Lifecycle, Permit, Scope, Scopes, Write,
@@ -11,58 +10,14 @@ use crate::store::postgres::PostgresStorage;
 use crate::store::testing::{TempDir, temp_dir};
 
 use super::*;
-use crate::service::audit::read_audit_tail;
 use crate::service::config::parse_config;
-use crate::service::embeddings::{
-    EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
-};
-use crate::service::http::TransportFuture;
-use crate::service::sanitize::never_store_rule;
 use crate::service::service::{Clock, ServiceDeps};
 
-struct CountingEmbeddings {
-    calls: AtomicUsize,
-}
-
-impl CountingEmbeddings {
-    fn new() -> Self {
-        Self {
-            calls: AtomicUsize::new(0),
-        }
-    }
-
-    fn call_count(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-}
-
-impl Embeddings for CountingEmbeddings {
-    fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
-        make_space("test-embed", 4.0, None).map_err(|e| EmbeddingError::malformed(e.to_string()))
-    }
-
-    fn embed<'a>(
-        &'a self,
-        texts: &'a [String],
-        _opts: EmbedOpts,
-    ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let vecs = texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect();
-        Box::pin(async move { Ok(vecs) })
-    }
-}
-
-fn open_service(
-    dir: &TempDir,
-    embeddings: Option<Arc<dyn Embeddings>>,
-    never_store: Vec<NeverStoreRule>,
-) -> MemoryService<PostgresStorage> {
+fn open_service(dir: &TempDir) -> MemoryService<PostgresStorage> {
     let raw = serde_json::json!({"data_dir": dir.path()});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
-    deps.embeddings = embeddings;
-    deps.never_store = never_store;
     deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
     MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -85,7 +40,7 @@ fn fault_code(fault: &Fault) -> Option<ServiceCode> {
 #[tokio::test]
 async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     let dir = temp_dir("bfm-batch-tx-");
-    let svc = open_service(&dir, None, Vec::new());
+    let svc = open_service(&dir);
     let access = Access::full("tester");
     let graph = GraphName::default();
 
@@ -162,7 +117,7 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
 #[tokio::test]
 async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key() {
     let dir = temp_dir("bfm-batch-cond-");
-    let svc = open_service(&dir, None, Vec::new());
+    let svc = open_service(&dir);
     let access = Access::full("tester");
     let graph = GraphName::default();
 
@@ -262,7 +217,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
 #[tokio::test]
 async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
     let dir = temp_dir("bfm-batch-intra-");
-    let svc = open_service(&dir, None, Vec::new());
+    let svc = open_service(&dir);
     let access = Access::full("tester");
     let graph = GraphName::default();
 
@@ -314,9 +269,9 @@ async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
 }
 
 #[tokio::test]
-async fn retraction_is_a_primitive_requiring_lifecycle_permit_and_recording_audit() {
+async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     let dir = temp_dir("bfm-batch-retract-");
-    let svc = open_service(&dir, None, Vec::new());
+    let svc = open_service(&dir);
     let access = Access::full("retractor");
     let graph = GraphName::default();
 
@@ -357,7 +312,7 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit_and_recording_audi
         .unwrap_err();
     assert_eq!(fault_code(&forbidden), Some(ServiceCode::Forbidden));
 
-    // Retracting with Lifecycle permit succeeds, sets Retracted lifecycle, and audits.
+    // Retracting with Lifecycle permit succeeds and sets Retracted lifecycle.
     let retract_out = svc
         .retract(lifecycle_permit(&access, &graph), &retract_op)
         .await
@@ -390,15 +345,6 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit_and_recording_audi
     );
     assert_eq!(stored.frontmatter.superseded_by(), None);
 
-    let audit = read_audit_tail(dir.path().to_str().unwrap(), 10)
-        .await
-        .unwrap();
-    assert!(
-        audit
-            .iter()
-            .any(|entry| entry.get("key").and_then(Value::as_str) == Some("memory.retract"))
-    );
-
     // Write-only token cannot retract.
     let write_only = Access {
         actor: Actor {
@@ -414,171 +360,45 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit_and_recording_audi
 }
 
 #[tokio::test]
-async fn credential_in_content_string_property_or_edge_is_refused_before_embedding() {
-    let dir = temp_dir("bfm-batch-cred-");
-    let emb = Arc::new(CountingEmbeddings::new());
-    let rule = never_store_rule("project_codename_secret").unwrap();
-    let svc = open_service(&dir, Some(emb.clone()), vec![rule]);
+async fn retracting_an_already_retracted_memory_is_a_replay() {
+    let dir = temp_dir("bfm-batch-replay-");
+    let svc = open_service(&dir);
     let access = Access::full("tester");
     let graph = GraphName::default();
-
-    // 1. Credential in content -> refused, 0 embedding calls.
-    let err = svc
-        .mutate_batch(
-            Some(write_permit(&access, &graph)),
-            None,
-            &MutationBatchRequest {
-                idempotency_key: None,
-                session_key: None,
-                operations: vec![BatchMutation::Write(BatchWriteOp::new(
-                    "key is sk-abcdefghij0123456789xy",
-                    "fact",
-                ))],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(fault_code(&err), Some(ServiceCode::BadRequest));
-    assert_eq!(emb.call_count(), 0);
-
-    // 2. Credential in structuredAttributes -> refused, 0 embedding calls.
-    let mut attr_cred = BatchWriteOp::new("clean content", "fact");
-    attr_cred.structured_attributes = Some(vec![(
-        "token".to_owned(),
-        "sk-ant-abcdefghij0123456789xy".to_owned(),
-    )]);
-    let err = svc
-        .mutate_batch(
-            Some(write_permit(&access, &graph)),
-            None,
-            &MutationBatchRequest {
-                idempotency_key: None,
-                session_key: None,
-                operations: vec![BatchMutation::Write(attr_cred)],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(fault_code(&err), Some(ServiceCode::BadRequest));
-    assert_eq!(emb.call_count(), 0);
-
-    // 3. Never-store rule in edge/relation property -> refused, 0 embedding calls.
-    let mut rel_rule = BatchWriteOp::new("clean content", "fact");
-    rel_rule.relations = vec![("related".to_owned(), "project_codename_secret".to_owned())];
-    let err = svc
-        .mutate_batch(
-            Some(write_permit(&access, &graph)),
-            None,
-            &MutationBatchRequest {
-                idempotency_key: None,
-                session_key: None,
-                operations: vec![BatchMutation::Write(rel_rule)],
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(fault_code(&err), Some(ServiceCode::BadRequest));
-    assert_eq!(emb.call_count(), 0);
-
-    // Edge properties helper also refuses credentials.
-    let policy = svc.ingest_policy().unwrap();
-    let mut props = Map::new();
-    props.insert(
-        "secret".to_owned(),
-        Value::String("postgres://user:hunter2@host/db".to_owned()),
-    );
-    assert!(screen_edge_for_batch("related", &props, &policy.never_store).is_err());
-}
-
-#[tokio::test]
-async fn correction_ledger_replay_and_burst_guards_hold_for_batch_callers() {
-    let dir = temp_dir("bfm-batch-burst-");
-    let svc = open_service(&dir, None, Vec::new());
-    let access = Access::full("tester");
-    let graph = GraphName::default();
-
-    // Write 11 memories in one batch.
-    let writes: Vec<BatchMutation> = (0..11)
-        .map(|i| BatchMutation::Write(BatchWriteOp::new(&format!("fact number {i}"), "fact")))
-        .collect();
     let written = svc
         .mutate_batch(
             Some(write_permit(&access, &graph)),
             None,
             &MutationBatchRequest {
                 idempotency_key: None,
-                session_key: Some("sess-burst".to_owned()),
-                operations: writes,
+                session_key: None,
+                operations: vec![BatchMutation::Write(BatchWriteOp::new("fact one", "fact"))],
             },
         )
         .await
         .unwrap();
-    let ids: Vec<String> = written
-        .results
-        .into_iter()
-        .map(|r| match r {
-            BatchOpResult::Written { id, .. } => id,
-            other => panic!("expected Written, got {other:?}"),
-        })
-        .collect();
-
-    // Retract 10 of them (up to CORRECTION_BURST_LIMIT) -> succeeds.
-    let ten_retracts: Vec<BatchMutation> = ids[..10]
-        .iter()
-        .map(|id| BatchMutation::Retract(BatchRetractOp::new(id, SupersessionCause::Correction)))
-        .collect();
-    let out_10 = svc
-        .mutate_batch(
-            None,
-            Some(lifecycle_permit(&access, &graph)),
-            &MutationBatchRequest {
-                idempotency_key: None,
-                session_key: Some("sess-burst".to_owned()),
-                operations: ten_retracts,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(out_10.results.len(), 10);
-
-    // Replaying the first retraction is guarded as a replay (does not hit burst limit).
-    let replay = svc
-        .retract(
-            lifecycle_permit(&access, &graph),
-            &BatchRetractOp {
-                target_id: ids[0].clone(),
-                cause: SupersessionCause::Correction,
-                reason: None,
-                session_key: Some("sess-burst".to_owned()),
-                trigger: None,
-            },
-        )
+    let id = match &written.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+    let op = BatchRetractOp::new(&id, SupersessionCause::Correction);
+    let first = svc
+        .retract(lifecycle_permit(&access, &graph), &op)
         .await
         .unwrap();
     assert_eq!(
-        replay.results,
+        first.results,
         vec![BatchOpResult::Retracted {
-            id: ids[0].clone(),
-            replay: true
+            id: id.clone(),
+            replay: false
         }]
     );
-
-    // Retracting the 11th memory exceeds CORRECTION_BURST_LIMIT and fails with RateLimited.
-    let burst_err = svc
-        .retract(
-            lifecycle_permit(&access, &graph),
-            &BatchRetractOp::new(&ids[10], SupersessionCause::Correction),
-        )
+    let again = svc
+        .retract(lifecycle_permit(&access, &graph), &op)
         .await
-        .unwrap_err();
-    assert_eq!(fault_code(&burst_err), Some(ServiceCode::RateLimited));
-
-    // And the 11th memory remains current because the batch rolled back.
-    let mem10 = svc
-        .storage
-        .get_memory_by_id(&ids[10], Some("default"))
-        .await
-        .unwrap()
         .unwrap();
-    assert!(is_current(&mem10.frontmatter, 1_780_272_000_000.0));
+    assert_eq!(
+        again.results,
+        vec![BatchOpResult::Retracted { id, replay: true }]
+    );
 }

@@ -298,3 +298,20 @@ pub fn fresh_dir(prefix: &str) -> PathBuf {
     }
     std::fs::canonicalize(&path).unwrap_or(path)
 }
+
+#[must_use]
+pub fn alias_node(
+    ns: &str,
+    entry: &crate::core::entity_alias::AliasEntry,
+) -> crate::core::graph::types::Node {
+    let mut properties = match serde_json::to_value(entry) {
+        Ok(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    properties.insert("namespace".to_owned(), ns.into());
+    crate::core::graph::types::Node {
+        kind: crate::store::postgres::ALIAS.to_owned(),
+        properties,
+        ..Default::default()
+    }
+}

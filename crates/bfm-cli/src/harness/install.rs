@@ -160,52 +160,112 @@ fn write_path(root: &Obj, path: &[&str], val: Value) -> Obj {
 }
 
 pub(crate) fn is_current_mcp_client(entry: &Value) -> bool {
-    let Some(fields) = entry.as_object() else {
+    let Some(f) = entry.as_object() else {
         return false;
     };
-    let command = fields.get("command").and_then(Value::as_str);
-    let args = fields.get("args").and_then(Value::as_array);
-    fields.get("type").and_then(Value::as_str) == Some("stdio")
-        && command.is_some_and(|command| {
-            matches!(
-                command.rsplit('/').next().unwrap_or(command),
-                "memory" | "bfm"
-            )
-        })
-        && args.is_some_and(|args| args.len() == 1 && args[0].as_str() == Some("mcp-bridge"))
+    let typed = f
+        .get("type")
+        .is_none_or(|t| matches!(t.as_str(), Some("stdio" | "local")));
+    let argv: Vec<&str> = match (f.get("command"), f.get("args")) {
+        (Some(Value::String(c)), Some(Value::Array(a))) => std::iter::once(c.as_str())
+            .chain(a.iter().filter_map(Value::as_str))
+            .collect(),
+        (Some(Value::Array(c)), None) => c.iter().filter_map(Value::as_str).collect(),
+        _ => return false,
+    };
+    typed
+        && matches!(argv.as_slice(), [cmd, "mcp-bridge"]
+            if matches!(cmd.rsplit('/').next().unwrap_or(cmd), "memory" | "bfm"))
+}
+
+pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
+    let (last, path) = key.split_last()?;
+    let mut o = doc;
+    for k in path {
+        o = o.get(*k)?.as_object()?;
+    }
+    o.get(*last)?.as_object()
+}
+
+fn slot(servers: &Obj, name: &str) -> String {
+    let free = |k: &str| servers.get(k).is_none_or(is_current_mcp_client);
+    if free(name) {
+        return name.to_owned();
+    }
+    let mut target = format!("{name}-local");
+    let mut n = 2;
+    while !free(&target) {
+        target = format!("{name}-local-{n}");
+        n += 1;
+    }
+    target
 }
 
 fn merge_mcp_servers(
-    existing: Option<&Map<String, Value>>,
-    incoming: &Map<String, Value>,
+    existing: Option<&Obj>,
+    incoming: &Obj,
+    key: &[&str],
 ) -> Result<Obj, InstallError> {
-    let Some(Value::Object(incoming_servers)) = incoming.get("mcpServers") else {
-        return fail("planned config has no mcpServers object to merge".to_owned());
+    let Some(incoming_servers) = servers_at(incoming, key) else {
+        return fail("planned config has no MCP servers object to merge".to_owned());
     };
     let mut servers: Obj = existing
-        .and_then(|o| o.get("mcpServers"))
-        .and_then(Value::as_object)
+        .and_then(|o| servers_at(o, key))
         .cloned()
         .unwrap_or_default();
     for (name, entry) in incoming_servers {
-        let mut target = name.clone();
-        if let Some(current) = servers.get(name)
-            && !is_current_mcp_client(current)
-        {
-            target = format!("{name}-local");
-            let mut suffix = 2;
-            while servers.contains_key(&target) {
-                target = format!("{name}-local-{suffix}");
-                suffix += 1;
-            }
-        }
-        servers.insert(target, entry.clone());
+        servers.insert(slot(&servers, name), entry.clone());
     }
     Ok(write_path(
         existing.unwrap_or(&Map::new()),
-        &["mcpServers"],
+        key,
         Value::Object(servers),
     ))
+}
+
+fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, InstallError> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return fail(format!("{path} exists but cannot be read ({e})")),
+    };
+    let bad = |e: String| {
+        InstallError(format!(
+            "{path} exists but is not valid TOML ({e}). Fix or move it before installing; overwriting it would lose its other settings."
+        ))
+    };
+    let mut doc: toml_edit::DocumentMut = raw
+        .parse()
+        .map_err(|e: toml_edit::TomlError| bad(e.to_string()))?;
+    let cur = bfm_engine::core::toml_json::parse(&raw).map_err(bad)?;
+    let mut servers = cur
+        .as_object()
+        .and_then(|o| servers_at(o, key))
+        .cloned()
+        .unwrap_or_default();
+    let inc = bfm_engine::core::toml_json::parse(incoming).map_err(InstallError)?;
+    let Some(add) = inc.as_object().and_then(|o| servers_at(o, key)) else {
+        return fail("planned config has no MCP servers table to merge".to_owned());
+    };
+    let mut t = doc.as_table_mut();
+    for k in key {
+        let mut fresh = toml_edit::Table::new();
+        fresh.set_implicit(true);
+        t = t
+            .entry(k)
+            .or_insert(toml_edit::Item::Table(fresh))
+            .as_table_mut()
+            .ok_or_else(|| InstallError(format!("{path}: {k} is not a table")))?;
+    }
+    for (name, entry) in add {
+        let target = slot(&servers, name);
+        let Some(item) = bfm_engine::core::toml_json::json_to_item(entry) else {
+            continue;
+        };
+        t.insert(&target, item);
+        servers.insert(target, entry.clone());
+    }
+    Ok(doc.to_string())
 }
 
 fn io_err(target: &str, e: std::io::Error) -> InstallError {
@@ -268,10 +328,18 @@ pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, St
 }
 
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
-    if t.merge == Merge::Replace {
-        write_atomic(&t.path, &t.contents, t.mode)?;
-        return Ok(None);
-    }
+    let key = match t.merge {
+        Merge::Replace => {
+            write_atomic(&t.path, &t.contents, t.mode)?;
+            return Ok(None);
+        }
+        Merge::Toml(key) => {
+            let out = merge_toml_mcp(&t.path, &t.contents, key)?;
+            write_atomic(&t.path, &out, t.mode)?;
+            return Ok(None);
+        }
+        Merge::Json(key) => key,
+    };
     let (existing, jsonc) = read_json_object(&t.path)?;
     let incoming = match serde_json::from_str::<Value>(&t.contents) {
         Ok(Value::Object(o)) => o,
@@ -282,10 +350,7 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
             ));
         }
     };
-    let merged = match t.merge {
-        Merge::JsonMergeMcp => merge_mcp_servers(existing.as_ref(), &incoming)?,
-        Merge::Replace => return fail(format!("invalid JSON merge for {}", t.path)),
-    };
+    let merged = merge_mcp_servers(existing.as_ref(), &incoming, key)?;
     let out = format!(
         "{}\n",
         serde_json::to_string_pretty(&Value::Object(merged)).unwrap_or_default()
@@ -381,8 +446,8 @@ mod tests {
             .collect(),
         );
         let incoming = mcp_config(vec![("memory", current)]);
-        let merged =
-            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
+        let merged = merge_mcp_servers(Some(&existing), &incoming, &["mcpServers"])
+            .unwrap_or_else(|error| panic!("{error}"));
         let servers = merged
             .get("mcpServers")
             .and_then(Value::as_object)
@@ -412,8 +477,8 @@ mod tests {
         let foreign = server_entry("/usr/bin/foreign", &["serve"]);
         let existing = mcp_config(vec![("memory", foreign.clone()), ("bfm", foreign.clone())]);
         let incoming = mcp_config(vec![("bfm", bridge("/opt/bin/bfm"))]);
-        let merged =
-            merge_mcp_servers(Some(&existing), &incoming).unwrap_or_else(|error| panic!("{error}"));
+        let merged = merge_mcp_servers(Some(&existing), &incoming, &["mcpServers"])
+            .unwrap_or_else(|error| panic!("{error}"));
         let servers = merged
             .get("mcpServers")
             .and_then(Value::as_object)
@@ -440,6 +505,31 @@ mod tests {
         fn s(&self) -> String {
             self.0.to_string_lossy().into_owned()
         }
+    }
+
+    #[test]
+    fn codex_toml_keeps_its_comments_and_a_foreign_bfm_server() {
+        let h = Home::new();
+        let p = format!("{}/config.toml", h.s());
+        let raw = "# mine\nmodel = \"o3\"\n\n[mcp_servers.bfm]\ncommand = \"/usr/bin/other\"\nargs = [\"serve\"]\n";
+        let _ = fs::write(&p, raw);
+        let inc = "[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n";
+        let out = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.starts_with("# mine\nmodel = \"o3\"\n"), "{out}");
+        let doc = bfm_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["mcp_servers"]["bfm"]["command"], "/usr/bin/other");
+        assert_eq!(doc["mcp_servers"]["bfm-local"]["command"], "/opt/bin/bfm");
+        let _ = fs::write(&p, &out);
+        let again = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(again, out, "a second install changes nothing");
+    }
+
+    #[test]
+    fn opencode_entries_are_recognised_as_the_bridge() {
+        let entry = serde_json::json!({"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]});
+        assert!(is_current_mcp_client(&entry));
+        let other = serde_json::json!({"type": "local", "command": ["npx", "x"]});
+        assert!(!is_current_mcp_client(&other));
     }
 
     #[test]

@@ -19,10 +19,9 @@ use crate::core::source::{MapSource, MemorySource};
 use crate::core::temporal::is_indexable;
 use crate::store::port::{StorageLike, StoreError};
 use crate::store::registry::vector_store_at;
-use crate::store::vectors::{AnyVectorStore, Owner, VectorError, VectorRow, check_vector};
+use crate::store::vectors::{AnyVectorStore, VectorError, VectorRow, check_vector};
 
 use super::read::check_deadline;
-use super::write::ensure_screened;
 use super::{MemoryService, NodeView};
 use crate::service::config::EmbeddingDriver;
 use crate::service::embeddings::vector_store::{
@@ -30,7 +29,6 @@ use crate::service::embeddings::vector_store::{
 };
 use crate::service::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings, space_id};
 use crate::service::fault::{Fault, ServiceCode};
-use crate::service::sanitize::{NeverStoreRule, screen_content};
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     fn vectors(&self) -> Result<Arc<AnyVectorStore>, Fault> {
@@ -100,7 +98,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )));
         }
         let row = VectorRow {
-            owner: Owner::Node,
             space_id: space.id.clone(),
             hash: None,
             memory_id: id.to_owned(),
@@ -139,7 +136,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let query = to_f32(query);
         check_vector(&query, space.dimensions)
             .map_err(|why| Fault::bad_request(format!("the query vector {why}")))?;
-        let hits = db.search(Owner::Node, space_id, &query, limit).await?;
+        let hits = db.search(space_id, &query, limit).await?;
         Ok(hits
             .into_iter()
             .map(|h| ScoredId {
@@ -319,8 +316,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        ensure_screened(screen_content(text, &policy.never_store))?;
         check_deadline(deadline)?;
         let nodes = self.visible_nodes(view, deadline).await?;
         let (nodes, map) = self.prepare_community(community, nodes).await?;
@@ -361,8 +356,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         deadline: tokio::time::Instant,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        screen_probe(probe, &policy.never_store)?;
         if let Probe::Text(_) = probe
             && self.embeddings.is_none()
         {
@@ -416,9 +409,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         deadline: tokio::time::Instant,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        ensure_screened(screen_content(query.text, &policy.never_store))?;
-        screen_probe(query.probe, &policy.never_store)?;
         if let Probe::Text(_) = query.probe
             && self.embeddings.is_none()
         {
@@ -636,12 +626,11 @@ async fn embed_query(
 async fn search_half(
     data_dir: &Path,
     embeddings: &dyn Embeddings,
-    owner: Owner,
     query: &[f64],
     limit: i64,
 ) -> VectorHalf {
     let space = embeddings.space().map_err(|e| e.to_string())?;
-    let hits = vector_store_for(data_dir, owner, &space)
+    let hits = vector_store_for(data_dir, &space)
         .search(query, limit.max(0) as usize)
         .await?;
     Ok(hits
@@ -809,37 +798,11 @@ pub async fn arm_one(
         return out;
     }
     let half = match embed_query(embeddings, text, semantic_deadline).await {
-        Ok(query) => search_half(data_dir, embeddings, Owner::Node, &query, limit).await,
+        Ok(query) => search_half(data_dir, embeddings, &query, limit).await,
         Err(e) => Err(e),
     };
     out.insert(text.to_owned(), half);
     out
-}
-
-pub(super) async fn arm_with_turns(
-    data_dir: &Path,
-    embeddings: &dyn Embeddings,
-    text: &str,
-    limit: i64,
-    semantic_deadline: Option<tokio::time::Instant>,
-) -> (HashMap<String, VectorHalf>, VectorHalf) {
-    if limit <= 0 {
-        return (HashMap::new(), Err("no query".to_owned()));
-    }
-    let query = match embed_query(embeddings, text, semantic_deadline).await {
-        Ok(q) => q,
-        Err(e) => return (HashMap::from([(text.to_owned(), Err(e.clone()))]), Err(e)),
-    };
-    let facts = search_half(data_dir, embeddings, Owner::Node, &query, limit).await;
-    let turns = search_half(data_dir, embeddings, Owner::Turn, &query, limit).await;
-    (HashMap::from([(text.to_owned(), facts)]), turns)
-}
-
-fn screen_probe(probe: Probe<'_>, rules: &[NeverStoreRule]) -> Result<(), Fault> {
-    match probe {
-        Probe::Text(text) => ensure_screened(screen_content(text, rules)),
-        Probe::Embedding { space, .. } => ensure_screened(screen_content(space, rules)),
-    }
 }
 
 #[cfg(test)]

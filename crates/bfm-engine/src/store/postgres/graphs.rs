@@ -6,20 +6,19 @@ use tokio::sync::Semaphore;
 
 use super::{
     BEGIN, Backend, COMMIT, LOCKED_RESERVE, Pool, PostgresStateStore, PostgresStorage,
-    PostgresStore, ROLLBACK, chunk, graph, store_error,
+    PostgresStore, ROLLBACK, chunk, store_error,
 };
 use crate::store::cache::AnyCache;
 use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
 
-const SELECT_GRAPHS: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
-const SELECT_GRAPH_ROW: &str = "select name, ontology, ontology_graph, ontology_revision, schemaless from graphs where name = $1";
+const SELECT_GRAPHS: &str = "select name, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
+const SELECT_GRAPH_ROW: &str =
+    "select name, ontology_graph, ontology_revision, schemaless from graphs where name = $1";
 const SELECT_GRAPH: &str = "select 1 from graphs where name = $1";
-const INSERT_GRAPH: &str = "insert into graphs(name, ontology, ontology_graph, ontology_revision, schemaless) values ($1, $2, $3, $4, $5) on conflict do nothing";
+const INSERT_GRAPH: &str = "insert into graphs(name, ontology_graph, ontology_revision, schemaless) values ($1, $2, $3, $4) on conflict do nothing";
 const DELETE_GRAPH: &str = "delete from graphs where name = $1";
 const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
-const RECORD_ONTOLOGY: &str =
-    "update graphs set ontology = $2 where name = $1 and ontology is null";
 const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
 
 fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
@@ -49,8 +48,7 @@ fn decode_binding(
 fn graph_of(row: &tokio_postgres::Row) -> Graph {
     Graph {
         name: row.get(0),
-        ontology: row.get(1),
-        ontology_ref: decode_binding(row.get(2), row.get(3), row.get(4)),
+        ontology_ref: decode_binding(row.get(1), row.get(2), row.get(3)),
     }
 }
 
@@ -93,7 +91,6 @@ pub(super) async fn open_store(
         .await
         .map_err(store_error)?;
     chunk::chunk_documents(migration.client(), &schema).await?;
-    graph::backfill(migration.client()).await?;
     migration.keep();
     drop(migration);
     let backend = Arc::new(Backend {
@@ -106,7 +103,6 @@ pub(super) async fn open_store(
         changes: crate::store::changes::ChangeLog::default(),
         ontology: std::sync::RwLock::new(None),
     });
-    backend.import_aliases().await?;
     Ok(PostgresStore {
         storage: PostgresStorage {
             backend: Arc::clone(&backend),
@@ -115,14 +111,11 @@ pub(super) async fn open_store(
     })
 }
 
-/// A catalog row. `ontology` lists the profile ids the graph resolved when it
-/// was created; `None` means none has been recorded yet. `ontology_ref` holds
-/// the tri-state graph ontology binding (pinned ontology graph+revision,
-/// schemaless, metamodel, or unset).
+/// A catalog row. `ontology_ref` holds the tri-state graph ontology binding
+/// (pinned ontology graph+revision, schemaless, metamodel, or unset).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graph {
     pub name: String,
-    pub ontology: Option<Vec<String>>,
     pub ontology_ref: GraphOntology,
 }
 
@@ -175,13 +168,8 @@ impl Graphs {
     ///
     /// Refuses an invalid name before any statement runs, and a name the
     /// catalog already lists.
-    pub async fn create_graph(
-        &self,
-        name: &str,
-        ontology: &[String],
-    ) -> Result<PostgresStore, StoreError> {
-        self.create_graph_with(name, ontology, &GraphOntology::Unset)
-            .await
+    pub async fn create_graph(&self, name: &str) -> Result<PostgresStore, StoreError> {
+        self.create_graph_with(name, &GraphOntology::Unset).await
     }
 
     /// Creates graph `name` with an explicit tri-state ontology binding recorded
@@ -189,7 +177,6 @@ impl Graphs {
     pub async fn create_graph_with(
         &self,
         name: &str,
-        ontology: &[String],
         binding: &GraphOntology,
     ) -> Result<PostgresStore, StoreError> {
         let schema = graph_schema(self.default.schema(), name)?;
@@ -201,10 +188,7 @@ impl Graphs {
             .transaction_result(|| async {
                 let client = backend.active_client()?;
                 let added = client
-                    .execute(
-                        INSERT_GRAPH,
-                        &[&name, &ontology, &onto_graph, &onto_rev, &schemaless],
-                    )
+                    .execute(INSERT_GRAPH, &[&name, &onto_graph, &onto_rev, &schemaless])
                     .await
                     .map_err(store_error)?;
                 if added == 0 {
@@ -291,20 +275,6 @@ impl Graphs {
                 Ok(true)
             })
             .await
-    }
-
-    /// Records the ontology graph `default` resolved, unless one is recorded:
-    /// that graph exists before anything resolves an ontology for it.
-    pub async fn record_default_ontology(&self, ontology: &[String]) -> Result<(), StoreError> {
-        self.default
-            .backend()
-            .work_client()
-            .await?
-            .client()
-            .execute(RECORD_ONTOLOGY, &[&DEFAULT_GRAPH, &ontology])
-            .await
-            .map_err(store_error)?;
-        Ok(())
     }
 
     /// Records the ontology binding on `default` when none is recorded yet.

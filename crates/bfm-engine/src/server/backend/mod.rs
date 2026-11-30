@@ -1,5 +1,3 @@
-mod admin;
-mod admin_views;
 pub mod agent;
 pub mod agent_conv;
 mod communities;
@@ -8,16 +6,12 @@ mod graph_projections;
 mod graphs;
 mod graphs_search;
 mod mcp;
-mod ops;
-mod worker_routes;
 
 use std::sync::Arc;
 
-use crate::core::access::CatalogScope;
 use crate::core::compat::Env;
-use crate::core::json::{obj, s};
 use crate::server::routes::Route;
-use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, Identity, McpCall, Out};
+use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
 use crate::service::config::Config;
 use crate::service::embeddings::Embeddings;
 use crate::service::fault::Fault;
@@ -32,7 +26,6 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub embeddings: Option<Arc<dyn Embeddings>>,
     pub clock: Clock,
     pub env: Env,
-    pub worker: bool,
 }
 
 impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
@@ -44,21 +37,7 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
             embeddings: self.embeddings.clone(),
             clock: self.clock.clone(),
             env: self.env.clone(),
-            worker: self.worker,
         }
-    }
-}
-
-impl<S: StorageLike + 'static> ServiceBackend<S> {
-    fn require_worker(&self, key: &str) -> Result<(), Fail> {
-        let needs_worker = matches!(key, "POST /v1/turns" | "POST /v1/ingest");
-        if self.worker || !needs_worker {
-            return Ok(());
-        }
-        Err(Fail::new(
-            503,
-            "worker not running: this server was started with --no-worker, so ingestion is off",
-        ))
     }
 }
 
@@ -81,11 +60,9 @@ pub fn fail_of(fault: &Fault) -> Fail {
 }
 
 /// Serves every principal: the engine needs only the permits a call's access
-/// yields, so each call but `GET /v1/me` is narrowed to the principal-free
-/// shape the handlers read.
-impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
-    for ServiceBackend<S>
-{
+/// yields, so each call is narrowed to the principal-free shape the handlers
+/// read.
+impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(self.svc.readiness())
     }
@@ -96,19 +73,6 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
-            if call.key == "GET /v1/me" {
-                let me = call.principal.me();
-                return Ok(Out::Json(obj(vec![
-                    ("id", s(me.id)),
-                    ("name", s(me.name)),
-                    ("kind", s(me.kind.as_str())),
-                    (
-                        "admin",
-                        Value::Bool(call.access.catalog.has(CatalogScope::Admin)),
-                    ),
-                ])));
-            }
-            self.require_worker(call.key)?;
             let call = &Call {
                 key: call.key,
                 id: call.id,
@@ -134,16 +98,7 @@ impl<S: StorageLike + 'static, P: Identity + Send + Sync + 'static> Backend<P>
             if let Some(r) = graph_algo::handle(self, call).await {
                 return r;
             }
-            if let Some(r) = worker_routes::handle(self, call).await {
-                return r;
-            }
             if let Some(r) = agent::handle(self, call).await {
-                return r;
-            }
-            if let Some(r) = admin::handle(self, call).await {
-                return r;
-            }
-            if let Some(r) = ops::handle(self, call).await {
                 return r;
             }
             Err(Fail::new(404, format!("no such route: {}", call.key)))

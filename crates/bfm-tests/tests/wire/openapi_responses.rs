@@ -148,7 +148,6 @@ async fn start() -> (bfm_engine::server::boot::Booted, bfm_tests::TempDir) {
     let dir = temp_dir("openapi-rec-");
     let cfg = json!({
         "data_dir": dir.path().to_string_lossy(),
-        "storage_driver": "postgres",
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
@@ -204,17 +203,6 @@ async fn real_responses_match_their_documented_schemas() {
         call(port, "GET", "/v1/health", None).await,
         &d,
     );
-    run("GET /v1/me", call(port, "GET", "/v1/me", None).await, &d);
-    run(
-        "GET /v1/diagnostics",
-        call(port, "GET", "/v1/diagnostics", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/settings",
-        call(port, "GET", "/v1/settings", None).await,
-        &d,
-    );
     let written = call(
         port,
         "POST",
@@ -243,80 +231,6 @@ async fn real_responses_match_their_documented_schemas() {
             Some(&json!({"prompt": "Which datastore?"})),
         )
         .await,
-        &d,
-    );
-    run(
-        "GET /v1/recalls",
-        call(port, "GET", "/v1/recalls", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/recalls",
-        call(port, "GET", "/v1/recalls?view=summary", None).await,
-        &d,
-    );
-    run(
-        "POST /v1/recalls/diagnoses",
-        call(
-            port,
-            "POST",
-            "/v1/recalls/diagnoses",
-            Some(&json!({"prompt": "Which datastore?"})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/turns",
-        call(
-            port,
-            "POST",
-            "/v1/turns",
-            Some(&json!({"sessionKey": "s1", "role": "user", "content": "we chose sqlite for the cache"})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/ingest",
-        call(
-            port,
-            "POST",
-            "/v1/ingest",
-            Some(&json!({"items": [
-                {"source": "bot", "kind": "turn", "externalId": "t1", "session": "s2", "payload": {"role": "user", "content": "Reset my password please"}},
-                {"source": "bot", "kind": "event", "externalId": "e1", "payload": {"text": "login"}},
-                {"source": "bot", "kind": "bogus", "payload": {}}
-            ]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/ingest",
-        call(
-            port,
-            "POST",
-            "/v1/ingest",
-            Some(&json!({"source": "bot", "kind": "event", "externalId": "e1", "payload": {"text": "login"}})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/ingest",
-        call(
-            port,
-            "POST",
-            "/v1/ingest",
-            Some(&json!({"source": "bot", "kind": "bogus", "payload": {}})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graph",
-        call(port, "GET", "/v1/graph", None).await,
         &d,
     );
 
@@ -469,97 +383,6 @@ async fn real_responses_match_their_documented_schemas() {
     )
     .await;
     assert_eq!(mem_written.status, 200, "{:?}", mem_written.body);
-    let mem_id = mem_written.body["results"][0]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("mem id: {:?}", mem_written.body))
-        .to_owned();
-    run(
-        "POST /v1/graphs/{graph}/aliases",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/aliases",
-            Some(&json!({"entries": [{"from": "amber_cache", "to": "amber", "verdict": "same"}]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/aliases",
-        call(port, "GET", "/v1/graphs/data_oapi/aliases", None).await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/source-turns",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/source-turns",
-            Some(&json!({
-                "observation_id": "obs-oapi-1",
-                "session_key": "sess-oapi",
-                "role": "user",
-                "text": "Amber cache runs on sqlite."
-            })),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/source-turns",
-        call(
-            port,
-            "GET",
-            "/v1/graphs/data_oapi/source-turns?ids=turn-obs-oapi-1",
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/source-turns/{id}",
-        call(
-            port,
-            "GET",
-            "/v1/graphs/data_oapi/source-turns/turn-obs-oapi-1",
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/nodes/{id}/recurrence",
-        call(
-            port,
-            "POST",
-            &format!("/v1/graphs/data_oapi/nodes/{mem_id}/recurrence"),
-            Some(&json!({})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/corrections/candidates",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/corrections/candidates",
-            Some(&json!({"query": "amber sqlite", "sessions": ["sess-oapi"]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/extraction/snapshot",
-        call(
-            port,
-            "GET",
-            "/v1/graphs/data_oapi/extraction/snapshot",
-            None,
-        )
-        .await,
-        &d,
-    );
     run(
         "POST /v1/graphs/{graph}/search/lexical",
         call(
@@ -792,24 +615,6 @@ async fn real_responses_match_their_documented_schemas() {
     );
     let _ = call(port, "DELETE", "/v1/graphs/onto_oapi", None).await;
 
-    let stream = {
-        let host = format!("127.0.0.1:{port}");
-        let lines = ["{\"source\":\"ci\",\"kind\":\"event\",\"externalId\":\"s-1\",\"payload\":{\"text\":\"a\"}}", "not json", "{\"source\":\"ci\",\"kind\":\"event\",\"externalId\":\"s-1\",\"payload\":{\"text\":\"a\"}}"]
-            .join("\n");
-        let spec = json!({"method": "POST", "target": "/v1/ingest/stream", "headers": [["Host", "{host}"], ["Content-Type", "application/x-ndjson"]], "body": lines});
-        parse(&exchange(port, wire(&spec, &host)).await, &host)
-    };
-    assert_eq!(stream.status, 200, "{}", stream.body);
-    let schema = &d["components"]["schemas"]["IngestStreamLine"];
-    let mut n = 0;
-    for line in stream.body.lines().filter(|l| !l.is_empty()) {
-        let v: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
-        check(&d, schema, &v, "POST /v1/ingest/stream", &mut problems);
-        n += 1;
-    }
-    assert!(n >= 4, "{}", stream.body);
-    covered.insert("POST /v1/ingest/stream".to_owned());
-
     let missing: Vec<&str> = ROUTES
         .iter()
         .map(|r| r.key)
@@ -863,25 +668,21 @@ fn every_example_matches_its_schema() {
     }
     assert!(seen >= 8, "only {seen} examples");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    for key in ["POST /v1/recalls", "POST /v1/turns", "POST /v1/ingest"] {
-        let (method, path) = key.split_once(' ').unwrap_or_else(|| panic!("{key}"));
-        let op = &d["paths"][path][method.to_lowercase()];
-        let has_req = op["requestBody"]["content"]["application/json"]
-            .get("example")
-            .is_some();
-        assert!(has_req, "{key} has no request example");
-    }
+    let has_req = d["paths"]["/v1/recalls"]["post"]["requestBody"]["content"]["application/json"]
+        .get("example")
+        .is_some();
+    assert!(has_req, "POST /v1/recalls has no request example");
 }
 
 #[test]
 fn the_checker_rejects_a_wrong_shape() {
     let d = doc();
-    let schema = &d["components"]["schemas"]["IngestResult"];
+    let schema = &d["components"]["schemas"]["GraphTraverseRequest"];
     let mut errs = Vec::new();
-    let bad = json!({"results": [{"index": "0", "status": "maybe"}], "accepted": 1});
+    let bad = json!({"max_hops": "2", "direction": "sideways"});
     check(&d, schema, &bad, "x", &mut errs);
     let text = errs.join("\n");
     assert!(text.contains("expected integer"), "{text}");
     assert!(text.contains("not in"), "{text}");
-    assert!(text.contains("missing duplicate"), "{text}");
+    assert!(text.contains("missing seeds"), "{text}");
 }

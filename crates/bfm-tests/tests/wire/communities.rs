@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("communities-");
     extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
-    extra["storage_driver"] = json!("postgres");
     extra["database_url"] = Value::String(dir.database_url());
     extra["embedding_driver"] = json!("none");
     extra["listen_address"] = json!("127.0.0.1");
@@ -28,7 +27,6 @@ async fn start(mut extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            quiet: true,
             ..BootOpts::default()
         },
     )
@@ -454,7 +452,7 @@ async fn community_routes_enforce_per_graph_scopes() {
 #[tokio::test]
 async fn community_quotas_and_cooperative_cancellation() {
     let dir = temp_dir("communities-quota-");
-    let raw = json!({"data_dir": dir.path(), "default_ontology": "none"});
+    let raw = json!({"data_dir": dir.path()});
     let cfg =
         parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e:?}"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));

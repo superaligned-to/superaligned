@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::store::locator::{path_to_locator, resolve_path};
-use crate::store::port::{LockFailed, StateStore, StateStoreKind, StoreError, TailRead};
+use crate::store::port::{StateStore, StateStoreKind, StoreError, TailRead};
 use crate::store::postgres::PostgresStateStore;
 pub use crate::store::postgres::detached;
 use crate::store::vectors::AnyVectorStore;
@@ -133,17 +133,6 @@ impl AnyStateStore {
     pub async fn projection_revision(&self) -> Result<Option<String>, StoreError> {
         match self {
             AnyStateStore::Postgres(store) => store.projection_revision().await,
-        }
-    }
-
-    pub async fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> T
-    where
-        T: Send + LockFailed,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = T> + Send,
-    {
-        match self {
-            AnyStateStore::Postgres(store) => store.with_lock(key, work).await,
         }
     }
 
@@ -359,19 +348,6 @@ pub async fn append_state_file(target: &Path, body: &str) -> Result<(), StoreErr
         .append(&key, body)
         .await
         .map_err(|error| access_error(store.kind(), error))
-}
-
-/// Serializes read/modify/write work for one target behind the backend's lock.
-pub async fn with_state_lock<T, F, Fut>(target: &Path, work: F) -> T
-where
-    F: FnOnce() -> Fut + Send,
-    Fut: Future<Output = T> + Send,
-    T: Send + LockFailed,
-{
-    match state_resource(target) {
-        Ok((store, key)) => store.with_lock(&key, work).await,
-        Err(err) => T::lock_failed(err),
-    }
 }
 
 pub async fn with_state_lock_result<T, F, Fut>(target: &Path, work: F) -> Result<T, StoreError>

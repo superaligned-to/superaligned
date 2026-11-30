@@ -725,17 +725,7 @@ async fn timed_embed(
     texts: &[String],
     opts: EmbedOpts,
 ) -> Result<Vec<Vec<f64>>, EmbeddingError> {
-    let started = std::time::Instant::now();
-    let out = inner.embed(texts, opts).await;
-    crate::core::metrics::observe(
-        "bfm_embedding_duration_seconds",
-        &[],
-        started.elapsed().as_secs_f64(),
-    );
-    if out.is_err() {
-        crate::core::metrics::add("bfm_embedding_errors_total", &[], 1.0);
-    }
-    out
+    inner.embed(texts, opts).await
 }
 
 impl Embeddings for CachedEmbeddings {
@@ -759,10 +749,8 @@ impl Embeddings for CachedEmbeddings {
                 .unwrap_or_else(|p| p.into_inner())
                 .get(&key)
             {
-                crate::core::metrics::add("bfm_embedding_cache_hits_total", &[], 1.0);
                 return Ok(vec![hit]);
             }
-            crate::core::metrics::add("bfm_embedding_cache_misses_total", &[], 1.0);
             let out = timed_embed(self.inner.as_ref(), texts, opts).await?;
             if let [vector] = out.as_slice() {
                 self.cache

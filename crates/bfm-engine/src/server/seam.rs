@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::core::access::{
-    Access, Admin, CatalogPermit, Denied, GraphName, Need as Scoped, Permit, UserKind,
+    Access, Admin, CatalogPermit, Denied, GraphName, Need as Scoped, Permit,
 };
 use crate::service::agent_identity::AgentIdentity;
 use serde_json::Value;
@@ -114,19 +114,6 @@ pub struct McpCall<'a, P = ()> {
     pub graph: &'a GraphName,
     pub agent: Option<&'a AgentIdentity>,
     pub rpc: &'a Value,
-}
-
-/// Who an admitted principal is, as `GET /v1/me` reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Me<'a> {
-    pub id: &'a str,
-    pub name: &'a str,
-    pub kind: UserKind,
-}
-
-/// A principal that names the account it was admitted as.
-pub trait Identity {
-    fn me(&self) -> Me<'_>;
 }
 
 /// Executes admitted `/v1` and `/mcp` requests for one principal type.

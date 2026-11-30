@@ -1,7 +1,7 @@
-//! The ingest log and the recall log are streams of one line per row. A body
-//! written whole is split back into rows when a store opens, a slice at a time.
+//! The recall log is a stream of one line per row. A body written whole is
+//! split back into rows when a store opens, a slice at a time.
 
-pub const CHUNKED: [&str; 2] = ["/ingest-log.jsonl", "/recall-log.jsonl"];
+pub const CHUNKED: [&str; 1] = ["/recall-log.jsonl"];
 
 pub const SLICE: usize = 8 * 1024 * 1024;
 pub const BATCH_ROWS: usize = 2_000;
@@ -71,10 +71,9 @@ mod tests {
     }
 
     #[test]
-    fn only_ingest_log_and_recall_log_keys_are_chunked() {
-        assert!(is_chunked("team/ingest-log.jsonl"));
+    fn only_recall_log_keys_are_chunked() {
         assert!(is_chunked("a/recall-log.jsonl"));
         assert!(!is_chunked("team/aliases.jsonl"));
-        assert!(!is_chunked("team/ingest-log-dropped.json"));
+        assert!(!is_chunked("team/recall-log-dropped.json"));
     }
 }

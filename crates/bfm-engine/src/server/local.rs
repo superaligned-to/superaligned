@@ -1,10 +1,10 @@
 //! The local auth: every request on the loopback service is the local operator.
 
-use crate::core::access::{Access, LOCAL, UserKind};
+use crate::core::access::{Access, LOCAL};
 
 use crate::server::pipeline::Head;
 use crate::server::reply::Reply;
-use crate::server::seam::{Admitted, Auth, Fut, Identity, Me};
+use crate::server::seam::{Admitted, Auth, Fut};
 use crate::server::transport::ParsedUrl;
 
 /// Admits every protected request as the local operator, with every scope on
@@ -16,16 +16,6 @@ impl LocalAuth {
     #[must_use]
     pub fn new() -> Self {
         Self
-    }
-}
-
-impl Identity for () {
-    fn me(&self) -> Me<'_> {
-        Me {
-            id: LOCAL,
-            name: LOCAL,
-            kind: UserKind::User,
-        }
     }
 }
 

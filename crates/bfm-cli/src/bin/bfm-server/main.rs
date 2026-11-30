@@ -4,7 +4,7 @@
 use bfm_engine::core::compat::{Env, env_value, process_env};
 use bfm_engine::server::boot::{BootOpts, boot, runtime};
 use bfm_engine::service::config::{
-    ADMIN_TOKEN_ENV, Config, default_home, env_config, parse_config,
+    ADMIN_TOKEN_ENV, Config, default_home, env_config, parse_config, require_database_url,
 };
 
 mod probe;
@@ -16,11 +16,6 @@ fn trimmed(env: &Env, name: &str) -> Option<String> {
 }
 
 fn config_of(env: &Env) -> Result<Config, String> {
-    if let Some(driver) = trimmed(env, "BFM_STORAGE_DRIVER").filter(|d| d != "postgres") {
-        return Err(format!(
-            "bfm-server runs on Postgres only: BFM_STORAGE_DRIVER \"{driver}\" is not supported, set BFM_DATABASE_URL and drop BFM_STORAGE_DRIVER"
-        ));
-    }
     if let Some(addr) = trimmed(env, "BFM_LISTEN_ADDRESS")
         && addr.parse::<std::net::IpAddr>().is_err()
     {
@@ -52,12 +47,9 @@ fn config_of(env: &Env) -> Result<Config, String> {
         ));
     }
     let data_dir = trimmed(env, "BFM_DATA_DIR").unwrap_or_else(|| "/data".to_owned());
-    parse_config(
-        &env_config(env, &data_dir, "postgres"),
-        env,
-        &default_home(),
-    )
-    .map_err(|e| e.text().to_owned())
+    parse_config(&env_config(env, &data_dir), env, &default_home())
+        .and_then(require_database_url)
+        .map_err(|e| e.text().to_owned())
 }
 
 fn run() -> Result<(), String> {
@@ -68,7 +60,6 @@ fn run() -> Result<(), String> {
         let booted = boot(
             cfg,
             BootOpts {
-                container: true,
                 env: Some(env),
                 ..BootOpts::default()
             },
@@ -103,23 +94,16 @@ mod tests {
     use bfm_engine::core::compat::env_of;
     use bfm_engine::server::transport::{guard_policy_for, host_refusal};
 
-    use bfm_engine::service::config::{AuthMode, StorageDriver};
+    use bfm_engine::service::config::AuthMode;
 
     use super::*;
 
     const URL: (&str, &str) = ("BFM_DATABASE_URL", "postgres://u:p@db/bfm");
 
     #[test]
-    fn a_padded_storage_driver_is_accepted() {
-        let cfg = config_of(&env_of([URL, ("BFM_STORAGE_DRIVER", " postgres ")]))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cfg.storage_driver, StorageDriver::Postgres);
-    }
-
-    #[test]
     fn the_database_url_alone_is_a_config() {
         let cfg = config_of(&env_of([URL])).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cfg.storage_driver, StorageDriver::Postgres);
+        assert_eq!(cfg.database_url, URL.1);
         assert_eq!(cfg.listen_address, "0.0.0.0");
         assert_eq!(cfg.listen_port, 8787);
     }
@@ -127,14 +111,6 @@ mod tests {
     #[test]
     fn a_missing_database_url_is_refused() {
         assert!(config_of(&Env::new()).is_err());
-    }
-
-    #[test]
-    fn embedded_postgres_is_refused() {
-        let e = config_of(&env_of([URL, ("BFM_STORAGE_DRIVER", "postgres-embedded")]))
-            .err()
-            .unwrap_or_default();
-        assert!(e.contains("Postgres only"), "{e}");
     }
 
     #[test]

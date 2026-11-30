@@ -140,7 +140,6 @@ impl Budget {
 /// One graph's projections: its own lock, its own refresh flag, and its share
 /// of the [`Budget`].
 pub struct Projections {
-    graph: String,
     held: Mutex<Held>,
     busy: AtomicBool,
     bytes: AtomicU64,
@@ -151,9 +150,8 @@ pub struct Projections {
 
 impl Projections {
     #[must_use]
-    pub fn new(graph: &str, vocab: Arc<Vocabulary>, budget: Arc<Budget>) -> Arc<Self> {
+    pub fn new(vocab: Arc<Vocabulary>, budget: Arc<Budget>) -> Arc<Self> {
         let own = Arc::new(Self {
-            graph: graph.to_owned(),
             held: Mutex::default(),
             busy: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
@@ -221,12 +219,6 @@ impl Projections {
                 .then(|| storage.memory_changes(from, to))
                 .flatten()
         });
-        let built = std::time::Instant::now();
-        let kind = if matches!((&prev, &changes), (Some(_), Some(_))) {
-            "delta"
-        } else {
-            "full"
-        };
         let mut p = match (prev, changes) {
             (Some(prev), Some(ids)) => {
                 let mut p = patched(storage, read, prev, &ids, self.vocab.clone()).await?;
@@ -257,16 +249,6 @@ impl Projections {
         };
         p.bytes = weigh(&p);
         let p = Arc::new(p);
-        let graph = self.graph.as_str();
-        let labels = [("graph", graph), ("kind", kind)];
-        crate::core::metrics::add("bfm_projection_builds_total", &labels, 1.0);
-        crate::core::metrics::observe(
-            "bfm_projection_build_duration_seconds",
-            &labels,
-            built.elapsed().as_secs_f64(),
-        );
-        let n: usize = read.iter().map(|ns| p.snap.memories(ns).len()).sum();
-        crate::core::metrics::set("bfm_memories", &[("graph", graph)], n as f64);
         let warm = p.clone();
         tokio::task::spawn_blocking(move || {
             let _ = warm.entity_index();
@@ -537,17 +519,13 @@ mod tests {
     use tokio::sync::{Notify, watch};
 
     use super::*;
-    use crate::service::entity_alias::append_alias_entries;
     use crate::service::test_support::temp_dir;
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
     const LIMIT: Duration = Duration::from_secs(30);
 
     fn vocab() -> Arc<Vocabulary> {
-        Arc::new(
-            crate::service::profile::compile(crate::service::profile::default_profile())
-                .unwrap_or_else(|e| panic!("{e}")),
-        )
+        Arc::new(crate::service::ontology::default_ontology().vocab.clone())
     }
 
     fn mem(id: &str, ns: &str, content: &str, entity: &str) -> MemoryWrite {
@@ -578,8 +556,8 @@ mod tests {
         Arc::new(Budget::new(u64::MAX))
     }
 
-    fn graph(name: &str, budget: &Arc<Budget>) -> Arc<Projections> {
-        Projections::new(name, vocab(), Arc::clone(budget))
+    fn graph(budget: &Arc<Budget>) -> Arc<Projections> {
+        Projections::new(vocab(), Arc::clone(budget))
     }
 
     async fn kept(g: &Projections) -> Vec<Arc<Projection>> {
@@ -656,7 +634,7 @@ mod tests {
             .write_memory(mem("mem-0000003a", "team", "alpha", "svc"))
             .await);
         let budget = roomy();
-        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let (a, b) = (graph(&budget), graph(&budget));
         let build = {
             let (a, slow, dir) = (a.clone(), slow.clone(), a_dir.path().to_owned());
             tokio::spawn(async move { a.get(&*slow, &dir, &["team".to_owned()]).await })
@@ -685,11 +663,9 @@ mod tests {
                 .write_memory(mem(&format!("mem-0000004{i}"), "team", "alpha", "svc"))
                 .await);
         }
-        let unit = proj(&graph("probe", &roomy()), &sts[0], dirs[0].path())
-            .await
-            .bytes;
+        let unit = proj(&graph(&roomy()), &sts[0], dirs[0].path()).await.bytes;
         let budget = Arc::new(Budget::new(unit * 5 / 2));
-        let [a, b, c] = ["a", "b", "c"].map(|name| graph(name, &budget));
+        let [a, b, c] = [(); 3].map(|()| graph(&budget));
         let first_a = proj(&a, &sts[0], dirs[0].path()).await;
         let first_b = proj(&b, &sts[1], dirs[1].path()).await;
         assert_eq!((first_a.bytes, first_b.bytes), (unit, unit));
@@ -720,11 +696,9 @@ mod tests {
                 .write_memory(mem(&format!("mem-0000009{i}"), "team", "alpha", "svc"))
                 .await);
         }
-        let unit = proj(&graph("probe", &roomy()), &sts[0], dirs[0].path())
-            .await
-            .bytes;
+        let unit = proj(&graph(&roomy()), &sts[0], dirs[0].path()).await.bytes;
         let budget = Arc::new(Budget::new(unit * 5 / 2));
-        let [a, b, c] = ["a", "b", "c"].map(|name| graph(name, &budget));
+        let [a, b, c] = [(); 3].map(|()| graph(&budget));
         proj(&a, &sts[0], dirs[0].path()).await;
         proj(&b, &sts[1], dirs[1].path()).await;
         let mut patch = MemoryPatch::new();
@@ -754,7 +728,7 @@ mod tests {
             .write_memory(mem("mem-0000005b", "team", "beta", "svc"))
             .await);
         let budget = Arc::new(Budget::new(1));
-        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let (a, b) = (graph(&budget), graph(&budget));
         let first = proj(&a, &st_a, a_dir.path()).await;
         assert!(first.bytes > 1);
         assert!(Arc::ptr_eq(&first, &proj(&a, &st_a, a_dir.path()).await));
@@ -780,7 +754,7 @@ mod tests {
             .write_memory(mem("mem-0000008b", "team", "beta", "svc"))
             .await);
         let budget = Arc::new(Budget::new(1));
-        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let (a, b) = (graph(&budget), graph(&budget));
         proj(&b, &slow.inner, b_dir.path()).await;
         ok(slow
             .inner
@@ -817,7 +791,7 @@ mod tests {
         let slow = Gated::new(a_dir.storage());
         let st = b_dir.storage();
         let budget = roomy();
-        let (a, b) = (graph("a", &budget), graph("b", &budget));
+        let (a, b) = (graph(&budget), graph(&budget));
         proj(&a, &slow.inner, a_dir.path()).await;
         let first = proj(&b, &st, b_dir.path()).await;
         ok(slow
@@ -840,33 +814,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn builds_and_the_memory_gauge_carry_the_graph_label() {
-        let dir = temp_dir("memory-projection-");
-        let st = dir.storage();
-        ok(st
-            .write_memory(mem("mem-0000007a", "team", "alpha", "svc"))
-            .await);
-        let name = format!("g{}", uuid::Uuid::new_v4().simple());
-        let p = graph(&name, &roomy());
-        proj(&p, &st, dir.path()).await;
-        ok(st
-            .write_memory(mem("mem-0000007b", "team", "beta", "svc"))
-            .await);
-        proj(&p, &st, dir.path()).await;
-        let text = crate::core::metrics::render();
-        for line in [
-            format!("bfm_projection_builds_total{{graph=\"{name}\",kind=\"full\"}} 1"),
-            format!("bfm_projection_builds_total{{graph=\"{name}\",kind=\"delta\"}} 1"),
-            format!(
-                "bfm_projection_build_duration_seconds_count{{graph=\"{name}\",kind=\"full\"}} 1"
-            ),
-            format!("bfm_memories{{graph=\"{name}\"}} 2"),
-        ] {
-            assert!(text.lines().any(|l| l == line), "{line} not in:\n{text}");
-        }
-    }
-
-    #[tokio::test]
     async fn every_memory_change_rebuilds_and_use_counters_do_not() {
         let dir = temp_dir("memory-projection-");
         let st = dir.storage();
@@ -876,7 +823,7 @@ mod tests {
         ok(st
             .write_memory(mem("mem-0000000b", "team", "beta", "svc"))
             .await);
-        let p = graph("default", &roomy());
+        let p = graph(&roomy());
         let first = proj(&p, &st, dir.path()).await;
         assert!(Arc::ptr_eq(&first, &proj(&p, &st, dir.path()).await));
 
@@ -915,7 +862,7 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let p = graph("default", &roomy());
+        let p = graph(&roomy());
         let before = proj(&p, &st, dir.path()).await;
         let merge = AliasEntry {
             from: "svc-a".to_owned(),
@@ -924,7 +871,7 @@ mod tests {
             at: AT.to_owned(),
             reason: None,
         };
-        append_alias_entries(dir.path(), "team", &[merge])
+        st.add_node(crate::store::testing::alias_node("team", &merge))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let after = proj(&p, &st, dir.path()).await;
@@ -937,7 +884,7 @@ mod tests {
     async fn a_refresh_rebuilds_the_sets_holding_the_namespace() {
         let dir = temp_dir("memory-projection-");
         let st = dir.storage();
-        let p = graph("default", &roomy());
+        let p = graph(&roomy());
         let empty = proj(&p, &st, dir.path()).await;
         st.write_memory(mem("mem-0000002a", "team", "delta", "svc"))
             .await
@@ -1015,7 +962,7 @@ mod tests {
                 .await);
         }
         let read = vec!["scratch:me".to_owned(), "team".to_owned()];
-        let p = graph("default", &roomy());
+        let p = graph(&roomy());
         let first = p
             .get(&st, dir.path(), &read)
             .await

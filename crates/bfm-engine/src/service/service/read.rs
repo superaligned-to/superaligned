@@ -8,18 +8,16 @@ use crate::core::json::num;
 use crate::core::pagination::PageRequest;
 use crate::core::search::community::CommunityMode;
 use crate::core::search::nodes::{
-    Cmp, Condition, is_visible, matches as node_matches, order as node_order,
+    Condition, is_visible, matches as node_matches, order as node_order,
 };
 use serde_json::Value;
 
 use crate::store::port::StorageLike;
 
 use crate::service::fault::Fault;
-use crate::service::sanitize::{screen_content, screen_value};
 
 use super::MemoryService;
 use super::vectors::CommunityRetrieval;
-use super::write::ensure_screened;
 
 #[derive(Clone, Debug)]
 pub struct ListRequest {
@@ -155,35 +153,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<NodeQueryOutcome, Fault> {
         self.check_graph(p)?;
-        let policy = self.ingest_policy()?;
-        if let Some(kind) = &query.kind {
-            ensure_screened(screen_content(kind, &policy.never_store))?;
-        }
-        if let Some((by, _)) = &query.order_by {
-            ensure_screened(screen_content(by, &policy.never_store))?;
-        }
-        for cond in &query.conditions {
-            ensure_screened(screen_content(&cond.path, &policy.never_store))?;
-            for cmp in &cond.cmps {
-                match cmp {
-                    Cmp::Eq(v)
-                    | Cmp::Ne(v)
-                    | Cmp::Gt(v)
-                    | Cmp::Gte(v)
-                    | Cmp::Lt(v)
-                    | Cmp::Lte(v) => ensure_screened(screen_value(v, &policy.never_store))?,
-                    Cmp::In(items) => {
-                        for item in items {
-                            ensure_screened(screen_value(item, &policy.never_store))?;
-                        }
-                    }
-                    Cmp::Prefix(prefix) => {
-                        ensure_screened(screen_content(prefix, &policy.never_store))?;
-                    }
-                    Cmp::Exists(_) => {}
-                }
-            }
-        }
         let nodes = self.visible_nodes(view, deadline).await?;
         let (nodes, map) = self
             .prepare_community(query.community.as_ref(), nodes)

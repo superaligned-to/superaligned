@@ -103,7 +103,7 @@ pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
     (!lingering(c)).then(|| {
         format!(
-            "BFM starts when you log in; run `bfm service install --boot` (loginctl enable-linger {}) to start it at boot",
+            "BFM starts when you log in; run `loginctl enable-linger {}` to start it at boot",
             c.user
         )
     })
@@ -116,26 +116,7 @@ fn listening(cfg: &Config) -> String {
     )
 }
 
-fn enable_linger<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
-    let done = (c.run)("loginctl", &["enable-linger", &c.user]);
-
-    if done.status == Some(0) {
-        return Ok(());
-    }
-
-    Err(format!(
-        "loginctl enable-linger {} failed: {}",
-        c.user,
-        done.stderr.trim()
-    ))
-}
-
-async fn install<O: Ops>(
-    cfg: &Config,
-    config_path: &str,
-    boot: bool,
-    c: &Linux<'_, O>,
-) -> CommandResult {
+async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
     let target = std::path::absolute(config_path)
         .unwrap_or_else(|_| config_path.into())
         .to_string_lossy()
@@ -177,14 +158,7 @@ async fn install<O: Ops>(
         format!("log: {log_path}"),
     ];
 
-    if boot {
-        match enable_linger(c) {
-            Ok(()) => out.push("BFM now starts at boot, before anyone logs in".to_owned()),
-            Err(e) => return res(1, out, vec![e]),
-        }
-    } else {
-        out.extend(linger_note(c));
-    }
+    out.extend(linger_note(c));
 
     if health == Health::Answering {
         out.push(listening(cfg));
@@ -293,12 +267,11 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 pub async fn run<O: Ops>(
     cfg: &Config,
     sub: Option<&str>,
-    boot: bool,
     config_path: &str,
     c: &Linux<'_, O>,
 ) -> Option<CommandResult> {
     Some(match sub {
-        Some("install") => install(cfg, config_path, boot, c).await,
+        Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c),
         Some("restart") => restart(cfg, c).await,
         Some("status") => status(cfg, c).await,
@@ -364,11 +337,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn install_boot_enables_linger_instead_of_printing_the_note() {
+    async fn install_without_linger_says_bfm_starts_at_login() {
         let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
         let home = home.to_string_lossy().into_owned();
         let raw = bfm_engine::core::toml_json::parse(&format!(
-            "storage_driver = \"postgres\"\ndatabase_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\ndata_dir = \"{home}/data\"\n"
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\ndata_dir = \"{home}/data\"\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
         let cfg = bfm_engine::service::config::parse_config(
@@ -396,21 +369,20 @@ mod tests {
             run: &fake,
             ops: &Quiet,
         };
-        let r = super::run(&cfg, Some("install"), true, "/x.toml", &c).await;
+        let r = super::run(&cfg, Some("install"), "/x.toml", &c).await;
         let r = r.unwrap_or_else(|| panic!("install is a known command"));
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
         assert!(
-            calls.iter().any(|l| l == "loginctl enable-linger rob"),
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user enable bfm.service"),
             "{calls:?}"
         );
         assert!(
-            r.out.iter().any(|l| l.contains("starts at boot")),
-            "{:?}",
             r.out
-        );
-        assert!(
-            !r.out.iter().any(|l| l.contains("starts when you log in")),
+                .iter()
+                .any(|l| l.contains("starts when you log in") && l.contains("enable-linger rob")),
             "{:?}",
             r.out
         );

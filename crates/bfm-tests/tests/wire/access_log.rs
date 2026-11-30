@@ -134,21 +134,5 @@ async fn every_request_logs_one_access_line_with_its_id() {
     assert_eq!(acc.len(), 1);
     assert_eq!(acc[0]["status"], 500);
 
-    let spec = serde_json::json!({
-        "method": "POST", "target": "/v1/ingest/stream",
-        "headers": [["Host", &host], ["Content-Type", "application/x-ndjson"], ["x-request-id", "s-1"]],
-        "body": "{\"content\":\"x\"}\n"
-    });
-    let res = send(spec).await;
-    assert_eq!(
-        res.headers.get("x-request-id").map(String::as_str),
-        Some("s-1")
-    );
-    let lines = take();
-    let acc = reqs(&lines);
-    assert_eq!(acc.len(), 1);
-    assert_eq!(acc[0]["route"], "POST /v1/ingest/stream");
-    assert_eq!(acc[0]["request_id"], "s-1");
-
     log::set_sink(None);
 }

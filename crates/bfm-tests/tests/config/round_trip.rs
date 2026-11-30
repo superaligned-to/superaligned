@@ -84,11 +84,7 @@ fn a_rust_written_config_reads_back_identically() {
     let empty = Env::new();
     let raw = serde_json::from_str::<Value>(
         r#"{
-            "default_ontology": "org",
-            "profiles": ["coding", "product"],
             "listen_port": "9090",
-            "backup_pg_dump": "off",
-            "storage_driver": "postgres",
             "database_url": "postgres://user@host/db"
         }"#,
     )

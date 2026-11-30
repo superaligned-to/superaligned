@@ -1,6 +1,5 @@
-//! Atomic conditional mutation batch with validation, never-store screening,
-//! idempotency, deterministic dedup/supersession, retraction, and correction
-//! ledger guards.
+//! Atomic conditional mutation batch with validation,
+//! idempotency, deterministic dedup/supersession and retraction.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -13,7 +12,7 @@ use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, comp
 use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
-use crate::core::temporal::{is_current, is_indexable, parse_instant};
+use crate::core::temporal::{LifecycleKind, is_current, is_indexable, lifecycle_of, parse_instant};
 use crate::core::types::{MemoryFile, MemoryLink, SupersessionCause};
 use crate::core::vocab::EdgeRole;
 use crate::core::write_envelope::{
@@ -29,18 +28,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::service::agent_identity::AgentIdentity;
-use crate::service::audit::{AuditEntry, append_audit_strict};
-use crate::service::correction::ledger::{
-    CorrectionEvent, CorrectionRecord, correction_id, read_corrections, try_write_correction,
-};
-use crate::service::correction::{CORRECTION_BURST_LIMIT, correction_snapshot, count_applied_in};
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sources};
-use crate::service::sanitize::{NeverStoreRule, ScrubVerdict, screen_content, screen_value};
 
 use super::ids::memory_id_shape;
 use super::write::tag_of;
-use super::{IngestPolicy, MemoryService};
+use super::{MemoryService, WritePolicy};
 
 /// Precondition controlling how a write operation behaves inside a batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,6 +50,7 @@ pub enum WriteCondition {
 /// A single memory write inside a [`MutationBatchRequest`].
 #[derive(Clone, Debug)]
 pub struct BatchWriteOp {
+    pub ref_id: Option<String>,
     pub content: String,
     pub category: String,
     pub subject: Option<String>,
@@ -81,6 +75,7 @@ impl BatchWriteOp {
     #[must_use]
     pub fn new(content: &str, category: &str) -> Self {
         Self {
+            ref_id: None,
             content: content.to_owned(),
             category: category.to_owned(),
             subject: None,
@@ -109,8 +104,6 @@ pub struct BatchRetractOp {
     pub target_id: String,
     pub cause: SupersessionCause,
     pub reason: Option<String>,
-    pub session_key: Option<String>,
-    pub trigger: Option<String>,
 }
 
 impl BatchRetractOp {
@@ -120,8 +113,6 @@ impl BatchRetractOp {
             target_id: target_id.into(),
             cause,
             reason: None,
-            session_key: None,
-            trigger: None,
         }
     }
 }
@@ -296,8 +287,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Err(Fault::bad_request("operations must not be empty"));
         }
 
-        let policy = self.ingest_policy()?;
-        validate_and_screen_batch(req, &policy, &self.vocab, &self.ontology.schema)?;
+        let policy = self.write_policy();
+        validate_batch(req, &policy, &self.vocab, &self.ontology.schema)?;
 
         let fingerprint = req
             .idempotency_key
@@ -369,7 +360,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             Some(p),
             &MutationBatchRequest {
                 idempotency_key: None,
-                session_key: op.session_key.clone(),
+                session_key: None,
                 operations: vec![BatchMutation::Retract(op.clone())],
             },
         )
@@ -381,7 +372,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         req: &MutationBatchRequest,
         namespace: &str,
         actor: &Actor,
-        policy: &IngestPolicy,
+        policy: &WritePolicy,
         fingerprint: Option<&str>,
     ) -> Result<(MutationBatchOutcome, bool), Fault> {
         if let Some(fp) = fingerprint
@@ -450,7 +441,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut ref_map: BTreeMap<String, String> = BTreeMap::new();
         let mut touched_node_kinds: Vec<String> = Vec::new();
 
-        let mut pending_corrections: Option<Vec<CorrectionRecord>> = None;
         let mut results = Vec::with_capacity(req.operations.len());
         let mut any_changed = false;
 
@@ -466,25 +456,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             policy,
                             &mut corpus,
                             &mut by_hash,
-                            &mut pending_corrections,
                         )
                         .await?;
-                    if matches!(res, BatchOpResult::Written { .. }) {
-                        any_changed = true;
+                    let id = match &res {
+                        BatchOpResult::Written { id, .. } => {
+                            any_changed = true;
+                            live_nodes.insert(id.clone(), write_op.category.clone());
+                            Some(id)
+                        }
+                        BatchOpResult::Deduplicated { kept_id } => Some(kept_id),
+                        _ => None,
+                    };
+                    if let (Some(ref_id), Some(id)) = (&write_op.ref_id, id) {
+                        ref_map.insert(ref_id.clone(), id.clone());
                     }
                     results.push(res);
                 }
                 BatchMutation::Retract(retract_op) => {
                     let res = self
-                        .exec_batch_retract(
-                            retract_op,
-                            req.session_key.as_deref(),
-                            namespace,
-                            actor,
-                            &mut corpus,
-                            &mut by_hash,
-                            &mut pending_corrections,
-                        )
+                        .exec_batch_retract(retract_op, namespace, &mut corpus, &mut by_hash)
                         .await?;
                     if matches!(res, BatchOpResult::Retracted { replay: false, .. }) {
                         any_changed = true;
@@ -763,10 +753,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         batch_session: Option<&str>,
         namespace: &str,
         actor: &Actor,
-        policy: &IngestPolicy,
+        policy: &WritePolicy,
         corpus: &mut Vec<MemoryFile>,
         by_hash: &mut BTreeMap<String, String>,
-        pending_corrections: &mut Option<Vec<CorrectionRecord>>,
     ) -> Result<BatchOpResult, Fault> {
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
@@ -926,56 +915,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let Some(predecessor_id) = plan.predecessor.frontmatter.id().map(str::to_owned) else {
                 continue;
             };
-            if sup_cause == SupersessionCause::Correction {
-                let records = match pending_corrections.as_mut() {
-                    Some(r) => r,
-                    None => {
-                        let loaded = read_corrections(&self.data_dir).await?;
-                        pending_corrections.insert(loaded)
-                    }
-                };
-                let event = CorrectionEvent {
-                    at: at.clone(),
-                    namespace: namespace.to_owned(),
-                    kind: "applied".to_owned(),
-                    trigger: "batch".to_owned(),
-                    polarity: Some("update".to_owned()),
-                    confidence: Some(1.0),
-                    token_id: Some(actor.origin().token),
-                    session_key: Some(session_key.to_owned()),
-                    target_hint: Some(predecessor_id.clone()),
-                    superseded_id: Some(predecessor_id.clone()),
-                    successor_id: Some(new_id.clone()),
-                    target_key: supersession_key(&envelope.frontmatter, None),
-                    previous_status: Some(
-                        plan.predecessor
-                            .frontmatter
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or("active")
-                            .to_owned(),
-                    ),
-                    previous: correction_snapshot(&plan.predecessor.frontmatter),
-                    proposal: Some(trimmed.to_owned()),
-                    ..CorrectionEvent::default()
-                };
-                let event_id = correction_id(&event);
-                if records
-                    .iter()
-                    .any(|entry| entry.id == event_id && entry.kind == "applied")
-                {
-                    continue;
-                }
-                if count_applied_in(records, namespace, &at) >= CORRECTION_BURST_LIMIT {
-                    return Err(Fault::service(
-                        ServiceCode::RateLimited,
-                        "correction burst limit exceeded",
-                    ));
-                }
-                try_write_correction(&self.data_dir, &event).await?;
-                records.push(event.into_record());
-            }
-
             let sp = supersession_patch(&new_id, &plan.invalid_at, sup_cause);
             let mut patch = MemoryPatch::new();
             for (k, v) in sp.fields() {
@@ -996,21 +935,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             superseded_ids.push(predecessor_id);
         }
 
-        if sup_cause == SupersessionCause::Correction && !superseded_ids.is_empty() {
-            append_audit_strict(
-                &self.cfg.data_dir,
-                &AuditEntry {
-                    at: at.clone(),
-                    actor: actor.clone(),
-                    graph: namespace.to_owned(),
-                    key: "memory.supersede".to_owned(),
-                    from: serde_json::json!({ "supersededIds": superseded_ids }),
-                    to: serde_json::json!({ "successorId": new_id }),
-                },
-            )
-            .await?;
-        }
-
         corpus.push(file);
 
         Ok(BatchOpResult::Written {
@@ -1023,12 +947,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     async fn exec_batch_retract(
         &self,
         op: &BatchRetractOp,
-        batch_session: Option<&str>,
         namespace: &str,
-        actor: &Actor,
         corpus: &mut Vec<MemoryFile>,
         by_hash: &mut BTreeMap<String, String>,
-        pending_corrections: &mut Option<Vec<CorrectionRecord>>,
     ) -> Result<BatchOpResult, Fault> {
         let at = self.now();
         let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
@@ -1056,68 +977,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
 
-        let session_key = op
-            .session_key
-            .as_deref()
-            .or(batch_session)
-            .unwrap_or("direct");
-        let trigger = op.trigger.as_deref().unwrap_or("batch");
-
-        let event = CorrectionEvent {
-            at: at.clone(),
-            namespace: namespace.to_owned(),
-            kind: "applied".to_owned(),
-            trigger: trigger.to_owned(),
-            polarity: Some("retract".to_owned()),
-            confidence: Some(1.0),
-            token_id: Some(actor.origin().token),
-            session_key: Some(session_key.to_owned()),
-            target_hint: Some(op.target_id.clone()),
-            superseded_id: Some(op.target_id.clone()),
-            target_key: supersession_key(&target.frontmatter, None),
-            previous_status: Some(
-                target
-                    .frontmatter
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("active")
-                    .to_owned(),
-            ),
-            previous: correction_snapshot(&target.frontmatter),
-            reason: op.reason.clone(),
-            ..CorrectionEvent::default()
-        };
-        let event_id = correction_id(&event);
-
-        let records = match pending_corrections.as_mut() {
-            Some(r) => r,
-            None => {
-                let loaded = read_corrections(&self.data_dir).await?;
-                pending_corrections.insert(loaded)
-            }
-        };
-
-        if records
-            .iter()
-            .any(|entry| entry.id == event_id && entry.kind == "applied")
-        {
-            return Ok(BatchOpResult::Retracted {
-                id: op.target_id.clone(),
-                replay: true,
-            });
-        }
-
         if !is_current(&target.frontmatter, now_ms) {
+            if lifecycle_of(&target.frontmatter).map(|e| e.kind) == Some(LifecycleKind::Retracted) {
+                return Ok(BatchOpResult::Retracted {
+                    id: op.target_id.clone(),
+                    replay: true,
+                });
+            }
             return Err(Fault::service(
                 ServiceCode::Conflict,
                 format!("memory {} is not current", op.target_id),
-            ));
-        }
-
-        if count_applied_in(records, namespace, &at) >= CORRECTION_BURST_LIMIT {
-            return Err(Fault::service(
-                ServiceCode::RateLimited,
-                "correction burst limit exceeded",
             ));
         }
 
@@ -1134,29 +1003,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         corpus.retain(|m| m.frontmatter.id() != Some(op.target_id.as_str()));
         by_hash.remove(&compute_hash(&target.content));
-
-        try_write_correction(&self.data_dir, &event).await?;
-        records.push(event.into_record());
-
-        append_audit_strict(
-            &self.cfg.data_dir,
-            &AuditEntry {
-                at,
-                actor: actor.clone(),
-                graph: namespace.to_owned(),
-                key: "memory.retract".to_owned(),
-                from: serde_json::json!({
-                    "id": op.target_id,
-                    "status": target.frontmatter.get("status"),
-                }),
-                to: serde_json::json!({
-                    "id": op.target_id,
-                    "cause": op.cause.as_str(),
-                    "reason": op.reason,
-                }),
-            },
-        )
-        .await?;
 
         Ok(BatchOpResult::Retracted {
             id: op.target_id.clone(),
@@ -1238,21 +1084,6 @@ fn resolve_permits(
     Ok((graph, actor))
 }
 
-fn check_verdict(verdict: ScrubVerdict) -> Result<(), Fault> {
-    if verdict.store {
-        return Ok(());
-    }
-    let reason = verdict.reason.unwrap_or_else(|| "refused".to_owned());
-    Err(Fault::bad_request(format!("write refused: {reason}")))
-}
-
-fn screen_opt(value: Option<&str>, rules: &[NeverStoreRule]) -> Result<(), Fault> {
-    if let Some(s) = value {
-        check_verdict(screen_content(s, rules))?;
-    }
-    Ok(())
-}
-
 fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {
     ref_map.get(id).cloned().unwrap_or_else(|| id.to_owned())
 }
@@ -1279,15 +1110,12 @@ fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map
     }
 }
 
-fn validate_and_screen_batch(
+fn validate_batch(
     req: &MutationBatchRequest,
-    policy: &IngestPolicy,
+    policy: &WritePolicy,
     vocab: &crate::core::vocab::Vocabulary,
     schema: &OntologySchema,
 ) -> Result<(), Fault> {
-    let rules = &policy.never_store;
-    screen_opt(req.session_key.as_deref(), rules)?;
-
     for op in &req.operations {
         match op {
             BatchMutation::Write(w) => {
@@ -1312,45 +1140,8 @@ fn validate_and_screen_batch(
                         "supersede-by-key requires entityRef and structuredAttributes",
                     ));
                 }
-                check_verdict(screen_content(&w.content, rules))?;
-                for opt in [
-                    w.subject.as_deref(),
-                    w.session_key.as_deref(),
-                    w.entity_ref.as_deref(),
-                    w.valid_at.as_deref(),
-                    w.observed_at.as_deref(),
-                    w.workspace.as_deref(),
-                    w.document_ref.as_deref(),
-                    w.chunk_hash.as_deref(),
-                ] {
-                    screen_opt(opt, rules)?;
-                }
-                if let Some(attrs) = &w.structured_attributes {
-                    for (k, v) in attrs {
-                        check_verdict(screen_content(k, rules))?;
-                        check_verdict(screen_content(v, rules))?;
-                    }
-                }
-                if let Some(tags) = &w.tags {
-                    for tag in tags {
-                        check_verdict(screen_content(tag, rules))?;
-                    }
-                }
-                for (ty, target) in &w.relations {
-                    check_verdict(screen_content(ty, rules))?;
-                    check_verdict(screen_content(target, rules))?;
-                }
-                if let Some(sources) = &w.sources {
-                    check_verdict(screen_value(sources, rules))?;
-                }
                 if let Some(links) = &w.links {
-                    check_verdict(screen_value(links, rules))?;
                     let _ = parse_links(links, vocab)?;
-                }
-                if let Some(agent) = &w.agent {
-                    check_verdict(screen_content(&agent.kind, rules))?;
-                    check_verdict(screen_content(&agent.id, rules))?;
-                    screen_opt(agent.display_label.as_deref(), rules)?;
                 }
             }
             BatchMutation::Retract(r) => {
@@ -1360,36 +1151,20 @@ fn validate_and_screen_batch(
                 if r.cause == SupersessionCause::Dependency {
                     return Err(Fault::bad_request("retraction cause cannot be dependency"));
                 }
-                screen_opt(r.reason.as_deref(), rules)?;
-                screen_opt(r.session_key.as_deref(), rules)?;
-                screen_opt(r.trigger.as_deref(), rules)?;
             }
             BatchMutation::AddLinks(l) => {
                 if !memory_id_shape(&l.target_id) {
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
-                check_verdict(screen_value(&l.links, rules))?;
                 let _ = parse_links(&l.links, vocab)?;
             }
             BatchMutation::UpdateAttributes(a) => {
                 if !memory_id_shape(&a.target_id) {
                     return Err(Fault::bad_request("target_id must match mem-<hex>"));
                 }
-                check_verdict(screen_value(&a.patch, rules))?;
                 let _ = parse_attribute_patch(&a.patch)?;
-                if let Some(agent) = &a.agent {
-                    check_verdict(screen_content(&agent.kind, rules))?;
-                    check_verdict(screen_content(&agent.id, rules))?;
-                    screen_opt(agent.display_label.as_deref(), rules)?;
-                }
             }
             BatchMutation::AddNode(n) => {
-                check_verdict(screen_content(&n.kind, rules))?;
-                screen_opt(n.ref_id.as_deref(), rules)?;
-                screen_opt(n.valid_at.as_deref(), rules)?;
-                screen_opt(n.invalid_at.as_deref(), rules)?;
-                check_verdict(screen_value(&Value::Object(n.properties.clone()), rules))?;
-                check_verdict(screen_value(&Value::Object(n.provenance.clone()), rules))?;
                 schema
                     .validate_node(&n.kind, &n.properties)
                     .map_err(Fault::bad_request)?;
@@ -1398,11 +1173,6 @@ fn validate_and_screen_batch(
                 if n.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
-                check_verdict(screen_content(&n.kind, rules))?;
-                screen_opt(n.valid_at.as_deref(), rules)?;
-                screen_opt(n.invalid_at.as_deref(), rules)?;
-                check_verdict(screen_value(&Value::Object(n.properties.clone()), rules))?;
-                check_verdict(screen_value(&Value::Object(n.provenance.clone()), rules))?;
                 schema
                     .validate_node(&n.kind, &n.properties)
                     .map_err(Fault::bad_request)?;
@@ -1416,10 +1186,6 @@ fn validate_and_screen_batch(
                 if e.from.trim().is_empty() || e.to.trim().is_empty() {
                     return Err(Fault::bad_request("edge endpoints must not be empty"));
                 }
-                screen_edge_for_batch(&e.kind, &e.properties, rules)?;
-                screen_opt(e.valid_at.as_deref(), rules)?;
-                screen_opt(e.invalid_at.as_deref(), rules)?;
-                check_verdict(screen_value(&Value::Object(e.provenance.clone()), rules))?;
             }
             BatchMutation::SetEdge(e) => {
                 if e.id.trim().is_empty() || e.from.trim().is_empty() || e.to.trim().is_empty() {
@@ -1427,10 +1193,6 @@ fn validate_and_screen_batch(
                         "edge id and endpoints must not be empty",
                     ));
                 }
-                screen_edge_for_batch(&e.kind, &e.properties, rules)?;
-                screen_opt(e.valid_at.as_deref(), rules)?;
-                screen_opt(e.invalid_at.as_deref(), rules)?;
-                check_verdict(screen_value(&Value::Object(e.provenance.clone()), rules))?;
             }
             BatchMutation::CloseEdge(c) => {
                 if c.id.trim().is_empty() {
@@ -1440,20 +1202,6 @@ fn validate_and_screen_batch(
         }
     }
     Ok(())
-}
-
-/// Screens an arbitrary edge (`kind` + `properties` map) against never-store
-/// rules and credential shapes.
-pub fn screen_edge_for_batch(
-    kind: &str,
-    properties: &Map<String, Value>,
-    never_store: &[NeverStoreRule],
-) -> Result<(), Fault> {
-    check_verdict(crate::service::sanitize::screen_edge_properties(
-        kind,
-        properties,
-        never_store,
-    ))
 }
 
 #[cfg(test)]

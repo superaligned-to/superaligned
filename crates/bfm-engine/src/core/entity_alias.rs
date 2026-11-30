@@ -6,17 +6,14 @@
 //! resolves on read rather than rewriting records, which is what makes a wrong
 //! merge correctable by editing one line instead of restoring a corpus.
 //!
-//! One file per namespace (the store reads it); a merge decided for one tenant
-//! cannot reach another because it is not physically in their file — the
-//! invariant holds by layout rather than by a filter someone has to remember.
-//! This module owns the table the file deserialises into.
+//! Decisions are `alias` nodes scoped by namespace; this module owns the
+//! table they build.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
-use crate::core::namespaces::{encode_namespace, namespace_set};
+use crate::core::namespaces::namespace_set;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,6 +39,7 @@ pub struct AliasEntry {
     /// The name it resolves to. For a `distinct` verdict, simply the other name.
     pub to: String,
     pub verdict: Verdict,
+    #[serde(default)]
     pub at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -50,20 +48,6 @@ pub struct AliasEntry {
 #[must_use]
 pub fn normalize_entity(entity_ref: &str) -> String {
     entity_ref.trim().to_lowercase()
-}
-
-/// `<data_dir>/<encoded namespace>/aliases.jsonl`, the one file per namespace.
-#[must_use]
-pub fn alias_path_for(data_dir: &str, namespace: &str) -> String {
-    format!(
-        "{}/aliases.jsonl",
-        join_path(data_dir, &encode_namespace(namespace))
-    )
-}
-
-fn join_path(base: &str, name: &str) -> String {
-    let base = base.trim_end_matches('/');
-    format!("{base}/{name}")
 }
 
 /// The pair key: the two normalised names in sorted order, NUL-joined. Sorting
@@ -168,64 +152,10 @@ pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
     }
 }
 
-/// One line of the aliases file as the reader accepts it: a JSON object with
-/// string `from`/`to` and a `same`/`distinct` verdict. A malformed line, a
-/// wrong shape or a bad verdict answers `None` and loses one decision, not
-/// every decision — a hand-edited file is the point.
-#[must_use]
-pub fn parse_alias_line(line: &str) -> Option<AliasEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed = serde_json::from_str::<serde_json::Value>(trimmed).ok()?;
-    let from = parsed.get("from")?.as_str()?.to_owned();
-    let to = parsed.get("to")?.as_str()?.to_owned();
-    let verdict = match parsed.get("verdict")?.as_str()? {
-        "same" => Verdict::Same,
-        "distinct" => Verdict::Distinct,
-        _ => return None,
-    };
-    Some(AliasEntry {
-        from,
-        to,
-        verdict,
-        at: parsed
-            .get("at")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        reason: parsed
-            .get("reason")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-    })
-}
-
-/// Every accepted entry of a whole aliases file.
-#[must_use]
-pub fn parse_alias_entries(raw: &str) -> Vec<AliasEntry> {
-    raw.split('\n').filter_map(parse_alias_line).collect()
-}
-
 /// A deterministic order for merging alias tables from an authorized set.
 #[must_use]
 pub fn namespace_order(namespaces: &[String]) -> Vec<String> {
     namespace_set(namespaces)
-}
-
-/// The `JSON.stringify` line `appendAliasEntries` writes for one entry.
-#[must_use]
-pub fn alias_line(entry: &AliasEntry) -> String {
-    let mut value = Value::Object(Map::new());
-    value["from"] = serde_json::Value::String(entry.from.clone());
-    value["to"] = serde_json::Value::String(entry.to.clone());
-    value["verdict"] = serde_json::Value::String(entry.verdict.as_str().to_owned());
-    value["at"] = serde_json::Value::String(entry.at.clone());
-    if let Some(reason) = &entry.reason {
-        value["reason"] = serde_json::Value::String(reason.clone());
-    }
-    format!("{}\n", value)
 }
 
 #[cfg(test)]
@@ -304,56 +234,8 @@ mod tests {
     }
 
     #[test]
-    fn the_reader_accepts_the_shape_and_drops_one_bad_line() {
-        let raw = concat!(
-            "{\"from\":\"project:orbit\",\"to\":\"orbit\",\"verdict\":\"same\",\"at\":\"t\"}\n",
-            "not json\n",
-            "{\"from\":\"a\",\"verdict\":\"same\"}\n",
-            "{\"from\":\"a\",\"to\":\"b\",\"verdict\":\"maybe\"}\n",
-            "\n",
-            "{\"from\":\"chris a\",\"to\":\"chris b\",\"verdict\":\"distinct\",\"at\":\"t2\",\"reason\":\"two people\"}\n"
-        );
-        let entries = parse_alias_entries(raw);
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].from, "project:orbit");
-        assert_eq!(entries[0].at, "t");
-        assert_eq!(entries[0].reason, None);
-        assert_eq!(entries[1].reason.as_deref(), Some("two people"));
-    }
-
-    #[test]
-    fn an_entry_without_a_stamp_reads_its_at_as_empty() {
-        let parsed = parse_alias_line("{\"from\":\"a\",\"to\":\"b\",\"verdict\":\"same\"}");
-        assert_eq!(parsed.map(|entry| entry.at), Some(String::new()));
-    }
-
-    #[test]
     fn namespace_order_is_canonical_and_policy_agnostic() {
         let namespaces = vec!["zeta".to_owned(), "alpha".to_owned(), "beta".to_owned()];
         assert_eq!(namespace_order(&namespaces), ["alpha", "beta", "zeta"]);
-    }
-
-    #[test]
-    fn an_alias_line_round_trips_through_the_reader() {
-        let entry = AliasEntry {
-            reason: Some("one person, two spellings".to_owned()),
-            ..same("project:orbit", "orbit")
-        };
-        let line = alias_line(&entry);
-        assert!(line.ends_with('\n'));
-        assert_eq!(parse_alias_line(&line), Some(entry.clone()));
-        assert_eq!(
-            line,
-            "{\"from\":\"project:orbit\",\"to\":\"orbit\",\"verdict\":\"same\",\"at\":\"2026-03-01T00:00:00.000Z\",\"reason\":\"one person, two spellings\"}\n"
-        );
-    }
-
-    #[test]
-    fn the_alias_path_encodes_the_namespace() {
-        assert_eq!(alias_path_for("/data", "team"), "/data/team/aliases.jsonl");
-        assert_eq!(
-            alias_path_for("/data/", "team eu"),
-            "/data/team~0020eu/aliases.jsonl"
-        );
     }
 }

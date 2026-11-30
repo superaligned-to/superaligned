@@ -4,7 +4,7 @@ use super::Graphs;
 use super::memory_tests::{finish, ok, open, target};
 
 #[tokio::test]
-async fn projections_version_retire_isolate_per_graph_and_upgrade_in_place() {
+async fn projections_version_retire_and_isolate_per_graph() {
     let Some((url, schema)) = target() else {
         return;
     };
@@ -55,7 +55,7 @@ async fn projections_version_retire_isolate_per_graph_and_upgrade_in_place() {
 
     // Per-graph isolation via Graphs catalog.
     let graphs = Graphs::new(store.clone());
-    let other = ok(graphs.create_graph("other", &[]).await);
+    let other = ok(graphs.create_graph("other").await);
     assert!(ok(other.storage().list_projections().await).is_empty());
     let (ov1, written) = ok(other
         .storage()
@@ -90,32 +90,7 @@ async fn projections_version_retire_isolate_per_graph_and_upgrade_in_place() {
     assert_eq!(v4.version, 4);
     assert!(!v4.deleted);
 
-    // In-place upgrade: drop graph_projections on a v7 schema and reopen it.
-    let (client, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let task = tokio::spawn(conn);
-    client
-        .batch_execute(&format!("drop table {schema}_g_other.graph_projections"))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    drop(client);
-    let _ = task.await;
-
     ok(other.close().await);
-    let reopened = Graphs::new(store.clone())
-        .open_graph("other")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("other graph exists"));
-    assert!(ok(reopened.storage().list_projections().await).is_empty());
-    let (_, written) = ok(reopened
-        .storage()
-        .put_projection("after_upgrade", &def1, "ada")
-        .await);
-    assert!(written);
-
-    ok(reopened.close().await);
     ok(graphs.drop_graph("other").await);
     finish(&url, &schema, store).await;
 }

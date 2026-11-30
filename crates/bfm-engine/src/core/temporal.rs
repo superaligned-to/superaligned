@@ -145,20 +145,13 @@ pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
 /// `dependency` closures are import revisions (or a contradiction an earlier
 /// engine resolved), never retractions; `direct`/`correction` closures are a
 /// replacement when a successor is named and a retraction when none is.
-/// Legacy lines predate `supersessionCause`, so a named successor still means
-/// replaced.
 ///
 /// `is_indexable` carries the precedence: a record that was superseded and
 /// later archived yields exactly one event, and it is the removal. The instant
-/// is the administrative stamp, falling back to `created` only for legacy
-/// lines that predate the stamps.
+/// is the administrative stamp.
 pub fn lifecycle_of(frontmatter: &MemoryFrontmatter) -> Option<LifecycleEvent> {
     if !is_indexable(frontmatter) {
-        let at = first_text([
-            frontmatter.archived_at(),
-            frontmatter.forgotten_at(),
-            frontmatter.created(),
-        ])?;
+        let at = first_text([frontmatter.archived_at(), frontmatter.forgotten_at()])?;
         return Some(LifecycleEvent {
             kind: LifecycleKind::Removed,
             at: at.to_owned(),
@@ -291,7 +284,7 @@ pub fn parse_instant(text: &str) -> Option<f64> {
 
 /// `firstText`: the first value whose trim is non-empty, returned as it was
 /// written.
-fn first_text(values: [Option<&str>; 3]) -> Option<&str> {
+fn first_text(values: [Option<&str>; 2]) -> Option<&str> {
     values
         .into_iter()
         .flatten()
@@ -609,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_of_legacy_closures_is_classified_by_whether_a_successor_is_named() {
+    fn lifecycle_of_a_closure_is_classified_by_whether_a_successor_is_named() {
         let mut replaced = frontmatter();
         replaced.set("status", "superseded");
         replaced.set("supersededBy", "mem-2");
@@ -662,16 +655,6 @@ mod tests {
         assert_eq!(
             lifecycle_of(&fm).map(|event| event.at),
             Some(JUN.to_owned())
-        );
-    }
-
-    #[test]
-    fn lifecycle_of_a_legacy_removal_without_its_stamp_falls_back_to_created() {
-        let mut fm = frontmatter();
-        fm.set("status", "archived");
-        assert_eq!(
-            lifecycle_of(&fm).map(|event| event.at),
-            Some(MAR.to_owned())
         );
     }
 
