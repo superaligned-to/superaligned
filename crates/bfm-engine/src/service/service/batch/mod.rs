@@ -34,6 +34,7 @@ use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sourc
 use super::ids::memory_id_shape;
 use super::write::tag_of;
 use super::{MemoryService, WritePolicy};
+use corpus::Corpus;
 
 /// Precondition controlling how a write operation behaves inside a batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -410,23 +411,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
         });
 
-        let mut corpus: Vec<MemoryFile> = if has_memory_ops {
-            self.storage
-                .read_all_memories(Some(namespace))
-                .await?
-                .into_iter()
-                .filter(|m| is_current(&m.frontmatter, now_ms))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let mut by_hash: BTreeMap<String, String> = BTreeMap::new();
-        for memory in &corpus {
-            if let Some(id) = memory.frontmatter.id() {
-                by_hash.insert(compute_hash(&memory.content), id.to_owned());
-            }
-        }
+        let mut corpus = Corpus::new(namespace, now_ms);
 
         let mut live_nodes: BTreeMap<String, String> = BTreeMap::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -460,7 +445,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             actor,
                             policy,
                             &mut corpus,
-                            &mut by_hash,
                         )
                         .await?;
                     let id = match &res {
@@ -479,7 +463,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 BatchOp::Retract(retract_op) => {
                     let res = self
-                        .exec_batch_retract(retract_op, namespace, &mut corpus, &mut by_hash)
+                        .exec_batch_retract(retract_op, namespace, &mut corpus)
                         .await?;
                     if matches!(res, BatchOpResult::Retracted { replay: false, .. }) {
                         any_changed = true;
@@ -535,6 +519,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         )));
                     }
                     let patch = parse_attribute_patch(&attr_op.patch)?;
+                    if let Some(f) = &target {
+                        corpus.pin(f);
+                    }
                     let (_, changed) = self
                         .patch_attributes(
                             &attr_op.target_id,
@@ -581,6 +568,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 BatchOp::SetNode(node_op) => {
                     let resolved_id = resolve_ref(&ref_map, &node_op.id);
+                    if has_memory_ops {
+                        corpus.pin_id(&*self.storage, &resolved_id).await?;
+                    }
                     self.ontology
                         .schema
                         .validate_node(&node_op.kind, &node_op.properties)
@@ -616,6 +606,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 BatchOp::CloseNode(close_op) => {
                     let resolved_id = resolve_ref(&ref_map, &close_op.id);
+                    if has_memory_ops {
+                        corpus.pin_id(&*self.storage, &resolved_id).await?;
+                    }
                     let closed = self.storage.close_node(&resolved_id).await?;
                     if closed {
                         live_nodes.remove(&resolved_id);
@@ -784,17 +777,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         namespace: &str,
         actor: &Actor,
         policy: &WritePolicy,
-        corpus: &mut Vec<MemoryFile>,
-        by_hash: &mut BTreeMap<String, String>,
+        corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
         let at = self.now();
 
+        corpus.load_hash(&*self.storage, &hash).await?;
         if matches!(
             op.condition,
             WriteCondition::Always | WriteCondition::IfAbsentByHash
-        ) && let Some(kept_id) = by_hash.get(&hash)
+        ) && let Some(kept_id) = corpus.kept(&hash)
         {
             let kept_id = kept_id.clone();
             self.storage.record_recurrence(&kept_id, &at).await?;
@@ -893,8 +886,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             );
         }
 
+        corpus
+            .load_claims(&*self.storage, &envelope.frontmatter)
+            .await?;
         if let Some(def) = policy.vocab.edge_for(EdgeRole::Contradiction) {
-            let contradictions = plan_contradictions(&envelope.frontmatter, corpus);
+            let contradictions = plan_contradictions(&envelope.frontmatter, &corpus.files);
             if !contradictions.is_empty() {
                 let mut existing_links = match envelope.frontmatter.get("links") {
                     Some(Value::Array(arr)) => arr.clone(),
@@ -936,9 +932,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             content: envelope.content.clone(),
         };
 
-        by_hash.insert(hash, new_id.clone());
+        corpus.wrote(hash, &new_id);
 
-        let plans = plan_supersession(&envelope.frontmatter, corpus);
+        let plans = plan_supersession(&envelope.frontmatter, &corpus.files);
         let mut superseded_ids = Vec::with_capacity(plans.len());
 
         for plan in plans {
@@ -954,18 +950,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.storage
                 .update_memory(&predecessor_id, &patch, &[])
                 .await?;
-            corpus.retain(|m| m.frontmatter.id() != Some(predecessor_id.as_str()));
-            if let Some(old_hash_key) = by_hash
-                .iter()
-                .find(|(_, v)| *v == &predecessor_id)
-                .map(|(k, _)| k.clone())
-            {
-                by_hash.remove(&old_hash_key);
-            }
+            corpus.supersede(&*self.storage, &plan.predecessor).await?;
             superseded_ids.push(predecessor_id);
         }
 
-        corpus.push(file);
+        corpus.files.push(file);
 
         Ok(BatchOpResult::Written {
             id: new_id,
@@ -973,13 +962,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn exec_batch_retract(
         &self,
         op: &BatchRetractOp,
         namespace: &str,
-        corpus: &mut Vec<MemoryFile>,
-        by_hash: &mut BTreeMap<String, String>,
+        corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
         let at = self.now();
         let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
@@ -1031,8 +1018,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .update_memory(&op.target_id, &patch, &[])
             .await?;
 
-        corpus.retain(|m| m.frontmatter.id() != Some(op.target_id.as_str()));
-        by_hash.remove(&compute_hash(&target.content));
+        corpus.retract(&*self.storage, &target).await?;
 
         Ok(BatchOpResult::Retracted {
             id: op.target_id.clone(),
@@ -1234,6 +1220,7 @@ fn validate_batch(
     Ok(())
 }
 
+mod corpus;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

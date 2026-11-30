@@ -425,7 +425,16 @@ impl StorageLike for Counted {
         &self,
         namespace: Option<&str>,
     ) -> Result<Vec<MemoryFile>, StoreError> {
+        self.full.fetch_add(1, Ordering::SeqCst);
         self.inner.read_all_memories(namespace).await
+    }
+    async fn read_memories_where(
+        &self,
+        namespace: &str,
+        field: &'static str,
+        val: &str,
+    ) -> Result<Vec<MemoryFile>, StoreError> {
+        self.inner.read_memories_where(namespace, field, val).await
     }
     async fn update_memory(
         &self,
@@ -503,6 +512,78 @@ fn edge(from: &str, to: &str) -> BatchOp {
         to: to.to_owned(),
         ..Default::default()
     })
+}
+
+fn claim(content: &str, valid_at: &str) -> BatchOp {
+    let mut op = BatchWriteOp::new(content, "fact");
+    op.entity_ref = Some("orbit".to_owned());
+    op.structured_attributes = Some(vec![("field".to_owned(), "owner".to_owned())]);
+    op.valid_at = Some(valid_at.to_owned());
+    op.condition = WriteCondition::SupersedeByKey { cause: None };
+    BatchOp::Write(op)
+}
+
+#[tokio::test]
+async fn a_single_memory_apply_reads_only_the_memories_it_matches() {
+    let dir = temp_dir("bfm-batch-memory-reads-");
+    let raw = serde_json::json!({"data_dir": dir.path()});
+    let cfg =
+        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let st = Arc::new(Counted {
+        inner: dir.storage(),
+        full: AtomicUsize::new(0),
+    });
+    let svc =
+        MemoryService::open(ServiceDeps::new(cfg, st.clone())).unwrap_or_else(|e| panic!("{e}"));
+    let seeded = apply(
+        &svc,
+        vec![
+            claim("ana", "2026-01-01T00:00:00.000Z"),
+            BatchOp::Write(BatchWriteOp::new("unrelated", "fact")),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let first = match &seeded.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+    st.full.store(0, Ordering::SeqCst);
+
+    let out = apply(
+        &svc,
+        vec![
+            BatchOp::Write(BatchWriteOp::new("ana", "fact")),
+            claim("bo", "2026-02-01T00:00:00.000Z"),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let second = match &out.results[..] {
+        [
+            BatchOpResult::Deduplicated { kept_id },
+            BatchOpResult::Written { id, superseded_ids },
+        ] if *kept_id == first && *superseded_ids == [first.clone()] => id.clone(),
+        other => panic!("unexpected results {other:?}"),
+    };
+
+    let out = apply(
+        &svc,
+        vec![
+            BatchOp::Retract(BatchRetractOp::new(&second, SupersessionCause::Correction)),
+            BatchOp::Write(BatchWriteOp::new("bo", "fact")),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        &out.results[..],
+        [
+            BatchOpResult::Retracted { replay: false, .. },
+            BatchOpResult::Written { .. }
+        ]
+    ));
+    assert_eq!(st.full.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

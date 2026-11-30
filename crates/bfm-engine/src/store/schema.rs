@@ -110,7 +110,7 @@ pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextexten
 /// that are not versioned. `graph_nodes`, `graph_edges` and
 /// `entity_relations` are derived rows the engine rewrites with each node.
 /// Log bodies are `bytea` because log text can carry NUL separators.
-pub const BASELINE_STATEMENTS: [&str; 36] = [
+pub const BASELINE_STATEMENTS: [&str; 38] = [
     "create table documents (key text primary key, body bytea not null)",
     "create table stream_entries (sequence bigint generated always as identity primary key, key text not null, body bytea not null)",
     "create index stream_entries_key_sequence on stream_entries(key, sequence)",
@@ -122,6 +122,8 @@ pub const BASELINE_STATEMENTS: [&str; 36] = [
     "create index nodes_type on nodes(type) where content is null and revision_to is null",
     "create index nodes_name on nodes((properties->>'name')) where content is null and revision_to is null",
     "create index nodes_session on nodes((properties->>'session')) where content is null and revision_to is null",
+    "create index nodes_content_hash on nodes((properties->>'contentHash')) where content is not null and revision_to is null",
+    "create index nodes_entity_ref on nodes((properties->>'entityRef')) where content is not null and revision_to is null",
     "create table edges (id text not null, revision_from bigint not null, revision_to bigint, type text not null, src text not null references node_ids(id) on delete cascade, dst text not null references node_ids(id) on delete cascade, properties jsonb not null default '{}', valid_at text, invalid_at text, provenance jsonb not null default '{}', primary key (id, revision_from))",
     "create unique index edges_open on edges(id) where revision_to is null",
     "create index edges_pending on edges(id) where revision_from < 0 or revision_to < 0",

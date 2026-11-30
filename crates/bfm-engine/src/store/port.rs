@@ -206,6 +206,22 @@ pub trait StorageLike: Send + Sync {
         namespace: Option<&str>,
     ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send;
 
+    fn read_memories_where(
+        &self,
+        namespace: &str,
+        field: &'static str,
+        val: &str,
+    ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
+        async move {
+            Ok(self
+                .read_all_memories(Some(namespace))
+                .await?
+                .into_iter()
+                .filter(|m| m.frontmatter.get(field).and_then(Value::as_str) == Some(val))
+                .collect())
+        }
+    }
+
     fn memory_versions(
         &self,
         namespaces: &[String],

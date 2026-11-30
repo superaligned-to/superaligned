@@ -315,7 +315,7 @@ pub fn compose_memory_envelope_in(
         frontmatter.set("invalid_at", invalid_at);
     }
     if let Some(entity_ref) = &input.entity_ref {
-        frontmatter.set("entityRef", entity_ref.clone());
+        frontmatter.set("entityRef", entity_ref.trim());
     }
     if let Some(derived_from) = derived_from {
         frontmatter.set(

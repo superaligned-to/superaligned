@@ -1018,6 +1018,18 @@ impl StorageLike for PostgresStorage {
         }
     }
 
+    async fn read_memories_where(
+        &self,
+        namespace: &str,
+        field: &'static str,
+        val: &str,
+    ) -> Result<Vec<MemoryFile>, StoreError> {
+        let filter = format!(
+            " and properties->>'namespace' = $1 and properties->>'{field}' = $2 order by id collate \"C\""
+        );
+        self.backend.records(&filter, &[&namespace, &val]).await
+    }
+
     async fn memory_versions(
         &self,
         namespaces: &[String],
