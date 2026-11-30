@@ -7,26 +7,21 @@ export const MAX_LINES = 1500;
 // GEN-EP-006: count every nonblank formatted line, including comments.
 // Whitespace-only lines never count; preserve readable grouping.
 const EXTS = [".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".rs"];
-const ROOTS = ["apps", "crates", "scripts", "sdks"];
+const ROOTS = ["crates", "scripts", "sdks"];
 const SKIP = ["node_modules", "target", "dist", "build"];
-// Only the generated bundle is exempt; authored native adapters remain in scope.
-export const EXCLUDED_PATHS = ["crates/bfm-cli/assets/openclaw/index.mjs"];
 
 export function countLines(source) {
   return source.split("\n").filter((line) => line.trim() !== "").length;
 }
 
 export function checkModuleSize(files) {
-  const authored = files.filter(
-    (file) => !EXCLUDED_PATHS.some((path) => (path.endsWith("/") ? file.path.startsWith(path) : file.path === path)),
-  );
-  const errors = authored
+  const errors = files
     .filter((file) => file.lines > MAX_LINES)
     .map(
       (file) =>
         `${file.path} is ${file.lines} nonblank lines, over the ${MAX_LINES}-nonblank-line ceiling (GEN-EP-006)`,
     );
-  const largest = authored.reduce((a, b) => (b.lines > (a?.lines ?? -1) ? b : a), undefined);
+  const largest = files.reduce((a, b) => (b.lines > (a?.lines ?? -1) ? b : a), undefined);
   return { ok: errors.length === 0, errors, largest };
 }
 

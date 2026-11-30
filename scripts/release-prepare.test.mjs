@@ -10,7 +10,6 @@ rust-version = "1.98.0"
 
 [workspace.dependencies]
 bfm-cli = { path = "crates/bfm-cli", version = "0.1.0" }
-bfm-engine = { path = "crates/bfm-engine", version = "0.3.0" }
 tokio = { version = "1.53", features = ["rt"] }
 `;
 
@@ -20,7 +19,6 @@ test("bump rewrites the workspace version and internal crates/ path deps only", 
   assert.match(out, /bfm-cli = \{ path = "crates\/bfm-cli", version = "0.2.0" \}/);
   assert.match(out, /rust-version = "1.98.0"/);
   assert.match(out, /tokio = \{ version = "1.53"/);
-  assert.match(out, /bfm-engine = \{ path = "crates\/bfm-engine", version = "0.3.0" \}/);
 });
 
 test("isSemver", () => {

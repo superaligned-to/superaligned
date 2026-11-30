@@ -20,7 +20,7 @@ export function bump(toml, ver) {
   workspaceVersion(toml);
   return toml
     .replace(/^(\[workspace\.package\]\n(?:(?!\[).*\n)*?version = ")[^"]+(")/m, `$1${ver}$2`)
-    .replace(/^(bfm-(?!engine\b)[\w-]+ = \{ path = "crates\/[^"]+", version = ")[^"]+(")/gm, `$1${ver}$2`);
+    .replace(/^(bfm-[\w-]+ = \{ path = "crates\/[^"]+", version = ")[^"]+(")/gm, `$1${ver}$2`);
 }
 
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: "inherit" });

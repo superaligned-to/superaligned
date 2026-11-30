@@ -47,9 +47,6 @@ import { fileURLToPath } from "node:url";
 // Lowered to 23 (2026-11-07): `cron` and `chrono-tz` lost their last caller.
 // The ceiling sits at the measured count, so any new crate is a written raise.
 //
-// One earlier raise still stands. The `aclp` crate (superaligned-to/aclp-rs)
-// replaces hand-written ACLP protocol code, so the wire types and callback
-// server follow the spec and the TypeScript SDK.
 // Raised to 24 (2026-11-09): `toml_edit` for `bfm.toml` and profiles.
 // Rejected: a hand-written reader, and staying on JSON (no comments).
 // Lowered to 23 (2026-11-11): the Redis cache and its client are gone.
@@ -65,7 +62,8 @@ import { fileURLToPath } from "node:url";
 // Lowered to 22 (2026-11-17): `rusqlite` went with the SQLite store.
 // Unchanged by `bfm-memory` (2026-11-26): a workspace member, and each of its
 // dependencies was already counted.
-export const MAX_RUNTIME_CRATES = 22;
+// Lowered to 18 (2026-11-30): `aclp` and the worker spawn are gone from the core.
+export const MAX_RUNTIME_CRATES = 18;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // six shipped crates. A ceiling on direct deps alone would let the
@@ -97,7 +95,8 @@ export const MAX_RUNTIME_CRATES = 22;
 // Raised to 291 (2026-11-09): `toml_edit` and its closure.
 // Lowered to 283 (2026-11-11): the Redis client and its closure are gone.
 // Lowered to 279 (2026-11-17): the SQLite driver and its closure are gone.
-export const MAX_LOCK_CRATES = 279;
+// Lowered to 218 (2026-11-30): `aclp` and its closure are gone.
+export const MAX_LOCK_CRATES = 218;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets
@@ -109,7 +108,8 @@ export const MAX_LOCK_CRATES = 279;
 // `jsonschema` (see MAX_LOCK_CRATES).
 // Lowered to 49 (2026-11-07) when `cron` and `chrono-tz` went.
 // Lowered to 48 (2026-11-17) when `libsqlite3-sys` went.
-export const MAX_BUILD_SCRIPT_CRATES = 48;
+// Lowered to 36 (2026-11-30) when `aclp` went.
+export const MAX_BUILD_SCRIPT_CRATES = 36;
 
 // First measurement: 18 packages in the closure ship proc macros (`syn`,
 // `proc-macro2` and friends are their build-time closure).
@@ -118,11 +118,12 @@ export const MAX_BUILD_SCRIPT_CRATES = 48;
 // `zerocopy-derive` via `jsonschema`, `futures-macro` via `tokio-util`'s task
 // tracking and `tracing-attributes` via `tracing`, all through `aclp`.
 // Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
-export const MAX_PROC_MACRO_CRATES = 23;
+// Lowered to 15 (2026-11-30) when `aclp` went.
+export const MAX_PROC_MACRO_CRATES = 15;
 
 export const SHIPPED_CRATES = ["bfm-engine", "bfm-cli"];
 
-export const PUBLISHABLE_CRATES = ["bfm-engine"];
+export const PUBLISHABLE_CRATES = [];
 
 export const TOOL_CRATES = ["bfm-tests"];
 

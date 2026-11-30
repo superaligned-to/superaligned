@@ -27,7 +27,6 @@ SHA-256.
 
 ## Secret handling
 
-Provider API keys live in the config file or the environment. They are
-reported as set or unset, never read back, and never logged, audited or echoed
-in an error body. Log scrubbing redacts credential-shaped values before a line
+Provider API keys live in the config file or the environment. They are never
+read back, and never logged or echoed in an error body. Log scrubbing redacts credential-shaped values before a line
 is written.

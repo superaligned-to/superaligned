@@ -6,30 +6,16 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // GEN-EP-009/010: tests that return early without infrastructure must not make
-// a local run greener than CI. Dedicated native and portable databases are
-// required because PG_VECTOR_MODE asserts the server's mode; it cannot set it.
+// a local run greener than CI.
 export function checkEnvironment(environment, host) {
   const errors = [];
-  for (const variable of ["BFM_TEST_DATABASE_URL", "BFM_TEST_PORTABLE_DATABASE_URL"]) {
-    if (!environment[variable]?.trim())
-      errors.push(`${variable} is required; use disposable test infrastructure (CONTRIBUTING.md)`);
-  }
-  if (
-    environment.BFM_TEST_DATABASE_URL === environment.BFM_TEST_PORTABLE_DATABASE_URL &&
-    environment.BFM_TEST_DATABASE_URL
-  ) {
-    errors.push("Native pgvector and portable PostgreSQL require distinct database endpoints");
-  }
-  if (host.uid === 0)
-    errors.push("Run as a normal user: root skips filesystem permission coverage and cannot run embedded initdb");
-  if (!["darwin", "linux"].includes(host.platform) || !["arm64", "x64"].includes(host.arch)) {
-    errors.push("The full check run requires embedded PostgreSQL support: macOS 15+ or Linux, arm64 or x64");
-  }
+  if (!environment.BFM_TEST_DATABASE_URL?.trim())
+    errors.push("BFM_TEST_DATABASE_URL is required: a disposable PostgreSQL with pgvector (CONTRIBUTING.md)");
+  if (host.uid === 0) errors.push("Run as a normal user: root skips filesystem permission coverage");
   return errors;
 }
 
-export function checkSteps(environment) {
-  const native = { BFM_TEST_PG_VECTOR_MODE: "native", BFM_TEST_EMBEDDED_PG: "1" };
+export function checkSteps() {
   return [
     { name: "biome", command: ["pnpm", "check:format"] },
     { name: "rust-format", command: ["cargo", "fmt", "--all", "--check"] },
@@ -37,14 +23,6 @@ export function checkSteps(environment) {
       name: "clippy",
       command: ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
     },
-    { name: "typescript", command: ["pnpm", "check:types"] },
-    // The package build rewrites a committed CLI asset. Compare the existing
-    // asset against non-writing Rolldown output first, or stale bundles pass.
-    {
-      name: "committed-bundle-freshness",
-      command: ["pnpm", "--filter", "@superaligned/bfm-openclaw", "exec", "tsx", "--test", "test/bundle.test.ts"],
-    },
-    { name: "javascript-build", command: ["pnpm", "build"] },
     { name: "rust-build", command: ["cargo", "build", "--workspace", "--locked"] },
     {
       name: "rust-docs",
@@ -54,46 +32,19 @@ export function checkSteps(environment) {
     { name: "structural-guards", command: ["pnpm", "check:guards"] },
     { name: "advisories-and-licenses", command: ["cargo", "deny", "check"] },
     { name: "guard-tests", command: ["pnpm", "test:guards"] },
-    { name: "integrations", command: ["pnpm", "check:integrations"] },
-    { name: "rust-default", command: ["cargo", "test", "--workspace", "--locked"], env: native },
-    {
-      name: "postgres-portable",
-      command: [
-        "cargo",
-        "test",
-        "--locked",
-        "-p",
-        "bfm-tests",
-        "--test",
-        "contract_pg_vectors",
-        "--test",
-        "contract_pg_round_trip",
-        "--test",
-        "contract_stored_graph",
-        "--test",
-        "service_vectors_by_driver",
-      ],
-      env: {
-        BFM_TEST_DATABASE_URL: environment.BFM_TEST_PORTABLE_DATABASE_URL,
-        BFM_TEST_PG_VECTOR_MODE: "portable",
-      },
-    },
+    { name: "rust-test", command: ["cargo", "test", "--workspace", "--locked"] },
   ];
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const errors = checkEnvironment(process.env, {
-    uid: process.getuid?.(),
-    platform: process.platform,
-    arch: process.arch,
-  });
+  const errors = checkEnvironment(process.env, { uid: process.getuid?.() });
   if (errors.length > 0) {
     for (const error of errors) console.error(`check:all  ${error}`);
     process.exit(1);
   }
 
   const started = Date.now();
-  for (const step of checkSteps(process.env)) {
+  for (const step of checkSteps()) {
     console.log(`check:all  ${step.name}`);
     const [command, ...args] = step.command;
     const result = spawnSync(command, args, { cwd: root, env: { ...process.env, ...step.env }, stdio: "inherit" });

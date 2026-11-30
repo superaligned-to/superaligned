@@ -1,13 +1,5 @@
-packages:
-  - "apps/*"
-
 # GEN-EP-008: mature releases only, except packages we publish ourselves.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@superaligned/aclp"
 engineStrict: true
-
-# tsx's esbuild binary requires its install setup. All other lifecycle scripts
-# remain disabled (GEN-EP-008).
-onlyBuiltDependencies:
-  - esbuild

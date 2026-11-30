@@ -2,74 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkEnvironment, checkSteps } from "./check-all.mjs";
 
-const environment = {
-  BFM_TEST_DATABASE_URL: "postgres://localhost/native_test",
-  BFM_TEST_PORTABLE_DATABASE_URL: "postgres://localhost/portable_test",
-};
+const environment = { BFM_TEST_DATABASE_URL: "postgres://localhost/bfm_test" };
 
-test("the full check run requires every external service and an unprivileged supported host", () => {
-  assert.deepEqual(checkEnvironment(environment, { uid: 501, platform: "darwin", arch: "arm64" }), []);
-  for (const variable of Object.keys(environment)) {
-    const incomplete = { ...environment, [variable]: "" };
-    assert.ok(
-      checkEnvironment(incomplete, { uid: 501, platform: "darwin", arch: "arm64" }).some((error) =>
-        error.includes(variable),
-      ),
-    );
-  }
+test("the full check run requires the test database and an unprivileged user", () => {
+  assert.deepEqual(checkEnvironment(environment, { uid: 501 }), []);
   assert.ok(
-    checkEnvironment(environment, { uid: 0, platform: "linux", arch: "x64" }).some((error) => error.includes("root")),
+    checkEnvironment({ BFM_TEST_DATABASE_URL: "" }, { uid: 501 }).some((e) => e.includes("BFM_TEST_DATABASE_URL")),
   );
-  assert.ok(
-    checkEnvironment(environment, { uid: 501, platform: "win32", arch: "x64" }).some((error) =>
-      error.includes("embedded"),
-    ),
-  );
+  assert.ok(checkEnvironment(environment, { uid: 0 }).some((e) => e.includes("root")));
 });
 
-test("native and portable mode require distinct database endpoints", () => {
-  assert.ok(
-    checkEnvironment(
-      { ...environment, BFM_TEST_PORTABLE_DATABASE_URL: environment.BFM_TEST_DATABASE_URL },
-      { uid: 501, platform: "linux", arch: "x64" },
-    ).some((error) => error.includes("distinct")),
-  );
-});
-
-test("the check run orders format and lint, types, builds, guards and all test lanes", () => {
-  const steps = checkSteps(environment);
-  const names = steps.map((step) => step.name);
-  assert.ok(names.indexOf("biome") < names.indexOf("typescript"));
-  assert.ok(names.indexOf("typescript") < names.indexOf("javascript-build"));
-  assert.ok(names.indexOf("javascript-build") < names.indexOf("structural-guards"));
+test("the check run orders format and lint, builds, guards and tests", () => {
+  const names = checkSteps().map((step) => step.name);
+  assert.ok(names.indexOf("biome") < names.indexOf("clippy"));
+  assert.ok(names.indexOf("rust-build") < names.indexOf("structural-guards"));
   assert.ok(names.indexOf("structural-guards") < names.indexOf("guard-tests"));
-  for (const lane of ["integrations", "rust-default", "postgres-portable"]) {
-    assert.ok(names.includes(lane), `${lane} must remain in the full check run`);
-  }
-  const native = steps.find((step) => step.name === "rust-default");
-  assert.equal(native.env.BFM_TEST_EMBEDDED_PG, "1");
-  assert.equal(native.env.BFM_TEST_PG_VECTOR_MODE, "native");
-  const portable = steps.find((step) => step.name === "postgres-portable");
-  assert.equal(portable.env.BFM_TEST_DATABASE_URL, environment.BFM_TEST_PORTABLE_DATABASE_URL);
-  assert.equal(portable.env.BFM_TEST_PG_VECTOR_MODE, "portable");
-  assert.ok(portable.command.includes("contract_pg_round_trip"));
-  assert.ok(portable.command.includes("contract_stored_graph"));
-  assert.ok(portable.command.includes("service_vectors_by_driver"));
-});
-
-test("committed bundle freshness is checked without writing before workspace builds", () => {
-  const steps = checkSteps(environment);
-  const freshnessIndex = steps.findIndex((step) => step.name === "committed-bundle-freshness");
-  const buildIndex = steps.findIndex((step) => step.name === "javascript-build");
-  assert.ok(freshnessIndex >= 0, "a committed bundle must be compared before any build can overwrite it");
-  assert.ok(freshnessIndex < buildIndex);
-  assert.deepEqual(steps[freshnessIndex].command, [
-    "pnpm",
-    "--filter",
-    "@superaligned/bfm-openclaw",
-    "exec",
-    "tsx",
-    "--test",
-    "test/bundle.test.ts",
-  ]);
+  assert.equal(names.at(-1), "rust-test");
 });

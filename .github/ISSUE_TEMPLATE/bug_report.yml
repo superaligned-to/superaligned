@@ -65,8 +65,8 @@ body:
   - type: input
     id: storage
     attributes:
-      label: Storage driver
-      description: The `storage_driver` value, without a database URL or path that identifies you.
+      label: PostgreSQL
+      description: Where PostgreSQL runs (Docker from `bfm init`, managed, self-hosted) and its version, without a database URL that identifies you.
   - type: textarea
     id: diagnostics
     attributes:
