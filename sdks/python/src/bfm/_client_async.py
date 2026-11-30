@@ -18,10 +18,7 @@ from ._core import (
 from ._graphs_async import AsyncGraphs
 from ._models import Health
 from ._resources_async import (
-    AsyncIngest,
-    AsyncMemories,
     AsyncRecalls,
-    AsyncTurns,
 )
 from ._transport_async import AsyncTransport, HttpxAsyncTransport
 
@@ -52,10 +49,7 @@ class AsyncClient:
     ) -> None:
         self._cfg = settings(base_url, bearer, timeout, on_behalf_of=on_behalf_of)
         self._transport: AsyncTransport = HttpxAsyncTransport(httpx_transport)
-        self.memories = AsyncMemories(self)
         self.recalls = AsyncRecalls(self)
-        self.turns = AsyncTurns(self)
-        self.ingest = AsyncIngest(self)
         self.graphs = AsyncGraphs(self)
 
     async def health(

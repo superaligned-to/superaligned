@@ -261,40 +261,28 @@ def test_mutate_vectors_search_and_query(kind):
     assert queried.nodes[0].id == "n1"
 
 
-def test_ontology_export_toml_and_import(kind):
-    toml_doc, seen_toml = run(
+def test_ontology_export_and_import_json(kind):
+    doc, seen_exp = run(
         kind,
-        httpx.Response(200, text='name = "team"\n'),
-        lambda c: c.graphs.export_ontology("team", format="toml", revision=2),
+        json_reply({"name": "team", "node_types": [], "edge_types": []}),
+        lambda c: c.graphs.export_ontology("team", revision=2),
     )
-    assert seen_toml.last.headers["accept"] == "application/toml, application/json"
-    assert dict(seen_toml.last.url.params) == {"format": "toml", "revision": "2"}
-    assert isinstance(toml_doc, str)
-    assert 'name = "team"' in toml_doc
+    assert seen_exp.last.headers["accept"] == "application/json"
+    assert dict(seen_exp.last.url.params) == {"revision": "2"}
+    assert doc.name == "team"
 
-    with pytest.raises(bfm.DecodeError):
-        run(
-            kind,
-            httpx.Response(200, content=b"\xff\xfe"),
-            lambda c: c.graphs.export_ontology("team", format="toml"),
-        )
-
+    onto = {"node_types": [{"name": "person"}], "edge_types": []}
     imp, seen_imp = run(
         kind,
         json_reply({"graph": "team", "revision": 5, "node_types": 1, "edge_types": 0}),
-        lambda c: c.graphs.import_ontology(
-            "team", "[[node_type]]\nname = 'person'\n", format="toml"
-        ),
+        lambda c: c.graphs.import_ontology("team", onto),
     )
-    assert dict(seen_imp.last.url.params) == {"format": "toml"}
-    assert body_of(seen_imp.last) == {
-        "format": "toml",
-        "payload": "[[node_type]]\nname = 'person'\n",
-    }
+    assert dict(seen_imp.last.url.params) == {}
+    assert body_of(seen_imp.last) == onto
     assert imp.revision == 5
 
 
-def test_projections_aliases_source_turns_and_worker_routes(kind):
+def test_projections(kind):
     proj_payload = {
         "name": "active",
         "version": 1,
@@ -343,51 +331,6 @@ def test_projections_aliases_source_turns_and_worker_routes(kind):
     )
     assert dict(seen_res.last.url.params) == {"version": "1", "revision": "3"}
     assert resolved.edges[0].from_id == "n1"
-
-    _, seen_aliases = run(
-        kind,
-        json_reply({"graph": "team", "committed": 1, "entries": []}),
-        lambda c: c.graphs.commit_aliases(
-            "team", [bfm.AliasEntryInput(from_ref="alice", to="n1", verdict="same", reason="ok")]
-        ),
-    )
-    assert body_of(seen_aliases.last)["entries"] == [
-        {"from": "alice", "to": "n1", "verdict": "same", "reason": "ok"}
-    ]
-
-    turns, seen_turns = run(
-        kind,
-        json_reply({"graph": "team", "turns": [], "missing": ["t2"]}),
-        lambda c: c.graphs.list_source_turns("team", ids=["t1", "t2"], session_key="s1", limit=10),
-    )
-    assert dict(seen_turns.last.url.params) == {"ids": "t1,t2", "session_key": "s1", "limit": "10"}
-    assert turns.missing == ["t2"]
-
-    snap, _ = run(
-        kind,
-        json_reply(
-            {
-                "graph": "team",
-                "revision": 4,
-                "asOf": "2026-11-27T10:00:00Z",
-                "asOfMs": 1700000000000.0,
-                "corpus": [],
-                "entities": [
-                    {
-                        "id": "n1",
-                        "slug": "alice",
-                        "importance": 0.9,
-                        "validAt": "2026-01-01T00:00:00Z",
-                        "degree": 2,
-                    }
-                ],
-                "aliases": [],
-            }
-        ),
-        lambda c: c.graphs.extraction_snapshot("team", include_superseded=True),
-    )
-    assert snap.as_of == "2026-11-27T10:00:00Z"
-    assert snap.entities[0].valid_at == "2026-01-01T00:00:00Z"
 
 
 def test_graph_algorithms_traverse_paths_and_pagerank(kind):
@@ -472,3 +415,79 @@ def test_graph_algorithms_traverse_paths_and_pagerank(kind):
     assert body_of(seen_pr.last)["damping"] == pytest.approx(0.85)
     assert pr.converged is True
     assert pr.scores[0].score == pytest.approx(0.65)
+
+
+def test_community_runs_members_and_evolution(kind):
+    run_rec = {
+        "id": "r1",
+        "graph": "team",
+        "run_key": "k1",
+        "revision": 4,
+        "parameters": {"resolution": 1.0},
+        "seed": 7,
+        "node_count": 2,
+        "edge_count": 1,
+        "level_count": 1,
+        "capped": False,
+        "created_at": "2026-11-27T10:00:00Z",
+        "cached": False,
+        "levels": [{"level": 0, "community_count": 1, "modularity": 0.4}],
+    }
+    created, seen = run(
+        kind,
+        json_reply(run_rec, status=201),
+        lambda c: c.graphs.create_community_run("team", projection="social", seed=7),
+    )
+    assert (seen.last.method, seen.last.url.path) == (
+        "POST",
+        "/v1/graphs/team/communities/runs",
+    )
+    assert body_of(seen.last) == {"projection": "social", "seed": 7}
+    assert created.levels[0].modularity == pytest.approx(0.4)
+
+    members, seen = run(
+        kind,
+        json_reply(
+            {
+                "graph": "team",
+                "run_id": "r1",
+                "revision": 4,
+                "level": 0,
+                "members": [{"level": 0, "node_id": "n1", "community_id": 2}],
+            }
+        ),
+        lambda c: c.graphs.community_run_members("team", "r 1", level=0, community=2, limit=5),
+    )
+    assert seen.last.url.raw_path.startswith(b"/v1/graphs/team/communities/runs/r%201/members")
+    assert dict(seen.last.url.params) == {"level": "0", "community": "2", "limit": "5"}
+    assert members.members[0].community_id == 2
+
+    side = {"run_id": "r1", "revision": 4, "level": 0, "community_count": 1, "node_count": 2}
+    evo, seen = run(
+        kind,
+        json_reply(
+            {
+                "graph": "team",
+                "from": side,
+                "to": {**side, "run_id": "r2"},
+                "shared_node_count": 2,
+                "added_nodes": [],
+                "removed_nodes": [],
+                "overlaps": [],
+                "events": [
+                    {
+                        "kind": "split",
+                        "from_communities": [0],
+                        "to_communities": [0, 1],
+                        "shared_nodes": 2,
+                        "jaccard": 0.5,
+                    }
+                ],
+            }
+        ),
+        lambda c: c.graphs.community_evolution("team", "r1", "r2", to_level=1),
+    )
+    assert seen.last.url.path == "/v1/graphs/team/communities/evolution"
+    assert dict(seen.last.url.params) == {"from": "r1", "to": "r2", "to_level": "1"}
+    assert (evo.from_run.run_id, evo.to.run_id) == ("r1", "r2")
+    assert evo.events[0].kind == "split"

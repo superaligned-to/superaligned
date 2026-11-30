@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::client::Client;
 use crate::error::Error;
 use crate::ops;
-use crate::page::{Page, Paging};
 use crate::transport::Call;
 
 /// The recall calls of a [`Client`], from [`Client::recalls`].
@@ -18,15 +17,6 @@ impl Client {
     pub fn recalls(&self) -> Recalls<'_> {
         Recalls { client: self }
     }
-}
-
-/// Which relevance floor a recall applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum Surface {
-    /// The floor that harness hooks use, so weak matches are left out.
-    Hook,
 }
 
 /// A request to recall packed memory context for a prompt.
@@ -61,15 +51,15 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     trace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    bind: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     include_derived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_source: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    surface: Option<Surface>,
+    workspace: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    abstain: bool,
 }
 
 impl Recall {
@@ -89,11 +79,11 @@ impl Recall {
             mmr_lambda: None,
             semantic_budget_ms: None,
             trace: None,
-            bind: None,
             include_derived: None,
             include_source: None,
             with_memories: None,
-            surface: None,
+            workspace: None,
+            abstain: false,
         }
     }
 
@@ -183,13 +173,6 @@ impl Recall {
         self
     }
 
-    /// Bind the recall to its session.
-    #[must_use]
-    pub fn bind(mut self, on: bool) -> Self {
-        self.bind = Some(on);
-        self
-    }
-
     /// Include derived memories.
     #[must_use]
     pub fn include_derived(mut self, on: bool) -> Self {
@@ -211,10 +194,17 @@ impl Recall {
         self
     }
 
-    /// Apply the relevance floor of a calling surface.
+    /// Rank memories captured in this repository or directory first on a near tie.
     #[must_use]
-    pub fn surface(mut self, surface: Surface) -> Self {
-        self.surface = Some(surface);
+    pub fn workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
+        self
+    }
+
+    /// Return no context when nothing is close enough to the prompt.
+    #[must_use]
+    pub fn abstain(mut self, on: bool) -> Self {
+        self.abstain = on;
         self
     }
 }
@@ -337,181 +327,10 @@ pub struct RecallSettings {
     /// The diversity weight.
     #[serde(default)]
     pub mmr_lambda: Option<f64>,
-    /// The events the server observes.
-    #[serde(default)]
-    pub observe_events: Vec<String>,
-}
-
-/// Filters for reading past recalls, newest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RecallQuery {
-    paging: Paging,
-    since: Option<String>,
-    until: Option<String>,
-    summary: bool,
-}
-
-impl RecallQuery {
-    /// Read the newest recalls.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Ask for at most this many recalls.
-    #[must_use]
-    pub fn limit(mut self, limit: u32) -> Self {
-        self.paging = self.paging.limit(limit);
-        self
-    }
-
-    /// Continue from the `next_cursor` of a previous page.
-    #[must_use]
-    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
-        self.paging = self.paging.cursor(cursor);
-        self
-    }
-
-    /// Keep recalls at or after this ISO 8601 instant.
-    #[must_use]
-    pub fn since(mut self, instant: impl Into<String>) -> Self {
-        self.since = Some(instant.into());
-        self
-    }
-
-    /// Keep recalls at or before this ISO 8601 instant.
-    #[must_use]
-    pub fn until(mut self, instant: impl Into<String>) -> Self {
-        self.until = Some(instant.into());
-        self
-    }
-
-    /// Leave out each recall's packed context and scores.
-    #[must_use]
-    pub fn summary(mut self) -> Self {
-        self.summary = true;
-        self
-    }
-
-    fn query(&self) -> Vec<(&'static str, String)> {
-        let mut query = Vec::new();
-        self.paging.push_query(&mut query);
-        if let Some(since) = &self.since {
-            query.push(("since", since.clone()));
-        }
-        if let Some(until) = &self.until {
-            query.push(("until", until.clone()));
-        }
-        if self.summary {
-            query.push(("view", "summary".to_owned()));
-        }
-        query
-    }
-}
-
-/// One past recall.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[non_exhaustive]
-pub struct RecallLogItem {
-    /// When it ran, as an ISO 8601 instant.
-    pub at: String,
-    /// Its sequence number in the log.
-    #[serde(default)]
-    pub seq: Option<u64>,
-    /// The token it ran under.
-    #[serde(default)]
-    pub token_id: Option<String>,
-    /// The namespace it ran in.
-    #[serde(default)]
-    pub namespace: Option<String>,
-    /// The packed context; left out of a summary.
-    #[serde(default)]
-    pub context: Option<String>,
-    /// A hash of the packed context.
-    #[serde(default)]
-    pub context_hash: Option<String>,
-    /// The prompt it ran for.
-    pub prompt: String,
-    /// A hash of the prompt.
-    #[serde(default)]
-    pub prompt_hash: Option<String>,
-    /// The parameters it ran with.
-    #[serde(default)]
-    pub params: Option<Map<String, Value>>,
-    /// The ids of the memories it packed.
-    pub selected_ids: Vec<String>,
-    /// How many tokens it packed.
-    #[serde(default)]
-    pub packed_tokens: Option<u32>,
-    /// Whether the budget cut some matches.
-    #[serde(default)]
-    pub truncated: Option<bool>,
-    /// How long it took, in milliseconds.
-    #[serde(default)]
-    pub latency_ms: Option<u64>,
-}
-
-/// Whether a recalled memory helped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[non_exhaustive]
-pub enum Verdict {
-    /// The memory helped.
-    Used,
-    /// The memory was not relevant.
-    Irrelevant,
-    /// The memory was wrong.
-    Wrong,
-}
-
-/// Feedback on the memories a recall returned.
-///
-/// Feedback is advisory: it never changes ranking, corrections or forgetting.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Feedback {
-    memory_ids: Vec<String>,
-    verdict: Verdict,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    session_key: Option<String>,
-}
-
-impl Feedback {
-    /// One verdict for one to fifty memory ids.
-    pub fn new<I, S>(memory_ids: I, verdict: Verdict) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        Self {
-            memory_ids: memory_ids.into_iter().map(Into::into).collect(),
-            verdict,
-            session_key: None,
-        }
-    }
-
-    /// Tie the feedback to a conversation.
-    #[must_use]
-    pub fn session_key(mut self, key: impl Into<String>) -> Self {
-        self.session_key = Some(key.into());
-        self
-    }
-}
-
-/// The outcome of sending [`Feedback`].
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[non_exhaustive]
-pub struct FeedbackResult {
-    /// The ids the server recorded.
-    pub accepted: Vec<String>,
-    /// The ids it left out, with reasons.
-    pub dropped: Vec<Value>,
 }
 
 impl Recalls<'_> {
     /// Recall packed memory context for a prompt.
-    ///
-    /// A recall leaves a record in the recall log.
     ///
     /// # Errors
     ///
@@ -519,28 +338,6 @@ impl Recalls<'_> {
     pub async fn run(&self, recall: &Recall) -> Result<RecallResult, Error> {
         self.client
             .send(Call::new(ops::RECALLS_RUN).json(recall)?)
-            .await
-    }
-
-    /// Read past recalls, newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn list(&self, query: &RecallQuery) -> Result<Page<RecallLogItem>, Error> {
-        self.client
-            .send(Call::new(ops::RECALLS_LIST).query(query.query()))
-            .await
-    }
-
-    /// Record whether the memories of a recall helped.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn feedback(&self, feedback: &Feedback) -> Result<FeedbackResult, Error> {
-        self.client
-            .send(Call::new(ops::RECALLS_FEEDBACK).json(feedback)?)
             .await
     }
 }

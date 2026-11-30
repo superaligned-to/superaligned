@@ -8,13 +8,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use bfm::{
-    AliasEntryInput, AliasVerdict, AttributesPatch, BatchAddEdge, BatchAddNode, BatchOp,
-    BatchOpResult, BatchWrite, Client, CreateGraph, EdgeListQuery, ErrorKind, Feedback,
-    GraphOntologyInit, GraphPageRank, GraphPath, GraphTraverse, GraphView, HybridSearch, Item,
-    Kind, LexicalSearch, Link, LinkKind, MemoryQuery, MutateBatch, NodeListQuery, NodeQuery,
-    OntologyDocument, OntologyImport, ProjectionDefinition, ProvenanceSearch, PutVector, Recall,
-    RecallQuery, RecordSourceTurn, Search, Source, SourceTurnQuery, TemporalConstraint,
-    VectorSearch, VectorSpace, Verdict, Write,
+    BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client, CreateGraph,
+    EdgeListQuery, ErrorKind, GraphOntologyInit, GraphPageRank, GraphPath, GraphTraverse,
+    GraphView, HybridSearch, LexicalSearch, Link, LinkKind, MutateBatch, NodeListQuery, NodeQuery,
+    OntologyDocument, ProjectionDefinition, PutVector, Recall, Source, TemporalConstraint,
+    VectorSearch, VectorSpace,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -45,7 +43,7 @@ async fn start() -> Server {
     let db = std::env::var("BFM_LIVE_DATABASE_URL")
         .unwrap_or_else(|_| panic!("set BFM_LIVE_DATABASE_URL to a PostgreSQL database"));
     let sep = if db.contains('?') { '&' } else { '?' };
-    let (port, aclp) = (free_port().await, free_port().await);
+    let port = free_port().await;
     let dir = std::env::temp_dir().join(format!("bfm-live-{}-{port}", std::process::id()));
     let home = dir.join("home");
     std::fs::create_dir_all(&home).expect("create the home dir");
@@ -53,7 +51,7 @@ async fn start() -> Server {
     std::fs::write(
         &cfg,
         format!(
-            "data_dir = \"{}\"\nstorage_driver = \"postgres\"\ndatabase_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\naclp_listen_port = {aclp}\n",
+            "data_dir = \"{}\"\ndatabase_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\n",
             dir.join("data").display(),
             std::process::id()
         ),
@@ -97,40 +95,35 @@ async fn write_then_recall_against_a_real_server() {
     let health = client.health().await.unwrap();
     assert!(health.ok);
 
+    let write = |content: &str| {
+        MutateBatch::new([BatchOp::write(
+            BatchWrite::new(content, "decision").entity_ref("project-db"),
+        )])
+    };
     let written = client
-        .memories()
-        .write(
-            &Write::new("Use PostgreSQL for the project datastore.", "decision")
-                .entity_ref("project-db")
-                .idempotency_key("k1"),
+        .graphs()
+        .mutate(
+            "default",
+            &write("Use PostgreSQL for the project datastore.").idempotency_key("k1"),
         )
         .await
         .unwrap();
-    let id = written.id.clone().unwrap();
+    assert!(!written.idempotent_replay);
+    let id = match &written.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
     assert!(id.starts_with("mem-"), "{id}");
-    assert!(!written.duplicate);
 
     let again = client
-        .memories()
-        .write(
-            &Write::new("Use PostgreSQL for the project datastore.", "decision")
-                .entity_ref("project-db")
-                .idempotency_key("k1"),
+        .graphs()
+        .mutate(
+            "default",
+            &write("Use PostgreSQL for the project datastore.").idempotency_key("k1"),
         )
         .await
         .unwrap();
-    assert!(again.duplicate);
-
-    let repeat = client
-        .memories()
-        .write(
-            &Write::new("Use PostgreSQL for the project datastore.", "decision")
-                .entity_ref("project-db"),
-        )
-        .await
-        .unwrap();
-    assert!(repeat.duplicate);
-    assert_eq!(repeat.id, written.id);
+    assert!(again.idempotent_replay);
 
     let recall = client
         .recalls()
@@ -152,110 +145,50 @@ async fn write_then_recall_against_a_real_server() {
     assert!(recall.included_memories.iter().any(|m| m.id == id));
     assert!(recall.trace.is_some());
 
-    let listed = client
-        .memories()
-        .list(&MemoryQuery::new().limit(10))
-        .await
-        .unwrap();
-    assert!(listed.items.iter().any(|m| m.id == id));
-
-    let found = client
-        .memories()
-        .search(&Search::new("PostgreSQL").limit(5))
-        .await
-        .unwrap();
-    assert!(found.items.iter().any(|m| m.id == id), "{found:?}");
-
-    let file = client.memories().get(&id).await.unwrap();
-    assert!(file.content.contains("PostgreSQL"));
-
-    let past = client
-        .recalls()
-        .list(&RecallQuery::new().limit(5).summary())
-        .await
-        .unwrap();
-    assert!(
-        past.items
-            .iter()
-            .any(|r| r.prompt == "Which datastore do we use?")
-    );
-
-    let feedback = client
-        .recalls()
-        .feedback(&Feedback::new([id.clone()], Verdict::Used))
-        .await
-        .unwrap();
-    assert_eq!(feedback.accepted, vec![id.clone()]);
-
-    let queued = client
-        .ingest()
-        .send_batch(&[
-            Item::new("live-test", Kind::Event, json!({"text": "live test ran"}))
-                .external_id("e-1"),
-            Item::new("live-test", Kind::Event, json!({"text": "live test ran"}))
-                .external_id("e-1"),
-        ])
-        .await
-        .unwrap();
-    assert_eq!(queued.results.len(), 2);
-
     let missing = client
-        .memories()
-        .get("mem-000000000000000000000000")
+        .graphs()
+        .get_node(
+            "default",
+            "mem-000000000000000000000000",
+            &GraphView::default(),
+        )
         .await
         .unwrap_err();
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 
     let linked = client
-        .memories()
-        .write(
-            &Write::new("PostgreSQL was chosen for its JSON support.", "fact")
-                .source(
-                    Source::new()
-                        .kind("doc")
-                        .id("adr-7")
-                        .quote("jsonb settled it"),
-                )
-                .link(Link::new(LinkKind::Supports, &id).weight(0.5)),
+        .graphs()
+        .mutate(
+            "default",
+            &MutateBatch::new([BatchOp::write(
+                BatchWrite::new("PostgreSQL was chosen for its JSON support.", "fact")
+                    .source(
+                        Source::new()
+                            .kind("doc")
+                            .id("adr-7")
+                            .quote("jsonb settled it"),
+                    )
+                    .link(Link::new(LinkKind::Supports, &id).weight(0.5)),
+            )]),
         )
         .await
-        .unwrap()
-        .id
         .unwrap();
-    let patched = client
-        .memories()
-        .update(&linked, &AttributesPatch::new().set("owner", "platform"))
+    let linked = match &linked.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+
+    let edges = client
+        .graphs()
+        .list_edges("default", &EdgeListQuery::new().from(&linked))
         .await
         .unwrap();
-    assert_eq!(
-        patched.frontmatter.structured_attributes.get("owner"),
-        Some(&json!("platform"))
+    assert!(
+        edges
+            .edges
+            .iter()
+            .any(|e| e.to == id && e.kind == "supports")
     );
-    assert_eq!(
-        patched.frontmatter.sources[0].quote.as_deref(),
-        Some("jsonb settled it")
-    );
-    assert_eq!(patched.frontmatter.links[0].target_id, id);
-    assert_eq!(patched.frontmatter.attribute_edits.len(), 1);
-    let back = [Link::new(LinkKind::Elaborates, &linked)];
-    let cycle = client.memories().link(&id, &back).await.unwrap();
-    assert_eq!(cycle.frontmatter.links.len(), 1);
-    assert_eq!(cycle.frontmatter.links[0].target_id, linked);
-    let again = client.memories().link(&id, &back).await.unwrap();
-    assert_eq!(again.frontmatter.links, cycle.frontmatter.links);
-
-    let graph = client.graph_with_attributes(None).await.unwrap();
-    let node = graph.nodes.iter().find(|n| n.id == linked).unwrap();
-    assert_eq!(
-        node.structured_attributes.get("owner"),
-        Some(&json!("platform"))
-    );
-    assert!(graph.edges.iter().any(|e| e.from == linked
-        && e.to == id
-        && e.kind == "supports"
-        && (e.weight - 0.5).abs() < f64::EPSILON));
-
-    assert!(client.memories().forget(&id).await.unwrap());
 }
 
 #[tokio::test]
@@ -265,7 +198,7 @@ async fn graph_api_routes_work_against_a_real_server() {
     let client = Client::builder(&server.url).build().unwrap();
     let graphs = client.graphs();
 
-    // 1. Ontology graph + import/export (JSON & TOML).
+    // 1. Ontology graph + import/export.
     let onto = graphs
         .create(&CreateGraph::new("onto_live").ontology(GraphOntologyInit::Metamodel))
         .await
@@ -286,20 +219,12 @@ async fn graph_api_routes_work_against_a_real_server() {
         })],
         extra: Default::default(),
     };
-    let imported = graphs
-        .import_ontology("onto_live", &OntologyImport::document(doc))
-        .await
-        .unwrap();
+    let imported = graphs.import_ontology("onto_live", &doc).await.unwrap();
     assert_eq!(imported.node_types, 1);
     assert_eq!(imported.edge_types, 1);
 
     let exported = graphs.export_ontology("onto_live", None).await.unwrap();
     assert!(exported.node_types.iter().any(|t| t["name"] == "person"));
-    let exported_toml = graphs
-        .export_ontology_toml("onto_live", None)
-        .await
-        .unwrap();
-    assert!(exported_toml.contains("person"));
 
     // 2. Data graph pinned to ontology + catalog inspection.
     let data = graphs
@@ -518,7 +443,7 @@ async fn graph_api_routes_work_against_a_real_server() {
             .deleted
     );
 
-    // 6. Memory write + aliases + source turns + recurrence + corrections + snapshot.
+    // 6. Memory write.
     let mem_batch = graphs
         .mutate(
             "data_live",
@@ -540,73 +465,7 @@ async fn graph_api_routes_work_against_a_real_server() {
         other => panic!("expected Written, got {other:?}"),
     };
 
-    let committed = graphs
-        .commit_aliases(
-            "data_live",
-            &[AliasEntryInput::new("lovelace", "ada", AliasVerdict::Same)],
-        )
-        .await
-        .unwrap();
-    assert_eq!(committed.committed, 1);
-    assert_eq!(
-        graphs
-            .list_aliases("data_live")
-            .await
-            .unwrap()
-            .entries
-            .len(),
-        1
-    );
-
-    let turn_res = graphs
-        .record_source_turn(
-            "data_live",
-            &RecordSourceTurn::with_observation_id(
-                "obs-live-1",
-                "sess-live",
-                "user",
-                "Ada built the analytical engine.",
-            ),
-        )
-        .await
-        .unwrap();
-    assert!(turn_res.stored);
-    let turn_id = turn_res.turn.unwrap().id;
-    assert_eq!(
-        graphs
-            .list_source_turns("data_live", &SourceTurnQuery::new().ids([turn_id.clone()]))
-            .await
-            .unwrap()
-            .turns
-            .len(),
-        1
-    );
-    assert_eq!(
-        graphs
-            .get_source_turn("data_live", &turn_id)
-            .await
-            .unwrap()
-            .id,
-        turn_id
-    );
-
-    let bumped = graphs
-        .bump_recurrence("data_live", &mem_id, None)
-        .await
-        .unwrap();
-    assert_eq!(bumped.recurrence.count, 1);
-
-    let cands = graphs
-        .correction_candidates(
-            "data_live",
-            &ProvenanceSearch::new("analytical engine").sessions(["sess-live"]),
-        )
-        .await
-        .unwrap();
-    assert!(!cands.candidates.is_empty());
-
-    let snap = graphs.extraction_snapshot("data_live", None).await.unwrap();
-    assert!(!snap.corpus.is_empty());
+    assert!(!mem_id.is_empty());
 
     // 7. Traverse, paths, pagerank (including as_of).
     let trav = graphs

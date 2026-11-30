@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::memories::{Link, Source};
+use super::links::{Link, Source};
 
 /// Why a memory was superseded or retracted in a batch mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +343,8 @@ impl BatchSetEdge {
 /// Write a memory inside a [`MutateBatch`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BatchWrite {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ref_id: Option<String>,
     content: String,
     category: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -377,6 +379,7 @@ impl BatchWrite {
     /// Prepare a memory write with `content` and `category`.
     pub fn new(content: impl Into<String>, category: impl Into<String>) -> Self {
         Self {
+            ref_id: None,
             content: content.into(),
             category: category.into(),
             subject: None,
@@ -393,6 +396,13 @@ impl BatchWrite {
             links: None,
             condition: None,
         }
+    }
+
+    /// Assign an intra-batch `ref_id` that later edges in the same batch can reference.
+    #[must_use]
+    pub fn ref_id(mut self, ref_id: impl Into<String>) -> Self {
+        self.ref_id = Some(ref_id.into());
+        self
     }
 
     /// Who asserted the memory (`user`, `agent`, or `world`).
@@ -501,8 +511,6 @@ pub struct BatchRetract {
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    trigger: Option<String>,
 }
 
 impl BatchRetract {
@@ -513,7 +521,6 @@ impl BatchRetract {
             cause: None,
             reason: None,
             session_key: None,
-            trigger: None,
         }
     }
 
@@ -535,13 +542,6 @@ impl BatchRetract {
     #[must_use]
     pub fn session_key(mut self, session_key: impl Into<String>) -> Self {
         self.session_key = Some(session_key.into());
-        self
-    }
-
-    /// Trigger identifier.
-    #[must_use]
-    pub fn trigger(mut self, trigger: impl Into<String>) -> Self {
-        self.trigger = Some(trigger.into());
         self
     }
 }

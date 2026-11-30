@@ -18,10 +18,7 @@ from ._core import (
 from ._graphs_sync import Graphs
 from ._models import Health
 from ._resources_sync import (
-    Ingest,
-    Memories,
     Recalls,
-    Turns,
 )
 from ._transport_sync import HttpxTransport, Transport
 
@@ -52,10 +49,7 @@ class Client:
     ) -> None:
         self._cfg = settings(base_url, bearer, timeout, on_behalf_of=on_behalf_of)
         self._transport: Transport = HttpxTransport(httpx_transport)
-        self.memories = Memories(self)
         self.recalls = Recalls(self)
-        self.turns = Turns(self)
-        self.ingest = Ingest(self)
         self.graphs = Graphs(self)
 
     def health(

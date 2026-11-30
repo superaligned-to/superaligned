@@ -43,11 +43,10 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
 
   beforeAll(async () => {
     const port = await freePort()
-    const aclp = await freePort()
     const cfg = join(dir, 'bfm.toml')
     writeFileSync(
       cfg,
-      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\naclp_listen_port = ${aclp}\nstorage_driver = "postgres"\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
+      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {
@@ -64,27 +63,21 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('writes a memory, recalls it, reads it back and forgets it', async () => {
+  it('writes a memory, recalls it and links a second one to it', async () => {
     const run = Effect.runPromise
     expect((await run(client.health())).ok).toBe(true)
 
-    const written = await run(
-      client.memories.write({
-        content: 'Use PostgreSQL for the project datastore.',
-        category: 'decision',
-      }),
-    )
-    expect(written.duplicate).toBe(false)
-    const id = written.id ?? ''
+    const batch = {
+      idempotency_key: 'live-k1',
+      operations: [
+        { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
+      ],
+    }
+    const written = await run(client.graphs.mutate('default', batch))
+    expect(written.idempotent_replay).toBe(false)
+    const id = String(written.results[0]?.id ?? '')
     expect(id).not.toBe('')
-
-    const again = await run(
-      client.memories.write({
-        content: 'Use PostgreSQL for the project datastore.',
-        category: 'decision',
-      }),
-    )
-    expect(again).toEqual({ id, duplicate: true })
+    expect((await run(client.graphs.mutate('default', batch))).idempotent_replay).toBe(true)
 
     const recall = await run(
       client.recalls.run({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
@@ -93,43 +86,23 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect(recall.context).toContain('PostgreSQL')
     expect(recall.memories?.some((m) => m.content.includes('PostgreSQL'))).toBe(true)
 
-    expect((await run(client.memories.list())).items.map((m) => m.id)).toContain(id)
-    expect(
-      (await run(client.memories.search({ q: 'PostgreSQL' }))).items.map((m) => m.id),
-    ).toContain(id)
-    expect((await run(client.memories.get(id))).content).toContain('PostgreSQL')
-
-    const feedback = await run(client.recalls.feedback({ memoryIds: [id], verdict: 'used' }))
-    expect(feedback.accepted).toContain(id)
-    expect((await run(client.recalls.list())).items.length).toBeGreaterThan(0)
-
     const linked = await run(
-      client.memories.write({
-        content: 'PostgreSQL was chosen for its JSON support.',
-        category: 'fact',
-        sources: [{ kind: 'doc', id: 'adr-7', quote: 'jsonb settled it' }],
-        links: [{ kind: 'supports', targetId: id, weight: 0.5 }],
+      client.graphs.mutate('default', {
+        operations: [
+          {
+            op: 'write',
+            content: 'PostgreSQL was chosen for its JSON support.',
+            category: 'fact',
+            sources: [{ kind: 'doc', id: 'adr-7', quote: 'jsonb settled it' }],
+            links: [{ kind: 'supports', targetId: id, weight: 0.5 }],
+          },
+        ],
       }),
     )
-    const patched = await run(
-      client.memories.update(linked.id ?? '', { structuredAttributes: { owner: 'platform' } }),
-    )
-    expect(patched.frontmatter.structuredAttributes).toEqual({ owner: 'platform' })
-    expect(patched.frontmatter.sources?.[0]?.quote).toBe('jsonb settled it')
-    expect(patched.frontmatter.links?.[0]?.targetId).toBe(id)
-    const cleared = await run(
-      client.memories.update(linked.id ?? '', { structuredAttributes: { owner: null } }),
-    )
-    expect(cleared.frontmatter.attributeEdits?.length).toBe(2)
-    const back = { links: [{ kind: 'elaborates', targetId: linked.id ?? '' }] } as const
-    const cycle = await run(client.memories.link(id, back))
-    expect(cycle.frontmatter.links?.map((l) => l.targetId)).toEqual([linked.id])
-    expect((await run(client.memories.link(id, back))).frontmatter.links).toEqual(
-      cycle.frontmatter.links,
-    )
+    expect(String(linked.results[0]?.id ?? '')).not.toBe('')
 
-    expect((await run(client.memories.forget(id))).forgotten).toBe(true)
-    expect((await Effect.runPromise(Effect.flip(client.memories.get(id))))._tag).toBe('NotFound')
+    const gone = await run(Effect.flip(client.graphs.nodes.get('default', 'mem-missing')))
+    expect(gone._tag).toBe('NotFound')
   })
 
   it('runs the recall examples against the server', async () => {
@@ -150,17 +123,6 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     vi.unstubAllEnvs()
   })
 
-  it('accepts ingest items and refuses an invalid one', async () => {
-    const out = await Effect.runPromise(
-      client.ingest.send([
-        { source: 'ci', kind: 'event', payload: { text: 'build 77 passed' }, externalId: 'b77' },
-        { source: 'ci', kind: 'event', payload: { text: 'build 77 passed' }, externalId: 'b77' },
-      ]),
-    )
-    expect(out.accepted + out.duplicate).toBe(2)
-    expect(out.results).toHaveLength(2)
-  })
-
   it('exercises the graph API, as-of queries, and BFM-On-Behalf-Of', async () => {
     const run = Effect.runPromise
     const onto = await run(client.graphs.create({ name: 'onto_ts', ontology: 'metamodel' }))
@@ -178,9 +140,6 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect(imp.node_types).toBe(1)
     expect((await run(client.graphs.ontology.export('onto_ts'))).node_types.length).toBeGreaterThan(
       0,
-    )
-    expect(await run(client.graphs.ontology.export('onto_ts', { format: 'toml' }))).toContain(
-      'person',
     )
 
     const data = await run(
@@ -298,47 +257,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     )
     const memId = String(memMut.results[0]?.id ?? '')
 
-    expect(
-      (
-        await run(
-          client.graphs.aliases.commit('data_ts', {
-            entries: [{ from: 'lovelace', to: 'ada', verdict: 'same' }],
-          }),
-        )
-      ).committed,
-    ).toBe(1)
-    expect((await run(client.graphs.aliases.list('data_ts'))).entries).toHaveLength(1)
-
-    const turnRes = await run(
-      client.graphs.sourceTurns.record('data_ts', {
-        observation_id: 'obs-ts-1',
-        session_key: 'sess-ts',
-        role: 'user',
-        text: 'Ada designed the analytical engine.',
-      }),
-    )
-    const turnId = turnRes.turn?.id ?? ''
-    expect(
-      (await run(client.graphs.sourceTurns.list('data_ts', { ids: [turnId] }))).turns,
-    ).toHaveLength(1)
-    expect((await run(client.graphs.sourceTurns.get('data_ts', turnId))).id).toBe(turnId)
-
-    expect((await run(client.graphs.nodes.bumpRecurrence('data_ts', memId))).recurrence.count).toBe(
-      1,
-    )
-    expect(
-      (
-        await run(
-          client.graphs.corrections.candidates('data_ts', {
-            query: 'analytical engine',
-            sessions: ['sess-ts'],
-          }),
-        )
-      ).candidates.length,
-    ).toBeGreaterThan(0)
-    expect((await run(client.graphs.extraction.snapshot('data_ts'))).corpus.length).toBeGreaterThan(
-      0,
-    )
+    expect(memId).not.toBe('')
 
     expect(
       (

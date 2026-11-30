@@ -68,19 +68,3 @@ def run(
             return await out
 
     return asyncio.run(main()), seen
-
-
-def collect(
-    kind: str, reply: Reply, call: Callable[[Any], Any], **opts: Any
-) -> tuple[list[Any], Seen]:
-    def gather(client: Any) -> Any:
-        stream = call(client)
-        if kind == "sync":
-            return list(stream)
-
-        async def drain() -> list[Any]:
-            return [item async for item in stream]
-
-        return drain()
-
-    return run(kind, reply, gather, **opts)

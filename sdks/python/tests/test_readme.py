@@ -26,12 +26,14 @@ RECALL = {
 
 def server(request: httpx.Request) -> httpx.Response:
     route = (request.method, request.url.path)
-    if route == ("POST", "/v1/memories"):
-        return httpx.Response(200, json={"id": "mem-1", "duplicate": False})
+    if route == ("POST", "/v1/graphs/default/mutate"):
+        written = {"type": "written", "id": "mem-1", "superseded_ids": []}
+        reply = {"revision": 1, "idempotent_replay": False, "results": [written]}
+        return httpx.Response(200, json=reply)
     if route == ("POST", "/v1/recalls"):
         return httpx.Response(200, json=RECALL)
-    if request.url.path.startswith("/v1/memories/"):
-        error = {"error": {"code": "not_found", "message": "no such memory"}}
+    if request.url.path.startswith("/v1/graphs/default/nodes/"):
+        error = {"error": {"code": "not_found", "message": "no such node"}}
         return httpx.Response(404, json=error)
     return httpx.Response(500)
 

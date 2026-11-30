@@ -1,6 +1,6 @@
 # @superaligned/bfm
 
-TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Write memories, recall them with a prompt, and send turns and items for BFM to extract from.
+TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Mutate graphs and recall with a prompt.
 
 The package is not on npm yet. It needs Node 24 or newer and one runtime dependency, `effect`.
 
@@ -17,10 +17,11 @@ const program = Effect.gen(function* () {
     baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
   })
 
-  yield* bfm.memories.write({
-    content: 'Use PostgreSQL for the project datastore.',
-    category: 'decision',
-    idempotencyKey: 'datastore-decision',
+  yield* bfm.graphs.mutate('default', {
+    idempotency_key: 'datastore-decision',
+    operations: [
+      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
+    ],
   })
 
   const recall = yield* bfm.recalls.run({ prompt: 'Which datastore do we use?' })
@@ -42,10 +43,11 @@ const bfm = await runPromise(
 )
 
 await runPromise(
-  bfm.memories.write({
-    content: 'Use PostgreSQL for the project datastore.',
-    category: 'decision',
-    idempotencyKey: 'datastore-decision',
+  bfm.graphs.mutate('default', {
+    idempotency_key: 'datastore-decision',
+    operations: [
+      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
+    ],
   }),
 )
 
@@ -55,7 +57,7 @@ console.log(recall.context)
 
 `runPromise` resolves with the value, or rejects with the typed failure described below.
 
-Writing content the server already holds is not an error: it answers with the id of the existing memory and `duplicate: true`. The `idempotencyKey` also makes a retry of a changed request safe, so the examples above can run more than once.
+A `write` of content the graph already holds is not an error: its result names the memory it kept. The `idempotency_key` makes a retry of the same batch a replay, so the examples above can run more than once.
 
 ## Failures
 
@@ -100,18 +102,17 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group      | Methods                                                                                                                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `health`   | `health()`                                                                                                                                                                                |
-| `memories` | `write`, `list`, `search`, `get`, `update`, `link`, `forget`                                                                                                                              |
-| `recalls`  | `run`, `list`, `feedback`                                                                                                                                                                 |
-| `turns`    | `send`                                                                                                                                                                                    |
-| `ingest`   | `send`, one item or a batch                                                                                                                                                               |
-| `graphs`   | Catalog CRUD, `nodes`, `edges`, `mutate`, `vectors`, `search`, `query`, `ontology`, `projections`, `aliases`, `sourceTurns`, `corrections`, `extraction`, `traverse`, `paths`, `pagerank` |
+| Group     | Methods                                                                                                                                                          |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `health`  | `health()`                                                                                                                                                       |
+| `recalls` | `run`                                                                                                                                                            |
+| `graphs`  | Catalog CRUD, `nodes`, `edges`, `mutate`, `vectors`, `search`, `query`, `ontology`, `projections`, `communities`, `corrections`, `traverse`, `paths`, `pagerank` |
 
-`memories.write` takes `sources`, where the claim came from, and `links`, edges to stored memories. `memories.update` merges keys into one memory's `structuredAttributes`: a string sets a key and `null` removes it. `memories.link` adds links to a stored memory, so a link back to a memory written later can close a cycle; a link it already holds is kept. `memories.get` also returns a replaced memory, with `frontmatter.status` `superseded` and `frontmatter.supersededBy` naming its successor.
+`graphs.mutate` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 
-`memories.search` needs an embedding provider configured on the server. The other server routes, such as the ingest log, the ingest queue, imports and the settings, are not in this client yet.
+`graphs.communities` runs and reads community detection: `runs.create`, `runs.list`, `runs.get`, `runs.delete`, `runs.cancel`, `runs.levels`, `runs.members`, and `evolution` between two runs.
+
+The other server routes, such as the recall diagnosis and the settings, are not in this client yet.
 
 A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeBfmClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
 

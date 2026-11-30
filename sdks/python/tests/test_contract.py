@@ -13,10 +13,6 @@ import bfm
 OPERATIONS: dict[str, str] = {
     "health": "health",
     "recalls.run": "recalls.run",
-    "recalls.list": "recalls.list",
-    "recalls.feedback": "recalls.feedback",
-    "turns.send": "turns.send",
-    "ingest.send": "ingest.send",
     "graphs.list": "graphs.list",
     "graphs.create": "graphs.create",
     "graphs.get": "graphs.get",
@@ -40,26 +36,22 @@ OPERATIONS: dict[str, str] = {
     "graphs.delete_projection": "graphs.projections.delete",
     "graphs.projection_versions": "graphs.projections.versions",
     "graphs.resolve_projection": "graphs.projections.resolve",
-    "graphs.list_aliases": "graphs.aliases.list",
-    "graphs.commit_aliases": "graphs.aliases.commit",
-    "graphs.record_source_turn": "graphs.sourceTurns.record",
-    "graphs.list_source_turns": "graphs.sourceTurns.list",
-    "graphs.get_source_turn": "graphs.sourceTurns.get",
-    "graphs.bump_recurrence": "graphs.nodes.bumpRecurrence",
-    "graphs.correction_candidates": "graphs.corrections.candidates",
-    "graphs.extraction_snapshot": "graphs.extraction.snapshot",
     "graphs.traverse": "graphs.traverse",
     "graphs.paths": "graphs.paths",
     "graphs.pagerank": "graphs.pagerank",
+    "graphs.create_community_run": "graphs.communities.runs.create",
+    "graphs.list_community_runs": "graphs.communities.runs.list",
+    "graphs.get_community_run": "graphs.communities.runs.get",
+    "graphs.delete_community_run": "graphs.communities.runs.delete",
+    "graphs.cancel_community_run": "graphs.communities.runs.cancel",
+    "graphs.community_run_levels": "graphs.communities.runs.levels",
+    "graphs.community_run_members": "graphs.communities.runs.members",
+    "graphs.community_evolution": "graphs.communities.evolution",
 }
 
 CALLS = {
     "health": lambda c: c.health(),
     "recalls.run": lambda c: c.recalls.run("p", trace=True, with_memories=True),
-    "recalls.list": lambda c: c.recalls.list(limit=1, summary=True),
-    "recalls.feedback": lambda c: c.recalls.feedback(["mem-1"], "used"),
-    "turns.send": lambda c: c.turns.send("s", "user", "hi"),
-    "ingest.send": lambda c: c.ingest.send(bfm.IngestItem(source="s", kind="event", payload={})),
     "graphs.list": lambda c: c.graphs.list(),
     "graphs.create": lambda c: c.graphs.create("team"),
     "graphs.get": lambda c: c.graphs.get("team"),
@@ -99,29 +91,30 @@ CALLS = {
     "graphs.delete_projection": lambda c: c.graphs.delete_projection("team", "work"),
     "graphs.projection_versions": lambda c: c.graphs.projection_versions("team", "work"),
     "graphs.resolve_projection": lambda c: c.graphs.resolve_projection("team", "work"),
-    "graphs.list_aliases": lambda c: c.graphs.list_aliases("team"),
-    "graphs.commit_aliases": lambda c: c.graphs.commit_aliases(
-        "team", [bfm.AliasEntryInput(from_ref="e1", to="e2", verdict="same")]
-    ),
-    "graphs.record_source_turn": lambda c: c.graphs.record_source_turn("team", "s1", "user", "hi"),
-    "graphs.list_source_turns": lambda c: c.graphs.list_source_turns("team", session_key="s1"),
-    "graphs.get_source_turn": lambda c: c.graphs.get_source_turn("team", "t1"),
-    "graphs.bump_recurrence": lambda c: c.graphs.bump_recurrence("team", "m1"),
-    "graphs.correction_candidates": lambda c: c.graphs.correction_candidates("team", "alice"),
-    "graphs.extraction_snapshot": lambda c: c.graphs.extraction_snapshot("team"),
     "graphs.traverse": lambda c: c.graphs.traverse("team", ["n1"], max_hops=2),
     "graphs.paths": lambda c: c.graphs.paths("team", "n1", "n2", max_hops=4),
     "graphs.pagerank": lambda c: c.graphs.pagerank(
         "team", [bfm.GraphSeedWeighted(id="n1", score=1.0)]
+    ),
+    "graphs.create_community_run": lambda c: c.graphs.create_community_run(
+        "team", projection="social", resolution=1.0, seed=42
+    ),
+    "graphs.list_community_runs": lambda c: c.graphs.list_community_runs("team", limit=5, offset=0),
+    "graphs.get_community_run": lambda c: c.graphs.get_community_run("team", "r1"),
+    "graphs.delete_community_run": lambda c: c.graphs.delete_community_run("team", "r1"),
+    "graphs.cancel_community_run": lambda c: c.graphs.cancel_community_run("team", "r1"),
+    "graphs.community_run_levels": lambda c: c.graphs.community_run_levels("team", "r1"),
+    "graphs.community_run_members": lambda c: c.graphs.community_run_members(
+        "team", "r1", level=0, community=1, node_id="n1", limit=5, offset=0
+    ),
+    "graphs.community_evolution": lambda c: c.graphs.community_evolution(
+        "team", "r1", "r2", from_level=0, to_level=0
     ),
 }
 
 MODELS = {
     "health": bfm.Health,
     "recalls.run": bfm.RecallResult,
-    "recalls.feedback": bfm.RecallFeedbackResult,
-    "turns.send": bfm.TurnResult,
-    "ingest.send": bfm.IngestResult,
     "graphs.list": bfm.GraphList,
     "graphs.create": bfm.GraphInfo,
     "graphs.get": bfm.GraphInfo,
@@ -145,17 +138,17 @@ MODELS = {
     "graphs.delete_projection": bfm.ProjectionDeleted,
     "graphs.projection_versions": bfm.ProjectionVersions,
     "graphs.resolve_projection": bfm.ResolvedProjection,
-    "graphs.list_aliases": bfm.AliasLogResponse,
-    "graphs.commit_aliases": bfm.CommitAliasesResponse,
-    "graphs.record_source_turn": bfm.RecordSourceTurnResponse,
-    "graphs.list_source_turns": bfm.SourceTurnListResponse,
-    "graphs.get_source_turn": bfm.SourceTurn,
-    "graphs.bump_recurrence": bfm.RecurrenceBumpResponse,
-    "graphs.correction_candidates": bfm.ProvenanceSearchResponse,
-    "graphs.extraction_snapshot": bfm.ExtractionSnapshotResponse,
     "graphs.traverse": bfm.GraphTraverseResponse,
     "graphs.paths": bfm.GraphPathResponse,
     "graphs.pagerank": bfm.GraphPageRankResponse,
+    "graphs.create_community_run": bfm.CommunityRunDetail,
+    "graphs.list_community_runs": bfm.CommunityRunList,
+    "graphs.get_community_run": bfm.CommunityRunDetail,
+    "graphs.delete_community_run": bfm.CommunityRunDeleted,
+    "graphs.cancel_community_run": bfm.CommunityRunCancelled,
+    "graphs.community_run_levels": bfm.CommunityRunLevelsResponse,
+    "graphs.community_run_members": bfm.CommunityRunMembersResponse,
+    "graphs.community_evolution": bfm.CommunityEvolutionResponse,
 }
 
 
@@ -192,7 +185,7 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
 
     client = bfm.Client("http://bfm.test")
     found = {"health"}
-    for group in ("memories", "recalls", "turns", "ingest", "graphs"):
+    for group in ("recalls", "graphs"):
         for name in dir(getattr(client, group)):
             if not name.startswith("_") and name != "iter":
                 found.add(f"{group}.{name}")
@@ -201,7 +194,6 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
     assert set(CALLS) == set(OPERATIONS)
 
 
-PAGE = {"items": [], "nextCursor": None}
 GRAPH_INFO = {"name": "team", "ontology": {"mode": "metamodel"}, "revision": 1}
 NODE_REC = {"id": "n1", "type": "person", "properties": {}}
 EDGE_REC = {"id": "e1", "type": "knows", "from": "n1", "to": "n2", "properties": {}}
@@ -211,15 +203,21 @@ PROJ_REC = {
     "definition": {"node_types": ["person"], "edge_types": {}, "temporal": {"kind": "any"}},
     "created_at": "2026-11-27T00:00:00Z",
 }
-SOURCE_TURN = {
-    "id": "t1",
-    "namespace": "team",
-    "sessionKey": "s1",
-    "pos": 0,
-    "role": "user",
-    "at": "2026-11-27T00:00:00Z",
-    "text": "hi",
+RUN_REC = {
+    "id": "r1",
+    "graph": "team",
+    "run_key": "k1",
+    "revision": 1,
+    "parameters": {"resolution": 1.0},
+    "seed": 42,
+    "node_count": 2,
+    "edge_count": 1,
+    "level_count": 1,
+    "capped": False,
+    "created_at": "2026-11-27T00:00:00Z",
 }
+RUN_DETAIL = {**RUN_REC, "levels": [{"level": 0, "community_count": 1, "modularity": 0.4}]}
+RUN_SIDE = {"run_id": "r1", "revision": 1, "level": 0, "community_count": 1, "node_count": 2}
 
 REPLIES = {
     "health": {"ok": True},
@@ -230,17 +228,6 @@ REPLIES = {
         "omitted": [],
         "degraded": False,
         "settings": {},
-    },
-    "recalls.list": PAGE,
-    "recalls.feedback": {"accepted": [], "dropped": []},
-    "turns.send": {"extracted": 0},
-    "ingest.send": {
-        "results": [],
-        "accepted": 0,
-        "duplicate": 0,
-        "rejected": 0,
-        "depth": 0,
-        "credit": 1,
     },
     "graphs.list": {"graphs": [GRAPH_INFO]},
     "graphs.create": GRAPH_INFO,
@@ -279,27 +266,6 @@ REPLIES = {
         "nodes": [],
         "edges": [],
     },
-    "graphs.list_aliases": {"graph": "team", "entries": []},
-    "graphs.commit_aliases": {"graph": "team", "committed": 1, "entries": []},
-    "graphs.record_source_turn": {
-        "graph": "team",
-        "stored": True,
-        "duplicate": False,
-        "filtered": False,
-        "turn": SOURCE_TURN,
-    },
-    "graphs.list_source_turns": {"graph": "team", "turns": [SOURCE_TURN], "missing": []},
-    "graphs.get_source_turn": SOURCE_TURN,
-    "graphs.bump_recurrence": {"id": "m1", "recurrence": {"count": 1}},
-    "graphs.correction_candidates": {"graph": "team", "degraded": False, "candidates": []},
-    "graphs.extraction_snapshot": {
-        "graph": "team",
-        "asOf": "2026-11-27T00:00:00Z",
-        "asOfMs": 1700000000000.0,
-        "corpus": [],
-        "entities": [],
-        "aliases": [],
-    },
     "graphs.traverse": {
         "graph": "team",
         "revision": 1,
@@ -332,13 +298,56 @@ REPLIES = {
         "converged": True,
         "scores": [],
     },
+    "graphs.create_community_run": RUN_DETAIL,
+    "graphs.list_community_runs": {"graph": "team", "runs": [RUN_REC]},
+    "graphs.get_community_run": RUN_DETAIL,
+    "graphs.delete_community_run": {"graph": "team", "id": "r1", "deleted": True},
+    "graphs.cancel_community_run": {"graph": "team", "id": "r1", "cancelled": False},
+    "graphs.community_run_levels": {
+        "graph": "team",
+        "run_id": "r1",
+        "revision": 1,
+        "levels": [
+            {
+                "level": 0,
+                "community_count": 1,
+                "modularity": 0.4,
+                "communities": [{"community_id": 0, "size": 2}],
+            }
+        ],
+    },
+    "graphs.community_run_members": {
+        "graph": "team",
+        "run_id": "r1",
+        "revision": 1,
+        "level": 0,
+        "members": [{"level": 0, "node_id": "n1", "community_id": 1}],
+    },
+    "graphs.community_evolution": {
+        "graph": "team",
+        "from": RUN_SIDE,
+        "to": RUN_SIDE,
+        "shared_node_count": 2,
+        "added_nodes": [],
+        "removed_nodes": [],
+        "overlaps": [],
+        "events": [
+            {
+                "kind": "continued",
+                "from_communities": [0],
+                "to_communities": [0],
+                "shared_nodes": 2,
+                "jaccard": 1.0,
+            }
+        ],
+    },
 }
 
 
 @pytest.mark.parametrize("name", sorted(OPERATIONS))
 def test_each_method_sends_what_the_document_describes(openapi, name):
     method, template, op = operations(openapi)[OPERATIONS[name]]
-    status = {"ingest.send": 202, "graphs.create": 201}.get(name, 200)
+    status = {"graphs.create": 201}.get(name, 200)
     _, seen = run("sync", json_reply(REPLIES[name], status), CALLS[name])
 
     request = seen.last

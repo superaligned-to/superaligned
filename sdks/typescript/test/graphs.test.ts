@@ -180,30 +180,15 @@ describe('graphs API', () => {
     expect(m.calls[6]?.method).toBe('PUT')
   })
 
-  it('covers ontology, projections, aliases, sourceTurns, recurrence, corrections, snapshot, and algorithms', async () => {
+  it('covers ontology, projections, corrections, and algorithms', async () => {
     const proj = {
       name: 'people',
       version: 1,
       definition: { node_types: ['person'], edge_types: { knows: 1.5 }, temporal: { kind: 'any' } },
       created_at: '2026-11-27T10:00:00Z',
     }
-    const turn = {
-      id: 't1',
-      namespace: 'g',
-      sessionKey: 's1',
-      pos: 0,
-      role: 'user',
-      at: '2026-11-27T10:00:00Z',
-      text: 'hi',
-    }
     const m = mockFetch((s) => {
       const p = s.url.pathname
-      if (p.endsWith('/ontology') && s.url.searchParams.get('format') === 'toml') {
-        return new Response('name = "onto"\n', {
-          status: 200,
-          headers: { 'content-type': 'application/toml' },
-        })
-      }
       if (p.endsWith('/ontology')) {
         return json({ name: 'onto', node_types: [], edge_types: [] })
       }
@@ -234,46 +219,6 @@ describe('graphs API', () => {
           digest: 'd1',
           nodes: [{ id: 'n1', type: 'person' }],
           edges: [{ id: 'e1', type: 'knows', from: 'n1', to: 'n2', weight: 1.5 }],
-        })
-      }
-      if (p.endsWith('/aliases') && s.method === 'GET') {
-        return json({ graph: 'g', entries: [] })
-      }
-      if (p.endsWith('/aliases')) {
-        return json({
-          graph: 'g',
-          committed: 1,
-          entries: [{ from: 'a', to: 'b', verdict: 'same', at: '2026-11-27T10:00:00Z' }],
-        })
-      }
-      if (p.endsWith('/source-turns') && s.method === 'POST') {
-        return json({ graph: 'g', stored: true, duplicate: false, filtered: false, turn })
-      }
-      if (p.endsWith('/source-turns')) {
-        return json({ graph: 'g', turns: [turn], missing: [] })
-      }
-      if (p.endsWith('/source-turns/t1')) {
-        return json(turn)
-      }
-      if (p.endsWith('/recurrence')) {
-        return json({ id: 'm1', recurrence: { count: 2, firstSeen: '2026-11-27T09:00:00Z' } })
-      }
-      if (p.endsWith('/corrections/candidates')) {
-        return json({
-          graph: 'g',
-          degraded: false,
-          candidates: [{ id: 'm1', score: 0.8, locator: 'l', content: 'c', frontmatter: {} }],
-        })
-      }
-      if (p.endsWith('/extraction/snapshot')) {
-        return json({
-          graph: 'g',
-          revision: 2,
-          asOf: '2026-11-27T10:00:00Z',
-          asOfMs: 1795773600000,
-          corpus: [],
-          entities: [],
-          aliases: [],
         })
       }
       if (p.endsWith('/traverse')) {
@@ -319,13 +264,9 @@ describe('graphs API', () => {
       'onto',
     )
     expect(
-      await Effect.runPromise(c.graphs.ontology.export('onto', { format: 'toml', revision: 1 })),
-    ).toBe('name = "onto"\n')
-    expect(await Effect.runPromise(c.graphs.ontology.exportToml('onto'))).toBe('name = "onto"\n')
-    expect(
       (
         await Effect.runPromise(
-          c.graphs.ontology.import('onto', { format: 'toml', payload: 'name = "onto"' }),
+          c.graphs.ontology.import('onto', { name: 'onto', node_types: [], edge_types: [] }),
         )
       ).node_types,
     ).toBe(1)
@@ -359,48 +300,6 @@ describe('graphs API', () => {
       ).digest,
     ).toBe('d1')
 
-    expect((await Effect.runPromise(c.graphs.aliases.list('g'))).entries).toHaveLength(0)
-    expect(
-      (
-        await Effect.runPromise(
-          c.graphs.aliases.commit('g', { entries: [{ from: 'a', to: 'b', verdict: 'same' }] }),
-        )
-      ).committed,
-    ).toBe(1)
-
-    expect(
-      (
-        await Effect.runPromise(
-          c.graphs.sourceTurns.record('g', {
-            observation_id: 'obs-1',
-            session_key: 's1',
-            role: 'user',
-            text: 'hi',
-          }),
-        )
-      ).stored,
-    ).toBe(true)
-    await Effect.runPromise(
-      c.graphs.sourceTurns.list('g', { ids: ['t1', 't2'], session_key: 's1', limit: 5 }),
-    )
-    expect(m.calls.at(-1)?.url.searchParams.get('ids')).toBe('t1,t2')
-    expect((await Effect.runPromise(c.graphs.sourceTurns.get('g', 't1'))).sessionKey).toBe('s1')
-
-    expect(
-      (await Effect.runPromise(c.graphs.nodes.bumpRecurrence('g', 'm1'))).recurrence.count,
-    ).toBe(2)
-    expect(
-      (
-        await Effect.runPromise(
-          c.graphs.corrections.candidates('g', { query: 'hi', sessions: ['s1'], limit: 5 }),
-        )
-      ).candidates,
-    ).toHaveLength(1)
-    expect(
-      (await Effect.runPromise(c.graphs.extraction.snapshot('g', { include_superseded: false })))
-        .asOf,
-    ).toBe('2026-11-27T10:00:00Z')
-
     expect(
       (await Effect.runPromise(c.graphs.traverse('g', { seeds: ['n1'], revision: 2 }))).hits,
     ).toHaveLength(1)
@@ -414,5 +313,140 @@ describe('graphs API', () => {
         )
       ).converged,
     ).toBe(true)
+  })
+  it('covers community runs, levels, members and evolution', async () => {
+    const run = {
+      id: 'run-1',
+      graph: 'g',
+      run_key: 'k1',
+      revision: 4,
+      projection: 'social',
+      projection_version: 2,
+      parameters: { resolution: 1 },
+      seed: 42,
+      node_count: 3,
+      edge_count: 2,
+      level_count: 1,
+      capped: false,
+      created_at: '2026-11-27T10:00:00Z',
+    }
+    const detail = {
+      ...run,
+      cached: false,
+      levels: [{ level: 0, community_count: 2, modularity: 0.41 }],
+    }
+    const side = (run_id: string) => ({
+      run_id,
+      revision: 4,
+      level: 0,
+      community_count: 2,
+      node_count: 3,
+    })
+    const m = mockFetch((s) => {
+      const p = s.url.pathname
+      if (p.endsWith('/communities/runs')) {
+        return s.method === 'POST'
+          ? json(detail, { status: 201 })
+          : json({ graph: 'g', runs: [run] })
+      }
+      if (p.endsWith('/runs/run%2F1/levels')) {
+        return json({
+          graph: 'g',
+          run_id: 'run/1',
+          revision: 4,
+          levels: [
+            {
+              level: 0,
+              community_count: 2,
+              modularity: 0.41,
+              communities: [
+                { community_id: 0, size: 2, parent_community_id: 0 },
+                { community_id: 1, size: 1 },
+              ],
+            },
+          ],
+        })
+      }
+      if (p.endsWith('/runs/run%2F1/members')) {
+        return json({
+          graph: 'g',
+          run_id: 'run/1',
+          revision: 4,
+          level: 0,
+          members: [{ level: 0, node_id: 'n1', community_id: 1 }],
+        })
+      }
+      if (p.endsWith('/runs/run%2F1/cancel')) {
+        return json({ graph: 'g', id: 'run/1', cancelled: false })
+      }
+      if (p.endsWith('/runs/run%2F1')) {
+        return s.method === 'DELETE'
+          ? json({ graph: 'g', id: 'run/1', deleted: true })
+          : json(detail)
+      }
+      return json({
+        graph: 'g',
+        from: side('run-1'),
+        to: side('run-2'),
+        shared_node_count: 3,
+        added_nodes: ['n4'],
+        removed_nodes: [],
+        overlaps: [
+          {
+            from_community: 0,
+            to_community: 0,
+            shared_nodes: 2,
+            from_size: 2,
+            to_size: 3,
+            jaccard: 0.66,
+          },
+        ],
+        events: [
+          {
+            kind: 'split',
+            from_communities: [0],
+            to_communities: [0, 1],
+            shared_nodes: 2,
+            jaccard: 0.5,
+          },
+        ],
+      })
+    })
+    const c = await clientOf(m.fetch)
+    const cm = c.graphs.communities
+    const run_ = Effect.runPromise
+
+    const created = await run_(
+      cm.runs.create('g', { projection: 'social', resolution: 1, seed: 42 }),
+    )
+    expect(created.levels[0]?.community_count).toBe(2)
+    expect(m.calls[0]?.body).toEqual({ projection: 'social', resolution: 1, seed: 42 })
+    expect((await run_(cm.runs.list('g', { limit: 10, offset: 5 }))).runs).toHaveLength(1)
+    expect(m.calls[1]?.url.search).toBe('?limit=10&offset=5')
+    expect((await run_(cm.runs.get('g', 'run/1'))).id).toBe('run-1')
+    const levels = await run_(cm.runs.levels('g', 'run/1'))
+    expect(levels.levels[0]?.communities[1]?.parent_community_id).toBeUndefined()
+    const members = await run_(
+      cm.runs.members('g', 'run/1', { level: 0, community: 1, node_id: 'n1' }),
+    )
+    expect(members.members[0]?.node_id).toBe('n1')
+    expect(m.calls[4]?.url.search).toBe('?level=0&community=1&node_id=n1')
+    const evo = await run_(cm.evolution('g', { from: 'run-1', to: 'run-2', from_level: 0 }))
+    expect(evo.events[0]?.kind).toBe('split')
+    expect(m.calls[5]?.url.pathname).toBe('/v1/graphs/g/communities/evolution')
+    expect(m.calls[5]?.url.search).toBe('?from=run-1&to=run-2&from_level=0')
+    expect((await run_(cm.runs.cancel('g', 'run/1'))).cancelled).toBe(false)
+    expect((await run_(cm.runs.delete('g', 'run/1'))).deleted).toBe(true)
+    expect(m.calls.map((x) => x.method)).toEqual([
+      'POST',
+      'GET',
+      'GET',
+      'GET',
+      'GET',
+      'GET',
+      'POST',
+      'DELETE',
+    ])
+    expect((await run_(Effect.flip(cm.runs.create('g', { seed: -1 }))))._tag).toBe('InvalidRequest')
   })
 })

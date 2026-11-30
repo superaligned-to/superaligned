@@ -32,9 +32,6 @@ export interface Call<S extends Schema.Constraint> extends CallSpec {
   readonly response: S
 }
 
-export const pathOf = (op: Operation, id: string): string =>
-  op.path.replace('{id}', encodeURIComponent(id))
-
 export const graphPathOf = (op: Operation, graph: string, id?: string): string => {
   const withGraph = op.path.replace('{graph}', encodeURIComponent(graph))
   return id === undefined ? withGraph : withGraph.replace('{id}', encodeURIComponent(id))
@@ -102,7 +99,6 @@ const errorOf = (reply: Reply): BfmError => {
 const sendRaw = (
   settings: Settings,
   spec: CallSpec,
-  acceptHeader: string,
   opts: RequestOptions | undefined,
 ): Effect.Effect<Reply, BfmError> =>
   Effect.suspend(() => {
@@ -128,7 +124,7 @@ const sendRaw = (
     }
     const query = params.size === 0 ? '' : `?${params.toString()}`
     const url = `${settings.base}${spec.path ?? spec.op.path}${query}`
-    const headers: Record<string, string> = { accept: acceptHeader }
+    const headers: Record<string, string> = { accept: 'application/json' }
     if (spec.op.method !== 'GET') {
       headers['content-type'] = 'application/json'
     }
@@ -171,7 +167,7 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
   spec: Call<S>,
   opts: RequestOptions | undefined,
 ): Effect.Effect<S['Type'], BfmError> =>
-  sendRaw(settings, spec, 'application/json', opts).pipe(
+  sendRaw(settings, spec, opts).pipe(
     Effect.flatMap((reply) =>
       Schema.decodeUnknownEffect(spec.response)(parseJson(reply.text)).pipe(
         Effect.mapError(
@@ -184,11 +180,3 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
       ),
     ),
   )
-
-export const callText = (
-  settings: Settings,
-  spec: CallSpec,
-  acceptHeader: string,
-  opts: RequestOptions | undefined,
-): Effect.Effect<string, BfmError> =>
-  sendRaw(settings, spec, acceptHeader, opts).pipe(Effect.map((reply) => reply.text))

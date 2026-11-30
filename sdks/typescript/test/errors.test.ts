@@ -71,13 +71,8 @@ describe('client failures', () => {
     const bad: ReadonlyArray<Effect.Effect<unknown, BfmError>> = [
       c.health({ onBehalfOf: 'bad token' }),
       c.recalls.run({ prompt: 'x', limit: -1 }),
-      c.recalls.feedback({ memoryIds: [], verdict: 'used' }),
-      c.recalls.feedback({
-        memoryIds: Array.from({ length: 51 }, (_, i) => `m${i}`),
-        verdict: 'used',
-      }),
-      c.ingest.send([]),
-      c.turns.send({ sessionKey: 's', role: 'system' as 'user', content: 'x' }),
+      c.graphs.mutate('default', { operations: [] }),
+      c.recalls.run({ prompt: 'x', budgetTokens: 0 }),
     ]
     for (const effect of bad) {
       expect((await failureOf(effect))._tag).toBe('InvalidRequest')
@@ -86,22 +81,28 @@ describe('client failures', () => {
   })
 
   it('refuses a body over 1,000,000 bytes without sending', async () => {
-    const m = mockFetch(() => json({ id: 'mem-1', duplicate: false }))
-    const c = await clientOf(m.fetch)
-    const big = await failureOf(
-      c.memories.write({ content: 'a'.repeat(1_000_001), category: 'fact' }),
+    const m = mockFetch(() =>
+      json({
+        context: '',
+        truncated: false,
+        includedMemories: [],
+        omitted: [],
+        degraded: false,
+        settings: {},
+      }),
     )
+    const c = await clientOf(m.fetch)
+    const turn = (n: number) => c.recalls.run({ prompt: 'a'.repeat(n) })
+    const big = await failureOf(turn(1_000_001))
     expect(big._tag).toBe('TooLarge')
     expect(m.calls).toHaveLength(0)
-    await Effect.runPromise(c.memories.write({ content: 'a'.repeat(999_000), category: 'fact' }))
+    await Effect.runPromise(turn(999_000))
     expect(m.calls).toHaveLength(1)
   })
 
   it('reports a response that does not match its schema as DecodeError', async () => {
-    const m = mockFetch(() => json({ extracted: 'a private prompt' }))
-    const err = await failureOf(
-      (await clientOf(m.fetch)).turns.send({ sessionKey: 's', role: 'user', content: 'x' }),
-    )
+    const m = mockFetch(() => json({ context: 0, degraded: 'a private prompt' }))
+    const err = await failureOf((await clientOf(m.fetch)).recalls.run({ prompt: 'x' }))
     expect(err._tag).toBe('DecodeError')
     expect(String(err)).not.toContain('private prompt')
   })
@@ -166,6 +167,8 @@ describe('runPromise', () => {
   it('rejects with the typed failure', async () => {
     const m = mockFetch(() => json(envelope('not_found', 'gone'), { status: 404 }))
     const c = await runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9', fetch: m.fetch }))
-    await expect(runPromise(c.memories.get('x'))).rejects.toMatchObject({ _tag: 'NotFound' })
+    await expect(runPromise(c.graphs.nodes.get('default', 'x'))).rejects.toMatchObject({
+      _tag: 'NotFound',
+    })
   })
 })

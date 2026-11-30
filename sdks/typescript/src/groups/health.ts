@@ -5,11 +5,6 @@ import { OPERATIONS } from '../operations.ts'
 import { Health } from '../schemas/index.ts'
 import { call } from '../transport.ts'
 
-export interface ListOptions extends RequestOptions {
-  readonly limit?: number
-  readonly cursor?: string
-}
-
 export const health =
   (settings: Settings) =>
   (opts?: RequestOptions): Effect.Effect<Health, BfmError> =>

@@ -11,16 +11,9 @@ fn ok() -> Reply {
 
 #[tokio::test]
 async fn health_decodes_the_answer() {
-    let mock = Mock::start(vec![Reply::json(
-        200,
-        &json!({"ok": true, "alerts": {"problems": [{"at": "2026-11-12T10:00:00.000Z", "level": "warn", "message": "slow"}], "providers": {"llm": {"provider": "openai"}}}}),
-    )])
-    .await;
+    let mock = Mock::start(vec![Reply::json(200, &json!({"ok": true}))]).await;
     let health = client(&mock).health().await.unwrap();
     assert!(health.ok);
-    let alerts = health.alerts.unwrap();
-    assert_eq!(alerts.problems[0].level, "warn");
-    assert!(alerts.providers.contains_key("llm"));
     let seen = mock.only();
     assert_eq!(seen.method, "GET");
     assert_eq!(seen.path, "/v1/health");

@@ -1,4 +1,4 @@
-use bfm::{Client, ErrorKind, Feedback, Recall, RecallQuery, Surface, Verdict};
+use bfm::{Client, ErrorKind, Recall};
 use serde_json::json;
 
 use crate::support::{Mock, Reply, client};
@@ -12,7 +12,7 @@ fn result_body() -> serde_json::Value {
         "degraded": false,
         "seedCount": 1,
         "expandedCount": 0,
-        "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7, "observeEvents": ["context.resolve"]},
+        "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7},
         "memories": [{"id": "mem-c54d", "content": "Use PostgreSQL for the project datastore."}]
     })
 }
@@ -70,11 +70,9 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .mmr_lambda(0.6)
                 .semantic_budget_ms(800)
                 .trace(false)
-                .bind(true)
                 .include_derived(true)
                 .include_source(true)
-                .with_memories(false)
-                .surface(Surface::Hook),
+                .with_memories(false),
         )
         .await
         .unwrap();
@@ -83,10 +81,34 @@ async fn every_option_reaches_the_wire_in_camel_case() {
         json!({
             "prompt": "p", "sessionKey": "s1", "asOf": "2026-11-01T00:00:00.000Z", "limit": 5,
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
-            "hopDecay": 0.5, "mmrLambda": 0.6, "semanticBudgetMs": 800, "trace": false, "bind": true,
-            "includeDerived": true, "includeSource": true, "withMemories": false, "surface": "hook"
+            "hopDecay": 0.5, "mmrLambda": 0.6, "semanticBudgetMs": 800, "trace": false,
+            "includeDerived": true, "includeSource": true, "withMemories": false
         })
     );
+}
+
+#[tokio::test]
+async fn abstain_and_workspace_reach_the_wire_and_abstain_is_omitted_when_off() {
+    let mock = Mock::start(vec![
+        Reply::json(200, &result_body()),
+        Reply::json(200, &result_body()),
+    ])
+    .await;
+    let c = client(&mock);
+    c.recalls()
+        .run(&Recall::new("p").workspace("atlas").abstain(true))
+        .await
+        .unwrap();
+    c.recalls()
+        .run(&Recall::new("p").abstain(false))
+        .await
+        .unwrap();
+    let seen = mock.seen();
+    assert_eq!(
+        seen[0].json(),
+        json!({"prompt": "p", "workspace": "atlas", "abstain": true})
+    );
+    assert_eq!(seen[1].json(), json!({"prompt": "p"}));
 }
 
 #[tokio::test]
@@ -159,60 +181,4 @@ async fn a_refused_recall_keeps_the_prompt_out_of_the_message() {
     assert_eq!(err.kind(), ErrorKind::InvalidRequest);
     assert!(!err.to_string().contains("my-private-prompt"));
     assert!(!format!("{err:?}").contains("my-private-prompt"));
-}
-
-#[tokio::test]
-async fn list_sends_its_filters_and_decodes_the_log() {
-    let mock = Mock::start(vec![Reply::json(
-        200,
-        &json!({"namespace": "team", "items": [{"at": "2026-11-12T10:00:00.000Z", "seq": 7, "prompt": "p", "selectedIds": ["mem-1"], "packedTokens": 120, "truncated": false, "latencyMs": 42}], "nextCursor": "n", "limit": 20, "clamped": false}),
-    )])
-    .await;
-    let page = client(&mock)
-        .recalls()
-        .list(
-            &RecallQuery::new()
-                .limit(20)
-                .cursor("c")
-                .since("2026-11-01T00:00:00.000Z")
-                .until("2026-11-12T00:00:00.000Z")
-                .summary(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(page.items[0].selected_ids, vec!["mem-1"]);
-    assert_eq!(page.items[0].latency_ms, Some(42));
-    assert_eq!(page.next_cursor.as_deref(), Some("n"));
-    let pairs = mock.only().query_pairs();
-    assert_eq!(
-        pairs,
-        vec![
-            ("limit".to_owned(), "20".to_owned()),
-            ("cursor".to_owned(), "c".to_owned()),
-            ("since".to_owned(), "2026-11-01T00:00:00.000Z".to_owned()),
-            ("until".to_owned(), "2026-11-12T00:00:00.000Z".to_owned()),
-            ("view".to_owned(), "summary".to_owned()),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn feedback_posts_the_verdict() {
-    let mock = Mock::start(vec![Reply::json(
-        200,
-        &json!({"accepted": ["mem-1"], "dropped": []}),
-    )])
-    .await;
-    let res = client(&mock)
-        .recalls()
-        .feedback(&Feedback::new(["mem-1", "mem-2"], Verdict::Irrelevant).session_key("s1"))
-        .await
-        .unwrap();
-    assert_eq!(res.accepted, vec!["mem-1"]);
-    let seen = mock.only();
-    assert_eq!(seen.path, "/v1/recalls/feedback");
-    assert_eq!(
-        seen.json(),
-        json!({"memoryIds": ["mem-1", "mem-2"], "verdict": "irrelevant", "sessionKey": "s1"})
-    );
 }

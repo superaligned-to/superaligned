@@ -1,6 +1,8 @@
 //! Graph-scoped API (`/v1/graphs` and `/v1/graphs/{graph}/...`).
 
 mod algo;
+mod communities;
+mod links;
 mod mutate;
 mod projections;
 mod types;
@@ -10,6 +12,14 @@ pub use algo::{
     GraphPath, GraphPathResponse, GraphSeed, GraphTraversalHit, GraphTraversalTelemetry,
     GraphTraverse, GraphTraverseResponse,
 };
+pub use communities::{
+    CommunityEvent, CommunityEventKind, CommunityEvolution, CommunityEvolutionResponse,
+    CommunityEvolutionRun, CommunityLevel, CommunityLevelSummary, CommunityMember,
+    CommunityMemberQuery, CommunityOverlap, CommunityRun, CommunityRunCancelled,
+    CommunityRunDeleted, CommunityRunLevels, CommunityRunList, CommunityRunMembers,
+    CommunityRunRecord, CommunitySummary,
+};
+pub use links::{Link, LinkKind, Source};
 pub use mutate::{
     BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge, BatchSetNode,
     BatchWrite, BatchWriteCondition, MutateBatch, MutateBatchResponse, SupersessionCause,
@@ -20,16 +30,11 @@ pub use projections::{
     TemporalConstraint,
 };
 pub use types::{
-    AliasEntry, AliasEntryInput, AliasLogResponse, AliasVerdict, CommitAliasesResponse,
-    CreateGraph, EdgeList, EdgeListQuery, ExtractionSnapshotResponse, GraphDeleted,
-    GraphEdgeRecord, GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding,
-    GraphOntologyInit, GraphSearchHit, GraphSearchResponse, GraphView, HybridSearch, HybridWeights,
-    LexicalSearch, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
-    OntologyImport, OntologyImportOutcome, ProvenanceCandidate, ProvenanceSearch,
-    ProvenanceSearchResponse, PutVector, PutVectorResponse, QueryOrder, RecordSourceTurn,
-    RecordSourceTurnResponse, RecurrenceBumpResponse, RecurrenceCounters, SnapshotEntity,
-    SnapshotMemory, SourceTurn, SourceTurnListResponse, SourceTurnQuery, VectorSearch,
-    VectorSearchResponse, VectorSpace,
+    CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord, GraphInfo, GraphList,
+    GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
+    GraphView, HybridSearch, HybridWeights, LexicalSearch, NodeErased, NodeList, NodeListQuery,
+    NodeQuery, OntologyDocument, OntologyImportOutcome, PutVector, PutVectorResponse, QueryOrder,
+    VectorSearch, VectorSearchResponse, VectorSpace,
 };
 
 use serde::Serialize;
@@ -47,22 +52,11 @@ pub struct Graphs<'a> {
 
 impl Client {
     /// Graph-scoped operations: graph catalog, nodes, edges, atomic batch mutations,
-    /// search, structured query, ontology import/export, projections, aliases,
-    /// source turns, traversal, shortest paths, and Personalized PageRank.
+    /// search, structured query, ontology import/export, projections, communities,
+    /// traversal, shortest paths, and Personalized PageRank.
     pub fn graphs(&self) -> Graphs<'_> {
         Graphs { client: self }
     }
-}
-
-#[derive(Serialize)]
-struct CommitAliasesBody<'a> {
-    entries: &'a [AliasEntryInput],
-}
-
-#[derive(Serialize)]
-struct BumpRecurrenceBody<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    at: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -350,10 +344,10 @@ impl Graphs<'_> {
         graph: &str,
         revision: Option<u64>,
     ) -> Result<OntologyDocument, Error> {
-        let mut query = vec![("format", "json".to_owned())];
-        if let Some(rev) = revision {
-            query.push(("revision", rev.to_string()));
-        }
+        let query: Vec<(&str, String)> = revision
+            .map(|rev| ("revision", rev.to_string()))
+            .into_iter()
+            .collect();
         self.client
             .send(
                 Call::new(ops::GRAPHS_ONTOLOGY_EXPORT)
@@ -363,31 +357,7 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Export a graph's ontology as profile TOML (`GET /v1/graphs/{graph}/ontology?format=toml`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn export_ontology_toml(
-        &self,
-        graph: &str,
-        revision: Option<u64>,
-    ) -> Result<String, Error> {
-        let mut query = vec![("format", "toml".to_owned())];
-        if let Some(rev) = revision {
-            query.push(("revision", rev.to_string()));
-        }
-        self.client
-            .send_text(
-                Call::new(ops::GRAPHS_ONTOLOGY_EXPORT)
-                    .param(graph)
-                    .query(query),
-                "application/toml, application/json",
-            )
-            .await
-    }
-
-    /// Import an ontology document (JSON or profile TOML) into an ontology graph
+    /// Import a JSON ontology document into an ontology graph
     /// (`POST /v1/graphs/{graph}/ontology/import`).
     ///
     /// # Errors
@@ -396,13 +366,13 @@ impl Graphs<'_> {
     pub async fn import_ontology(
         &self,
         graph: &str,
-        req: &OntologyImport,
+        doc: &OntologyDocument,
     ) -> Result<OntologyImportOutcome, Error> {
         self.client
             .send(
                 Call::new(ops::GRAPHS_ONTOLOGY_IMPORT)
                     .param(graph)
-                    .json(req)?,
+                    .json(doc)?,
             )
             .await
     }
@@ -531,164 +501,6 @@ impl Graphs<'_> {
                 Call::new(ops::GRAPHS_PROJECTIONS_RESOLVE)
                     .param(graph)
                     .param(id)
-                    .query(query),
-            )
-            .await
-    }
-
-    /// Read the entity alias decision log for `graph` (`GET /v1/graphs/{graph}/aliases`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn list_aliases(&self, graph: &str) -> Result<AliasLogResponse, Error> {
-        self.client
-            .send(Call::new(ops::GRAPHS_ALIASES_LIST).param(graph))
-            .await
-    }
-
-    /// Append entity alias decisions to `graph`'s alias log (`POST /v1/graphs/{graph}/aliases`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn commit_aliases(
-        &self,
-        graph: &str,
-        entries: &[AliasEntryInput],
-    ) -> Result<CommitAliasesResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_ALIASES_COMMIT)
-                    .param(graph)
-                    .json(&CommitAliasesBody { entries })?,
-            )
-            .await
-    }
-
-    /// Record a conversation source turn in `graph` (`POST /v1/graphs/{graph}/source-turns`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn record_source_turn(
-        &self,
-        graph: &str,
-        req: &RecordSourceTurn,
-    ) -> Result<RecordSourceTurnResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_SOURCE_TURNS_RECORD)
-                    .param(graph)
-                    .json(req)?,
-            )
-            .await
-    }
-
-    /// Look up source turns in `graph` by id or session (`GET /v1/graphs/{graph}/source-turns`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn list_source_turns(
-        &self,
-        graph: &str,
-        filter: &SourceTurnQuery,
-    ) -> Result<SourceTurnListResponse, Error> {
-        let mut query = Vec::new();
-        if let Some(ids) = &filter.ids {
-            query.push(("ids", ids.join(",")));
-        }
-        if let Some(session_key) = &filter.session_key {
-            query.push(("session_key", session_key.clone()));
-        }
-        if let Some(limit) = filter.limit {
-            query.push(("limit", limit.to_string()));
-        }
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_SOURCE_TURNS_LIST)
-                    .param(graph)
-                    .query(query),
-            )
-            .await
-    }
-
-    /// Read a single source turn from `graph` (`GET /v1/graphs/{graph}/source-turns/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn get_source_turn(&self, graph: &str, id: &str) -> Result<SourceTurn, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_SOURCE_TURNS_GET)
-                    .param(graph)
-                    .param(id),
-            )
-            .await
-    }
-
-    /// Increment the recurrence counter of a current memory node
-    /// (`POST /v1/graphs/{graph}/nodes/{id}/recurrence`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn bump_recurrence(
-        &self,
-        graph: &str,
-        id: &str,
-        at: Option<&str>,
-    ) -> Result<RecurrenceBumpResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_NODES_BUMP_RECURRENCE)
-                    .param(graph)
-                    .param(id)
-                    .json(&BumpRecurrenceBody { at })?,
-            )
-            .await
-    }
-
-    /// Scored lexical and vector candidate search filtered by session
-    /// (`POST /v1/graphs/{graph}/corrections/candidates`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn correction_candidates(
-        &self,
-        graph: &str,
-        req: &ProvenanceSearch,
-    ) -> Result<ProvenanceSearchResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_CORRECTIONS_CANDIDATES)
-                    .param(graph)
-                    .json(req)?,
-            )
-            .await
-    }
-
-    /// Read the stored memory corpus, entities, and alias log for extraction lookup
-    /// (`GET /v1/graphs/{graph}/extraction/snapshot`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn extraction_snapshot(
-        &self,
-        graph: &str,
-        include_superseded: Option<bool>,
-    ) -> Result<ExtractionSnapshotResponse, Error> {
-        let query = include_superseded
-            .map(|flag| vec![("include_superseded", flag.to_string())])
-            .unwrap_or_default();
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_EXTRACTION_SNAPSHOT)
-                    .param(graph)
                     .query(query),
             )
             .await

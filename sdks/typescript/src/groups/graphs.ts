@@ -3,13 +3,8 @@ import type { RequestOptions, Settings } from '../config.ts'
 import type { BfmError } from '../errors.ts'
 import { OPERATIONS } from '../operations.ts'
 import {
-  AliasLogResponse,
-  BumpRecurrenceRequest,
-  CommitAliasesRequest,
-  CommitAliasesResponse,
   CreateGraphRequest,
   EdgeList,
-  ExtractionSnapshotResponse,
   GraphDeleted,
   GraphEdgeRecord,
   GraphInfo,
@@ -31,26 +26,19 @@ import {
   NodeQueryRequest,
   OntologyDocument,
   OntologyImportOutcome,
-  OntologyImportRequest,
   ProjectionDeleted,
   ProjectionList,
   ProjectionRecord,
   ProjectionVersions,
-  ProvenanceSearchRequest,
-  ProvenanceSearchResponse,
   PutProjectionRequest,
   PutVectorRequest,
   PutVectorResponse,
-  RecordSourceTurnRequest,
-  RecordSourceTurnResponse,
-  RecurrenceBumpResponse,
   ResolvedProjection,
-  SourceTurn,
-  SourceTurnListResponse,
   VectorSearchRequest,
   VectorSearchResponse,
 } from '../schemas/index.ts'
-import { call, callText, graphPathOf, validated } from '../transport.ts'
+import { call, graphPathOf, validated } from '../transport.ts'
+import { communities } from './communities.ts'
 
 export interface GraphViewOptions extends RequestOptions {
   readonly revision?: number
@@ -70,12 +58,7 @@ export interface GraphEdgeListOptions extends GraphViewOptions {
 }
 
 export interface OntologyExportOptions extends RequestOptions {
-  readonly format?: 'json' | 'toml'
   readonly revision?: number
-}
-
-export interface OntologyImportOptions extends RequestOptions {
-  readonly format?: 'json' | 'toml'
 }
 
 export interface ProjectionGetOptions extends RequestOptions {
@@ -86,92 +69,36 @@ export interface ProjectionResolveOptions extends ProjectionGetOptions {
   readonly revision?: number
 }
 
-export interface SourceTurnListOptions extends RequestOptions {
-  readonly ids?: readonly string[] | string
-  readonly session_key?: string
-  readonly limit?: number
-}
-
-export interface ExtractionSnapshotOptions extends RequestOptions {
-  readonly include_superseded?: boolean
-}
-
 export interface OntologyGroup {
-  export(
-    graph: string,
-    opts?: Omit<OntologyExportOptions, 'format'> & { readonly format?: 'json' },
-  ): Effect.Effect<OntologyDocument, BfmError>
-  export(
-    graph: string,
-    opts: Omit<OntologyExportOptions, 'format'> & { readonly format: 'toml' },
-  ): Effect.Effect<string, BfmError>
-  export(
-    graph: string,
-    opts?: OntologyExportOptions,
-  ): Effect.Effect<OntologyDocument | string, BfmError>
-  exportToml(
-    graph: string,
-    opts?: Omit<OntologyExportOptions, 'format'>,
-  ): Effect.Effect<string, BfmError>
+  export(graph: string, opts?: OntologyExportOptions): Effect.Effect<OntologyDocument, BfmError>
   import(
     graph: string,
-    input: OntologyImportRequest,
-    opts?: OntologyImportOptions,
+    input: OntologyDocument,
+    opts?: RequestOptions,
   ): Effect.Effect<OntologyImportOutcome, BfmError>
 }
 
 export const graphs = (settings: Settings) => {
-  const exportOntology: OntologyGroup['export'] = ((
-    graph: string,
-    opts?: OntologyExportOptions,
-  ) => {
-    const path = graphPathOf(OPERATIONS.graphsOntologyExport, graph)
-    if (opts?.format === 'toml') {
-      return callText(
-        settings,
-        {
-          op: OPERATIONS.graphsOntologyExport,
-          path,
-          query: { format: 'toml', revision: opts.revision },
-        },
-        'application/toml, application/json',
-        opts,
-      )
-    }
-    return call(
-      settings,
-      {
-        op: OPERATIONS.graphsOntologyExport,
-        path,
-        query: { format: opts?.format, revision: opts?.revision },
-        response: OntologyDocument,
-      },
-      opts,
-    )
-  }) as OntologyGroup['export']
-
   const ontology: OntologyGroup = {
-    export: exportOntology,
-    exportToml: (graph, opts) =>
-      callText(
+    export: (graph, opts) =>
+      call(
         settings,
         {
           op: OPERATIONS.graphsOntologyExport,
           path: graphPathOf(OPERATIONS.graphsOntologyExport, graph),
-          query: { format: 'toml', revision: opts?.revision },
+          query: { revision: opts?.revision },
+          response: OntologyDocument,
         },
-        'application/toml, application/json',
         opts,
       ),
     import: (graph, input, opts) =>
-      validated(OntologyImportRequest, input, 'ontology import').pipe(
+      validated(OntologyDocument, input, 'ontology import').pipe(
         Effect.flatMap((body) =>
           call(
             settings,
             {
               op: OPERATIONS.graphsOntologyImport,
               path: graphPathOf(OPERATIONS.graphsOntologyImport, graph),
-              query: { format: opts?.format },
               body,
               response: OntologyImportOutcome,
             },
@@ -395,27 +322,6 @@ export const graphs = (settings: Settings) => {
             ),
           ),
         ),
-
-      bumpRecurrence: (
-        graph: string,
-        id: string,
-        input?: BumpRecurrenceRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<RecurrenceBumpResponse, BfmError> =>
-        validated(BumpRecurrenceRequest, input ?? {}, 'recurrence bump').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsNodesBumpRecurrence,
-                path: graphPathOf(OPERATIONS.graphsNodesBumpRecurrence, graph, id),
-                body,
-                response: RecurrenceBumpResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
     },
 
     edges: {
@@ -521,6 +427,8 @@ export const graphs = (settings: Settings) => {
 
     ontology,
 
+    communities: communities(settings),
+
     projections: {
       list: (graph: string, opts?: RequestOptions): Effect.Effect<ProjectionList, BfmError> =>
         call(
@@ -613,133 +521,6 @@ export const graphs = (settings: Settings) => {
             path: graphPathOf(OPERATIONS.graphsProjectionsResolve, graph, id),
             query: { version: opts?.version, revision: opts?.revision },
             response: ResolvedProjection,
-          },
-          opts,
-        ),
-    },
-
-    aliases: {
-      list: (graph: string, opts?: RequestOptions): Effect.Effect<AliasLogResponse, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsAliasesList,
-            path: graphPathOf(OPERATIONS.graphsAliasesList, graph),
-            response: AliasLogResponse,
-          },
-          opts,
-        ),
-
-      commit: (
-        graph: string,
-        input: CommitAliasesRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<CommitAliasesResponse, BfmError> =>
-        validated(CommitAliasesRequest, input, 'commit aliases request').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsAliasesCommit,
-                path: graphPathOf(OPERATIONS.graphsAliasesCommit, graph),
-                body,
-                response: CommitAliasesResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
-    },
-
-    sourceTurns: {
-      record: (
-        graph: string,
-        input: RecordSourceTurnRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<RecordSourceTurnResponse, BfmError> =>
-        validated(RecordSourceTurnRequest, input, 'source turn request').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsSourceTurnsRecord,
-                path: graphPathOf(OPERATIONS.graphsSourceTurnsRecord, graph),
-                body,
-                response: RecordSourceTurnResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
-
-      list: (
-        graph: string,
-        opts?: SourceTurnListOptions,
-      ): Effect.Effect<SourceTurnListResponse, BfmError> => {
-        const ids =
-          opts?.ids === undefined || typeof opts.ids === 'string' ? opts?.ids : opts.ids.join(',')
-        return call(
-          settings,
-          {
-            op: OPERATIONS.graphsSourceTurnsList,
-            path: graphPathOf(OPERATIONS.graphsSourceTurnsList, graph),
-            query: { ids, session_key: opts?.session_key, limit: opts?.limit },
-            response: SourceTurnListResponse,
-          },
-          opts,
-        )
-      },
-
-      get: (
-        graph: string,
-        id: string,
-        opts?: RequestOptions,
-      ): Effect.Effect<SourceTurn, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsSourceTurnsGet,
-            path: graphPathOf(OPERATIONS.graphsSourceTurnsGet, graph, id),
-            response: SourceTurn,
-          },
-          opts,
-        ),
-    },
-
-    corrections: {
-      candidates: (
-        graph: string,
-        input: ProvenanceSearchRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<ProvenanceSearchResponse, BfmError> =>
-        validated(ProvenanceSearchRequest, input, 'correction candidates request').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsCorrectionsCandidates,
-                path: graphPathOf(OPERATIONS.graphsCorrectionsCandidates, graph),
-                body,
-                response: ProvenanceSearchResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
-    },
-
-    extraction: {
-      snapshot: (
-        graph: string,
-        opts?: ExtractionSnapshotOptions,
-      ): Effect.Effect<ExtractionSnapshotResponse, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsExtractionSnapshot,
-            path: graphPathOf(OPERATIONS.graphsExtractionSnapshot, graph),
-            query: { include_superseded: opts?.include_superseded },
-            response: ExtractionSnapshotResponse,
           },
           opts,
         ),

@@ -6,25 +6,6 @@ use crate::ops::{self, Op, Verb};
 
 const DOC: &str = include_str!("../contracts/openapi.json");
 
-const NOT_YET: &[&str] = &[
-    "me",
-    "diagnostics",
-    "settings.get",
-    "recalls.diagnose",
-    "ingest.stream",
-    "ingestLog.list",
-    "ingestLog.health",
-    "ingestQueue.list",
-    "ingestQueue.stats",
-    "ingestQueue.retry",
-    "activity",
-    "imports.start",
-    "imports.get",
-    "documents.list",
-    "corrections.undo",
-    "purges.run",
-];
-
 fn doc() -> Value {
     serde_json::from_str(DOC).unwrap_or_else(|e| panic!("contract is not json: {e}"))
 }
@@ -34,7 +15,6 @@ fn verb_key(verb: Verb) -> &'static str {
         Verb::Get => "get",
         Verb::Post => "post",
         Verb::Put => "put",
-        Verb::Patch => "patch",
         Verb::Delete => "delete",
     }
 }
@@ -88,20 +68,14 @@ fn every_method_has_a_route_in_the_contract() {
 }
 
 #[test]
-fn every_route_in_the_contract_is_a_method_or_a_named_gap() {
+fn every_route_in_the_contract_is_a_method() {
     let doc = doc();
     let listed = operations(&doc);
     let implemented: BTreeSet<&str> = ops::ALL.iter().map(|o| o.id).collect();
-    let gaps: BTreeSet<&str> = NOT_YET.iter().copied().collect();
-    assert!(
-        implemented.is_disjoint(&gaps),
-        "a method is also listed as a gap"
-    );
     let local: BTreeSet<&str> = listed.iter().map(|o| o.id.as_str()).collect();
-    let expected: BTreeSet<&str> = implemented.union(&gaps).copied().collect();
     assert_eq!(
-        local, expected,
-        "the contract and the client disagree: add a method or list the gap"
+        local, implemented,
+        "the contract and the client disagree: add or remove a method"
     );
     for op in &listed {
         if op.path.starts_with("/v1/graphs") {
@@ -152,31 +126,6 @@ fn request_examples_are_what_the_builders_produce() {
         Some(request_example("recalls.run"))
     );
 
-    let turn = crate::Turn::new("s1", crate::Role::User, "We chose sqlite for the cache.");
-    assert_eq!(
-        serde_json::to_value(turn).ok(),
-        Some(request_example("turns.send"))
-    );
-
-    let ingest = request_example("ingest.send");
-    let items: Vec<crate::Item> = vec![
-        crate::Item::new(
-            "billing",
-            crate::Kind::Fact,
-            json!({"content": "The invoice export runs nightly at 02:00.", "category": "fact"}),
-        )
-        .external_id("inv-1"),
-        crate::Item::new(
-            "ci",
-            crate::Kind::Event,
-            json!({"text": "build 77 passed on main"}),
-        ),
-    ];
-    assert_eq!(
-        serde_json::to_value(json!({"items": items})).ok(),
-        Some(ingest)
-    );
-
     let proj = crate::ProjectionDefinition::new(["person", "project"])
         .edge_type("works_on", 1.5)
         .temporal(crate::TemporalConstraint::Any);
@@ -223,14 +172,6 @@ fn response_examples_decode_into_the_result_types() {
         serde_json::from_value(response_example("recalls.run", "200")).unwrap();
     assert_eq!(recall.included_memories.len(), 1);
     assert_eq!(recall.memories.as_ref().map(Vec::len), Some(1));
-
-    let turn: crate::TurnResult =
-        serde_json::from_value(response_example("turns.send", "200")).unwrap();
-    assert_eq!(turn.extracted, 0);
-
-    let ingest: crate::IngestResult =
-        serde_json::from_value(response_example("ingest.send", "202")).unwrap();
-    assert_eq!(ingest.accepted, 2);
 
     let traverse: crate::GraphTraverseResponse =
         serde_json::from_value(response_example("graphs.traverse", "200")).unwrap();

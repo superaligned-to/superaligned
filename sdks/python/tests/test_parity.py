@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 import bfm
 from bfm._requests import RecallRequest, body
 
-GROUPS = ("memories", "recalls", "turns", "ingest", "graphs")
+GROUPS = ("recalls", "graphs")
 
 
 def public_methods(client: Any) -> dict[str, Any]:

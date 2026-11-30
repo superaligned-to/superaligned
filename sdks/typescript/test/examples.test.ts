@@ -16,8 +16,8 @@ beforeAll(async () => {
     req.resume()
     req.on('end', () => {
       res.setHeader('content-type', 'application/json')
-      if (req.url === '/v1/memories') {
-        res.end(JSON.stringify({ id: 'mem-1', duplicate: false }))
+      if (req.url === '/v1/graphs/default/mutate') {
+        res.end(JSON.stringify({ revision: 1, idempotent_replay: false, results: [] }))
         return
       }
       if (recallStatus !== 200) {
@@ -67,7 +67,7 @@ describe('examples', () => {
     recallStatus = 200
     seen.length = 0
     expect(await run('recall')).toEqual([context])
-    expect(seen).toEqual(['POST /v1/memories', 'POST /v1/recalls'])
+    expect(seen).toEqual(['POST /v1/graphs/default/mutate', 'POST /v1/recalls'])
   })
 
   it('recall-promise does the same without Effect', async () => {

@@ -3,7 +3,6 @@ pub(crate) enum Verb {
     Get,
     Post,
     Put,
-    Patch,
     Delete,
 }
 
@@ -13,7 +12,6 @@ impl Verb {
             Self::Get => reqwest::Method::GET,
             Self::Post => reqwest::Method::POST,
             Self::Put => reqwest::Method::PUT,
-            Self::Patch => reqwest::Method::PATCH,
             Self::Delete => reqwest::Method::DELETE,
         }
     }
@@ -31,18 +29,7 @@ const fn op(id: &'static str, verb: Verb, path: &'static str) -> Op {
 }
 
 pub(crate) const HEALTH: Op = op("health", Verb::Get, "/v1/health");
-pub(crate) const MEMORIES_LIST: Op = op("memories.list", Verb::Get, "/v1/memories");
-pub(crate) const MEMORIES_WRITE: Op = op("memories.write", Verb::Post, "/v1/memories");
-pub(crate) const MEMORIES_GET: Op = op("memories.get", Verb::Get, "/v1/memories/{id}");
-pub(crate) const MEMORIES_UPDATE: Op = op("memories.update", Verb::Patch, "/v1/memories/{id}");
-pub(crate) const MEMORIES_LINK: Op = op("memories.link", Verb::Post, "/v1/memories/{id}/links");
-pub(crate) const MEMORIES_FORGET: Op = op("memories.forget", Verb::Delete, "/v1/memories/{id}");
-pub(crate) const GRAPH: Op = op("graph", Verb::Get, "/v1/graph");
 pub(crate) const RECALLS_RUN: Op = op("recalls.run", Verb::Post, "/v1/recalls");
-pub(crate) const RECALLS_LIST: Op = op("recalls.list", Verb::Get, "/v1/recalls");
-pub(crate) const RECALLS_FEEDBACK: Op = op("recalls.feedback", Verb::Post, "/v1/recalls/feedback");
-pub(crate) const TURNS_SEND: Op = op("turns.send", Verb::Post, "/v1/turns");
-pub(crate) const INGEST_SEND: Op = op("ingest.send", Verb::Post, "/v1/ingest");
 pub(crate) const GRAPHS_LIST: Op = op("graphs.list", Verb::Get, "/v1/graphs");
 pub(crate) const GRAPHS_CREATE: Op = op("graphs.create", Verb::Post, "/v1/graphs");
 pub(crate) const GRAPHS_GET: Op = op("graphs.get", Verb::Get, "/v1/graphs/{graph}");
@@ -128,61 +115,56 @@ pub(crate) const GRAPHS_PROJECTIONS_RESOLVE: Op = op(
     Verb::Get,
     "/v1/graphs/{graph}/projections/{id}/resolve",
 );
-pub(crate) const GRAPHS_ALIASES_LIST: Op = op(
-    "graphs.aliases.list",
-    Verb::Get,
-    "/v1/graphs/{graph}/aliases",
-);
-pub(crate) const GRAPHS_ALIASES_COMMIT: Op = op(
-    "graphs.aliases.commit",
-    Verb::Post,
-    "/v1/graphs/{graph}/aliases",
-);
-pub(crate) const GRAPHS_SOURCE_TURNS_RECORD: Op = op(
-    "graphs.sourceTurns.record",
-    Verb::Post,
-    "/v1/graphs/{graph}/source-turns",
-);
-pub(crate) const GRAPHS_SOURCE_TURNS_LIST: Op = op(
-    "graphs.sourceTurns.list",
-    Verb::Get,
-    "/v1/graphs/{graph}/source-turns",
-);
-pub(crate) const GRAPHS_SOURCE_TURNS_GET: Op = op(
-    "graphs.sourceTurns.get",
-    Verb::Get,
-    "/v1/graphs/{graph}/source-turns/{id}",
-);
-pub(crate) const GRAPHS_NODES_BUMP_RECURRENCE: Op = op(
-    "graphs.nodes.bumpRecurrence",
-    Verb::Post,
-    "/v1/graphs/{graph}/nodes/{id}/recurrence",
-);
-pub(crate) const GRAPHS_CORRECTIONS_CANDIDATES: Op = op(
-    "graphs.corrections.candidates",
-    Verb::Post,
-    "/v1/graphs/{graph}/corrections/candidates",
-);
-pub(crate) const GRAPHS_EXTRACTION_SNAPSHOT: Op = op(
-    "graphs.extraction.snapshot",
-    Verb::Get,
-    "/v1/graphs/{graph}/extraction/snapshot",
-);
 pub(crate) const GRAPHS_TRAVERSE: Op =
     op("graphs.traverse", Verb::Post, "/v1/graphs/{graph}/traverse");
 pub(crate) const GRAPHS_PATHS: Op = op("graphs.paths", Verb::Post, "/v1/graphs/{graph}/paths");
 pub(crate) const GRAPHS_PAGERANK: Op =
     op("graphs.pagerank", Verb::Post, "/v1/graphs/{graph}/pagerank");
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_CREATE: Op = op(
+    "graphs.communities.runs.create",
+    Verb::Post,
+    "/v1/graphs/{graph}/communities/runs",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_LIST: Op = op(
+    "graphs.communities.runs.list",
+    Verb::Get,
+    "/v1/graphs/{graph}/communities/runs",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_GET: Op = op(
+    "graphs.communities.runs.get",
+    Verb::Get,
+    "/v1/graphs/{graph}/communities/runs/{id}",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_DELETE: Op = op(
+    "graphs.communities.runs.delete",
+    Verb::Delete,
+    "/v1/graphs/{graph}/communities/runs/{id}",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_CANCEL: Op = op(
+    "graphs.communities.runs.cancel",
+    Verb::Post,
+    "/v1/graphs/{graph}/communities/runs/{id}/cancel",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_LEVELS: Op = op(
+    "graphs.communities.runs.levels",
+    Verb::Get,
+    "/v1/graphs/{graph}/communities/runs/{id}/levels",
+);
+pub(crate) const GRAPHS_COMMUNITIES_RUNS_MEMBERS: Op = op(
+    "graphs.communities.runs.members",
+    Verb::Get,
+    "/v1/graphs/{graph}/communities/runs/{id}/members",
+);
+pub(crate) const GRAPHS_COMMUNITIES_EVOLUTION: Op = op(
+    "graphs.communities.evolution",
+    Verb::Get,
+    "/v1/graphs/{graph}/communities/evolution",
+);
 
 #[cfg(test)]
 pub(crate) const ALL: &[Op] = &[
     HEALTH,
-    GRAPH,
     RECALLS_RUN,
-    RECALLS_LIST,
-    RECALLS_FEEDBACK,
-    TURNS_SEND,
-    INGEST_SEND,
     GRAPHS_LIST,
     GRAPHS_CREATE,
     GRAPHS_GET,
@@ -206,15 +188,15 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_PROJECTIONS_DELETE,
     GRAPHS_PROJECTIONS_VERSIONS,
     GRAPHS_PROJECTIONS_RESOLVE,
-    GRAPHS_ALIASES_LIST,
-    GRAPHS_ALIASES_COMMIT,
-    GRAPHS_SOURCE_TURNS_RECORD,
-    GRAPHS_SOURCE_TURNS_LIST,
-    GRAPHS_SOURCE_TURNS_GET,
-    GRAPHS_NODES_BUMP_RECURRENCE,
-    GRAPHS_CORRECTIONS_CANDIDATES,
-    GRAPHS_EXTRACTION_SNAPSHOT,
     GRAPHS_TRAVERSE,
     GRAPHS_PATHS,
     GRAPHS_PAGERANK,
+    GRAPHS_COMMUNITIES_RUNS_CREATE,
+    GRAPHS_COMMUNITIES_RUNS_LIST,
+    GRAPHS_COMMUNITIES_RUNS_GET,
+    GRAPHS_COMMUNITIES_RUNS_DELETE,
+    GRAPHS_COMMUNITIES_RUNS_CANCEL,
+    GRAPHS_COMMUNITIES_RUNS_LEVELS,
+    GRAPHS_COMMUNITIES_RUNS_MEMBERS,
+    GRAPHS_COMMUNITIES_EVOLUTION,
 ];

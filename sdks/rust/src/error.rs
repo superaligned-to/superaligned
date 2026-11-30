@@ -124,13 +124,6 @@ impl Error {
         }
     }
 
-    pub(crate) fn invalid_request(detail: &'static str) -> Self {
-        Self {
-            detail: Some(detail),
-            ..Self::new(ErrorKind::InvalidRequest)
-        }
-    }
-
     pub(crate) fn too_large(detail: &'static str) -> Self {
         Self {
             detail: Some(detail),
@@ -149,15 +142,6 @@ impl Error {
         Self {
             status: Some(status),
             detail: Some(detail),
-            request_sent: true,
-            ..Self::new(ErrorKind::Decode)
-        }
-    }
-
-    pub(crate) fn decode_text(status: u16) -> Self {
-        Self {
-            status: Some(status),
-            detail: Some("the response is not valid utf-8"),
             request_sent: true,
             ..Self::new(ErrorKind::Decode)
         }

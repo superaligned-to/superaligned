@@ -9,13 +9,23 @@ from pydantic import AliasChoices, Field, JsonValue
 from ._base import GraphModel
 
 __all__ = [
-    "AliasEntry",
-    "AliasEntryInput",
-    "AliasLogResponse",
-    "CommitAliasesResponse",
+    "CommunityEventRecord",
+    "CommunityEvolutionResponse",
+    "CommunityEvolutionRunRef",
+    "CommunityLevelDetail",
+    "CommunityLevelSummary",
+    "CommunityMemberRecord",
+    "CommunityOverlapRecord",
+    "CommunityRunCancelled",
+    "CommunityRunDeleted",
+    "CommunityRunDetail",
+    "CommunityRunLevelsResponse",
+    "CommunityRunList",
+    "CommunityRunMembersResponse",
+    "CommunityRunRecord",
+    "CommunitySummaryItem",
     "DiscoveredPath",
     "EdgeList",
-    "ExtractionSnapshotResponse",
     "GraphDeleted",
     "GraphEdgeRecord",
     "GraphInfo",
@@ -49,17 +59,8 @@ __all__ = [
     "ProjectionSubgraphNode",
     "ProjectionVersions",
     "ProjectionWithinTemporal",
-    "ProvenanceCandidate",
-    "ProvenanceSearchResponse",
     "PutVectorResponse",
-    "RecordSourceTurnResponse",
-    "RecurrenceBumpResponse",
-    "RecurrenceCounters",
     "ResolvedProjection",
-    "SnapshotEntity",
-    "SnapshotMemory",
-    "SourceTurn",
-    "SourceTurnListResponse",
     "TemporalConstraint",
     "VectorSearchResponse",
     "VectorSpace",
@@ -350,169 +351,6 @@ class ResolvedProjection(GraphModel):
     edges: list[ProjectionSubgraphEdge]
 
 
-class AliasEntryInput(GraphModel):
-    """Input alias decision for ``graphs.commit_aliases()``."""
-
-    from_ref: str = Field(
-        validation_alias=AliasChoices("from_ref", "from"),
-        serialization_alias="from",
-    )
-    to: str
-    verdict: Literal["same", "distinct"]
-    at: str | None = None
-    reason: str | None = None
-
-
-class AliasEntry(GraphModel):
-    """Stored alias decision entry."""
-
-    from_ref: str = Field(
-        validation_alias=AliasChoices("from_ref", "from"),
-        serialization_alias="from",
-    )
-    to: str
-    verdict: Literal["same", "distinct"]
-    at: str
-    reason: str | None = None
-
-
-class AliasLogResponse(GraphModel):
-    """Alias decision log for a graph."""
-
-    graph: str
-    entries: list[AliasEntry]
-
-
-class CommitAliasesResponse(GraphModel):
-    """Result of committing alias decisions."""
-
-    graph: str
-    committed: int
-    entries: list[AliasEntry]
-
-
-class SourceTurn(GraphModel):
-    """Stored conversation source turn."""
-
-    id: str
-    namespace: str
-    session_key: str = Field(
-        validation_alias=AliasChoices("session_key", "sessionKey"),
-        serialization_alias="sessionKey",
-    )
-    pos: int
-    role: str
-    at: str
-    text: str
-
-
-class RecordSourceTurnResponse(GraphModel):
-    """Result of recording a source turn."""
-
-    graph: str
-    stored: bool
-    duplicate: bool
-    filtered: bool
-    turn: SourceTurn | None = None
-
-
-class SourceTurnListResponse(GraphModel):
-    """Source turns returned by ``graphs.list_source_turns()``."""
-
-    graph: str
-    turns: list[SourceTurn]
-    missing: list[str]
-
-
-class RecurrenceCounters(GraphModel):
-    """Recurrence counters on a memory node."""
-
-    count: int
-    first_seen: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("first_seen", "firstSeen"),
-        serialization_alias="firstSeen",
-    )
-    last_seen: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("last_seen", "lastSeen"),
-        serialization_alias="lastSeen",
-    )
-
-
-class RecurrenceBumpResponse(GraphModel):
-    """Result of bumping a memory node's recurrence counter."""
-
-    id: str
-    recurrence: RecurrenceCounters
-
-
-class ProvenanceCandidate(GraphModel):
-    """One correction candidate returned by ``graphs.correction_candidates()``."""
-
-    id: str
-    score: float
-    locator: str
-    content: str
-    frontmatter: dict[str, JsonValue] = Field(default_factory=dict)
-
-
-class ProvenanceSearchResponse(GraphModel):
-    """Result of searching correction candidates."""
-
-    graph: str
-    degraded: bool
-    degraded_reason: str | None = None
-    candidates: list[ProvenanceCandidate]
-
-
-class SnapshotMemory(GraphModel):
-    """A stored memory in an extraction snapshot."""
-
-    id: str
-    locator: str
-    frontmatter: dict[str, JsonValue] = Field(default_factory=dict)
-    content: str
-
-
-class SnapshotEntity(GraphModel):
-    """A canonical entity in an extraction snapshot."""
-
-    id: str
-    slug: str
-    subtype: str | None = None
-    importance: float
-    valid_at: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("valid_at", "validAt"),
-        serialization_alias="validAt",
-    )
-    invalid_at: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("invalid_at", "invalidAt"),
-        serialization_alias="invalidAt",
-    )
-    degree: int
-
-
-class ExtractionSnapshotResponse(GraphModel):
-    """Corpus, canonical entities, and alias log snapshot for extraction."""
-
-    graph: str
-    revision: int | None = None
-    as_of: str = Field(
-        validation_alias=AliasChoices("as_of", "asOf"),
-        serialization_alias="asOf",
-    )
-    as_of_ms: float = Field(
-        validation_alias=AliasChoices("as_of_ms", "asOfMs"),
-        serialization_alias="asOfMs",
-    )
-    corpus: list[SnapshotMemory]
-    entities: list[SnapshotEntity]
-    aliases: list[AliasEntry]
-
-
 class GraphSeedWeighted(GraphModel):
     """Weighted seed input for graph traversal and PageRank."""
 
@@ -594,3 +432,148 @@ class GraphPageRankResponse(GraphModel):
     iterations: int
     converged: bool
     scores: list[GraphPageRankScore]
+
+
+class CommunityLevelSummary(GraphModel):
+    """One hierarchy level of a community run."""
+
+    level: int
+    community_count: int
+    modularity: float
+
+
+class CommunityRunRecord(GraphModel):
+    """A stored community run."""
+
+    id: str
+    graph: str
+    run_key: str
+    revision: int
+    projection: str | None = None
+    projection_version: int | None = None
+    parameters: dict[str, JsonValue]
+    seed: int
+    node_count: int
+    edge_count: int
+    level_count: int
+    capped: bool
+    created_at: str
+    created_by: str | None = None
+
+
+class CommunityRunDetail(CommunityRunRecord):
+    """A community run with its level summaries."""
+
+    cached: bool | None = None
+    levels: list[CommunityLevelSummary]
+
+
+class CommunityRunList(GraphModel):
+    """Stored community runs of a graph."""
+
+    graph: str
+    runs: list[CommunityRunRecord]
+
+
+class CommunityRunDeleted(GraphModel):
+    """Result of ``graphs.delete_community_run()``."""
+
+    graph: str
+    id: str
+    deleted: bool
+
+
+class CommunityRunCancelled(GraphModel):
+    """Result of ``graphs.cancel_community_run()``."""
+
+    graph: str
+    id: str
+    cancelled: bool
+
+
+class CommunitySummaryItem(GraphModel):
+    """One community of a hierarchy level and its parent one level up."""
+
+    community_id: int
+    size: int
+    parent_community_id: int | None = None
+
+
+class CommunityLevelDetail(GraphModel):
+    """One hierarchy level with its communities."""
+
+    level: int
+    community_count: int
+    modularity: float
+    communities: list[CommunitySummaryItem]
+
+
+class CommunityRunLevelsResponse(GraphModel):
+    """Result of ``graphs.community_run_levels()``."""
+
+    graph: str
+    run_id: str
+    revision: int
+    levels: list[CommunityLevelDetail]
+
+
+class CommunityMemberRecord(GraphModel):
+    """One node's membership at one level."""
+
+    level: int
+    node_id: str
+    community_id: int
+
+
+class CommunityRunMembersResponse(GraphModel):
+    """Result of ``graphs.community_run_members()``."""
+
+    graph: str
+    run_id: str
+    revision: int
+    level: int | None = None
+    members: list[CommunityMemberRecord]
+
+
+class CommunityEvolutionRunRef(GraphModel):
+    """One side of an evolution comparison."""
+
+    run_id: str
+    revision: int
+    level: int
+    community_count: int
+    node_count: int
+
+
+class CommunityOverlapRecord(GraphModel):
+    """Shared membership between one community of each run."""
+
+    from_community: int
+    to_community: int
+    shared_nodes: int
+    from_size: int
+    to_size: int
+    jaccard: float
+
+
+class CommunityEventRecord(GraphModel):
+    """One structural change between two runs."""
+
+    kind: Literal["continued", "split", "merged", "born", "dissolved"]
+    from_communities: list[int]
+    to_communities: list[int]
+    shared_nodes: int
+    jaccard: float
+
+
+class CommunityEvolutionResponse(GraphModel):
+    """Result of ``graphs.community_evolution()``."""
+
+    graph: str
+    from_run: CommunityEvolutionRunRef = Field(alias="from")
+    to: CommunityEvolutionRunRef
+    shared_node_count: int
+    added_nodes: list[str]
+    removed_nodes: list[str]
+    overlaps: list[CommunityOverlapRecord]
+    events: list[CommunityEventRecord]

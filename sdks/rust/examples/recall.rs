@@ -2,18 +2,21 @@
 
 #![expect(clippy::print_stdout, reason = "an example prints its result")]
 
-use bfm::{Client, Recall, Write};
+use bfm::{BatchOp, BatchWrite, Client, MutateBatch, Recall};
 
 #[tokio::main]
 async fn main() -> Result<(), bfm::Error> {
     let client = Client::builder("http://127.0.0.1:8787").build()?;
 
     client
-        .memories()
-        .write(&Write::new(
-            "Use PostgreSQL for the project datastore.",
-            "decision",
-        ))
+        .graphs()
+        .mutate(
+            "default",
+            &MutateBatch::new([BatchOp::write(BatchWrite::new(
+                "Use PostgreSQL for the project datastore.",
+                "decision",
+            ))]),
+        )
         .await?;
 
     let recall = client

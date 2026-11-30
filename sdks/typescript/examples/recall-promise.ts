@@ -5,10 +5,11 @@ const bfm = await runPromise(
 )
 
 await runPromise(
-  bfm.memories.write({
-    content: 'Use PostgreSQL for the project datastore.',
-    category: 'decision',
-    idempotencyKey: 'datastore-decision',
+  bfm.graphs.mutate('default', {
+    idempotency_key: 'datastore-decision',
+    operations: [
+      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
+    ],
   }),
 )
 

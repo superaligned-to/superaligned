@@ -8,7 +8,6 @@ from pydantic import Field, JsonValue
 
 from ._base import GraphModel
 from ._models_graphs import (
-    AliasEntryInput,
     GraphOntologyRef,
     GraphSeedWeighted,
     HybridWeights,
@@ -81,31 +80,6 @@ class PutProjectionRequest(GraphModel):
     definition: ProjectionDefinitionInput
 
 
-class CommitAliasesRequest(GraphModel):
-    entries: list[AliasEntryInput]
-
-
-class RecordSourceTurnRequest(GraphModel):
-    id: str | None = None
-    observation_id: str | None = None
-    session_key: str
-    role: str
-    text: str
-    at: str | None = None
-
-
-class BumpRecurrenceRequest(GraphModel):
-    at: str | None = None
-
-
-class ProvenanceSearchRequest(GraphModel):
-    query: str
-    sessions: list[str] | None = None
-    exclude_ids: list[str] | None = None
-    limit: int | None = Field(default=None, ge=1, le=100)
-    as_of: str | None = None
-
-
 class GraphTraverseRequest(GraphModel):
     seeds: list[str | GraphSeedWeighted] = Field(min_length=1)
     edge_types: list[str] | None = None
@@ -147,3 +121,14 @@ class GraphPageRankRequest(GraphModel):
     limit: int | None = Field(default=None, ge=1)
     revision: int | None = Field(default=None, ge=0)
     as_of: str | None = None
+
+
+class CommunityRunRequest(GraphModel):
+    revision: int | None = Field(default=None, ge=0)
+    projection: str | None = None
+    projection_version: int | None = Field(default=None, ge=0)
+    resolution: float | None = None
+    max_iterations: int | None = Field(default=None, ge=0)
+    max_nodes: int | None = Field(default=None, ge=0)
+    max_edges: int | None = Field(default=None, ge=0)
+    seed: int | None = Field(default=None, ge=0)

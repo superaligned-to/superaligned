@@ -1,6 +1,6 @@
 export interface Operation {
   readonly id: string
-  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
   readonly path: string
 }
 
@@ -12,18 +12,7 @@ const op = (id: string, method: Operation['method'], path: string): Operation =>
 
 export const OPERATIONS = {
   health: op('health', 'GET', '/v1/health'),
-  memoriesList: op('memories.list', 'GET', '/v1/memories'),
-  memoriesSearch: op('memories.list', 'GET', '/v1/memories'),
-  memoriesWrite: op('memories.write', 'POST', '/v1/memories'),
-  memoriesGet: op('memories.get', 'GET', '/v1/memories/{id}'),
-  memoriesUpdate: op('memories.update', 'PATCH', '/v1/memories/{id}'),
-  memoriesLink: op('memories.link', 'POST', '/v1/memories/{id}/links'),
-  memoriesForget: op('memories.forget', 'DELETE', '/v1/memories/{id}'),
   recallsRun: op('recalls.run', 'POST', '/v1/recalls'),
-  recallsList: op('recalls.list', 'GET', '/v1/recalls'),
-  recallsFeedback: op('recalls.feedback', 'POST', '/v1/recalls/feedback'),
-  turnsSend: op('turns.send', 'POST', '/v1/turns'),
-  ingestSend: op('ingest.send', 'POST', '/v1/ingest'),
   graphsList: op('graphs.list', 'GET', '/v1/graphs'),
   graphsCreate: op('graphs.create', 'POST', '/v1/graphs'),
   graphsGet: op('graphs.get', 'GET', '/v1/graphs/{graph}'),
@@ -63,31 +52,47 @@ export const OPERATIONS = {
     'GET',
     '/v1/graphs/{graph}/projections/{id}/resolve',
   ),
-  graphsAliasesList: op('graphs.aliases.list', 'GET', '/v1/graphs/{graph}/aliases'),
-  graphsAliasesCommit: op('graphs.aliases.commit', 'POST', '/v1/graphs/{graph}/aliases'),
-  graphsSourceTurnsRecord: op(
-    'graphs.sourceTurns.record',
-    'POST',
-    '/v1/graphs/{graph}/source-turns',
-  ),
-  graphsSourceTurnsList: op('graphs.sourceTurns.list', 'GET', '/v1/graphs/{graph}/source-turns'),
-  graphsSourceTurnsGet: op('graphs.sourceTurns.get', 'GET', '/v1/graphs/{graph}/source-turns/{id}'),
-  graphsNodesBumpRecurrence: op(
-    'graphs.nodes.bumpRecurrence',
-    'POST',
-    '/v1/graphs/{graph}/nodes/{id}/recurrence',
-  ),
-  graphsCorrectionsCandidates: op(
-    'graphs.corrections.candidates',
-    'POST',
-    '/v1/graphs/{graph}/corrections/candidates',
-  ),
-  graphsExtractionSnapshot: op(
-    'graphs.extraction.snapshot',
-    'GET',
-    '/v1/graphs/{graph}/extraction/snapshot',
-  ),
   graphsTraverse: op('graphs.traverse', 'POST', '/v1/graphs/{graph}/traverse'),
   graphsPaths: op('graphs.paths', 'POST', '/v1/graphs/{graph}/paths'),
   graphsPagerank: op('graphs.pagerank', 'POST', '/v1/graphs/{graph}/pagerank'),
+  graphsCommunitiesRunsCreate: op(
+    'graphs.communities.runs.create',
+    'POST',
+    '/v1/graphs/{graph}/communities/runs',
+  ),
+  graphsCommunitiesRunsList: op(
+    'graphs.communities.runs.list',
+    'GET',
+    '/v1/graphs/{graph}/communities/runs',
+  ),
+  graphsCommunitiesRunsGet: op(
+    'graphs.communities.runs.get',
+    'GET',
+    '/v1/graphs/{graph}/communities/runs/{id}',
+  ),
+  graphsCommunitiesRunsDelete: op(
+    'graphs.communities.runs.delete',
+    'DELETE',
+    '/v1/graphs/{graph}/communities/runs/{id}',
+  ),
+  graphsCommunitiesRunsCancel: op(
+    'graphs.communities.runs.cancel',
+    'POST',
+    '/v1/graphs/{graph}/communities/runs/{id}/cancel',
+  ),
+  graphsCommunitiesRunsLevels: op(
+    'graphs.communities.runs.levels',
+    'GET',
+    '/v1/graphs/{graph}/communities/runs/{id}/levels',
+  ),
+  graphsCommunitiesRunsMembers: op(
+    'graphs.communities.runs.members',
+    'GET',
+    '/v1/graphs/{graph}/communities/runs/{id}/members',
+  ),
+  graphsCommunitiesEvolution: op(
+    'graphs.communities.evolution',
+    'GET',
+    '/v1/graphs/{graph}/communities/evolution',
+  ),
 } as const satisfies Record<string, Operation>

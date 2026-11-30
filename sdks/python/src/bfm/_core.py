@@ -86,7 +86,6 @@ class Call(Generic[T]):
     parse: Callable[[bytes], T]
     ok: frozenset[int]
     on_behalf_of: str | None = None
-    accept: str = "application/json"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -157,7 +156,6 @@ def build_call(
     body: BaseModel | None = None,
     ok: frozenset[int] = _OK,
     on_behalf_of: str | None = None,
-    accept: str = "application/json",
 ) -> Call[T]:
     if on_behalf_of is not None and not _valid_token_id(on_behalf_of):
         raise InvalidRequestError(
@@ -176,11 +174,11 @@ def build_call(
             method=method,
             path=path,
         )
-    return Call(method, path, query, payload, parse, ok, on_behalf_of=on_behalf_of, accept=accept)
+    return Call(method, path, query, payload, parse, ok, on_behalf_of=on_behalf_of)
 
 
 def make_request(cfg: Settings, call: Call[T]) -> Request:
-    headers = [("accept", call.accept), ("user-agent", USER_AGENT)]
+    headers = [("accept", "application/json"), ("user-agent", USER_AGENT)]
     if call.body is not None or call.method != "GET":
         headers.append(("content-type", "application/json"))
     if cfg.bearer:

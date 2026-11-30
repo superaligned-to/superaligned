@@ -16,15 +16,21 @@ You need a running BFM server. Start a local one with `bfm serve`; it listens on
 
 ## Recall
 
-Write a memory, then recall it with a prompt:
+Write a fact, then recall it with a prompt:
 
 ```python
 from bfm import Client
 
 with Client("http://127.0.0.1:8787") as client:
-    client.memories.write(
-        "Use PostgreSQL for the project datastore.",
-        "decision",
+    client.graphs.mutate(
+        "default",
+        [
+            {
+                "op": "write",
+                "content": "Use PostgreSQL for the project datastore.",
+                "category": "decision",
+            }
+        ],
         idempotency_key="datastore-decision",
     )
     recall = client.recalls.run("Which datastore do we use?", with_memories=True)
@@ -33,7 +39,7 @@ with Client("http://127.0.0.1:8787") as client:
         print(memory.id, memory.content)
 ```
 
-Writing content the server already holds is not an error: the result has the id of the existing memory and `duplicate=True`. The `idempotency_key` also makes a retry of a changed request safe, so this example can run more than once.
+A `write` of content the graph already holds is not an error: its result names the memory it kept. The `idempotency_key` makes a retry of the same batch a replay, so this example can run more than once.
 
 `recall.context` is Markdown that fits in a prompt as it is. `with_memories=True` also returns each packed memory's id and text. Set `trace=True` to see which candidates recall considered.
 
@@ -47,9 +53,15 @@ from bfm import AsyncClient
 
 async def main() -> None:
     async with AsyncClient("http://127.0.0.1:8787") as client:
-        await client.memories.write(
-            "Use PostgreSQL for the project datastore.",
-            "decision",
+        await client.graphs.mutate(
+            "default",
+            [
+                {
+                    "op": "write",
+                    "content": "Use PostgreSQL for the project datastore.",
+                    "category": "decision",
+                }
+            ],
             idempotency_key="datastore-decision",
         )
         recall = await client.recalls.run("Which datastore do we use?", with_memories=True)
@@ -64,15 +76,12 @@ asyncio.run(main())
 | Group | Methods |
 | --- | --- |
 | `client` | `health()` |
-| `client.memories` | `write()`, `list()`, `search()`, `get()`, `update()`, `link()`, `forget()`, `iter()` |
-| `client.recalls` | `run()`, `list()`, `feedback()`, `iter()` |
-| `client.turns` | `send()` |
-| `client.ingest` | `send()` |
-| `client.graphs` | Graph catalog CRUD, nodes, edges, `mutate()`, vectors, search, `query()`, ontology import/export, projections, aliases, source turns, recurrence, correction candidates, extraction snapshot, `traverse()`, `paths()`, `pagerank()` |
+| `client.recalls` | `run()`, `list()`, `iter()` |
+| `client.graphs` | Graph catalog CRUD, nodes, edges, `mutate()`, vectors, search, `query()`, ontology import/export, projections, `traverse()`, `paths()`, `pagerank()`, community runs |
 
-`memories.write()` takes `sources`, a list of `MemorySource` saying where the claim came from, and `links`, a list of `MemoryLink` to stored memories. `memories.update()` merges keys into one memory's `structured_attributes`: a string sets a key and `None` removes it. `memories.link()` adds links to a stored memory, so a link back to a memory written later can close a cycle; a link it already holds is kept. `memories.get()` also returns a replaced memory, with `frontmatter.status == "superseded"` and `frontmatter.superseded_by` naming its successor. A stored memory's `frontmatter.sources` and `frontmatter.links` are `StoredMemorySource` and `StoredMemoryLink`, which accept more than a write does.
+`graphs.mutate()` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 
-`ingest.send()` queues one item or a list and returns at once. Read `result.results` for the outcome of each item.
+Community detection lives on `client.graphs`: `create_community_run()`, `list_community_runs()`, `get_community_run()`, `delete_community_run()`, `cancel_community_run()`, `community_run_levels()`, `community_run_members()`, and `community_evolution()` between two runs.
 
 ## Errors
 
@@ -83,9 +92,9 @@ from bfm import Client, NotFoundError, RateLimitedError
 
 with Client("http://127.0.0.1:8787") as client:
     try:
-        client.memories.get("mem-000000000000000000000000")
+        client.graphs.get_node("default", "mem-000000000000000000000000")
     except NotFoundError:
-        print("no such memory")
+        print("no such node")
     except RateLimitedError as err:
         print("retry in", err.retry_after)
 ```

@@ -131,9 +131,4 @@ impl Client {
         let (status, buf) = self.send_raw(call, "application/json").await?;
         serde_json::from_slice(&buf).map_err(|e| Error::decode(status, &e))
     }
-
-    pub(crate) async fn send_text(&self, call: Call, accept_header: &str) -> Result<String, Error> {
-        let (status, buf) = self.send_raw(call, accept_header).await?;
-        String::from_utf8(buf).map_err(|_| Error::decode_text(status))
-    }
 }

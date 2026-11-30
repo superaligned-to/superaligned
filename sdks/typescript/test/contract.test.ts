@@ -25,30 +25,9 @@ const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
   })),
 )
 
-const notImplemented = [
-  'me',
-  'diagnostics',
-  'settings.get',
-  'graph',
-  'recalls.diagnose',
-  'ingest.stream',
-  'ingestLog.list',
-  'ingestLog.health',
-  'ingestQueue.list',
-  'ingestQueue.stats',
-  'ingestQueue.retry',
-  'activity',
-  'imports.start',
-  'imports.get',
-  'documents.list',
-  'corrections.undo',
-  'purges.run',
-]
-
 describe('vendored contract', () => {
   it('has a method for every implemented operation, at the same method and path', () => {
     for (const op of Object.values(OPERATIONS)) {
-      if (op.id.startsWith('memories.')) continue
       expect(operations, op.id).toContainEqual({ path: op.path, method: op.method, id: op.id })
     }
   })
@@ -56,17 +35,7 @@ describe('vendored contract', () => {
   it('has an operation for every method', () => {
     const implemented = new Set(Object.values(OPERATIONS).map((op) => op.id))
     for (const op of operations) {
-      expect(implemented.has(op.id) || notImplemented.includes(op.id), op.id).toBe(true)
-      if (op.path.startsWith('/v1/graphs')) {
-        expect(implemented.has(op.id), `${op.id} (${op.path})`).toBe(true)
-      }
-    }
-    for (const id of notImplemented) {
-      expect(implemented.has(id), id).toBe(false)
-      expect(
-        operations.some((op) => op.id === id),
-        id,
-      ).toBe(true)
+      expect(implemented.has(op.id), `${op.id} (${op.path})`).toBe(true)
     }
   })
 })
@@ -74,9 +43,6 @@ describe('vendored contract', () => {
 const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.Decoder<unknown>]> = [
   ['health', S.Health, S.Health],
   ['recalls.run', S.RecallRequest, S.RecallResult],
-  ['recalls.list', S.RecallLog, S.RecallLog],
-  ['recalls.feedback', S.RecallFeedback, S.RecallFeedbackResult],
-  ['turns.send', S.TurnRequest, S.TurnResult],
   ['graphs.projections.put', S.PutProjectionRequest, S.ProjectionRecord],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
   ['graphs.paths', S.GraphPathRequest, S.GraphPathResponse],
@@ -108,13 +74,4 @@ describe('documented examples', () => {
       }
     })
   }
-
-  it('ingest.send examples decode', () => {
-    const ex = examples('ingest.send')
-    expect(() => Schema.decodeUnknownSync(S.IngestBatch)(ex.request)).not.toThrow()
-    expect(ex.responses.length).toBeGreaterThan(0)
-    for (const body of ex.responses) {
-      expect(() => Schema.decodeUnknownSync(S.IngestResult)(body)).not.toThrow()
-    }
-  })
 })
