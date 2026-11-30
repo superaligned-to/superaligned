@@ -109,6 +109,8 @@ bfm recall "How do we ship Orbit?" --trace
 bfm tools            # every recall and graph command, the same set MCP clients get
 ```
 
+Every MCP tool, its `bfm` command and its HTTP route: [docs/tools.md](docs/tools.md).
+
 `install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
 
 MIT licensed. See [LICENSE](LICENSE).

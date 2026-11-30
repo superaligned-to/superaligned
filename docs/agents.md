@@ -18,7 +18,7 @@ MCP is also served at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a 
 
 ## From the command line
 
-An agent with a shell and no MCP client gets the same tools from `bfm` itself. Every MCP tool is a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. Each command calls the running server and prints the tool's JSON result.
+An agent with a shell and no MCP client gets the same tools from `bfm` itself. Every MCP tool is a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. Each command calls the running server and prints the tool's JSON result. [tools.md](tools.md) lists every tool with its command and HTTP route.
 
 ```bash
 bfm recall "How do we ship Orbit?" --with-memories
