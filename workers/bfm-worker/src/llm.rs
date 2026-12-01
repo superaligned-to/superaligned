@@ -224,7 +224,10 @@ pub fn parse_extraction_json(raw: &str) -> Result<ExtractionPlan, String> {
         .into_iter::<ExtractionPlan>()
         .next()
         .unwrap_or_else(|| Err(serde::de::Error::custom("empty answer")))
-        .map_err(|e| format!("parse extraction JSON: {e}"))
+        .map_err(|e| {
+            let head: String = raw[start..].chars().take(120).collect();
+            format!("parse extraction JSON: {e}; answer starts {head:?}")
+        })
 }
 
 fn format_user_turn(input: &ExtractionInput) -> String {
