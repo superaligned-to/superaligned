@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 pub const SPOOL: &str = "spool.jsonl";
+pub const FAILED: &str = "failed.jsonl";
+pub const MAX_TRIES: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -30,6 +32,7 @@ struct Pending {
     turns: Vec<Turn>,
     seen: Instant,
     ended: bool,
+    fails: u32,
 }
 
 struct State {
@@ -74,6 +77,7 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
                 turns: Vec::new(),
                 seen: now,
                 ended: false,
+                fails: 0,
             })
             .turns
             .push(line.turn);
@@ -127,6 +131,7 @@ impl Buffer {
             turns: Vec::new(),
             seen: Instant::now(),
             ended: false,
+            fails: 0,
         });
         p.turns.push(turn);
         p.seen = Instant::now();
@@ -162,6 +167,31 @@ impl Buffer {
             st.sessions.remove(session);
         }
         self.rewrite(&mut st)
+    }
+
+    pub fn failed(&self, session: &str, n: usize) -> Result<bool, String> {
+        let mut st = self.lock();
+        let Some(p) = st.sessions.get_mut(session) else {
+            return Ok(false);
+        };
+        p.fails += 1;
+        p.ended = false;
+        p.seen = Instant::now();
+        if p.fails < MAX_TRIES {
+            return Ok(false);
+        }
+        let dead: Vec<Turn> = p.turns.drain(..n.min(p.turns.len())).collect();
+        if p.turns.is_empty() {
+            st.sessions.remove(session);
+        }
+        let path = self.path.with_file_name(FAILED);
+        let mut f = append(&path)?;
+        for t in &dead {
+            writeln!(f, "{}", encode(session, t)?)
+                .map_err(|e| format!("append {}: {e}", path.display()))?;
+        }
+        self.rewrite(&mut st)?;
+        Ok(true)
     }
 
     #[must_use]
@@ -235,6 +265,25 @@ mod tests {
         drop(f);
         let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(b.pending(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_that_keeps_failing_moves_to_the_failed_file() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        b.end("s");
+        for _ in 1..MAX_TRIES {
+            assert_eq!(b.failed("s", 1), Ok(false));
+            assert!(b.due(Duration::from_secs(60)).is_empty());
+        }
+        assert_eq!(b.failed("s", 1), Ok(true));
+        assert_eq!(b.pending(), 0);
+        let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert!(kept.contains("\"turn 1\""), "{kept}");
+        drop(b);
+        assert_eq!(Buffer::open(&d).map(|b| b.pending()), Ok(0));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

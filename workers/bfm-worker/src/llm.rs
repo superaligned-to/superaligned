@@ -217,18 +217,13 @@ impl Extractor for PassthroughExtractor {
 
 /// Strips optional ```json ... ``` markdown fences and parses an [`ExtractionPlan`].
 pub fn parse_extraction_json(raw: &str) -> Result<ExtractionPlan, String> {
-    let trimmed = raw.trim();
-    let candidate = if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest.split_once('\n').map_or(rest, |(_, body)| body);
-        after_lang
-            .trim_end()
-            .strip_suffix("```")
-            .unwrap_or(after_lang)
-            .trim()
-    } else {
-        trimmed
-    };
-    serde_json::from_str::<ExtractionPlan>(candidate)
+    let start = raw
+        .find('{')
+        .ok_or_else(|| "parse extraction JSON: the answer holds no JSON object".to_owned())?;
+    serde_json::Deserializer::from_str(&raw[start..])
+        .into_iter::<ExtractionPlan>()
+        .next()
+        .unwrap_or_else(|| Err(serde::de::Error::custom("empty answer")))
         .map_err(|e| format!("parse extraction JSON: {e}"))
 }
 
@@ -668,5 +663,26 @@ impl Extractor for HarnessExtractor {
             let answer = (spec.parse_stdout)(&stdout)?;
             parse_extraction_json(&answer)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_extraction_json;
+
+    #[test]
+    fn the_first_json_object_in_an_answer_is_the_plan() {
+        let plan = r#"{"memories":[{"content":"standup is at 10","category":"fact"}]}"#;
+        for raw in [
+            plan.to_owned(),
+            format!("```json\n{plan}\n```"),
+            format!("Here is the extraction:\n{plan}\nDone."),
+            format!("{plan}\n{plan}"),
+        ] {
+            let got = parse_extraction_json(&raw).unwrap_or_else(|e| panic!("{raw}: {e}"));
+            assert_eq!(got.memories.len(), 1, "{raw}");
+        }
+        assert!(parse_extraction_json("no plan today").is_err());
+        assert!(parse_extraction_json("{'memories': []}").is_err());
     }
 }

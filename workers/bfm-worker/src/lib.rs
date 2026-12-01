@@ -49,8 +49,17 @@ pub async fn flush(proc: &Processor, buf: &Buffer, idle: Duration) {
                 break;
             }
         }
-        match res.and_then(|()| buf.done(&s, turns.len())) {
-            Ok(()) => {}
+        let Err(e) = res.and_then(|()| buf.done(&s, turns.len())) else {
+            continue;
+        };
+        eprintln!("bfm-worker: session {s}: {e}");
+        match buf.failed(&s, turns.len()) {
+            Ok(true) => eprintln!(
+                "bfm-worker: session {s}: gave up after {} attempts; turns kept in {}",
+                buffer::MAX_TRIES,
+                buffer::FAILED
+            ),
+            Ok(false) => {}
             Err(e) => eprintln!("bfm-worker: session {s}: {e}"),
         }
     }
