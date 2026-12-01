@@ -68,7 +68,6 @@ pub(super) fn low_info(prompt: &str) -> bool {
 #[derive(Default)]
 struct Session {
     workspace: Option<Workspace>,
-    last: Option<String>,
 }
 
 #[derive(Default)]
@@ -112,14 +111,7 @@ impl Sessions {
                 s.workspace = workspace;
             }
 
-            let mut query = match (&s.last, low_info(prompt)) {
-                (Some(prev), true) => format!("{prev}\n{prompt}"),
-                (_, true) => prompt.to_owned(),
-                (_, false) => {
-                    s.last = Some(prompt.to_owned());
-                    prompt.to_owned()
-                }
-            };
+            let mut query = prompt.to_owned();
 
             if let Some(w) = &s.workspace {
                 query.push('\n');
@@ -188,24 +180,17 @@ mod tests {
     }
 
     #[test]
-    fn a_follow_up_recalls_with_the_last_meaningful_prompt_and_the_workspace() {
+    fn a_recall_query_is_the_prompt_and_the_workspace() {
         let sessions = Sessions::default();
-
-        assert_eq!(sessions.query("s", "keep going", None), "keep going");
-
         sessions.set_workspace("s", Workspace::from_ref("file:///w/atlas", None));
-
         assert_eq!(
             sessions.query("s", "fix the flaky stem test", None),
             "fix the flaky stem test\natlas"
         );
-        assert_eq!(
-            sessions.query("s", "keep going", None),
-            "fix the flaky stem test\nkeep going\natlas"
-        );
-
         sessions.end("s");
-
-        assert_eq!(sessions.query("s", "continue", None), "continue");
+        assert_eq!(
+            sessions.query("s", "fix the flaky stem test", None),
+            "fix the flaky stem test"
+        );
     }
 }

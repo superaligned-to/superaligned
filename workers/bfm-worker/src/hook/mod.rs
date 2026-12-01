@@ -25,7 +25,7 @@ pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"t
 
 pub const MAX_ITEMS: usize = 8;
 pub const MAX_BYTES: usize = 8192;
-const BUDGET_MS: u32 = 1000;
+const BUDGET_MS: u32 = 3000;
 
 const MUTATING: [&str; 10] = [
     "Write",
@@ -89,7 +89,7 @@ pub fn prompt(params: &InputSubmittedParams) -> String {
 #[must_use]
 pub fn skipped(prompt: &str) -> bool {
     let p = prompt.trim();
-    p.is_empty() || p.starts_with("<task-notification")
+    p.starts_with("<task-notification") || session::low_info(p)
 }
 
 fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
@@ -381,6 +381,7 @@ mod tests {
         assert!(context_schema().is_ok());
         assert!(skipped("  "));
         assert!(skipped("<task-notification>done</task-notification>"));
+        assert!(skipped("Yeah okay, amazing thanks..."));
         assert!(!skipped("where does it deploy?"));
     }
 }
