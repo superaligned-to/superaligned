@@ -24,11 +24,10 @@ impl Embeddings for Emb {
 }
 
 fn cfg(extra: &str) -> Config {
-    let raw = format!(
-        "data_dir = \"/tmp/nm-verify-none\"\nembedding_driver = \"openai-compatible\"\nembedding_model = \"e1\"\n{extra}"
-    );
+    let raw =
+        format!("embedding_driver = \"openai-compatible\"\nembedding_model = \"e1\"\n{extra}");
     let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
-    match parse_config(&v, &Env::new(), "/home/x") {
+    match parse_config(&v, &Env::new()) {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
     }

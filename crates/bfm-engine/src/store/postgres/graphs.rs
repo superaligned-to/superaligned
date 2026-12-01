@@ -5,10 +5,9 @@ use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 use tokio::sync::Semaphore;
 
 use super::{
-    BEGIN, Backend, COMMIT, LOCKED_RESERVE, Pool, PostgresStateStore, PostgresStorage,
-    PostgresStore, ROLLBACK, chunk, store_error,
+    BEGIN, Backend, COMMIT, LOCKED_RESERVE, Pool, PostgresStorage, PostgresStore, ROLLBACK,
+    store_error,
 };
-use crate::store::cache::AnyCache;
 use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
 
@@ -59,7 +58,6 @@ pub(super) async fn open_store(
     url: String,
     schema: String,
     graph: &str,
-    cache: Option<Arc<AnyCache>>,
     max: usize,
 ) -> Result<PostgresStore, StoreError> {
     schema::validate_schema_name(&schema)?;
@@ -73,13 +71,13 @@ pub(super) async fn open_store(
         .await
         .map_err(store_error)?;
     let migrated = match schema::migrate(&migration.client_arc(), &schema).await {
-        Ok(identity) if graph == DEFAULT_GRAPH => schema::install_catalog(migration.client())
+        Ok(opened) if graph == DEFAULT_GRAPH => schema::install_catalog(migration.client())
             .await
-            .map(|()| identity),
+            .map(|()| opened),
         other => other,
     };
-    let identity = match migrated {
-        Ok(identity) => identity,
+    let (identity, ext) = match migrated {
+        Ok(opened) => opened,
         Err(error) => {
             let _ = migration.client().execute(ROLLBACK, &[]).await;
             return Err(error);
@@ -90,24 +88,20 @@ pub(super) async fn open_store(
         .execute(COMMIT, &[])
         .await
         .map_err(store_error)?;
-    chunk::chunk_documents(migration.client(), &schema).await?;
     migration.keep();
     drop(migration);
     let backend = Arc::new(Backend {
         pool,
         graph: graph.to_owned(),
-        cache,
         identity,
+        ext,
         key_turns: std::sync::Mutex::new(HashMap::new()),
         locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
         changes: crate::store::changes::ChangeLog::default(),
         ontology: std::sync::RwLock::new(None),
     });
     Ok(PostgresStore {
-        storage: PostgresStorage {
-            backend: Arc::clone(&backend),
-        },
-        state: PostgresStateStore::new(backend),
+        storage: PostgresStorage { backend },
     })
 }
 
@@ -300,13 +294,6 @@ impl Graphs {
 
     async fn sibling(&self, name: &str, schema: String) -> Result<PostgresStore, StoreError> {
         let backend = self.default.backend();
-        open_store(
-            backend.pool.url.clone(),
-            schema,
-            name,
-            backend.cache.clone(),
-            backend.pool.max,
-        )
-        .await
+        open_store(backend.pool.url.clone(), schema, name, backend.pool.max).await
     }
 }

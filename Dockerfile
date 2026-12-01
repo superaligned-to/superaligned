@@ -10,20 +10,16 @@ COPY docs/openapi.json docs/openapi.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p bfm-cli --bin bfm-server \
-    && install -D target/release/bfm-server /out/bfm-server \
-    && mkdir /empty
+    && install -D target/release/bfm-server /out/bfm-server
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG BFM_VERSION=local
 LABEL org.opencontainers.image.version=$BFM_VERSION \
       org.opencontainers.image.source=https://github.com/superaligned-to/bfm
 COPY --from=server /out/bfm-server /usr/local/bin/bfm-server
-COPY --from=server --chown=65532:65532 /empty /data
-ENV BFM_DATA_DIR=/data \
-    BFM_LISTEN_ADDRESS=0.0.0.0 \
+ENV BFM_LISTEN_ADDRESS=0.0.0.0 \
     BFM_LISTEN_PORT=8787 \
     BFM_AUTH_MODE=tokens
-VOLUME /data
 USER 65532:65532
 EXPOSE 8787
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \

@@ -16,13 +16,12 @@ use tokio::net::{TcpListener, TcpStream};
 
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("search-routes-");
-    extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
     }
     extra["listen_address"] = json!("127.0.0.1");
-    let cfg = parse_config(&extra, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {
@@ -657,8 +656,13 @@ async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
 
     let emb_space = bfm_engine::service::embeddings::make_space("m-embed", 3.0, None)
         .unwrap_or_else(|e| panic!("{e}"));
-    let graph_vectors = bfm_engine::service::embeddings::vector_store::vector_store_for(
-        &dir.path().join("graphs").join("g_embed"),
+    let graph = bfm_engine::store::postgres::Graphs::new(dir.store().clone())
+        .open_graph("g_embed")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("the catalog lists g_embed"));
+    let graph_vectors = bfm_engine::service::embeddings::vector_store::VectorStore::open(
+        bfm_engine::store::port::StorageLike::vectors(&graph.storage()),
         &emb_space,
     );
     graph_vectors

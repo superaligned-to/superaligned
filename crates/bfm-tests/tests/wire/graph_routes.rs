@@ -10,13 +10,12 @@ use serde_json::{Value, json};
 
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("graph-routes-");
-    extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
     }
     extra["listen_address"] = json!("127.0.0.1");
-    let cfg = parse_config(&extra, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {

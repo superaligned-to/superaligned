@@ -2,7 +2,7 @@ use crate::core::entity_alias::AliasEntry;
 use serde_json::Value;
 
 use super::record::object;
-use super::{Backend, PostgresStateStore, PostgresStorage, store_error};
+use super::{Backend, store_error};
 use crate::store::port::StoreError;
 
 pub const ALIAS: &str = "alias";
@@ -31,24 +31,5 @@ impl Backend {
                 Ok((ns, entry))
             })
             .collect()
-    }
-}
-
-impl PostgresStorage {
-    pub async fn aliases(&self) -> Result<Vec<(String, AliasEntry)>, StoreError> {
-        self.backend.aliases().await
-    }
-}
-
-impl PostgresStateStore {
-    pub async fn aliases(&self, ns: &str) -> Result<Vec<AliasEntry>, StoreError> {
-        Ok(self
-            .backend()
-            .aliases()
-            .await?
-            .into_iter()
-            .filter(|(held, _)| held == ns)
-            .map(|(_, entry)| entry)
-            .collect())
     }
 }

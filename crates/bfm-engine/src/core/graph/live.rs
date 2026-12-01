@@ -1,4 +1,4 @@
-//! The live view of a namespace set, kept patchable: every edge has one owner
+//! The live view of a namespace, kept patchable: every edge has one owner
 //! (the fact that declares it, or the thread that chains it), so a change set
 //! recomputes only the owners it touches and the nodes at their ends. The
 //! result is exactly what [`super::store::facts_view`] builds from scratch.
@@ -15,18 +15,16 @@ use crate::core::graph::traverse::GraphView;
 use crate::core::graph::types::{
     GraphEdge, GraphNode, NodeKind, SUPERSEDES, edge_id, entity_node_id, resolved_entity_ref,
 };
-use crate::core::namespaces::namespace_set;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Owner {
     Fact(String),
-    Thread(String, String),
+    Thread(String),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct LiveGraph {
-    set: Vec<String>,
     aliases: Option<AliasTable>,
     vocab: Vocabulary,
     facts: HashMap<String, GraphFacts>,
@@ -36,7 +34,7 @@ pub struct LiveGraph {
     by_entity: HashMap<String, BTreeSet<String>>,
     by_relto: HashMap<String, BTreeSet<String>>,
     by_target: HashMap<String, BTreeSet<String>>,
-    by_thread: HashMap<(String, String), BTreeSet<String>>,
+    by_thread: HashMap<String, BTreeSet<String>>,
     view: GraphView,
 }
 
@@ -57,16 +55,13 @@ fn memory_node(f: &GraphFacts) -> GraphNode {
 }
 
 impl LiveGraph {
-    /// `facts` are the live facts of `key`'s namespace set.
     #[must_use]
     pub fn build<'a>(
         facts: impl IntoIterator<Item = &'a GraphFacts>,
-        key: &[String],
         aliases: Option<&AliasTable>,
         vocab: &Vocabulary,
     ) -> Self {
         let mut g = Self {
-            set: namespace_set(key),
             aliases: aliases.cloned(),
             vocab: vocab.clone(),
             view: GraphView {
@@ -79,11 +74,7 @@ impl LiveGraph {
             g.index(f.clone());
         }
         let mut owners: Vec<Owner> = g.facts.keys().cloned().map(Owner::Fact).collect();
-        owners.extend(
-            g.by_thread
-                .keys()
-                .map(|(ns, t)| Owner::Thread(ns.clone(), t.clone())),
-        );
+        owners.extend(g.by_thread.keys().cloned().map(Owner::Thread));
         let mut touched = HashSet::new();
         for owner in owners {
             let fresh = g.owner_edges(&owner);
@@ -123,7 +114,7 @@ impl LiveGraph {
         for id in changed {
             if let Some(old) = self.unindex(id) {
                 if let Some(t) = self.thread_of(&old) {
-                    owners.insert(Owner::Thread(t.0, t.1));
+                    owners.insert(Owner::Thread(t));
                 }
                 if let Some((e, _)) = self.entity_of(&old) {
                     entities.insert(e);
@@ -134,7 +125,7 @@ impl LiveGraph {
         }
         for f in fresh {
             if let Some(t) = self.thread_of(&f) {
-                owners.insert(Owner::Thread(t.0, t.1));
+                owners.insert(Owner::Thread(t));
             }
             if let Some((e, _)) = self.entity_of(&f) {
                 entities.insert(e);
@@ -169,9 +160,9 @@ impl LiveGraph {
         true
     }
 
-    fn thread_of(&self, f: &GraphFacts) -> Option<(String, String)> {
+    fn thread_of(&self, f: &GraphFacts) -> Option<String> {
         self.view.thread_kind.as_ref()?;
-        f.thread.as_ref().map(|t| (f.namespace.clone(), t.clone()))
+        f.thread.clone()
     }
 
     fn index(&mut self, f: GraphFacts) {
@@ -271,12 +262,10 @@ impl LiveGraph {
                     }
                 }
                 for (kind, target) in &f.links {
-                    let Some(t) = self.facts.get(target) else {
+                    if !self.facts.contains_key(target) {
                         continue;
-                    };
-                    if let Some(edge) =
-                        raw_link(f, kind, target, t.namespace == f.namespace, &self.vocab)
-                    {
+                    }
+                    if let Some(edge) = raw_link(f, kind, target, &self.vocab) {
                         add(edge);
                     }
                 }
@@ -286,13 +275,13 @@ impl LiveGraph {
                     add(GraphEdge::new(s, id.clone(), SUPERSEDES).stamped(&self.vocab));
                 }
             }
-            Owner::Thread(ns, thread) => {
+            Owner::Thread(thread) => {
                 let Some(kind) = self.view.thread_kind.as_deref() else {
                     return Vec::new();
                 };
                 let mut bucket: Vec<&GraphFacts> = self
                     .by_thread
-                    .get(&(ns.clone(), thread.clone()))
+                    .get(thread)
                     .into_iter()
                     .flatten()
                     .filter_map(|id| self.facts.get(id))
@@ -353,14 +342,12 @@ impl LiveGraph {
             self.view.nodes.remove(e);
             return;
         }
-        let rank = |ns: &str| self.set.iter().position(|s| s == ns).unwrap_or(usize::MAX);
-        let mut namespace: Option<&str> = None;
+        let namespace: Option<&str> = named
+            .iter()
+            .chain(&pointed)
+            .map(|f| f.namespace.as_str())
+            .next();
         let mut declared = Vec::new();
-        for f in named.iter().chain(&pointed) {
-            if namespace.is_none_or(|ns| rank(&f.namespace) < rank(ns)) {
-                namespace = Some(&f.namespace);
-            }
-        }
         for f in &named {
             if let Some((_, Some(s))) = self.entity_of(f) {
                 declared.push(s);

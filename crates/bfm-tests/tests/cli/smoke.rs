@@ -63,8 +63,7 @@ fn workspace_with_port(port: u16) -> Ws {
     let dir = temp_dir("cli-smoke-");
     let home = temp_dir("cli-smoke-home-");
     let raw = format!(
-        "data_dir = \"{d}/data\"\nlisten_port = {port}\ndatabase_url = \"{u}\"\n",
-        d = dir.path().display(),
+        "listen_port = {port}\ndatabase_url = \"{u}\"\n",
         u = dir.database_url()
     );
     let file = dir.path().join("bfm.toml");
@@ -224,10 +223,9 @@ async fn help_and_usage_leave_the_home_untouched() {
     let home = temp_dir("cli-help-home-");
     let cwd = temp_dir("cli-help-cwd-");
     let dir = home.path().join(".bfm");
-    let _ = std::fs::create_dir_all(dir.join("data/team"));
+    let _ = std::fs::create_dir_all(&dir);
     let cfg = dir.join("bfm.toml");
-    let raw = format!("data_dir = \"{}/data\"\n", dir.display());
-    let _ = std::fs::write(&cfg, raw);
+    let _ = std::fs::write(&cfg, "");
     let _ = bfm_cli::platform::set_mode(&cfg, 0o600);
     let before = snapshot(home.path());
     for a in [
@@ -243,13 +241,12 @@ async fn help_and_usage_leave_the_home_untouched() {
     }
 }
 
-fn write_cfg(file: &Path, data: &Path) {
+fn write_cfg(file: &Path) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let raw = format!(
-        "data_dir = \"{}\"\ndatabase_url = \"{}\"\n",
-        data.display(),
+        "database_url = \"{}\"\n",
         bfm_engine::store::testing::fresh_url()
     );
     let _ = std::fs::write(file, raw);
@@ -269,13 +266,8 @@ async fn the_bfm_env_name_is_read() {
     let home = temp_dir("cli-names-home-");
     let cwd = temp_dir("cli-names-cwd-");
     let new = home.path().join(".bfm");
-    write_cfg(&new.join("bfm.toml"), &new.join("data"));
-    let out = exports(
-        home.path(),
-        cwd.path(),
-        &[("BFM_CACHE_DRIVER", "filesystem")],
-    )
-    .await;
+    write_cfg(&new.join("bfm.toml"));
+    let out = exports(home.path(), cwd.path(), &[("BFM_LOG_LEVEL", "verbose")]).await;
     assert_eq!(out.exit_code, 1);
-    assert!(joined(&out.err).contains("filesystem"), "{:?}", out.err);
+    assert!(joined(&out.err).contains("verbose"), "{:?}", out.err);
 }

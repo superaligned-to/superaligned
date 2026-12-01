@@ -50,9 +50,8 @@ fn props(v: Value) -> Map<String, Value> {
 async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     let dir = temp_dir("bfm-ontology-e2e-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let raw = json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let deps = ServiceDeps::new(cfg.clone(), Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
@@ -429,9 +428,8 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
 async fn tri_state_graph_creation_and_boot_import() {
     let dir = temp_dir("bfm-ontology-tristate-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let raw = json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
@@ -504,9 +502,8 @@ async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
 
     let dir = temp_dir("bfm-ontology-erase-cache-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let raw = json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
@@ -581,12 +578,7 @@ async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
 async fn import_ontology_rejects_limit_violations_before_mutating() {
     let dir = temp_dir("bfm-ontology-limits-");
     let graphs = Arc::new(Graphs::new(dir.store().clone()));
-    let cfg = parse_config(
-        &json!({ "data_dir": dir.path() }),
-        &Env::new(),
-        "/nonexistent-home",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let cfg = parse_config(&json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
     services

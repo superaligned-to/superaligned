@@ -3,12 +3,11 @@
 //! - Write and curate: `service`, `entity_alias`, `sources`, `ontology`.
 //! - Recall and read: `service`.
 //! - Embeddings: `embeddings`.
-//! - Operate: `config`, `admin`.
-//! - Utilities: `fault`, `http`, `tls`, `sha1`,
+//! - Operate: `config`.
+//! - Utilities: `fault`, `http`, `tls`,
 //!   `agent_identity`.
 
 pub use crate::core::iso_instant;
-pub mod admin;
 pub mod config;
 pub mod embeddings;
 pub mod entity_alias;
@@ -20,7 +19,6 @@ pub mod ontology;
 mod provenance;
 #[allow(clippy::module_inception)]
 pub mod service;
-pub mod sha1;
 pub mod tls;
 
 #[cfg(test)]

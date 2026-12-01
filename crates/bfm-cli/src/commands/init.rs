@@ -19,8 +19,7 @@ const VOLUME: &str = "bfm-pg";
 const PORT: u16 = 54329;
 const PASSWORD_FILE: &str = "postgres.password";
 
-const DEFAULT_CONFIG: &str = r#"data_dir = "~/.bfm/data"
-listen_address = "127.0.0.1"
+const DEFAULT_CONFIG: &str = r#"listen_address = "127.0.0.1"
 listen_port = 8787
 embedding_driver = "none"
 "#;

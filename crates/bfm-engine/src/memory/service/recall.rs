@@ -153,7 +153,6 @@ pub async fn recall<S: StorageLike + 'static>(
     let rreq = RecallRequest {
         prompt: prompt.clone(),
         namespace: namespace.to_owned(),
-        namespaces: Some(vec![namespace.to_owned()]),
         as_of_ms,
         limit,
         budget_chars: (settings.budget_tokens * 4.0) as i64,

@@ -1,12 +1,8 @@
-//! The derived graph for a namespace set.
+//! The derived graph for a namespace.
 //!
 //! A view is assembled from per-record [`GraphFacts`]: database stores keep
 //! them next to each record, and [`GraphStore`] derives them from a corpus
 //! already in memory.
-//!
-//! A namespace-set view is built over the union of its namespaces' corpora and
-//! keyed by the sorted set. Selection at build time ensures walks cannot reach
-//! records outside that set.
 //!
 //! Superseded records stay in the graph on purpose. They are how an `as_of`
 //! traversal reaches history; filtering them out at build time would put that
@@ -19,29 +15,23 @@ use std::collections::BTreeMap;
 use crate::core::entity_alias::AliasTable;
 use crate::core::graph::build::{GraphFacts, assemble, graph_facts};
 use crate::core::graph::traverse::{GraphView, build_adjacency};
-use crate::core::namespaces::{namespace_set, namespace_set_key};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{is_indexable, parse_instant};
 use crate::core::types::MemoryFile;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
-/// The live corpus of one namespace set: everything indexable, in read order.
+/// The live corpus of one namespace: everything indexable, in read order.
 ///
 /// Time-agnostic on purpose: a superseded record stays in so a historical
 /// `as_of` walk can reach it, and administrative removals leave because no
 /// instant restores them.
 #[must_use]
-pub fn live_corpus(source: &dyn MemorySource, set: &[String]) -> Vec<MemoryFile> {
-    let mut out: Vec<MemoryFile> = Vec::new();
-    for namespace in set {
-        out.extend(
-            source
-                .read_all_memories(namespace)
-                .into_iter()
-                .filter(|memory| is_indexable(&memory.frontmatter)),
-        );
-    }
-    out
+pub fn live_corpus(source: &dyn MemorySource, ns: &str) -> Vec<MemoryFile> {
+    source
+        .read_all_memories(ns)
+        .into_iter()
+        .filter(|memory| is_indexable(&memory.frontmatter))
+        .collect()
 }
 
 /// The corpus as the store had learned it by `learned_by_ms`. Filters on
@@ -52,27 +42,18 @@ pub fn live_corpus(source: &dyn MemorySource, set: &[String]) -> Vec<MemoryFile>
 /// at a past instant they had not been archived yet, and a graph of the past
 /// that hides them is not the graph of the past.
 #[must_use]
-pub fn corpus_as_of(
-    source: &dyn MemorySource,
-    set: &[String],
-    learned_by_ms: f64,
-) -> Vec<MemoryFile> {
-    let mut out: Vec<MemoryFile> = Vec::new();
-    for namespace in set {
-        out.extend(
-            source
-                .read_all_memories(namespace)
-                .into_iter()
-                .filter(|memory| {
-                    memory
-                        .frontmatter
-                        .created()
-                        .and_then(parse_instant)
-                        .is_some_and(|created| created <= learned_by_ms)
-                }),
-        );
-    }
-    out
+pub fn corpus_as_of(source: &dyn MemorySource, ns: &str, learned_by_ms: f64) -> Vec<MemoryFile> {
+    source
+        .read_all_memories(ns)
+        .into_iter()
+        .filter(|memory| {
+            memory
+                .frontmatter
+                .created()
+                .and_then(parse_instant)
+                .is_some_and(|created| created <= learned_by_ms)
+        })
+        .collect()
 }
 
 /// The alias resolver a view is built with, boxed so it can be handed to
@@ -113,51 +94,46 @@ pub fn facts_view<F: Borrow<GraphFacts>>(
     }
 }
 
-/// Every record's facts in a namespace set, derived from the records.
+/// Every record's facts in a namespace, derived from the records.
 #[must_use]
-pub fn source_facts(source: &dyn MemorySource, set: &[String]) -> Vec<GraphFacts> {
-    let mut out = Vec::new();
-    for ns in namespace_set(set) {
-        out.extend(source.memories(&ns).iter().filter_map(graph_facts));
-    }
-    out
+pub fn source_facts(source: &dyn MemorySource, ns: &str) -> Vec<GraphFacts> {
+    source.memories(ns).iter().filter_map(graph_facts).collect()
 }
 
-/// The facts behind the live view of a namespace set: indexable records,
-/// grouped by namespace in set order, as [`live_corpus`] selects records.
+/// The facts behind the live view of a namespace: indexable records, as
+/// [`live_corpus`] selects them.
 #[must_use]
-pub fn live_facts<'a>(facts: &'a [GraphFacts], key: &[String]) -> Vec<&'a GraphFacts> {
-    select(facts, key, |f| f.indexable)
+pub fn live_facts<'a>(facts: &'a [GraphFacts], ns: &str) -> Vec<&'a GraphFacts> {
+    select(facts, ns, |f| f.indexable)
 }
 
 /// The facts behind a past view, as [`corpus_as_of`] selects records.
 #[must_use]
 pub fn facts_as_of<'a>(
     facts: &'a [GraphFacts],
-    key: &[String],
+    ns: &str,
     learned_by_ms: f64,
 ) -> Vec<&'a GraphFacts> {
-    select(facts, key, |f| {
+    select(facts, ns, |f| {
         f.created_ms.is_some_and(|created| created <= learned_by_ms)
     })
 }
 
 fn select<'a>(
     facts: &'a [GraphFacts],
-    key: &[String],
+    ns: &str,
     keep: impl Fn(&GraphFacts) -> bool,
 ) -> Vec<&'a GraphFacts> {
-    let mut out = Vec::new();
-    for ns in namespace_set(key) {
-        out.extend(facts.iter().filter(|f| f.namespace == ns && keep(f)));
-    }
-    out
+    facts
+        .iter()
+        .filter(|f| f.namespace == ns && keep(f))
+        .collect()
 }
 
-/// A cached per-namespace-set view.
+/// A cached per-namespace view.
 ///
 /// The Node store clears its cache when a Postgres projection revision key
-/// changes; the revision check is the service's (it owns the state store), and
+/// changes; the revision check is the service's (it owns the storage), and
 /// `invalidate`/`invalidate_all` are that purge.
 pub struct GraphStore<'a> {
     source: &'a dyn MemorySource,
@@ -182,31 +158,22 @@ impl<'a> GraphStore<'a> {
     }
 
     #[must_use]
-    pub fn view(&mut self, key: &[String]) -> GraphView {
-        let set = namespace_set(key);
-        let cache_key = namespace_set_key(&set);
-        if let Some(hot) = self.cache.get(&cache_key) {
+    pub fn view(&mut self, ns: &str) -> GraphView {
+        if let Some(hot) = self.cache.get(ns) {
             return hot.clone();
         }
-        let parts: Vec<_> = set.iter().map(|ns| self.source.memories(ns)).collect();
-        let corpus: Vec<&MemoryFile> = parts
+        let part = self.source.memories(ns);
+        let corpus: Vec<&MemoryFile> = part
             .iter()
-            .flat_map(|part| part.iter())
             .filter(|memory| is_indexable(&memory.frontmatter))
             .collect();
         let view = build_view(&corpus, self.aliases.as_ref(), self.vocab);
-        self.cache.insert(cache_key, view.clone());
+        self.cache.insert(ns.to_owned(), view.clone());
         view
     }
 
-    /// Drops the namespace's own view and every cached view that contains it.
     pub fn invalidate(&mut self, namespace: &str) {
-        let keys: Vec<String> = self.cache.keys().cloned().collect();
-        for key in keys {
-            if key.split('\u{0}').any(|part| part == namespace) {
-                self.cache.remove(&key);
-            }
-        }
+        self.cache.remove(namespace);
     }
 
     pub fn invalidate_all(&mut self) {
@@ -253,50 +220,6 @@ mod tests {
         }
     }
 
-    fn ids(hits: &[crate::core::graph::traverse::TraversalHit]) -> Vec<String> {
-        hits.iter().map(|hit| hit.id.clone()).collect()
-    }
-
-    #[test]
-    fn a_seed_reaches_a_memory_in_another_namespace_through_the_entity() {
-        let mut source = MapSource::new();
-        source.push(mem("mine", "alpha", &[("entityRef", "quokka".into())]));
-        source.push(mem("project", "beta", &[("entityRef", "quokka".into())]));
-        let mut store = GraphStore::new(&source, None, &FIXTURE);
-
-        let view = store.view(&["alpha".to_owned(), "beta".to_owned()]);
-        let hits = traverse(
-            &view,
-            &[Seed {
-                id: "mine".to_owned(),
-                score: 1.0,
-            }],
-            &options(),
-            None,
-        );
-        assert!(ids(&hits).contains(&"project".to_owned()));
-
-        let beta_only = store.view(&["beta".to_owned()]);
-        assert!(
-            !beta_only.nodes.contains_key("mine"),
-            "the namespace-set view loads only its selected corpus"
-        );
-        let hits = traverse(
-            &beta_only,
-            &[Seed {
-                id: "mine".to_owned(),
-                score: 1.0,
-            }],
-            &options(),
-            None,
-        );
-        assert_eq!(
-            ids(&hits),
-            ["mine"],
-            "a namespace-set walk never reaches an unselected seed"
-        );
-    }
-
     #[test]
     fn an_archived_record_leaves_the_live_view() {
         let mut source = MapSource::new();
@@ -311,7 +234,7 @@ mod tests {
             ],
         ));
         let mut store = GraphStore::new(&source, None, &FIXTURE);
-        let live = store.view(&["team".to_owned()]);
+        let live = store.view("team");
         assert!(
             !live.nodes.contains_key("doomed"),
             "administrative removals leave the live view"
@@ -323,18 +246,15 @@ mod tests {
         let mut source = MapSource::new();
         source.push(mem("m1", "team", &[("entityRef", "svc".into())]));
         let mut store = GraphStore::new(&source, None, &FIXTURE);
-        let first = store.view(&["team".to_owned()]);
+        let first = store.view("team");
         assert_eq!(store.cache.len(), 1);
-        let second = store.view(&["team".to_owned()]);
+        let second = store.view("team");
         assert_eq!(first, second);
 
-        // A namespace-set view containing the namespace is dropped with it.
-        let _ = store.view(&["alpha".to_owned(), "team".to_owned()]);
-        assert_eq!(store.cache.len(), 2);
         store.invalidate("team");
-        assert!(store.cache.is_empty(), "every view containing team goes");
+        assert!(store.cache.is_empty());
 
-        let _ = store.view(&["team".to_owned()]);
+        let _ = store.view("team");
         store.invalidate_all();
         assert!(store.cache.is_empty());
     }
@@ -356,7 +276,7 @@ mod tests {
         let resolve = |reference: &str| table.resolve(reference);
 
         let mut store = GraphStore::new(&source, None, &FIXTURE);
-        let before = store.view(&["team".to_owned()]);
+        let before = store.view("team");
         assert_eq!(
             before
                 .nodes
@@ -368,7 +288,7 @@ mod tests {
         );
 
         let mut merged = GraphStore::new(&source, Some(table.clone()), &FIXTURE);
-        let after = merged.view(&["team".to_owned()]);
+        let after = merged.view("team");
         assert_eq!(
             after
                 .nodes
@@ -391,7 +311,7 @@ mod tests {
         source.push(mem("a", "team", &[("entityRef", "svc".into())]));
         source.push(mem("b", "team", &[("entityRef", "svc".into())]));
         let mut store = GraphStore::new(&source, None, &FIXTURE);
-        let view = store.view(&["team".to_owned()]);
+        let view = store.view("team");
         let mut telemetry = empty_telemetry();
         let with = traverse(
             &view,
@@ -418,32 +338,5 @@ mod tests {
         );
         assert!(with.iter().any(|hit| hit.id == "b"));
         assert!(!with.iter().any(|hit| hit.id.starts_with("entity:")));
-    }
-
-    #[test]
-    fn a_link_across_namespaces_walks_only_from_where_it_was_written() {
-        let links = serde_json::from_str::<serde_json::Value>(
-            "[{\"kind\":\"contradicts\",\"targetId\":\"s\"}]",
-        )
-        .unwrap_or(serde_json::Value::Null);
-        let mut source = MapSource::new();
-        source.push(mem(
-            "p",
-            "alpha",
-            &[("links", links), ("namespace", "alpha".into())],
-        ));
-        source.push(mem("s", "team", &[]));
-        let mut store = GraphStore::new(&source, None, &FIXTURE);
-        let view = store.view(&["alpha".to_owned(), "team".to_owned()]);
-        let edge = match view.adjacency.get("p").and_then(|edges| edges.first()) {
-            Some(edge) => edge,
-            None => panic!("the cross-namespace edge is missing"),
-        };
-        assert_eq!(edge.kind, "contradicts");
-        assert!(!edge.bidirectional);
-        assert!(
-            view.adjacency.get("s").is_none_or(|edges| edges.is_empty()),
-            "nothing leads back across namespaces"
-        );
     }
 }

@@ -102,7 +102,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => None,
         };
         let namespace = p.graph().as_str();
-        let read = [namespace.to_owned()];
         let semantic_deadline = req
             .semantic_budget_ms
             .map(|ms| tokio::time::Instant::now() + std::time::Duration::from_millis(ms));
@@ -110,7 +109,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
             namespace: namespace.to_owned(),
-            namespaces: Some(read.to_vec()),
             as_of_ms: req.as_of_ms,
             width: req.width,
             depth: req.depth,
@@ -123,8 +121,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let width = req.width;
         let embed = {
             let warming = self.embeddings.is_some() && self.is_warming();
-            let (dir, emb, mono) = (
-                self.data_dir.clone(),
+            let (db, emb, mono) = (
+                self.storage.vectors(),
                 self.embeddings.clone(),
                 self.clock.mono_ms.clone(),
             );
@@ -134,16 +132,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 let vectors = if warming {
                     HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
                 } else {
-                    arm_one(&dir, emb.as_deref(), &text, width, semantic_deadline).await
+                    arm_one(db, emb.as_deref(), &text, width, semantic_deadline).await
                 };
                 (vectors, mono() - at)
             })
         };
         let at = (self.clock.mono_ms)();
-        let proj = self
-            .projections
-            .get(&*self.storage, &self.data_dir, &read)
-            .await?;
+        let proj = self.projections.get(&*self.storage, namespace).await?;
         let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
         let lexical = proj.bm25.search(&req.prompt, width);
         let prep_ms = (self.clock.mono_ms)() - at;
@@ -159,8 +154,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now_ms = (self.clock.wall_ms)();
         let ranking = {
             let mut search = ArmedSearch::new(&proj.snap, vectors)
-                .primed(proj.key.clone(), proj.bm25.clone())
-                .with_lexical(&proj.key, &req.prompt, width, lexical);
+                .primed(proj.ns.clone(), proj.bm25.clone())
+                .with_lexical(&proj.ns, &req.prompt, width, lexical);
             let mut deps = RankDeps {
                 source: &proj.snap,
                 search: &mut search,

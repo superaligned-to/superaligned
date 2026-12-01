@@ -136,7 +136,7 @@ fn derived_edge(edge: &GraphEdge, from: &str, to: &str, provenance: &Map<String,
 impl Ontology {
     pub(super) fn new(vocab: &Vocabulary) -> Self {
         Self {
-            mark: crate::store::locator::sha256_hex(&format!("{vocab:?}")),
+            mark: crate::core::content_hash::sha256_hex(&format!("{vocab:?}")),
             vocab: vocab.clone(),
         }
     }

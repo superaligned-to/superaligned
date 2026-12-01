@@ -16,9 +16,8 @@ use crate::service::config::parse_config;
 use crate::service::service::{Clock, ServiceDeps};
 
 fn open_service(dir: &TempDir) -> MemoryService<PostgresStorage> {
-    let raw = serde_json::json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
     MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
@@ -411,6 +410,28 @@ impl StorageLike for Counted {
     async fn ensure_directories(&self) -> Result<(), StoreError> {
         self.inner.ensure_directories().await
     }
+    fn vectors(&self) -> crate::store::vectors::AnyVectorStore {
+        self.inner.vectors()
+    }
+    async fn aliases(
+        &self,
+        ns: &str,
+    ) -> Result<Vec<crate::core::entity_alias::AliasEntry>, StoreError> {
+        self.inner.aliases(ns).await
+    }
+    async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
+        self.inner.idem_get(fp).await
+    }
+    async fn idem_put(&self, fp: &str, body: &str) -> Result<(), StoreError> {
+        self.inner.idem_put(fp, body).await
+    }
+    fn with_lock<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: crate::store::port::LockedWork<'a, T>,
+    ) -> crate::store::port::LockedWork<'a, T> {
+        self.inner.with_lock(key, work)
+    }
     async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
         self.inner.write_memory(write).await
     }
@@ -526,9 +547,8 @@ fn claim(content: &str, valid_at: &str) -> BatchOp {
 #[tokio::test]
 async fn a_single_memory_apply_reads_only_the_memories_it_matches() {
     let dir = temp_dir("bfm-batch-memory-reads-");
-    let raw = serde_json::json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let st = Arc::new(Counted {
         inner: dir.storage(),
         full: AtomicUsize::new(0),
@@ -589,9 +609,8 @@ async fn a_single_memory_apply_reads_only_the_memories_it_matches() {
 #[tokio::test]
 async fn a_single_node_apply_reads_only_the_nodes_it_names() {
     let dir = temp_dir("bfm-batch-reads-");
-    let raw = serde_json::json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let st = Arc::new(Counted {
         inner: dir.storage(),
         full: AtomicUsize::new(0),

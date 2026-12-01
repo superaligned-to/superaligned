@@ -1,6 +1,5 @@
 use bfm_engine::service::config::Config;
 use bfm_engine::store::postgres::{PostgresOptions, open_postgres_storage};
-use bfm_engine::store::postgres_vectors::ensure_vector_schema;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -12,17 +11,12 @@ async fn probe(url: &str) -> Result<(), String> {
     let store = open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: None,
-        cache: None,
         pool_max: None,
     })
     .await
     .map_err(|e| e.to_string())?;
-    let res = ensure_vector_schema(&store)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string());
     let _ = store.close().await;
-    res
+    Ok(())
 }
 
 fn redact(url: &str) -> String {

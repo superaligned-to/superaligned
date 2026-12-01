@@ -5,8 +5,7 @@ use crate::core::json::num;
 use serde_json::Value;
 
 use super::auth::{validate_tokens, validate_users};
-use super::expand_tilde;
-use super::schema::{Default, Field, Transform, Validator};
+use super::schema::{Default, Field, Validator};
 
 pub(crate) fn path_label(path: &[String]) -> String {
     if path.is_empty() {
@@ -29,14 +28,6 @@ pub(crate) fn type_name(value: &Value) -> &'static str {
 
 pub(crate) fn issue(issues: &mut Vec<String>, path: &[String], message: impl AsRef<str>) {
     issues.push(format!("{}: {}", path_label(path), message.as_ref()));
-}
-
-fn apply_transform(transform: Transform, value: &str) -> String {
-    match transform {
-        Transform::Keep => value.to_owned(),
-        // The home a caller passes steers discovery only; `~` always resolves against the real home.
-        Transform::ExpandTilde => expand_tilde(value),
-    }
 }
 
 /// JavaScript's `Number(text)`, the one coercion `intish`/`ratio` run on a
@@ -87,13 +78,13 @@ pub(crate) fn validate(
     issues: &mut Vec<String>,
 ) -> Option<Value> {
     match validator {
-        Validator::Str { min1, transform } => match value {
+        Validator::Str { min1 } => match value {
             Value::String(text) => {
                 if min1 && text.is_empty() {
                     issue(issues, path, "String must contain at least 1 character(s)");
                     return None;
                 }
-                Some(Value::String(apply_transform(transform, text)))
+                Some(Value::String(text.clone()))
             }
             other => {
                 issue(
@@ -124,10 +115,10 @@ pub(crate) fn validate(
             }
             Some(num(number))
         }
-        Validator::Url { transform } => match value {
+        Validator::Url => match value {
             Value::String(text) => match url::Url::parse(text) {
                 Ok(u) if matches!(u.scheme(), "http" | "https") => {
-                    Some(Value::String(apply_transform(transform, text)))
+                    Some(Value::String(text.clone()))
                 }
                 Ok(_) => {
                     issue(issues, path, "must be an http or https url");
@@ -223,13 +214,7 @@ fn store_validated(issues: &[String], before: usize, value: &Value) -> Option<Va
 pub(crate) fn default_value(field: &Field) -> Option<Value> {
     match field.default {
         Default::None => None,
-        Default::Str(value) => {
-            let transform = match field.validator {
-                Validator::Str { transform, .. } | Validator::Url { transform } => transform,
-                _ => Transform::Keep,
-            };
-            Some(Value::String(apply_transform(transform, value)))
-        }
+        Default::Str(value) => Some(Value::String(value.to_owned())),
         Default::Int(value) => Some(num(value as f64)),
     }
 }

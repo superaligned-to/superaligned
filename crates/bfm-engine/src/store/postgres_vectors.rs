@@ -10,12 +10,11 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, Row};
 
 use crate::store::port::StoreError;
-use crate::store::postgres::{Backend, PostgresStore, store_error};
+use crate::store::postgres::{Backend, store_error};
 use crate::store::vectors::{
     DISTANCE, ScoredRow, SpaceHeader, SpaceStatus, VectorError, VectorRow, check_rows,
 };
 
-const SELECT_EXT: &str = "select n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'vector'";
 const BUMP: &str = "update schema_version set vector_revision = vector_revision + 1 where singleton returning vector_revision";
 const SELECT_REVISION: &str = "select vector_revision from schema_version where singleton";
 const SPACE_COLUMNS: &str = "space_id, model, dimensions, revision";
@@ -46,23 +45,11 @@ fn space_of(r: &Row, at: usize) -> SpaceHeader {
     }
 }
 
-async fn ext_schema(c: &Client) -> Result<Option<String>, StoreError> {
-    let rows = c.query(SELECT_EXT, &[]).await.map_err(store_error)?;
-    Ok(rows.first().map(|r| r.get(0)))
-}
-
-/// The vectors of the graph `store` is bound to.
-pub async fn ensure_vector_schema(store: &PostgresStore) -> Result<PgVectors, StoreError> {
-    let backend = store.backend();
-    let ext = {
-        let work = backend.work_client().await?;
-        ext_schema(work.client()).await?
-    };
-    let ext = ext.ok_or_else(|| StoreError::message(NO_PGVECTOR))?;
-    Ok(PgVectors {
-        backend,
-        ext: quote(&ext),
-    })
+impl PgVectors {
+    pub(crate) fn of(backend: Arc<Backend>) -> Self {
+        let ext = quote(&backend.ext);
+        Self { backend, ext }
+    }
 }
 
 impl Backend {

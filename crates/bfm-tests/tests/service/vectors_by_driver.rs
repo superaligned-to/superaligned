@@ -2,18 +2,18 @@
 //! forgets, a removed node and a space switch, with a pinned transcript;
 //! and vectors the caller computed itself.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::graph::types::Node;
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::embeddings::vector_store::{ScoredId, VectorStore, vector_store_for};
+use bfm_engine::service::embeddings::vector_store::{ScoredId, VectorStore};
 use bfm_engine::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
 };
 use bfm_engine::service::http::TransportFuture;
 use bfm_engine::service::service::{Fault, MemoryService, ServiceCode, ServiceDeps};
+use bfm_engine::store::port::StorageLike;
 use bfm_engine::store::postgres::PostgresStorage;
 use bfm_engine::store::testing::seed_nodes;
 use bfm_tests::temp_dir;
@@ -55,9 +55,9 @@ fn hits(res: Result<Vec<ScoredId>, String>) -> String {
     }
 }
 
-async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
+async fn script(storage: &PostgresStorage) -> Vec<String> {
     let base = space(None);
-    let nodes = vector_store_for(dir, &base);
+    let nodes = VectorStore::open(storage.vectors(), &base);
     let mut out = Vec::new();
     seed_nodes(storage, &["m1", "m2", "m3", "m4"]).await;
     nodes
@@ -121,7 +121,7 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
     ));
 
     let next = space(Some("r2"));
-    let moved = VectorStore::open(dir, &next);
+    let moved = VectorStore::open(storage.vectors(), &next);
     out.push(format!("reembed: {}", moved.needs_reembedding().await));
     out.push(format!(
         "stale: {}",
@@ -145,7 +145,7 @@ async fn script(dir: &Path, storage: &PostgresStorage) -> Vec<String> {
 #[tokio::test]
 async fn the_vector_transcript_is_stable() {
     let dir = temp_dir("memory-vec-pg-");
-    assert_eq!(script(dir.path(), &dir.storage()).await, WANT);
+    assert_eq!(script(&dir.storage()).await, WANT);
 }
 
 fn supplied(id: &str, model: &str, dims: u32) -> EmbeddingSpace {
@@ -170,12 +170,10 @@ async fn a_vector_the_caller_computed_is_stored_and_found_with_no_embedding_prov
     let dir = temp_dir("memory-vec-supplied-");
     let storage = dir.storage();
     let raw = serde_json::json!({
-        "data_dir": dir.path(),
         "embedding_driver": "none",
         "vector_max_dimensions": 4,
     });
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(storage.clone())))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(svc.embeddings().is_none());
@@ -332,14 +330,12 @@ async fn put_vector_rejects_configured_embedding_space_id_but_allows_other_space
     let storage = dir.storage();
     seed_nodes(&storage, &["record"]).await;
     let raw = serde_json::json!({
-        "data_dir": dir.path(),
         "embedding_driver": "openai-compatible",
         "embedding_model": "cfg-model",
         "embedding_dimensions": 3,
         "vector_max_dimensions": 8,
     });
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(storage));
     deps.embeddings = Some(Arc::new(FixedSpaceEmbeddings {
         space: Some(make_space("cfg-model", 3.0, None).unwrap_or_else(|e| panic!("{e}"))),
@@ -370,13 +366,11 @@ async fn put_vector_rejects_configured_embedding_space_id_but_allows_other_space
     let storage_u = dir_u.storage();
     seed_nodes(&storage_u, &["record"]).await;
     let raw_u = serde_json::json!({
-        "data_dir": dir_u.path(),
         "embedding_driver": "openai-compatible",
         "embedding_model": "cfg-model",
         "vector_max_dimensions": 8,
     });
-    let cfg_u =
-        parse_config(&raw_u, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let cfg_u = parse_config(&raw_u, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let mut deps_u = ServiceDeps::new(cfg_u, Arc::new(storage_u));
     deps_u.embeddings = Some(Arc::new(FixedSpaceEmbeddings { space: None }));
     let svc_u = MemoryService::open(deps_u).unwrap_or_else(|e| panic!("{e}"));

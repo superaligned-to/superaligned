@@ -1,7 +1,7 @@
 //! `bfm-engine` — embeddable BFM memory and knowledge-graph engine.
 //!
 //! Layers, in dependency order:
-//! - `core` — domain types, graph math, recall/search math, namespaces, temporal helpers.
+//! - `core` — domain types, graph math, recall/search math, temporal helpers.
 //! - `store` — storage ports, atomic writes, PostgreSQL and pgvector backends.
 //! - `service` — engine configuration, pipelines, embeddings, and TLS setup.
 //! - `memory` — memory-profile recall layered over engine ranking.

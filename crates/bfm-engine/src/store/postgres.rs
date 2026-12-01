@@ -1,6 +1,6 @@
 //! PostgreSQL storage backend (schema v7): per-graph schema isolation via
 //! `search_path`, advisory-locked migrations, revision-stamped node/edge
-//! versions, nested task-local transactions, and [`PostgresStateStore`].
+//! versions, and nested task-local transactions.
 
 mod accounts;
 #[cfg(test)]
@@ -8,9 +8,6 @@ mod accounts_tests;
 mod aliases;
 #[cfg(test)]
 mod aliases_tests;
-mod chunk;
-#[cfg(test)]
-mod chunk_tests;
 mod communities;
 #[cfg(test)]
 mod communities_tests;
@@ -35,14 +32,12 @@ mod projections;
 #[cfg(test)]
 mod projections_tests;
 mod record;
-mod state;
 pub use crate::store::port::StoredProjection;
 pub use accounts::Accounts;
 pub use aliases::ALIAS;
 pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
 pub use graphs::{Graph, Graphs};
-pub use state::PostgresStateStore;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -63,9 +58,11 @@ use crate::core::graph::build::GraphFacts;
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
-use crate::store::cache::AnyCache;
-use crate::store::port::{MemoryPatch, StorageLike, StoreError};
+use crate::core::entity_alias::AliasEntry;
+use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::postgres_vectors::PgVectors;
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
+use crate::store::vectors::AnyVectorStore;
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -102,19 +99,17 @@ const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
-const INSERT_DOCUMENT: &str = "insert into documents(key, body) values ($1, $2) on conflict(key) do update set body = excluded.body";
 
-/// A database-class failure the way `PersistenceError` reads: the registry
-/// wraps store-level errors for postgres kinds, and this is the store's own
-/// "the database is gone" answer afterwards (`sql.end()` in Node).
+/// A database-class failure the way `PersistenceError` reads: the store's own
+/// "the database is gone" answer after close (`sql.end()` in Node).
 fn closed_error() -> StoreError {
     StoreError::Persistence(Box::new(StoreError::message(
         "PostgreSQL storage is closed",
     )))
 }
 
-/// Driver errors surface with the driver's text; the registry turns them into
-/// `PersistenceError` for postgres stores, exactly as the Node `access()`
+/// Driver errors surface with the driver's text; the idempotency, alias and
+/// lock calls wrap them into `PersistenceError`, as the Node `access()`
 /// boundary does. A raw call sees the driver's own message.
 pub(crate) fn store_error(error: tokio_postgres::Error) -> StoreError {
     StoreError::message(error.to_string())
@@ -510,10 +505,8 @@ impl WorkClient {
 pub(crate) struct Backend {
     pool: Arc<Pool>,
     graph: String,
-    /// Shared: a deployment (and the Node test) has one cache behind several
-    /// store handles.
-    cache: Option<Arc<AnyCache>>,
     pub(crate) identity: String,
+    pub(crate) ext: String,
     key_turns: std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     locked: Arc<Semaphore>,
     pub(crate) changes: crate::store::changes::ChangeLog,
@@ -818,46 +811,6 @@ impl Backend {
     }
 }
 
-/// The record as the cache carries it: the same three fields the Node
-/// `JSON.stringify` writes, so either engine can read the other's entries.
-fn file_json(file: &MemoryFile) -> String {
-    Value::Object(
-        vec![
-            ("locator".to_owned(), Value::from(file.locator.clone())),
-            (
-                "frontmatter".to_owned(),
-                frontmatter_json(&file.frontmatter),
-            ),
-            ("content".to_owned(), Value::from(file.content.clone())),
-        ]
-        .into_iter()
-        .collect(),
-    )
-    .to_string()
-}
-
-/// Validates a cached entry exactly as `cachedMemory` does: same locator, the
-/// frontmatter's own id, and a string content.
-fn parse_cached_file(value: &str, locator: &str, id: &str) -> Option<MemoryFile> {
-    let parsed = serde_json::from_str::<Value>(value).ok()?;
-    if parsed.get("locator").and_then(Value::as_str) != Some(locator) {
-        return None;
-    }
-    let frontmatter = parsed.get("frontmatter")?;
-    if frontmatter.get("id").and_then(Value::as_str) != Some(id) {
-        return None;
-    }
-    let content = parsed.get("content").and_then(Value::as_str)?;
-    let Value::Object(entries) = frontmatter.clone() else {
-        return None;
-    };
-    Some(MemoryFile {
-        locator: locator.to_owned(),
-        frontmatter: MemoryFrontmatter::from_entries(entries),
-        content: content.to_owned(),
-    })
-}
-
 fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
     frontmatter
         .get("namespace")
@@ -865,43 +818,26 @@ fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
         .unwrap_or_default()
 }
 
-fn frontmatter_json(frontmatter: &MemoryFrontmatter) -> Value {
-    Value::Object(
-        frontmatter
-            .entries()
-            .map(|(key, value)| (key.to_owned(), value.clone()))
-            .collect(),
-    )
-}
-
 /// Options for [`open_postgres_storage`]: the DSN, the schema (the stored
-/// default when absent) and an optional cache handle the caller owns.
+/// default when absent) and the pool size.
 #[derive(Default)]
 pub struct PostgresOptions {
     pub url: String,
     pub schema: Option<String>,
-    pub cache: Option<Arc<AnyCache>>,
     pub pool_max: Option<usize>,
 }
 
-/// One open graph of a PostgreSQL installation: the memory storage, the state
-/// store, and the close that ends both. Cheap to clone; every clone shares the
-/// pool.
+/// One open graph of a PostgreSQL installation and the close that ends it.
+/// Cheap to clone; every clone shares the pool.
 #[derive(Clone)]
 pub struct PostgresStore {
     storage: PostgresStorage,
-    state: PostgresStateStore,
 }
 
 impl PostgresStore {
     #[must_use]
     pub fn storage(&self) -> PostgresStorage {
         self.storage.clone()
-    }
-
-    #[must_use]
-    pub fn state(&self) -> PostgresStateStore {
-        self.state.clone()
     }
 
     pub(crate) fn backend(&self) -> Arc<Backend> {
@@ -944,7 +880,6 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     let PostgresOptions {
         url,
         schema,
-        cache,
         pool_max,
     } = options;
     let (url, named) = take_param(&url, "schema");
@@ -952,14 +887,22 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    graphs::open_store(url, schema, DEFAULT_GRAPH, cache, max).await
+    graphs::open_store(url, schema, DEFAULT_GRAPH, max).await
 }
 
-/// The `StorageLike` half. Cheap to clone; every clone shares the pool, the
-/// identity and the cache.
+/// The `StorageLike` half. Cheap to clone; every clone shares the pool and
+/// the identity.
 #[derive(Clone)]
 pub struct PostgresStorage {
     backend: Arc<Backend>,
+}
+
+fn persistence(err: StoreError) -> StoreError {
+    if err.is_persistence() {
+        err
+    } else {
+        StoreError::Persistence(Box::new(err))
+    }
 }
 
 impl StorageLike for PostgresStorage {
@@ -974,6 +917,43 @@ impl StorageLike for PostgresStorage {
         Ok(())
     }
 
+    fn vectors(&self) -> AnyVectorStore {
+        AnyVectorStore::Postgres(PgVectors::of(Arc::clone(&self.backend)))
+    }
+
+    async fn aliases(&self, namespace: &str) -> Result<Vec<AliasEntry>, StoreError> {
+        Ok(self
+            .backend
+            .aliases()
+            .await
+            .map_err(persistence)?
+            .into_iter()
+            .filter(|(ns, _)| ns == namespace)
+            .map(|(_, entry)| entry)
+            .collect())
+    }
+
+    async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
+        self.backend.idem_get(fp).await.map_err(persistence)
+    }
+
+    async fn idem_put(&self, fp: &str, body: &str) -> Result<(), StoreError> {
+        self.backend.idem_put(fp, body).await.map_err(persistence)
+    }
+
+    fn with_lock<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: LockedWork<'a, T>,
+    ) -> LockedWork<'a, T> {
+        Box::pin(async move {
+            self.backend
+                .locked_transaction(&format!("lock:{key}"), || work)
+                .await
+                .map_err(persistence)
+        })
+    }
+
     async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
         self.backend.write_memory(&write).await
     }
@@ -983,7 +963,7 @@ impl StorageLike for PostgresStorage {
         id: &str,
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
-        let memory = self.backend.cached_memory(id).await?;
+        let memory = self.backend.read_id(id).await?;
         Ok(memory.filter(|file| {
             namespace.is_none_or(|namespace| namespace_of(&file.frontmatter) == namespace)
         }))
@@ -1030,18 +1010,15 @@ impl StorageLike for PostgresStorage {
         self.backend.records(&filter, &[&namespace, &val]).await
     }
 
-    async fn memory_versions(
-        &self,
-        namespaces: &[String],
-    ) -> Result<Option<Vec<(String, String)>>, StoreError> {
+    async fn memory_versions(&self, ns: &str) -> Result<Option<Vec<(String, String)>>, StoreError> {
         let rows = self
             .backend
             .work_client()
             .await?
             .client()
             .query(
-                "select id, revision_from::text from nodes where revision_to is null and content is not null and properties->>'namespace' = any($1)",
-                &[&namespaces],
+                "select id, revision_from::text from nodes where revision_to is null and content is not null and properties->>'namespace' = $1",
+                &[&ns],
             )
             .await
             .map_err(store_error)?;
@@ -1055,11 +1032,8 @@ impl StorageLike for PostgresStorage {
         self.backend.records(" and id = any($1)", &[&ids]).await
     }
 
-    async fn graph_facts(
-        &self,
-        namespaces: &[String],
-    ) -> Result<Option<Vec<GraphFacts>>, StoreError> {
-        self.stored_graph("m.properties->>'namespace'", namespaces)
+    async fn graph_facts(&self, ns: &str) -> Result<Option<Vec<GraphFacts>>, StoreError> {
+        self.stored_graph("m.properties->>'namespace'", &[ns.to_owned()])
             .await
             .map(Some)
     }

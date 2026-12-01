@@ -17,7 +17,12 @@ pub fn normalize_content(content: &str) -> String {
 
 #[must_use]
 pub fn compute_hash(content: &str) -> String {
-    let digest = Sha256::digest(normalize_content(content).as_bytes());
+    sha256_hex(&normalize_content(content))
+}
+
+#[must_use]
+pub fn sha256_hex(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
     const HEX: [u8; 16] = *b"0123456789abcdef";
     let mut hex = String::with_capacity(64);
     for byte in digest {

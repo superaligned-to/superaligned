@@ -4,7 +4,6 @@
 //! the live and past views assembled from them must equal `build_view` over
 //! the records.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use bfm_engine::core::graph::build::GraphFacts;
@@ -129,20 +128,23 @@ fn by_id(mut facts: Vec<GraphFacts>) -> Vec<GraphFacts> {
 }
 
 async fn check<S: StorageLike>(storage: &S, step: &str) {
-    let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
-    let mut source = MapSource::new();
-    for ns in &set {
-        for f in storage
-            .read_all_memories(Some(ns))
-            .await
-            .unwrap_or_else(|e| panic!("{step}: {e}"))
-        {
-            source.push(f);
-        }
+    for ns in NAMESPACES {
+        check_ns(storage, ns, step).await;
     }
-    let derived = source_facts(&source, &set);
+}
+
+async fn check_ns<S: StorageLike>(storage: &S, ns: &str, step: &str) {
+    let mut source = MapSource::new();
+    for f in storage
+        .read_all_memories(Some(ns))
+        .await
+        .unwrap_or_else(|e| panic!("{step}: {e}"))
+    {
+        source.push(f);
+    }
+    let derived = source_facts(&source, ns);
     let facts = match storage
-        .graph_facts(&set)
+        .graph_facts(ns)
         .await
         .unwrap_or_else(|e| panic!("{step}: {e}"))
     {
@@ -152,38 +154,22 @@ async fn check<S: StorageLike>(storage: &S, step: &str) {
         }
         None => derived,
     };
-    for one in &set {
-        let one = std::slice::from_ref(one);
-        let ids: Vec<String> = facts
-            .iter()
-            .filter(|f| one.contains(&f.namespace))
-            .map(|f| f.id.clone())
-            .collect();
-        if let Some(stored) = storage
-            .graph_facts_by_ids(&ids)
-            .await
-            .unwrap_or_else(|e| panic!("{step}: {e}"))
-        {
-            let want: Vec<GraphFacts> = facts
-                .iter()
-                .filter(|f| one.contains(&f.namespace))
-                .cloned()
-                .collect();
-            assert_eq!(by_id(stored), by_id(want), "{step}: rows by id");
-        }
+    let ids: Vec<String> = facts.iter().map(|f| f.id.clone()).collect();
+    if let Some(stored) = storage
+        .graph_facts_by_ids(&ids)
+        .await
+        .unwrap_or_else(|e| panic!("{step}: {e}"))
+    {
+        assert_eq!(by_id(stored), by_id(facts.clone()), "{step}: rows by id");
     }
     assert_eq!(
-        facts_view(&live_facts(&facts, &set), None, &crate::vocab()),
-        build_view(&live_corpus(&source, &set), None, &crate::vocab()),
+        facts_view(&live_facts(&facts, ns), None, &crate::vocab()),
+        build_view(&live_corpus(&source, ns), None, &crate::vocab()),
         "{step}: live view"
     );
     assert_eq!(
-        facts_view(&facts_as_of(&facts, &set, AS_OF_MS), None, &crate::vocab()),
-        build_view(
-            &corpus_as_of(&source, &set, AS_OF_MS),
-            None,
-            &crate::vocab()
-        ),
+        facts_view(&facts_as_of(&facts, ns, AS_OF_MS), None, &crate::vocab()),
+        build_view(&corpus_as_of(&source, ns, AS_OF_MS), None, &crate::vocab()),
         "{step}: past view"
     );
 }
@@ -196,52 +182,50 @@ fn projections() -> Arc<Projections> {
 /// A projection held across steps and refreshed from what changed must equal
 /// one built from scratch: the same records, the same BM25 ranking, the same
 /// graph.
-async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: &Path, step: &str) {
-    let set: Vec<String> = NAMESPACES.iter().map(|ns| (*ns).to_owned()).collect();
+async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, step: &str) {
     let fresh = projections();
-    let (got, want) = (
-        held.get(storage, dir, &set).await,
-        fresh.get(storage, dir, &set).await,
-    );
-    let (got, want) = (
-        got.unwrap_or_else(|e| panic!("{step}: {e}")),
-        want.unwrap_or_else(|e| panic!("{step}: {e}")),
-    );
-    let unused = |files: &[bfm_engine::core::types::MemoryFile]| -> Vec<bfm_engine::core::types::MemoryFile> {
-        files
-            .iter()
-            .cloned()
-            .map(|mut f| {
-                f.frontmatter.remove("accessCount");
-                f.frontmatter.remove("lastAccessed");
-                f
-            })
-            .collect()
-    };
-    for ns in &set {
+    for ns in NAMESPACES {
+        let (got, want) = (held.get(storage, ns).await, fresh.get(storage, ns).await);
+        let (got, want) = (
+            got.unwrap_or_else(|e| panic!("{step}: {e}")),
+            want.unwrap_or_else(|e| panic!("{step}: {e}")),
+        );
+        let unused = |files: &[bfm_engine::core::types::MemoryFile]| -> Vec<bfm_engine::core::types::MemoryFile> {
+            files
+                .iter()
+                .cloned()
+                .map(|mut f| {
+                    f.frontmatter.remove("accessCount");
+                    f.frontmatter.remove("lastAccessed");
+                    f
+                })
+                .collect()
+        };
         assert_eq!(
             unused(&got.snap.memories(ns)),
             unused(&want.snap.memories(ns)),
             "{step}: records in {ns}"
         );
+        let docs: Vec<(String, String)> = want
+            .snap
+            .memories(ns)
+            .into_owned()
+            .into_iter()
+            .filter(|m| is_indexable(&m.frontmatter))
+            .map(|m| (m.frontmatter.id().unwrap_or_default().to_owned(), m.content))
+            .collect();
+        let mut bm25 = Bm25Index::new();
+        bm25.replace(&docs);
+        assert_eq!(got.bm25.size(), bm25.size(), "{step}: bm25 size");
+        for q in ["content", "content 3", "content 17 content", "nothing"] {
+            assert_eq!(
+                got.bm25.search(q, 50),
+                bm25.search(q, 50),
+                "{step}: bm25 {q}"
+            );
+        }
+        assert_eq!(got.graph(), want.graph(), "{step}: graph view");
     }
-    let docs: Vec<(String, String)> = set
-        .iter()
-        .flat_map(|ns| want.snap.memories(ns).into_owned())
-        .filter(|m| is_indexable(&m.frontmatter))
-        .map(|m| (m.frontmatter.id().unwrap_or_default().to_owned(), m.content))
-        .collect();
-    let mut bm25 = Bm25Index::new();
-    bm25.replace(&docs);
-    assert_eq!(got.bm25.size(), bm25.size(), "{step}: bm25 size");
-    for q in ["content", "content 3", "content 17 content", "nothing"] {
-        assert_eq!(
-            got.bm25.search(q, 50),
-            bm25.search(q, 50),
-            "{step}: bm25 {q}"
-        );
-    }
-    assert_eq!(got.graph(), want.graph(), "{step}: graph view");
 }
 
 /// Runs `steps` seeded operations through `storage`, checking after each.
@@ -252,7 +236,6 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, dir: 
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
     let held = projections();
-    let dir = crate::temp_dir("bfm-stored-graph-projection-");
     for step in 0..steps {
         let id = rng.id();
         let current = storage
@@ -310,6 +293,6 @@ pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
         };
         let label = format!("seed {seed} step {step} ({what} {id})");
         check(storage, &label).await;
-        check_projection(storage, &held, dir.path(), &label).await;
+        check_projection(storage, &held, &label).await;
     }
 }

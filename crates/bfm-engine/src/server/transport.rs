@@ -262,12 +262,11 @@ mod tests {
     #[test]
     fn the_public_url_admits_its_host() {
         let raw = crate::core::toml_json::parse(
-            "data_dir = \"/data\"\nlisten_address = \"127.0.0.1\"\nauth_mode = \"tokens\"\npublic_url = \"https://bfm.test:8443\"\n",
+            "listen_address = \"127.0.0.1\"\nauth_mode = \"tokens\"\npublic_url = \"https://bfm.test:8443\"\n",
         )
         .unwrap_or(serde_json::Value::Null);
-        let cfg =
-            crate::service::config::parse_config(&raw, &crate::core::compat::Env::new(), "/home/x")
-                .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = crate::service::config::parse_config(&raw, &crate::core::compat::Env::new())
+            .unwrap_or_else(|e| panic!("{e}"));
         let policy = guard_policy_for(&cfg);
         assert!(host_refusal(Some("bfm.test:8443"), &policy).is_none());
         assert!(host_refusal(Some("evil.test"), &policy).is_some());

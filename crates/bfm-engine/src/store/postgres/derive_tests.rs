@@ -81,12 +81,12 @@ async fn held(store: &PostgresStore) -> Rows {
 }
 
 async fn assembled(store: &PostgresStore, vocab: &Vocabulary) -> Rows {
-    let facts: Vec<GraphFacts> = ok(store.storage().graph_facts(&["default".to_owned()]).await)
+    let facts: Vec<GraphFacts> = ok(store.storage().graph_facts("default").await)
         .unwrap_or_default()
         .into_iter()
         .filter(|f| f.indexable)
         .collect();
-    let table = build_alias_table(&ok(store.state().aliases("default").await));
+    let table = build_alias_table(&ok(store.storage().aliases("default").await));
     let resolve = |name: &str| table.resolve(name);
     let built = assemble(&facts, Some(&resolve), vocab);
     let mut names: HashMap<String, String> = HashMap::new();

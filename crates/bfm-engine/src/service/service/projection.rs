@@ -7,7 +7,6 @@
 //! earlier revision is answered from SQL, never from a projection.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
@@ -17,7 +16,6 @@ use crate::core::graph::build::{GraphFacts, graph_facts};
 use crate::core::graph::live::LiveGraph;
 use crate::core::graph::store::{live_facts, source_facts};
 use crate::core::graph::traverse::GraphView;
-use crate::core::namespaces::{namespace_set, namespace_set_key};
 use crate::core::search::bm25::Bm25Index;
 use crate::core::source::{MapSource, MemorySource};
 use crate::core::types::MemoryFile;
@@ -26,7 +24,7 @@ use crate::store::port::StorageLike;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::service::entity_alias::read_alias_table_for_namespaces;
+use crate::service::entity_alias::read_alias_table;
 use crate::service::fault::Fault;
 
 use crate::core::temporal::is_indexable;
@@ -41,8 +39,7 @@ const EDGE_BYTES: usize = 384;
 
 pub struct Projection {
     pub rev: Option<String>,
-    pub key: String,
-    pub read: Vec<String>,
+    pub ns: String,
     pub snap: MapSource,
     pub versions: Option<HashMap<String, String>>,
     pub aliases: AliasTable,
@@ -65,8 +62,7 @@ impl Projection {
     pub fn entity_index(&self) -> &EntityIndex {
         self.entities.get_or_init(|| {
             let resolve = |reference: &str| self.aliases.resolve(reference);
-            let parts: Vec<_> = self.read.iter().map(|ns| self.snap.memories(ns)).collect();
-            EntityIndex::build(parts.iter().flat_map(|part| part.iter()), &resolve)
+            EntityIndex::build(self.snap.memories(&self.ns).iter(), &resolve)
         })
     }
 }
@@ -166,23 +162,17 @@ impl Projections {
     pub async fn get<S: StorageLike>(
         &self,
         storage: &S,
-        data_dir: &Path,
-        read: &[String],
+        ns: &str,
     ) -> Result<Arc<Projection>, Fault> {
         let used = self.budget.tick.fetch_add(1, Ordering::AcqRel);
         self.used.store(used, Ordering::Release);
-        self.fetch(storage, data_dir, read).await
+        self.fetch(storage, ns).await
     }
 
-    async fn fetch<S: StorageLike>(
-        &self,
-        storage: &S,
-        data_dir: &Path,
-        read: &[String],
-    ) -> Result<Arc<Projection>, Fault> {
+    async fn fetch<S: StorageLike>(&self, storage: &S, ns: &str) -> Result<Arc<Projection>, Fault> {
         let p = {
             let mut held = self.held.lock().await;
-            let p = self.load(&mut held, storage, data_dir, read).await;
+            let p = self.load(&mut held, storage, ns).await;
             let bytes = held.sets.values().map(|(_, p)| p.bytes).sum();
             self.bytes.store(bytes, Ordering::Release);
             p
@@ -195,16 +185,13 @@ impl Projections {
         &self,
         held: &mut Held,
         storage: &S,
-        data_dir: &Path,
-        read: &[String],
+        ns: &str,
     ) -> Result<Arc<Projection>, Fault> {
-        let set = namespace_set(read);
-        let key = namespace_set_key(&set);
         held.tick += 1;
         let tick = held.tick;
         let rev = storage.memory_revision().await?;
-        let aliases = read_alias_table_for_namespaces(data_dir, read).await?;
-        if let Some((used, p)) = held.sets.get_mut(&key)
+        let aliases = read_alias_table(storage, ns).await?;
+        if let Some((used, p)) = held.sets.get_mut(ns)
             && rev.is_some()
             && p.rev == rev
             && p.aliases == aliases
@@ -212,7 +199,7 @@ impl Projections {
             *used = tick;
             return Ok(p.clone());
         }
-        let prev = held.sets.remove(&key).map(|(_, p)| p);
+        let prev = held.sets.remove(ns).map(|(_, p)| p);
         let changes = prev.as_ref().and_then(|p| {
             let (from, to) = (p.rev.as_deref()?, rev.as_deref()?);
             (p.aliases == aliases)
@@ -221,21 +208,22 @@ impl Projections {
         });
         let mut p = match (prev, changes) {
             (Some(prev), Some(ids)) => {
-                let mut p = patched(storage, read, prev, &ids, self.vocab.clone()).await?;
+                let mut p = patched(storage, ns, prev, &ids, self.vocab.clone()).await?;
                 p.rev = rev;
                 p
             }
             (prev, _) => {
-                let (snap, versions, facts) = refreshed(storage, read, prev).await?;
+                let (snap, versions, facts) = refreshed(storage, ns, prev).await?;
                 let vocab = self.vocab.clone();
-                let (snap, aliases, bm25, facts, live) =
-                    tokio::task::spawn_blocking(move || build(snap, aliases, facts, &set, &vocab))
-                        .await
-                        .map_err(|e| Fault::internal(e.to_string()))?;
+                let owned = ns.to_owned();
+                let (snap, aliases, bm25, facts, live) = tokio::task::spawn_blocking(move || {
+                    build(snap, aliases, facts, &owned, &vocab)
+                })
+                .await
+                .map_err(|e| Fault::internal(e.to_string()))?;
                 Projection {
                     rev,
-                    key: key.clone(),
-                    read: read.to_vec(),
+                    ns: ns.to_owned(),
                     snap,
                     versions,
                     aliases,
@@ -256,10 +244,10 @@ impl Projections {
         .await
         .map_err(|e| Fault::internal(e.to_string()))?;
         if p.rev.is_none() {
-            held.sets.remove(&key);
+            held.sets.remove(ns);
             return Ok(p);
         }
-        if !held.sets.contains_key(&key)
+        if !held.sets.contains_key(ns)
             && held.sets.len() >= HELD_MAX
             && let Some(old) = held
                 .sets
@@ -269,14 +257,13 @@ impl Projections {
         {
             held.sets.remove(&old);
         }
-        held.sets.insert(key, (tick, p.clone()));
+        held.sets.insert(ns.to_owned(), (tick, p.clone()));
         Ok(p)
     }
 
     pub fn spawn_refresh<S: StorageLike + 'static>(
         self: &Arc<Self>,
         storage: Arc<S>,
-        data_dir: PathBuf,
         namespace: String,
     ) {
         if self.busy.swap(true, Ordering::AcqRel) {
@@ -284,51 +271,28 @@ impl Projections {
         }
         let held = self.clone();
         tokio::spawn(async move {
-            let _ = held.refresh(&*storage, &data_dir, &namespace).await;
+            let _ = held.refresh(&*storage, &namespace).await;
             held.busy.store(false, Ordering::Release);
         });
     }
 
-    pub async fn refresh<S: StorageLike>(
-        &self,
-        storage: &S,
-        data_dir: &Path,
-        namespace: &str,
-    ) -> Result<(), Fault> {
-        let reads: Vec<Vec<String>> = self
-            .held
-            .lock()
-            .await
-            .sets
-            .values()
-            .filter(|(_, p)| p.read.iter().any(|ns| ns == namespace))
-            .map(|(_, p)| p.read.clone())
-            .collect();
-        for read in reads {
-            self.fetch(storage, data_dir, &read).await?;
+    pub async fn refresh<S: StorageLike>(&self, storage: &S, namespace: &str) -> Result<(), Fault> {
+        let held = self.held.lock().await.sets.contains_key(namespace);
+        if held {
+            self.fetch(storage, namespace).await?;
         }
         Ok(())
     }
 
     pub(crate) async fn evict_namespace(&self, namespace: &str) {
-        self.held
-            .lock()
-            .await
-            .sets
-            .retain(|_, (_, p)| !p.read.iter().any(|ns| ns == namespace));
+        self.held.lock().await.sets.remove(namespace);
     }
 }
 
 fn weigh(p: &Projection) -> u64 {
-    let records: usize = p
-        .read
-        .iter()
-        .map(|ns| {
-            let held = p.snap.memories(ns);
-            let content: usize = held.iter().map(|f| f.content.len()).sum();
-            held.len() * RECORD_BYTES + content * CONTENT_FACTOR
-        })
-        .sum();
+    let held = p.snap.memories(&p.ns);
+    let content: usize = held.iter().map(|f| f.content.len()).sum();
+    let records = held.len() * RECORD_BYTES + content * CONTENT_FACTOR;
     let view = p.graph();
     let edges: usize = view.adjacency.values().map(Vec::len).sum();
     (records + view.nodes.len() * NODE_BYTES + edges * EDGE_BYTES) as u64
@@ -345,21 +309,21 @@ type Refreshed = (MapSource, Option<HashMap<String, String>>, Vec<GraphFacts>);
 
 async fn full<S: StorageLike>(
     storage: &S,
-    read: &[String],
+    ns: &str,
     versions: Option<HashMap<String, String>>,
 ) -> Result<Refreshed, Fault> {
-    let (snap, stored) = tokio::try_join!(snapshot(storage, read), storage.graph_facts(read))?;
-    let facts = stored.unwrap_or_else(|| source_facts(&snap, read));
+    let (snap, stored) = tokio::try_join!(snapshot(storage, ns), storage.graph_facts(ns))?;
+    let facts = stored.unwrap_or_else(|| source_facts(&snap, ns));
     Ok((snap, versions, facts))
 }
 
 async fn refreshed<S: StorageLike>(
     storage: &S,
-    read: &[String],
+    ns: &str,
     prev: Option<Arc<Projection>>,
 ) -> Result<Refreshed, Fault> {
-    let Some(scan) = storage.memory_versions(read).await? else {
-        return full(storage, read, None).await;
+    let Some(scan) = storage.memory_versions(ns).await? else {
+        return full(storage, ns, None).await;
     };
     let now: HashMap<String, String> = scan.into_iter().collect();
     let base = prev.map(|p| match Arc::try_unwrap(p) {
@@ -371,7 +335,7 @@ async fn refreshed<S: StorageLike>(
         ),
     });
     let Some((old, Some(seen), old_facts)) = base else {
-        return full(storage, read, Some(now)).await;
+        return full(storage, ns, Some(now)).await;
     };
     let changed: Vec<String> = now
         .iter()
@@ -379,7 +343,7 @@ async fn refreshed<S: StorageLike>(
         .map(|(id, _)| id.clone())
         .collect();
     if changed.len() * 4 > now.len() {
-        return full(storage, read, Some(now)).await;
+        return full(storage, ns, Some(now)).await;
     }
     let fresh = storage.memories_by_ids(&changed).await?;
     let fresh_facts = storage
@@ -387,7 +351,7 @@ async fn refreshed<S: StorageLike>(
         .await?
         .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect());
     let kept = |id: &str| now.get(id).is_some_and(|v| seen.get(id) == Some(v));
-    let in_read = |ns: &str| read.iter().any(|r| r == ns);
+    let in_read = |n: &str| n == ns;
     let mut files: Vec<MemoryFile> = old
         .into_files()
         .into_iter()
@@ -412,15 +376,14 @@ async fn refreshed<S: StorageLike>(
 /// records are read, and the index and graph take them as a delta.
 async fn patched<S: StorageLike>(
     storage: &S,
-    read: &[String],
+    ns: &str,
     prev: Arc<Projection>,
     ids: &[String],
     vocab: Arc<Vocabulary>,
 ) -> Result<Projection, Fault> {
     let mut p = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
         rev: shared.rev.clone(),
-        key: shared.key.clone(),
-        read: shared.read.clone(),
+        ns: shared.ns.clone(),
         snap: shared.snap.clone(),
         versions: shared.versions.clone(),
         aliases: shared.aliases.clone(),
@@ -434,7 +397,7 @@ async fn patched<S: StorageLike>(
         return Ok(p);
     }
     p.entities = OnceLock::new();
-    let in_read = |ns: &str| read.iter().any(|r| r == ns);
+    let in_read = |n: &str| n == ns;
     let fresh: Vec<MemoryFile> = storage
         .memories_by_ids(ids)
         .await?
@@ -449,7 +412,7 @@ async fn patched<S: StorageLike>(
         .filter(|f| in_read(&f.namespace))
         .collect();
     let ids = ids.to_vec();
-    let set = namespace_set(read);
+    let set = ns.to_owned();
     tokio::task::spawn_blocking(move || {
         let gone: HashSet<String> = ids.iter().cloned().collect();
         let bm25 = Arc::make_mut(&mut p.bm25);
@@ -479,7 +442,7 @@ async fn patched<S: StorageLike>(
             .cloned()
             .collect();
         if !p.live.patch(&ids, now) {
-            p.live = LiveGraph::build(live_facts(&p.facts, &set), &set, Some(&p.aliases), &vocab);
+            p.live = LiveGraph::build(live_facts(&p.facts, &set), Some(&p.aliases), &vocab);
         }
         p
     })
@@ -493,12 +456,12 @@ fn build(
     snap: MapSource,
     aliases: AliasTable,
     facts: Vec<GraphFacts>,
-    set: &[String],
+    ns: &str,
     vocab: &Vocabulary,
 ) -> Built {
     let (bm25, live) = std::thread::scope(|s| {
-        let h = s.spawn(|| bm25_of(&snap, set));
-        let live = LiveGraph::build(live_facts(&facts, set), set, Some(&aliases), vocab);
+        let h = s.spawn(|| bm25_of(&snap, ns));
+        let live = LiveGraph::build(live_facts(&facts, ns), Some(&aliases), vocab);
         (
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             live,
@@ -509,12 +472,12 @@ fn build(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     use crate::core::entity_alias::{AliasEntry, Verdict};
     use crate::core::types::{MemoryFrontmatter, MemoryWrite};
-    use crate::store::port::{MemoryPatch, StorageLike, StoreError};
+    use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
     use crate::store::postgres::PostgresStorage;
     use tokio::sync::{Notify, watch};
 
@@ -538,10 +501,8 @@ mod tests {
         }
     }
 
-    async fn proj(p: &Projections, st: &PostgresStorage, dir: &Path) -> Arc<Projection> {
-        p.get(st, dir, &["team".to_owned()])
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
+    async fn proj(p: &Projections, st: &PostgresStorage) -> Arc<Projection> {
+        p.get(st, "team").await.unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn ok<T>(r: Result<T, StoreError>) -> T {
@@ -584,6 +545,25 @@ mod tests {
     impl StorageLike for Gated {
         async fn ensure_directories(&self) -> Result<(), StoreError> {
             self.inner.ensure_directories().await
+        }
+        fn vectors(&self) -> crate::store::vectors::AnyVectorStore {
+            self.inner.vectors()
+        }
+        async fn aliases(&self, ns: &str) -> Result<Vec<AliasEntry>, StoreError> {
+            self.inner.aliases(ns).await
+        }
+        async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
+            self.inner.idem_get(fp).await
+        }
+        async fn idem_put(&self, fp: &str, body: &str) -> Result<(), StoreError> {
+            self.inner.idem_put(fp, body).await
+        }
+        fn with_lock<'a, T: Send + 'a>(
+            &'a self,
+            key: &'a str,
+            work: LockedWork<'a, T>,
+        ) -> LockedWork<'a, T> {
+            self.inner.with_lock(key, work)
         }
         async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
             self.inner.write_memory(write).await
@@ -636,12 +616,12 @@ mod tests {
         let budget = roomy();
         let (a, b) = (graph(&budget), graph(&budget));
         let build = {
-            let (a, slow, dir) = (a.clone(), slow.clone(), a_dir.path().to_owned());
-            tokio::spawn(async move { a.get(&*slow, &dir, &["team".to_owned()]).await })
+            let (a, slow) = (a.clone(), slow.clone());
+            tokio::spawn(async move { a.get(&*slow, "team").await })
         };
         slow.entered.notified().await;
         assert!(a.held.try_lock().is_err());
-        let read = tokio::time::timeout(LIMIT, proj(&b, &st, b_dir.path()))
+        let read = tokio::time::timeout(LIMIT, proj(&b, &st))
             .await
             .unwrap_or_else(|_| panic!("a read in one graph waited on a build in another"));
         assert!(has(&read, "mem-0000003a"));
@@ -663,24 +643,21 @@ mod tests {
                 .write_memory(mem(&format!("mem-0000004{i}"), "team", "alpha", "svc"))
                 .await);
         }
-        let unit = proj(&graph(&roomy()), &sts[0], dirs[0].path()).await.bytes;
+        let unit = proj(&graph(&roomy()), &sts[0]).await.bytes;
         let budget = Arc::new(Budget::new(unit * 5 / 2));
         let [a, b, c] = [(); 3].map(|()| graph(&budget));
-        let first_a = proj(&a, &sts[0], dirs[0].path()).await;
-        let first_b = proj(&b, &sts[1], dirs[1].path()).await;
+        let first_a = proj(&a, &sts[0]).await;
+        let first_b = proj(&b, &sts[1]).await;
         assert_eq!((first_a.bytes, first_b.bytes), (unit, unit));
-        assert!(Arc::ptr_eq(
-            &first_a,
-            &proj(&a, &sts[0], dirs[0].path()).await
-        ));
+        assert!(Arc::ptr_eq(&first_a, &proj(&a, &sts[0]).await));
 
-        proj(&c, &sts[2], dirs[2].path()).await;
+        proj(&c, &sts[2]).await;
         assert!(kept(&b).await.is_empty());
         assert_eq!(b.bytes.load(Ordering::Acquire), 0);
         assert!(Arc::ptr_eq(&first_a, &kept(&a).await[0]));
         assert_eq!(kept(&c).await.len(), 1);
 
-        let again = proj(&b, &sts[1], dirs[1].path()).await;
+        let again = proj(&b, &sts[1]).await;
         assert!(!Arc::ptr_eq(&first_b, &again));
         assert!(has(&again, "mem-00000041"));
         assert!(kept(&a).await.is_empty());
@@ -696,20 +673,20 @@ mod tests {
                 .write_memory(mem(&format!("mem-0000009{i}"), "team", "alpha", "svc"))
                 .await);
         }
-        let unit = proj(&graph(&roomy()), &sts[0], dirs[0].path()).await.bytes;
+        let unit = proj(&graph(&roomy()), &sts[0]).await.bytes;
         let budget = Arc::new(Budget::new(unit * 5 / 2));
         let [a, b, c] = [(); 3].map(|()| graph(&budget));
-        proj(&a, &sts[0], dirs[0].path()).await;
-        proj(&b, &sts[1], dirs[1].path()).await;
+        proj(&a, &sts[0]).await;
+        proj(&b, &sts[1]).await;
         let mut patch = MemoryPatch::new();
         patch.set("status", "archived");
         ok(sts[0].update_memory("mem-00000090", &patch, &[]).await);
-        a.refresh(&sts[0], dirs[0].path(), "team")
+        a.refresh(&sts[0], "team")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(kept(&a).await[0].bm25.size(), 0);
 
-        proj(&c, &sts[2], dirs[2].path()).await;
+        proj(&c, &sts[2]).await;
         assert!(kept(&a).await.is_empty());
         assert_eq!(kept(&b).await.len(), 1);
     }
@@ -729,13 +706,13 @@ mod tests {
             .await);
         let budget = Arc::new(Budget::new(1));
         let (a, b) = (graph(&budget), graph(&budget));
-        let first = proj(&a, &st_a, a_dir.path()).await;
+        let first = proj(&a, &st_a).await;
         assert!(first.bytes > 1);
-        assert!(Arc::ptr_eq(&first, &proj(&a, &st_a, a_dir.path()).await));
+        assert!(Arc::ptr_eq(&first, &proj(&a, &st_a).await));
 
-        let other = proj(&b, &st_b, b_dir.path()).await;
+        let other = proj(&b, &st_b).await;
         assert!(kept(&a).await.is_empty());
-        assert!(Arc::ptr_eq(&other, &proj(&b, &st_b, b_dir.path()).await));
+        assert!(Arc::ptr_eq(&other, &proj(&b, &st_b).await));
     }
 
     #[tokio::test]
@@ -755,18 +732,18 @@ mod tests {
             .await);
         let budget = Arc::new(Budget::new(1));
         let (a, b) = (graph(&budget), graph(&budget));
-        proj(&b, &slow.inner, b_dir.path()).await;
+        proj(&b, &slow.inner).await;
         ok(slow
             .inner
             .write_memory(mem("mem-0000008c", "team", "gamma", "svc"))
             .await);
         let build = {
-            let (b, slow, dir) = (b.clone(), slow.clone(), b_dir.path().to_owned());
-            tokio::spawn(async move { b.get(&*slow, &dir, &["team".to_owned()]).await })
+            let (b, slow) = (b.clone(), slow.clone());
+            tokio::spawn(async move { b.get(&*slow, "team").await })
         };
         slow.entered.notified().await;
 
-        tokio::time::timeout(LIMIT, proj(&a, &st, a_dir.path()))
+        tokio::time::timeout(LIMIT, proj(&a, &st))
             .await
             .unwrap_or_else(|_| panic!("dropping another graph's projections waited on its build"));
         assert!(b.bytes.load(Ordering::Acquire) > 0);
@@ -792,8 +769,8 @@ mod tests {
         let st = b_dir.storage();
         let budget = roomy();
         let (a, b) = (graph(&budget), graph(&budget));
-        proj(&a, &slow.inner, a_dir.path()).await;
-        let first = proj(&b, &st, b_dir.path()).await;
+        proj(&a, &slow.inner).await;
+        let first = proj(&b, &st).await;
         ok(slow
             .inner
             .write_memory(mem("mem-0000006a", "team", "alpha", "svc"))
@@ -802,7 +779,7 @@ mod tests {
             .write_memory(mem("mem-0000006b", "team", "beta", "svc"))
             .await);
 
-        a.spawn_refresh(slow.clone(), a_dir.path().to_owned(), "team".to_owned());
+        a.spawn_refresh(slow.clone(), "team".to_owned());
         slow.entered.notified().await;
         assert!(a.busy.load(Ordering::Acquire));
         assert!(!b.busy.load(Ordering::Acquire));
@@ -824,17 +801,17 @@ mod tests {
             .write_memory(mem("mem-0000000b", "team", "beta", "svc"))
             .await);
         let p = graph(&roomy());
-        let first = proj(&p, &st, dir.path()).await;
-        assert!(Arc::ptr_eq(&first, &proj(&p, &st, dir.path()).await));
+        let first = proj(&p, &st).await;
+        assert!(Arc::ptr_eq(&first, &proj(&p, &st).await));
 
         ok(st.record_access("mem-0000000a", AT).await);
         ok(st.record_recurrence("mem-0000000a", AT).await);
-        assert!(Arc::ptr_eq(&first, &proj(&p, &st, dir.path()).await));
+        assert!(Arc::ptr_eq(&first, &proj(&p, &st).await));
 
         ok(st
             .write_memory(mem("mem-0000000c", "team", "gamma", "svc"))
             .await);
-        let written = proj(&p, &st, dir.path()).await;
+        let written = proj(&p, &st).await;
         assert!(!Arc::ptr_eq(&first, &written));
         assert!(has(&written, "mem-0000000c"));
         assert_eq!(written.bm25.size(), 3);
@@ -842,12 +819,12 @@ mod tests {
         let mut patch = MemoryPatch::new();
         patch.set("status", "archived");
         ok(st.update_memory("mem-0000000c", &patch, &[]).await);
-        let archived = proj(&p, &st, dir.path()).await;
+        let archived = proj(&p, &st).await;
         assert!(!Arc::ptr_eq(&written, &archived));
         assert_eq!(archived.bm25.size(), 2);
 
         assert!(ok(st.erase_node("mem-0000000b").await));
-        let removed = proj(&p, &st, dir.path()).await;
+        let removed = proj(&p, &st).await;
         assert!(!has(&removed, "mem-0000000b"));
 
         assert!(has(&removed, "mem-0000000a"));
@@ -863,7 +840,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         let p = graph(&roomy());
-        let before = proj(&p, &st, dir.path()).await;
+        let before = proj(&p, &st).await;
         let merge = AliasEntry {
             from: "svc-a".to_owned(),
             to: "svc-b".to_owned(),
@@ -874,7 +851,7 @@ mod tests {
         st.add_node(crate::store::testing::alias_node("team", &merge))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let after = proj(&p, &st, dir.path()).await;
+        let after = proj(&p, &st).await;
         assert!(!Arc::ptr_eq(&before, &after));
         assert_eq!(after.aliases.resolve("svc-a"), "svc-b");
         assert_ne!(before.graph(), after.graph());
@@ -885,45 +862,42 @@ mod tests {
         let dir = temp_dir("memory-projection-");
         let st = dir.storage();
         let p = graph(&roomy());
-        let empty = proj(&p, &st, dir.path()).await;
+        let empty = proj(&p, &st).await;
         st.write_memory(mem("mem-0000002a", "team", "delta", "svc"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        p.refresh(&st, dir.path(), "other")
+        p.refresh(&st, "other")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(Arc::ptr_eq(&empty, &p.held.lock().await.sets[&empty.key].1));
-        p.refresh(&st, dir.path(), "team")
+        assert!(Arc::ptr_eq(&empty, &p.held.lock().await.sets[&empty.ns].1));
+        p.refresh(&st, "team")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let held = p.held.lock().await.sets[&empty.key].1.clone();
+        let held = p.held.lock().await.sets[&empty.ns].1.clone();
         assert!(has(&held, "mem-0000002a"));
-        assert!(Arc::ptr_eq(&held, &proj(&p, &st, dir.path()).await));
+        assert!(Arc::ptr_eq(&held, &proj(&p, &st).await));
     }
 
-    async fn same_as_full_read(p: &Projection, st: &impl StorageLike, read: &[String], dir: &Path) {
-        let full = snapshot(st, read).await.unwrap_or_else(|e| panic!("{e}"));
-        for ns in read {
-            assert_eq!(p.snap.memories(ns), full.memories(ns), "{ns}");
-        }
-        let aliases = read_alias_table_for_namespaces(dir, read)
+    async fn same_as_full_read(p: &Projection, st: &impl StorageLike, ns: &str) {
+        let full = snapshot(st, ns).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(p.snap.memories(ns), full.memories(ns), "{ns}");
+        let aliases = read_alias_table(st, ns)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let set = namespace_set(read);
         let derived =
             crate::core::graph::store::GraphStore::new(&full, Some(aliases.clone()), &vocab())
-                .view(&set);
+                .view(ns);
         let stored = st
-            .graph_facts(read)
+            .graph_facts(ns)
             .await
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| source_facts(&full, read));
+            .unwrap_or_else(|| source_facts(&full, ns));
         let by_id = |mut v: Vec<GraphFacts>| {
             v.sort_by(|a, b| a.id.cmp(&b.id));
             v
         };
         assert_eq!(by_id(p.facts.clone()), by_id(stored));
-        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), &set, &vocab());
+        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), ns, &vocab());
         assert_eq!(p.bm25.size(), bm25.size());
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
@@ -942,14 +916,12 @@ mod tests {
             crate::store::postgres::PostgresOptions {
                 url: url.clone(),
                 schema: Some(schema.clone()),
-                cache: None,
                 pool_max: None,
             },
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
         let st = store.storage();
-        let dir = temp_dir("memory-projection-pg-");
         for i in 0..40u32 {
             let ns = if i % 5 == 0 { "scratch:me" } else { "team" };
             ok(st
@@ -961,14 +933,10 @@ mod tests {
                 ))
                 .await);
         }
-        let read = vec!["scratch:me".to_owned(), "team".to_owned()];
         let p = graph(&roomy());
-        let first = p
-            .get(&st, dir.path(), &read)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        let first = p.get(&st, "team").await.unwrap_or_else(|e| panic!("{e}"));
         assert!(first.versions.is_some());
-        same_as_full_read(&first, &st, &read, dir.path()).await;
+        same_as_full_read(&first, &st, "team").await;
 
         ok(st
             .write_memory(mem("mem-000000ff", "team", "a brand new note", "svc-3"))
@@ -982,12 +950,9 @@ mod tests {
         drop(first);
         assert!(ok(st.erase_node("mem-00000006").await));
 
-        let second = p
-            .get(&st, dir.path(), &read)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+        let second = p.get(&st, "team").await.unwrap_or_else(|e| panic!("{e}"));
         assert!(has(&second, "mem-000000ff") && !has(&second, "mem-00000006"));
-        same_as_full_read(&second, &st, &read, dir.path()).await;
+        same_as_full_read(&second, &st, "team").await;
 
         ok(store.close().await);
         let (admin, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)

@@ -1,5 +1,5 @@
+use bfm_engine::core::compat::state_dir;
 use std::future::Future;
-use std::path::Path;
 use std::time::Duration;
 
 use bfm_engine::service::config::Config;
@@ -26,12 +26,8 @@ pub trait Ops: Sync {
 
 pub struct RealOps;
 
-pub fn server_log_path(data_dir: &str) -> String {
-    Path::new(data_dir)
-        .join("logs")
-        .join("server.log")
-        .to_string_lossy()
-        .into_owned()
+pub fn server_log_path(home: &str) -> String {
+    format!("{}/logs/server.log", state_dir(home))
 }
 
 fn host_for(address: &str) -> &str {

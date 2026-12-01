@@ -17,8 +17,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 13] = [
-    ek("BFM_CACHE_DRIVER", "cache_driver", true),
+pub(super) const ENV_KEYS: [EnvKey; 12] = [
     ek("BFM_LOG_LEVEL", "log_level", true),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
@@ -44,9 +43,8 @@ pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn env_config(env: &Env, data_dir: &str) -> Value {
+pub fn env_config(env: &Env) -> Value {
     let mut m: Map<String, Value> = vec![
-        ("data_dir".to_owned(), s(data_dir)),
         ("listen_address".to_owned(), s("0.0.0.0")),
         ("listen_port".to_owned(), num(8787.0)),
     ]
@@ -98,7 +96,7 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        parse_config(&env_config(&env, "/data"), &env, "/home/x").map_err(|e| e.text().to_owned())
+        parse_config(&env_config(&env), &env).map_err(|e| e.text().to_owned())
     }
 
     #[test]
@@ -222,7 +220,7 @@ mod tests {
         );
         let level = |v: &str| {
             let env = env_of([("BFM_LOG_LEVEL", v)]);
-            parse_config(&file, &env, "/home/x")
+            parse_config(&file, &env)
                 .unwrap_or_else(|e| panic!("{}", e.text()))
                 .log_level
         };

@@ -120,6 +120,7 @@ pub struct ScoredRow {
     pub score: f64,
 }
 
+#[derive(Clone)]
 pub enum AnyVectorStore {
     Postgres(PgVectors),
 }

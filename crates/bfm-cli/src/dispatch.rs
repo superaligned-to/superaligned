@@ -76,7 +76,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             return doctor::run_harness_doctor(sys);
         }
     }
-    let cfg = match load_config_file(&config_path, &sys.env, &sys.home, true) {
+    let cfg = match load_config_file(&config_path, &sys.env, true) {
         Ok(c) => c,
         Err(err) => {
             let mut e = vec![err.text().to_owned()];

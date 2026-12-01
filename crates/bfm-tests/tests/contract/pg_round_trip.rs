@@ -1,8 +1,8 @@
 //! The PostgreSQL contract lane. No mocks for the store.
 //!
 //! The scenarios cover the store contract against the Rust backend, plus the
-//! `sslmode` translations, the migration ladder's version-1 upgrade, and the
-//! lock behavior of a pending transaction. Every test talks to the real
+//! `sslmode` translations, the migration lock, and the lock behavior of a
+//! pending transaction. Every test talks to the real
 //! server named by the environment; nothing here mocks a database.
 //!
 //! The lane depends on the environment exactly as the Node suites are:
@@ -19,15 +19,14 @@
 //! handle is; the store's own `sslmode` handling is exercised by
 //! `sslmode_modes_are_the_node_ones` through the store surface.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bfm_engine::core::types::{MemoryFrontmatter, MemoryWrite};
-use bfm_engine::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
-use bfm_engine::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
-use bfm_engine::store::postgres::{PostgresOptions, PostgresStore, open_postgres_storage};
-use bfm_engine::store::registry::{AnyStateStore, bind_state_store, read_state, write_state_file};
+use bfm_engine::store::port::{MemoryPatch, StorageLike, StoreError};
+use bfm_engine::store::postgres::{
+    PostgresOptions, PostgresStorage, PostgresStore, detached, open_postgres_storage,
+};
 use serde_json::Value;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::{Client, Config, NoTls};
@@ -101,19 +100,14 @@ fn patch(entries: &[(&str, Value)]) -> MemoryPatch {
     patch
 }
 
-fn revision_number(value: &str) -> u64 {
-    value
-        .rsplit(':')
-        .next()
-        .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| panic!("{value} does not end in a revision number"))
+async fn get(st: &PostgresStorage, key: &str) -> Option<String> {
+    ok(st.idem_get(key).await, "idempotency read")
 }
 
-async fn open(url: &str, schema: &str, cache: Option<Arc<AnyCache>>) -> PostgresStore {
+async fn open(url: &str, schema: &str) -> PostgresStore {
     match open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
-        cache,
         pool_max: None,
     })
     .await
@@ -132,21 +126,18 @@ async fn access_count(store: &PostgresStore, id: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// The Node suite's first test: durability, isolation, concurrency, rollback,
-/// and cache coherence across two stores sharing one cache.
+/// Durability, isolation, concurrency and rollback across two stores on one
+/// schema.
 #[tokio::test]
-async fn durability_isolation_concurrency_and_cache_coherence() {
+async fn durability_isolation_concurrency_and_rollback() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
-    let cache = Arc::new(AnyCache::Memory(MemoryCache::new(
-        MemoryCacheOptions::default(),
-    )));
-    let a = open(&url, &schema, Some(Arc::clone(&cache))).await;
-    let b = open(&url, &schema, Some(Arc::clone(&cache))).await;
+    let a = open(&url, &schema).await;
+    let b = open(&url, &schema).await;
 
     let _ = ok(
         a.storage()
@@ -155,13 +146,7 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         "write",
     );
 
-    // A dedicated revision separates hot projections from queue writes.
-    let projection = ok(a.state().projection_revision().await, "projection")
-        .unwrap_or_else(|| panic!("the postgres state store answers a projection revision"));
-    ok(
-        a.state().append("alpha/recall-log.jsonl", "{}\n").await,
-        "append queue",
-    );
+    let projection = ok(a.storage().memory_revision().await, "projection");
     ok(
         a.storage()
             .record_access("absent", "2026-09-21T00:00:00Z")
@@ -169,9 +154,9 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         "access on an unknown id",
     );
     assert_eq!(
-        ok(a.state().projection_revision().await, "projection"),
-        Some(projection.clone()),
-        "a queue write and a no-op access must not move the projection revision"
+        ok(a.storage().memory_revision().await, "projection"),
+        projection,
+        "a no-op access must not move the projection revision"
     );
 
     // The other store reads the trimmed body (the writer trims, as Node does).
@@ -197,11 +182,10 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
             "concurrent access",
         );
     }
-    assert!(b.storage().get_memory_by_id("one", None).await.is_ok());
     assert_eq!(access_count(&b, "one").await, 20.0);
     assert_eq!(
-        ok(a.state().projection_revision().await, "projection"),
-        Some(projection.clone()),
+        ok(a.storage().memory_revision().await, "projection"),
+        projection,
         "access bumps are not projection moves"
     );
 
@@ -255,121 +239,68 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
         "Memory id already belongs to another namespace"
     );
 
-    // State: writes, parallel appends, reset-then-append, NUL bytes.
-    ok(
-        a.state().write("settings/main", "base").await,
-        "state write",
-    );
-    let mut appends = Vec::new();
-    for index in 0..10 {
-        let state = if index % 2 == 0 { a.state() } else { b.state() };
-        appends.push(tokio::spawn(async move {
-            state.append("queue/log", &format!("{index}\n")).await
-        }));
-    }
-    for append in appends {
-        ok(
-            append.await.unwrap_or_else(|error| panic!("{error}")),
-            "concurrent append",
-        );
-    }
-    let queue = ok(b.state().read("queue/log").await, "read queue")
-        .unwrap_or_else(|| panic!("the queue must exist"));
-    assert_eq!(queue.trim().lines().count(), 10);
-    ok(a.state().write("queue/log", "reset\n").await, "reset queue");
-    ok(b.state().append("queue/log", "next\n").await, "append next");
-    assert_eq!(
-        ok(a.state().read("queue/log").await, "read queue").as_deref(),
-        Some("reset\nnext\n")
-    );
-    ok(
-        a.state()
-            .write("binary/state", "namespace\0idempotency\n")
-            .await,
-        "binary write",
-    );
-    ok(
-        b.state().append("binary/state", "next\0key\n").await,
-        "binary append",
-    );
-    assert_eq!(
-        ok(a.state().read("binary/state").await, "read binary").as_deref(),
-        Some("namespace\0idempotency\nnext\0key\n"),
-        "NUL separators survive the bytea columns"
-    );
-
-    // Rollback: a failed with_lock work leaves no writes and no revision move.
-    let revision = ok(a.state().revision().await, "revision");
-    let rolled = a
-        .state()
-        .with_lock_result("settings/main", || async {
-            a.state().write("settings/main", "bad").await?;
-            Err::<(), StoreError>(StoreError::message("rollback"))
-        })
+    // Rollback: failed locked work leaves no writes.
+    let (sa, sb) = (a.storage(), b.storage());
+    ok(sa.idem_put("settings", "base").await, "put");
+    let rolled = sa
+        .with_lock(
+            "settings",
+            Box::pin(async {
+                sa.idem_put("settings", "bad").await?;
+                Err::<(), StoreError>(StoreError::message("rollback"))
+            }),
+        )
         .await;
     assert!(rolled.is_err(), "the work's error must surface");
-    assert_eq!(
-        ok(b.state().read("settings/main").await, "read settings").as_deref(),
-        Some("base")
-    );
-    assert_eq!(ok(b.state().revision().await, "revision"), revision);
+    assert_eq!(get(&sb, "settings").await.as_deref(), Some("base"));
 
-    // A panic inside the infallible with_lock rolls back too, and the store
-    // stays usable (the panicked transaction's connection is retired).
-    let state = a.state();
+    // A panic inside locked work rolls back too, and the store stays usable
+    // (the panicked transaction's connection is retired).
+    let st = a.storage();
     let panicked = tokio::spawn(async move {
-        state
-            .with_lock::<(), _, _>("settings/main", || async {
-                state
-                    .write("settings/main", "worse")
+        st.with_lock(
+            "settings",
+            Box::pin(async {
+                st.idem_put("settings", "worse")
                     .await
                     .unwrap_or_else(|error| panic!("write: {error}"));
-                panic!("rollback");
-            })
-            .await
+                if std::hint::black_box(true) {
+                    panic!("rollback");
+                }
+                Ok(())
+            }),
+        )
+        .await
     });
     assert!(panicked.await.is_err(), "the panic must propagate");
     assert_eq!(
-        ok(b.state().read("settings/main").await, "read settings").as_deref(),
+        get(&sb, "settings").await.as_deref(),
         Some("base"),
         "a panicked transaction must not commit"
     );
-    assert_eq!(ok(b.state().revision().await, "revision"), revision);
-
-    // One with_lock batch is one revision move, however many writes it makes.
-    let before = revision_number(&ok(a.state().revision().await, "revision"));
-    ok(
-        a.state()
-            .with_lock_result("batch", || async {
-                a.state().write("batch/first", "one").await?;
-                a.state().write("batch/second", "two").await?;
-                Ok(())
-            })
-            .await,
-        "batch",
-    );
-    assert_eq!(
-        revision_number(&ok(a.state().revision().await, "revision")),
-        before + 1,
-        "a batch is one revision bump"
-    );
 
     // The advisory lock serializes a read/modify/write across both stores.
-    ok(a.state().write("counter", "0").await, "counter");
+    ok(sa.idem_put("counter", "0").await, "counter");
     let mut increments = Vec::new();
     for index in 0..10 {
-        let state = if index % 2 == 0 { a.state() } else { b.state() };
+        let st = if index % 2 == 0 {
+            a.storage()
+        } else {
+            b.storage()
+        };
         increments.push(tokio::spawn(async move {
-            state
-                .with_lock_result("counter", || async {
-                    let current = state
-                        .read("counter")
+            st.with_lock(
+                "counter",
+                Box::pin(async {
+                    let cur = st
+                        .idem_get("counter")
                         .await?
                         .unwrap_or_else(|| "0".to_owned());
-                    let next = current.parse::<i64>().unwrap_or(0) + 1;
-                    state.write("counter", &next.to_string()).await
-                })
-                .await
+                    let next = cur.parse::<i64>().unwrap_or(0) + 1;
+                    st.idem_put("counter", &next.to_string()).await
+                }),
+            )
+            .await
         }));
     }
     for increment in increments {
@@ -378,25 +309,14 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
             "increment",
         );
     }
-    assert_eq!(
-        ok(b.state().read("counter").await, "read counter").as_deref(),
-        Some("10")
-    );
-    assert_eq!(
-        ok(a.state().list("queue/").await, "list"),
-        ["queue/log".to_owned()]
-    );
+    assert_eq!(get(&sb, "counter").await.as_deref(), Some("10"));
 
-    // Close and reopen: durable rows, the byte sequence, and the counters.
+    // Close and reopen: durable rows and the counters.
     ok(a.close().await, "close a");
-    let reopened = open(&url, &schema, None).await;
+    let reopened = open(&url, &schema).await;
     assert_eq!(
-        ok(reopened.state().read("counter").await, "read counter").as_deref(),
+        get(&reopened.storage(), "counter").await.as_deref(),
         Some("10")
-    );
-    assert_eq!(
-        ok(reopened.state().read("binary/state").await, "read binary").as_deref(),
-        Some("namespace\0idempotency\nnext\0key\n")
     );
     assert_eq!(access_count(&reopened, "one").await, 20.0);
 
@@ -409,7 +329,6 @@ async fn durability_isolation_concurrency_and_cache_coherence() {
 
     ok(b.close().await, "close b");
     ok(reopened.close().await, "close reopened");
-    cache.close().await;
     drop_schema(&admin, &schema).await;
 }
 
@@ -424,29 +343,23 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     let schema = format!("test_{}", unique_suffix());
     let other_schema = format!("{schema}_b");
     let admin = admin_client(&url).await;
-    let cache = Arc::new(AnyCache::Memory(MemoryCache::new(
-        MemoryCacheOptions::default(),
-    )));
-
     // Two concurrent starts on one empty schema serialize on the advisory
     // lock; both succeed.
     let (first, second) = tokio::join!(
         open_postgres_storage(PostgresOptions {
             url: url.clone(),
             schema: Some(schema.clone()),
-            cache: Some(Arc::clone(&cache)),
             pool_max: None,
         }),
         open_postgres_storage(PostgresOptions {
             url: url.clone(),
             schema: Some(schema.clone()),
-            cache: Some(Arc::clone(&cache)),
             pool_max: None,
         }),
     );
     let a = first.unwrap_or_else(|error| panic!("first open: {error}"));
     let b = second.unwrap_or_else(|error| panic!("second open: {error}"));
-    let other = open(&url, &other_schema, Some(Arc::clone(&cache))).await;
+    let other = open(&url, &other_schema).await;
 
     // Identical ids in two installations stay isolated.
     ok(
@@ -481,43 +394,30 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     );
 
     // Nested with_lock joins the outer transaction instead of deadlocking.
+    let sa = a.storage();
     ok(
-        a.state()
-            .with_lock_result("nested", || async {
-                a.state()
-                    .with_lock_result("nested", || async {
-                        a.state().append("nested", "safe").await
-                    })
+        sa.with_lock(
+            "nested",
+            Box::pin(async {
+                sa.with_lock("nested", Box::pin(sa.idem_put("nested", "safe")))
                     .await
-            })
-            .await,
+            }),
+        )
+        .await,
         "nested lock",
     );
-    assert_eq!(
-        ok(b.state().read("nested").await, "read nested").as_deref(),
-        Some("safe")
-    );
+    assert_eq!(get(&b.storage(), "nested").await.as_deref(), Some("safe"));
 
-    // A warm cache must not hide an unavailable database.
     ok(a.close().await, "close a");
     assert!(
         a.storage().get_memory_by_id("same-id", None).await.is_err(),
-        "a closed installation must fail reads, even with a warm cache"
+        "a closed installation must fail reads"
     );
 
-    // Reopening keeps the data, and a NUL append works (bytea bodies).
-    let reopened = open(&url, &schema, None).await;
+    let reopened = open(&url, &schema).await;
     assert_eq!(
-        ok(reopened.state().read("nested").await, "read nested").as_deref(),
+        get(&reopened.storage(), "nested").await.as_deref(),
         Some("safe")
-    );
-    ok(
-        reopened.state().append("nested", "\0preserved").await,
-        "append after reopen",
-    );
-    assert_eq!(
-        ok(reopened.state().read("nested").await, "read nested").as_deref(),
-        Some("safe\0preserved")
     );
     assert_eq!(
         ok(
@@ -539,7 +439,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     let refusal = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await
@@ -553,7 +452,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     ok(b.close().await, "close b");
     ok(other.close().await, "close other");
     ok(reopened.close().await, "close reopened");
-    cache.close().await;
     drop_schema(&admin, &schema).await;
     drop_schema(&admin, &other_schema).await;
 }
@@ -568,8 +466,8 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     };
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
-    let a = open(&url, &schema, None).await;
-    let b = open(&url, &schema, None).await;
+    let a = open(&url, &schema).await;
+    let b = open(&url, &schema).await;
 
     ok(
         a.storage()
@@ -580,16 +478,18 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
     let (hold_tx, hold_rx) = tokio::sync::oneshot::channel::<()>();
-    let state = a.state();
     let storage = a.storage();
     let held = tokio::spawn(async move {
-        state
-            .with_lock_result("pending/session", || async {
-                state.write("pending/session", "held").await?;
-                let _ = ready_tx.send(());
-                let _ = hold_rx.await;
-                storage.record_access("one", "2026-09-21T00:00:00Z").await
-            })
+        storage
+            .with_lock(
+                "pending/session",
+                Box::pin(async {
+                    storage.idem_put("pending/session", "held").await?;
+                    let _ = ready_tx.send(());
+                    let _ = hold_rx.await;
+                    storage.record_access("one", "2026-09-21T00:00:00Z").await
+                }),
+            )
             .await
     });
     ready_rx
@@ -620,78 +520,6 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     drop_schema(&admin, &schema).await;
 }
 
-/// The registry seam: a `PostgresStateStore` bound to a root serves state
-/// through the registry functions, including listing and the
-/// `PersistenceError` class once the database is gone.
-#[tokio::test]
-async fn a_bound_postgres_state_store_serves_registry_access() {
-    let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
-    let schema = format!("test_{}", unique_suffix());
-    let admin = admin_client(&url).await;
-    let store = open(&url, &schema, None).await;
-    let dir = bfm_tests::temp_dir("memory-pg-registry-");
-    let root = dir.path().join("data");
-    let binding = bind_state_store(&root, AnyStateStore::Postgres(store.state()), None);
-
-    let target = root.join("state").join("settings.json");
-    assert_eq!(ok(read_state(&target).await, "read absent"), None);
-    ok(write_state_file(&target, "{}").await, "write");
-    assert_eq!(ok(read_state(&target).await, "read").as_deref(), Some("{}"));
-
-    // A closed database reaches a registry caller as the database-class
-    // error, not as "not found" (the binding stays in place: dropping it would
-    // leave the path unbound).
-    ok(store.close().await, "close");
-    let error = read_state(&target)
-        .await
-        .err()
-        .unwrap_or_else(|| panic!("a closed installation must refuse"));
-    assert!(
-        error.is_persistence(),
-        "the registry must wrap (or pass) the database class: {error}"
-    );
-    let queue = root.join("state").join("recall-log.jsonl");
-    assert!(
-        bfm_engine::store::ledger::read_jsonl_tail::<Value>(&queue, |rows| rows.len() >= 10)
-            .await
-            .is_err(),
-        "a closed database must not read as an empty queue"
-    );
-    drop(binding);
-
-    drop_schema(&admin, &schema).await;
-}
-
-/// Named contract change against Node: the Rust PostgreSQL store has a real
-/// `read_tail` (Node has none and reads queues whole), so the shared state
-/// scenarios run here unchanged, tail window included.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn read_tail_and_the_shared_state_contract_hold_on_postgres() {
-    let Some(url) = database_url() else {
-        eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
-        return;
-    };
-    let admin = admin_client(&url).await;
-    for case in 0..4 {
-        let schema = format!("test_{}", unique_suffix());
-        let store = open(&url, &schema, None).await;
-        let state = store.state();
-        match case {
-            0 => bfm_tests::conformance::state_reads_a_tail_window(&state).await,
-            1 => bfm_tests::conformance::state_documents_and_streams(&state).await,
-            2 => bfm_tests::conformance::state_lists_by_prefix(&state).await,
-            _ => {
-                bfm_tests::conformance::state_with_lock_serializes_read_modify_write(&state).await;
-            }
-        }
-        ok(store.close().await, "close");
-        drop_schema(&admin, &schema).await;
-    }
-}
-
 /// `sslmode` translation through the store surface: the Node default is no
 /// TLS, `prefer` always connects (TLS with a plaintext fallback), `require`
 /// never falls back to plaintext, and unknown values refuse.
@@ -719,15 +547,15 @@ async fn sslmode_modes_are_the_node_ones() {
 
     // No `sslmode` (the environment URL) connects: postgres.js defaults to no
     // TLS, and so does the port.
-    let defaulted = open(&url, &schema, None).await;
+    let defaulted = open(&url, &schema).await;
     ok(defaulted.close().await, "close defaulted");
 
-    let disabled = open(&format!("{url}{separator}sslmode=disable"), &schema, None).await;
+    let disabled = open(&format!("{url}{separator}sslmode=disable"), &schema).await;
     ok(disabled.close().await, "close disabled");
 
     // `prefer` tries TLS and falls back to plaintext, so it connects whether
     // or not the server speaks TLS.
-    let preferred = open(&format!("{url}{separator}sslmode=prefer"), &schema, None).await;
+    let preferred = open(&format!("{url}{separator}sslmode=prefer"), &schema).await;
     ok(preferred.close().await, "close preferred");
 
     // `require` demands TLS. A TLS-capable server (the CI image generates a
@@ -736,7 +564,6 @@ async fn sslmode_modes_are_the_node_ones() {
     let required = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=require"),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await;
@@ -757,7 +584,6 @@ async fn sslmode_modes_are_the_node_ones() {
     let _ = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=verify-full"),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await;
@@ -766,7 +592,6 @@ async fn sslmode_modes_are_the_node_ones() {
     let unknown = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=wobbly"),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await;
@@ -782,7 +607,6 @@ async fn sslmode_modes_are_the_node_ones() {
     let unreachable = open_postgres_storage(PostgresOptions {
         url: "postgres://postgres@127.0.0.1:1/bfm_test".to_owned(),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await;
@@ -792,7 +616,6 @@ async fn sslmode_modes_are_the_node_ones() {
     let error = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: Some("NotValid".to_owned()),
-        cache: None,
         pool_max: None,
     })
     .await
@@ -804,39 +627,38 @@ async fn sslmode_modes_are_the_node_ones() {
 }
 
 #[tokio::test]
-async fn detached_state_writes_commit_before_the_outer_transaction_ends() {
+async fn detached_writes_commit_before_the_outer_transaction_ends() {
     let Some(url) = database_url() else {
         eprintln!("note: PostgreSQL lane skipped (set BFM_TEST_DATABASE_URL)");
         return;
     };
     let schema = format!("test_{}", unique_suffix());
     let admin = admin_client(&url).await;
-    let a = open(&url, &schema, None).await;
-    let b = open(&url, &schema, None).await;
-    let outer = a
-        .state()
-        .with_lock_result("outer", || async {
-            a.state().write("outer", "rolled back").await?;
-            bfm_engine::store::postgres::detached(a.state().write("costs/started-at", "committed"))
+    let a = open(&url, &schema).await;
+    let b = open(&url, &schema).await;
+    let (sa, sb) = (a.storage(), b.storage());
+    let outer = sa
+        .with_lock(
+            "outer",
+            Box::pin(async {
+                sa.idem_put("outer", "rolled back").await?;
+                detached(sa.idem_put("started-at", "committed")).await?;
+                detached(async {
+                    assert_eq!(
+                        sb.idem_get("started-at").await?.as_deref(),
+                        Some("committed")
+                    );
+                    assert!(sb.idem_get("outer").await?.is_none());
+                    Ok::<(), StoreError>(())
+                })
                 .await?;
-            bfm_engine::store::postgres::detached(async {
-                assert_eq!(
-                    b.state().read("costs/started-at").await?.as_deref(),
-                    Some("committed")
-                );
-                assert!(b.state().read("outer").await?.is_none());
-                Ok::<(), StoreError>(())
-            })
-            .await?;
-            Err::<(), StoreError>(StoreError::message("rollback"))
-        })
+                Err::<(), StoreError>(StoreError::message("rollback"))
+            }),
+        )
         .await;
     assert!(outer.is_err());
-    assert_eq!(
-        ok(b.state().read("costs/started-at").await, "read committed").as_deref(),
-        Some("committed")
-    );
-    assert!(ok(b.state().read("outer").await, "read rolled back").is_none());
+    assert_eq!(get(&sb, "started-at").await.as_deref(), Some("committed"));
+    assert!(get(&sb, "outer").await.is_none());
     ok(a.close().await, "close a");
     ok(b.close().await, "close b");
     drop_schema(&admin, &schema).await;

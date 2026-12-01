@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used)]
 
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use bfm_engine::core::json::num;
 use bfm_engine::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use bfm_engine::memory::service::{RecallIn, RecallOut, recall};
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::embeddings::vector_store::vector_store_for;
+use bfm_engine::service::embeddings::vector_store::VectorStore;
 use bfm_engine::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, OpenAiEmbeddingConfig, OpenAiEmbeddings,
     make_space,
@@ -158,7 +158,7 @@ fn memory(id: &str, ns: &str, text: &str, entity: &str) -> MemoryWrite {
     }
 }
 
-async fn seed(storage: &impl StorageLike, dir: &Path) {
+async fn seed(storage: &impl StorageLike) {
     for write in [
         memory(
             LEXICAL,
@@ -191,7 +191,7 @@ async fn seed(storage: &impl StorageLike, dir: &Path) {
             .expect("seed real scoped memories");
     }
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, &space)
+    VectorStore::open(storage.vectors(), &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),
@@ -202,7 +202,6 @@ async fn seed(storage: &impl StorageLike, dir: &Path) {
 }
 
 async fn service<S: StorageLike + 'static>(
-    dir: &Path,
     storage: Arc<S>,
     embeddings: Arc<dyn Embeddings>,
 ) -> MemoryService<S> {
@@ -210,10 +209,14 @@ async fn service<S: StorageLike + 'static>(
         .ensure_directories()
         .await
         .expect("initialize memory storage");
-    let raw = serde_json::from_str::<Value>(&serde_json::json!({
-        "data_dir": dir.to_string_lossy(), "database_url": "postgres://u@127.0.0.1:1/x", "listen_address": "127.0.0.1"
-    }).to_string()).expect("service config JSON");
-    let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").expect("service config");
+    let raw = serde_json::from_str::<Value>(
+        &serde_json::json!({
+            "database_url": "postgres://u@127.0.0.1:1/x", "listen_address": "127.0.0.1"
+        })
+        .to_string(),
+    )
+    .expect("service config JSON");
+    let cfg = parse_config(&raw, &Env::new()).expect("service config");
     let mut deps = ServiceDeps::new(cfg, storage);
     deps.embeddings = Some(embeddings);
     MemoryService::open(deps).expect("open real memory service")
@@ -274,8 +277,8 @@ async fn slow_http_embeddings_degrade_to_current_scoped_lexical_graph_without_re
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-slow-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("warm current projection");
@@ -336,8 +339,8 @@ async fn healthy_budgeted_http_embedding_retains_real_semantic_candidates() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-healthy-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     let out = recall(
         &svc,
         permit(),
@@ -363,8 +366,8 @@ async fn explicit_budget_disables_retries_but_absence_keeps_configured_retries()
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-retries-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     provider.failures_left.store(1, Ordering::SeqCst);
     let out = recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
@@ -393,13 +396,8 @@ async fn budget_never_extends_the_configured_timeout_and_absence_keeps_timeout_r
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-timeout-");
     let storage = Arc::new(dir.storage());
-    let svc = service(
-        dir.path(),
-        storage.clone(),
-        provider.embeddings_with_timeout(50),
-    )
-    .await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings_with_timeout(50)).await;
+    seed(storage.as_ref()).await;
     recall(&svc, permit(), &request("quartz gateway", Some(2_000.0)))
         .await
         .expect("warm projection before timeout measurement");
@@ -425,7 +423,7 @@ async fn invalid_raw_budgets_are_refused_at_entry_before_scope_resolution_or_emb
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-budget-validation-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage, provider.embeddings()).await;
+    let svc = service(storage, provider.embeddings()).await;
     for value in [
         Value::Null,
         Value::Bool(true),
@@ -471,6 +469,28 @@ impl StorageLike for SlowProjection {
     async fn ensure_directories(&self) -> Result<(), StoreError> {
         self.inner.ensure_directories().await
     }
+    fn vectors(&self) -> bfm_engine::store::vectors::AnyVectorStore {
+        self.inner.vectors()
+    }
+    async fn aliases(
+        &self,
+        ns: &str,
+    ) -> Result<Vec<bfm_engine::core::entity_alias::AliasEntry>, StoreError> {
+        self.inner.aliases(ns).await
+    }
+    async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
+        self.inner.idem_get(fp).await
+    }
+    async fn idem_put(&self, fp: &str, body: &str) -> Result<(), StoreError> {
+        self.inner.idem_put(fp, body).await
+    }
+    fn with_lock<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: bfm_engine::store::port::LockedWork<'a, T>,
+    ) -> bfm_engine::store::port::LockedWork<'a, T> {
+        self.inner.with_lock(key, work)
+    }
     async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
         self.inner.write_memory(write).await
     }
@@ -512,8 +532,8 @@ async fn projection_setup_past_the_budget_degrades_even_when_the_overlapped_embe
         inner: dir.storage(),
         delay_ms: 120,
     });
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     let out = recall(&svc, permit(), &request("quartz gateway", Some(30.0)))
         .await
         .expect("setup exhaustion degrades instead of skipping memory");
@@ -555,8 +575,8 @@ async fn outer_semantic_deadline_bounds_custom_providers_that_ignore_timeout_opt
     let embeddings = Arc::new(SlowCustom {
         calls: AtomicUsize::new(0),
     });
-    let svc = service(dir.path(), storage.clone(), embeddings.clone()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), embeddings.clone()).await;
+    seed(storage.as_ref()).await;
     let started = Instant::now();
     let out = recall(&svc, permit(), &request("quartz gateway", Some(150.0)))
         .await
@@ -571,8 +591,8 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-semantic-warm-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     svc.begin_warm();
     let before = provider.calls.load(Ordering::SeqCst);
     let cold = recall(&svc, permit(), &request("quartz gateway", None))
@@ -584,7 +604,7 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
         before,
         "a cold service does not embed the query"
     );
-    let laps = svc.warm(&["team".to_owned()]).await;
+    let laps = svc.warm("team").await;
     assert_eq!(
         laps.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         ["projection", "vectors"]
@@ -598,9 +618,9 @@ async fn a_cold_service_answers_lexical_graph_until_warmed_then_semantic() {
     assert!(trace.vector.iter().any(|hit| hit.id == SEMANTIC));
 }
 
-async fn restore_semantic_vector(dir: &Path, vector: Vec<f64>) {
+async fn restore_semantic_vector(storage: &impl StorageLike, vector: Vec<f64>) {
     let space = make_space("budget-fixture", 2.0, None).expect("fixture vector space");
-    vector_store_for(dir, &space)
+    VectorStore::open(storage.vectors(), &space)
         .upsert(&[(
             SEMANTIC.to_owned(),
             "release coordination belongs to Sahana".to_owned(),
@@ -621,11 +641,11 @@ async fn a_prompt_with_no_close_memory_injects_nothing_when_asked_to_abstain() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-far-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
-    restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
+    restore_semantic_vector(storage.as_ref(), vec![0.3, 0.9539]).await;
     svc.begin_warm();
-    svc.warm(&["team".to_owned()]).await;
+    svc.warm("team").await;
     {
         let out = recall(&svc, permit(), &on(true))
             .await
@@ -652,10 +672,10 @@ async fn a_prompt_with_a_close_memory_still_gets_context() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-near-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
     svc.begin_warm();
-    svc.warm(&["team".to_owned()]).await;
+    svc.warm("team").await;
     let out = recall(&svc, permit(), &on(true))
         .await
         .expect("prompt-time recall succeeds");
@@ -673,9 +693,9 @@ async fn a_recall_without_vector_evidence_never_abstains() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-cold-");
     let storage = Arc::new(dir.storage());
-    let svc = service(dir.path(), storage.clone(), provider.embeddings()).await;
-    seed(storage.as_ref(), dir.path()).await;
-    restore_semantic_vector(dir.path(), vec![0.3, 0.9539]).await;
+    let svc = service(storage.clone(), provider.embeddings()).await;
+    seed(storage.as_ref()).await;
+    restore_semantic_vector(storage.as_ref(), vec![0.3, 0.9539]).await;
     svc.begin_warm();
     let out = recall(&svc, permit(), &on(true))
         .await

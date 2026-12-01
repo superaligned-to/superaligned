@@ -1,19 +1,14 @@
 //! `bfm-store` — the storage seam and its backends.
 //!
-//! `StorageLike`/`StateStore`/`Cache` ports, locators,
-//! rename-based atomic writes, and PostgreSQL schema v3.
+//! The `StorageLike` port, rename-based atomic writes, and the PostgreSQL
+//! backend.
 
 pub mod atomic;
-pub mod cache;
 pub(crate) mod changes;
-pub mod chunking;
 pub mod idempotency;
-pub mod ledger;
-pub mod locator;
 pub mod port;
 pub mod postgres;
 pub mod postgres_vectors;
-pub mod registry;
 pub mod schema;
 pub mod testing;
 pub mod vectors;
@@ -21,8 +16,6 @@ pub mod vectors;
 #[cfg(test)]
 pub(crate) mod tests_support {
     use std::path::{Path, PathBuf};
-
-    pub(crate) use crate::store::testing::temp_dir as temp_store;
 
     pub(crate) struct TempDir {
         path: PathBuf,

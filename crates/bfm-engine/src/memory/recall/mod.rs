@@ -118,11 +118,7 @@ pub type GraphRecallOptions = TraversalOptions;
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallRequest {
     pub prompt: String,
-    /// The write namespace: what queues and the profile key on.
     pub namespace: String,
-    /// The namespaces to read, defaulting to `[namespace]`. A hit from any
-    /// namespace in the set is kept.
-    pub namespaces: Option<Vec<String>>,
     /// the instant the run is pinned to; the caller's `now` when absent.
     pub as_of_ms: Option<f64>,
     /// A cap on packed memories. Absent, the token budget alone decides.
@@ -155,7 +151,6 @@ impl RecallRequest {
         Self {
             prompt: prompt.into(),
             namespace: namespace.into(),
-            namespaces: None,
             as_of_ms: None,
             limit: None,
             budget_chars: 4000,
@@ -390,7 +385,6 @@ pub fn recall(
         &RankRequest {
             prompt: request.prompt.clone(),
             namespace: request.namespace.clone(),
-            namespaces: request.namespaces.clone(),
             as_of_ms: request.as_of_ms,
             width: seed_width(request.limit, request.budget_tokens),
             depth: mmr_depth(request.limit, request.budget_tokens),
@@ -434,10 +428,6 @@ pub fn pack(
         expanded_count,
         as_of_ms,
     } = ranking;
-    let namespaces = request
-        .namespaces
-        .clone()
-        .unwrap_or_else(|| vec![request.namespace.clone()]);
     let selected = substitute_derived(&diversified);
     // What a conclusion displaced. The entities section reads the corpus
     // itself, so without this the evidence that stepped aside walks straight
@@ -479,11 +469,8 @@ pub fn pack(
             &displaced,
         )
     } else {
-        let parts: Vec<std::borrow::Cow<'_, [MemoryFile]>> = namespaces
-            .iter()
-            .map(|namespace| deps.source.memories(namespace))
-            .collect();
-        let corpus: Vec<&MemoryFile> = parts.iter().flat_map(|part| part.iter()).collect();
+        let part = deps.source.memories(&request.namespace);
+        let corpus: Vec<&MemoryFile> = part.iter().collect();
         build_entity_section(
             deps.vocab,
             &corpus,
@@ -544,7 +531,7 @@ pub fn pack(
     };
 
     let admit = |file: &MemoryFile| {
-        rejection(file, &namespaces, as_of_ms, request.include_derived).is_none()
+        rejection(file, &request.namespace, as_of_ms, request.include_derived).is_none()
     };
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
     let budget = Budget {

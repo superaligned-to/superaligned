@@ -26,13 +26,12 @@ const BETA_TOK: &str = "bet-4d3c2b1a0f9e8d7c6b5a4938271605f4e3d2c1b0";
 
 async fn start_with_env(mut extra: Value, env: Env) -> (Booted, TempDir) {
     let dir = temp_dir("acceptance-");
-    extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     extra["database_url"] = Value::String(dir.database_url());
     if extra.get("embedding_driver").is_none() {
         extra["embedding_driver"] = json!("none");
     }
     extra["listen_address"] = json!("127.0.0.1");
-    let cfg = parse_config(&extra, &env, "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&extra, &env).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {
@@ -566,7 +565,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 404, "cross-graph lookup {path} must return 404");
     }
 
-    // 8. Caches: projection cache, row cache, and ontology cache.
+    // 8. Caches: projection cache and ontology cache.
     // Hit projection resolve twice per graph to exercise both miss and warm-cache paths.
     for _ in 0..2 {
         let (st, pa, _) = req(
@@ -602,7 +601,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         );
     }
 
-    // Warm row cache via repeated GETs and verify no cross-graph contamination.
+    // Repeated GETs never cross graphs.
     for _ in 0..2 {
         let (st, na, _) = req(
             port,

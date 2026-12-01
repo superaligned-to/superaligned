@@ -11,16 +11,8 @@ pub mod http_bridge;
 pub mod recall_bench;
 pub mod stored_graph;
 
-use std::path::{Path, PathBuf};
-
 pub fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
-/// The repository root: `crates/bfm-tests` is two levels down.
-#[must_use]
-pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
 pub use bfm_engine::store::testing::{TempDir, temp_dir};

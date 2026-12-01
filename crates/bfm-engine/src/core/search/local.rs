@@ -1,9 +1,8 @@
-//! In-process lexical search index scoped per graph/namespace set.
+//! In-process lexical search index scoped per namespace.
 //! Vector search and revision-based invalidation (`invalidate_all`) are driven by the service layer.
 
 use std::collections::BTreeMap;
 
-use crate::core::namespaces::{namespace_set, namespace_set_key};
 use crate::core::search::bm25::Bm25Index;
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use crate::core::source::MemorySource;
@@ -29,34 +28,25 @@ impl<'a> LocalSearchBackend<'a> {
         self.indexes.clear();
     }
 
-    fn rebuild(&mut self, set: &[String]) -> usize {
-        let mut docs: Vec<(String, String)> = Vec::new();
-        for namespace in set {
-            for memory in self.source.read_all_memories(namespace) {
-                if !is_indexable(&memory.frontmatter) {
-                    continue;
-                }
-                let id = memory.frontmatter.id().unwrap_or_default().to_owned();
-                docs.push((id, memory.content));
-            }
-        }
+    fn rebuild(&mut self, ns: &str) -> usize {
+        let docs: Vec<(String, String)> = self
+            .source
+            .read_all_memories(ns)
+            .into_iter()
+            .filter(|m| is_indexable(&m.frontmatter))
+            .map(|m| (m.frontmatter.id().unwrap_or_default().to_owned(), m.content))
+            .collect();
         let mut index = Bm25Index::new();
         index.replace(&docs);
         let size = index.size();
-        self.indexes.insert(namespace_set_key(set), index);
+        self.indexes.insert(ns.to_owned(), index);
         size
     }
 }
 
 impl SearchBackend for LocalSearchBackend<'_> {
     fn reindex(&mut self, namespace: &str) -> usize {
-        let keys: Vec<String> = self.indexes.keys().cloned().collect();
-        for key in keys {
-            if key != namespace && key.split('\u{0}').any(|part| part == namespace) {
-                self.indexes.remove(&key);
-            }
-        }
-        self.rebuild(&[namespace.to_owned()])
+        self.rebuild(namespace)
     }
 
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome {
@@ -73,20 +63,15 @@ impl SearchBackend for LocalSearchBackend<'_> {
                 degraded_reason: None,
             });
         }
-        let set = match &query.namespaces {
-            Some(namespaces) => namespace_set(namespaces),
-            None => namespace_set(std::slice::from_ref(&query.namespace)),
-        };
-
-        let key = namespace_set_key(&set);
-        if !self.indexes.contains_key(&key) {
-            self.rebuild(&set);
+        let key = &query.namespace;
+        if !self.indexes.contains_key(key) {
+            self.rebuild(key);
         }
         // The lexical half is the floor. In Node a throw here is a failed
         // search rather than a degraded one, because nothing else can answer;
         // the Rust index holds no fallible step, so the arm has no reachable
         // error and the outcome is always `Ok`.
-        let Some(index) = self.indexes.get(&key) else {
+        let Some(index) = self.indexes.get(key) else {
             return SearchOutcome::Err {
                 error: "lexical search failed: index missing after a rebuild".to_owned(),
             };
@@ -256,103 +241,6 @@ mod tests {
         assert_eq!(backend.reindex("team"), 1);
         let outcome = backend.search(&SearchQuery::new("pipelines", "team", 5));
         assert_eq!(ids(&outcome), ["later"]);
-    }
-
-    fn namespace_set_query(text: &str) -> SearchQuery {
-        SearchQuery {
-            text: text.to_owned(),
-            namespace: "alpha".to_owned(),
-            namespaces: Some(vec!["alpha".to_owned(), "beta".to_owned()]),
-            limit: 5,
-        }
-    }
-
-    #[test]
-    fn a_multi_namespace_query_searches_one_lexical_index_over_the_union_corpus() {
-        let mut source = MapSource::new();
-        source.push(file(
-            "mine",
-            "the vault rotates its sealing key nightly",
-            "alpha",
-        ));
-        source.push(file(
-            "shared",
-            "the vault holds the sealing key for prod",
-            "beta",
-        ));
-        source.push(file(
-            "hers",
-            "the vault sealing key is on alice's laptop",
-            "gamma",
-        ));
-        let mut backend = LocalSearchBackend::new(&source);
-        let mut outcome_ids = ids(&backend.search(&namespace_set_query("sealing key")));
-        outcome_ids.sort();
-        assert_eq!(outcome_ids, ["mine", "shared"]);
-    }
-
-    #[test]
-    fn identical_content_scores_identically_in_a_multi_namespace_index() {
-        let mut source = MapSource::new();
-        source.push(file(
-            "mine",
-            "quokka sightings logged on the island",
-            "alpha",
-        ));
-        source.push(file(
-            "shared",
-            "quokka sightings logged on the island",
-            "beta",
-        ));
-        for index in 0..20 {
-            source.push(file(
-                &format!("filler-{index}"),
-                &format!("namespace note number {index} about deployments"),
-                "beta",
-            ));
-        }
-        let mut backend = LocalSearchBackend::new(&source);
-        let outcome = backend.search(&namespace_set_query("quokka"));
-        match outcome {
-            SearchOutcome::Ok(ok) => {
-                let mine = ok
-                    .lexical
-                    .iter()
-                    .find(|hit| hit.id == "mine")
-                    .map(|hit| hit.score);
-                let shared = ok
-                    .lexical
-                    .iter()
-                    .find(|hit| hit.id == "shared")
-                    .map(|hit| hit.score);
-                assert_eq!(
-                    mine, shared,
-                    "identical content scores identically across the union index"
-                );
-            }
-            SearchOutcome::Err { error } => panic!("search failed: {error}"),
-        }
-    }
-
-    #[test]
-    fn reindexing_one_namespace_refreshes_each_set_that_contains_it() {
-        let mut source = MapSource::new();
-        source.push(file("mine", "a note about pipelines", "alpha"));
-        let mut backend = LocalSearchBackend::new(&source);
-        assert_eq!(
-            ids(&backend.search(&namespace_set_query("pipelines"))).len(),
-            1
-        );
-
-        let mut grown = MapSource::new();
-        grown.push(file("mine", "a note about pipelines", "alpha"));
-        grown.push(file("shared", "a note about pipelines", "beta"));
-        let mut backend = LocalSearchBackend::new(&grown);
-        backend.reindex("beta");
-        assert_eq!(
-            ids(&backend.search(&namespace_set_query("pipelines"))).len(),
-            2
-        );
     }
 
     #[test]

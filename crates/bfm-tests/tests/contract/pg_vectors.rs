@@ -3,13 +3,11 @@
 //! baseline, revision bumps). Depends on the environment like
 //! `contract_pg_round_trip`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bfm_engine::store::port::{StateStore, StorageLike, StoreError};
+use bfm_engine::store::port::{StorageLike, StoreError};
 use bfm_engine::store::postgres::{Graphs, PostgresOptions, PostgresStore, open_postgres_storage};
-use bfm_engine::store::postgres_vectors::ensure_vector_schema;
 use bfm_engine::store::schema::CURRENT_VERSION;
 use bfm_engine::store::testing::seed_nodes;
 use bfm_engine::store::vectors::{AnyVectorStore, ScoredRow, SpaceHeader, VectorError, VectorRow};
@@ -51,7 +49,6 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
         open_postgres_storage(PostgresOptions {
             url: url.to_owned(),
             schema: Some(schema.to_owned()),
-            cache: None,
             pool_max: None,
         })
         .await,
@@ -59,8 +56,8 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
     )
 }
 
-async fn vectors(store: &PostgresStore) -> AnyVectorStore {
-    AnyVectorStore::Postgres(ok(ensure_vector_schema(store).await, "ensure"))
+fn vectors(store: &PostgresStore) -> AnyVectorStore {
+    store.storage().vectors()
 }
 
 async fn finish(url: &str, schema: &str, store: PostgresStore) {
@@ -106,15 +103,10 @@ async fn vectors_conform() {
     };
     let s = schema();
     let store = open(&url, &s).await;
-    let vecs = ok(ensure_vector_schema(&store).await, "ensure");
-    let state = store.state();
-    let rev = ok(state.revision().await, "revision");
-    conformance::vectors_upsert_search_and_forget(
-        &store.storage(),
-        &AnyVectorStore::Postgres(vecs),
-    )
-    .await;
-    assert_ne!(ok(state.revision().await, "revision"), rev);
+    let storage = store.storage();
+    let rev = ok(storage.revision().await, "revision");
+    conformance::vectors_upsert_search_and_forget(&storage, &vectors(&store)).await;
+    assert_ne!(ok(storage.revision().await, "revision"), rev);
     finish(&url, &s, store).await;
 }
 
@@ -151,7 +143,7 @@ async fn the_vector_revision_is_bumped_only_at_the_commit() {
     };
     let s = schema();
     let store = open(&url, &s).await;
-    let vecs = Arc::new(vectors(&store).await);
+    let vecs = vectors(&store);
     let a = admin(&url).await;
     let rev = || async {
         a.query_one(
@@ -167,37 +159,34 @@ async fn the_vector_revision_is_bumped_only_at_the_commit() {
     let probe = admin(&url).await;
     let lock_sql = format!("select vector_revision from {s}.schema_version for update nowait");
     let space = header("m@2", "m", 2);
+    let storage = store.storage();
     let free = ok(
-        store
-            .state()
-            .with_lock_result("vectors-test", || {
-                let vecs = Arc::clone(&vecs);
-                let space = space.clone();
-                async move {
+        storage
+            .with_lock(
+                "vectors-test",
+                Box::pin(async {
                     for id in ["t1", "t2"] {
                         vecs.upsert(&space, vec![row("m@2", id, &[1.0, 0.0])])
                             .await?;
                     }
                     Ok(probe.query(&lock_sql, &[]).await.is_ok())
-                }
-            })
+                }),
+            )
             .await,
         "commit",
     );
     assert!(free, "the revision row must not be held before the commit");
     assert_eq!(rev().await, r0 + 1, "one bump per committing transaction");
 
-    let rolled = store
-        .state()
-        .with_lock_result("vectors-test", || {
-            let vecs = Arc::clone(&vecs);
-            let space = space.clone();
-            async move {
+    let rolled = storage
+        .with_lock(
+            "vectors-test",
+            Box::pin(async {
                 vecs.upsert(&space, vec![row("m@2", "t3", &[1.0, 0.0])])
                     .await?;
                 Err::<(), _>(StoreError::message("rolled back"))
-            }
-        })
+            }),
+        )
         .await;
     assert!(rolled.is_err());
     assert_eq!(rev().await, r0 + 1, "a rollback leaves the revision alone");
@@ -211,7 +200,7 @@ async fn a_space_never_changes_once_created() {
     };
     let s = schema();
     let store = open(&url, &s).await;
-    let vecs = vectors(&store).await;
+    let vecs = vectors(&store);
     seed_nodes(&store.storage(), &["a", "b"]).await;
     let made = header("shared", "first-model", 2);
     ok(
@@ -267,7 +256,7 @@ async fn a_vector_no_space_can_rank_is_refused_before_any_statement() {
     };
     let s = schema();
     let store = open(&url, &s).await;
-    let vecs = vectors(&store).await;
+    let vecs = vectors(&store);
     let space = header("m@2", "m", 2);
     ok(store.close().await, "close");
 
@@ -306,7 +295,7 @@ async fn a_node_vector_needs_its_node_and_goes_with_it() {
     };
     let s = schema();
     let store = open(&url, &s).await;
-    let vecs = vectors(&store).await;
+    let vecs = vectors(&store);
     let storage = store.storage();
     let space = header("m@2", "m", 2);
     let _ = ok(
@@ -372,7 +361,7 @@ async fn two_graphs_hold_one_space_id_at_different_widths() {
     let store = open(&url, &s).await;
     let graphs = Graphs::new(store.clone());
     let other = ok(graphs.create_graph("other").await, "create");
-    let (here, there) = (vectors(&store).await, vectors(&other).await);
+    let (here, there) = (vectors(&store), vectors(&other));
     seed_nodes(&store.storage(), &["n1"]).await;
     seed_nodes(&other.storage(), &["n1", "n2"]).await;
 

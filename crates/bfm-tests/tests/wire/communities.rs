@@ -18,11 +18,10 @@ use serde_json::{Value, json};
 
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("communities-");
-    extra["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     extra["database_url"] = Value::String(dir.database_url());
     extra["embedding_driver"] = json!("none");
     extra["listen_address"] = json!("127.0.0.1");
-    let cfg = parse_config(&extra, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {
@@ -452,9 +451,8 @@ async fn community_routes_enforce_per_graph_scopes() {
 #[tokio::test]
 async fn community_quotas_and_cooperative_cancellation() {
     let dir = temp_dir("communities-quota-");
-    let raw = json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e:?}"));
+    let raw = json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));

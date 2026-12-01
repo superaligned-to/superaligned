@@ -1,5 +1,4 @@
 use super::*;
-use crate::store::port::StateStore as _;
 
 #[test]
 fn uri_encoding_matches_the_node_vectors() {
@@ -213,27 +212,6 @@ fn sslrootcert_is_split_out_of_both_dsn_forms() {
 }
 
 #[test]
-fn a_cached_entry_must_belong_to_this_record() {
-    let locator = "postgres:identity:one";
-    let good = format!(
-        r#"{{"locator":"{locator}","frontmatter":{{"id":"one","namespace":"default"}},"content":"body"}}"#
-    );
-    let parsed = parse_cached_file(&good, locator, "one").unwrap_or_else(|| panic!("valid"));
-    assert_eq!(parsed.content, "body");
-    assert_eq!(parsed.frontmatter.id(), Some("one"));
-
-    let wrong_locator = good.replace("identity", "other");
-    assert!(parse_cached_file(&wrong_locator, locator, "one").is_none());
-    assert!(parse_cached_file(&good, locator, "two").is_none());
-    let missing_frontmatter = r#"{"locator":"postgres:identity:one","content":"body"}"#;
-    assert!(parse_cached_file(missing_frontmatter, locator, "one").is_none());
-    let frontmatter_not_an_object =
-        r#"{"locator":"postgres:identity:one","frontmatter":"x","content":"body"}"#;
-    assert!(parse_cached_file(frontmatter_not_an_object, locator, "one").is_none());
-    assert!(parse_cached_file("not json", locator, "one").is_none());
-}
-
-#[test]
 fn a_closed_store_reports_the_database_error_class() {
     let error = closed_error();
     assert_eq!(error.to_string(), "Database storage operation failed");
@@ -251,7 +229,6 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
         open_postgres_storage(PostgresOptions {
             url: url.clone(),
             schema: Some(schema.clone()),
-            cache: None,
             pool_max: None,
         })
         .await
@@ -261,24 +238,28 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
     let holder = {
         let store = Arc::clone(&store);
         tokio::spawn(async move {
-            store
-                .state()
-                .with_lock("state/pending/k.json", || async move {
-                    let _ = entered.send(());
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    detached(async {
-                        store
-                            .backend()
-                            .work_client()
-                            .await
-                            .unwrap_or_else(|err| panic!("{err}"))
-                            .client()
-                            .query_one("select 1", &[])
-                            .await
-                            .unwrap_or_else(|err| panic!("{err}"));
-                    })
-                    .await;
-                })
+            let st = store.storage();
+            let _ = st
+                .with_lock(
+                    "k",
+                    Box::pin(async {
+                        let _ = entered.send(());
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        detached(async {
+                            store
+                                .backend()
+                                .work_client()
+                                .await
+                                .unwrap_or_else(|err| panic!("{err}"))
+                                .client()
+                                .query_one("select 1", &[])
+                                .await
+                                .unwrap_or_else(|err| panic!("{err}"));
+                        })
+                        .await;
+                        Ok(())
+                    }),
+                )
                 .await;
         })
     };
@@ -287,10 +268,8 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
         .map(|_| {
             let store = Arc::clone(&store);
             tokio::spawn(async move {
-                store
-                    .state()
-                    .with_lock("state/pending/k.json", || async {})
-                    .await;
+                let st = store.storage();
+                let _ = st.with_lock("k", Box::pin(async { Ok(()) })).await;
             })
         })
         .collect();
@@ -316,7 +295,6 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
     let store = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await
@@ -330,12 +308,15 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
         );
     }
     let ran = std::sync::atomic::AtomicBool::new(false);
-    let out: Result<(), StoreError> = store
-        .state()
-        .with_lock("settings/main", || async {
-            ran.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        })
+    let st = store.storage();
+    let out: Result<(), StoreError> = st
+        .with_lock(
+            "settings/main",
+            Box::pin(async {
+                ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }),
+        )
         .await;
     let err = out
         .err()
@@ -343,9 +324,8 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
     assert!(err.is_busy(), "{err}");
     assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
     drop(held);
-    let again: Result<u8, StoreError> = store
-        .state()
-        .with_lock("settings/main", || async { Ok(1) })
+    let again: Result<u8, StoreError> = st
+        .with_lock("settings/main", Box::pin(async { Ok(1) }))
         .await;
     assert_eq!(again.ok(), Some(1));
     store.close().await.unwrap_or_else(|err| panic!("{err}"));
@@ -356,7 +336,6 @@ async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
     open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
-        cache: None,
         pool_max: None,
     })
     .await
@@ -364,68 +343,74 @@ async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
 }
 
 #[tokio::test]
-async fn seek_and_tail_reads_match_a_full_scan() {
+async fn an_idempotency_body_is_kept_per_fingerprint_and_replaced() {
     let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL seek test skipped: BFM_TEST_DATABASE_URL is unset");
+        eprintln!("PostgreSQL idempotency test skipped: BFM_TEST_DATABASE_URL is unset");
         return;
     };
-    let schema = format!("test_seek_{}", uuid::Uuid::new_v4().simple());
+    let schema = format!("test_idem_{}", uuid::Uuid::new_v4().simple());
     let store = pg_test_store(&url, &schema).await;
-    let state = store.state();
-    let key = "team/stamped.jsonl";
-    let head: String = (0..10).map(|n| format!("{{\"at\":{n}}}\n")).collect();
-    state
-        .write(key, &head)
+    let st = store.storage();
+    let fp = "team\u{0}batch\u{0}k1";
+    assert_eq!(st.idem_get(fp).await.ok(), Some(None));
+    st.idem_put(fp, "{\"a\":1}")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    for n in 10..3000 {
-        state
-            .append(
-                key,
-                &format!("{{\"at\":{n},\"pad\":\"{}\"}}\n", "x".repeat(40)),
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    let full = state
-        .read(key)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_default();
-
-    let (lo, hi) = state
-        .stream_bounds(key)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("bounds"));
-    assert_eq!(lo, 0);
-    assert_eq!(hi, 2990);
-    let page = state
-        .stream_seek(key, 0, 5)
+    st.idem_put(fp, "{\"a\":2}")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(page.first().map(|p| p.0), Some(0));
-    assert!(page[0].1.starts_with("{\"at\":0}"));
-    assert_eq!(page.len(), 5);
-    assert!(
-        state
-            .stream_bounds("team/missing.jsonl")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .is_none()
+    assert_eq!(
+        st.idem_get(fp).await.ok(),
+        Some(Some("{\"a\":2}".to_owned()))
     );
+    assert_eq!(st.idem_get("team\u{0}batch\u{0}k2").await.ok(), Some(None));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
 
-    for want in [1usize, 100, 4_000, 60_000, 10_000_000] {
-        let tail = state
-            .read_tail(key, want)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("tail"));
-        assert!(full.ends_with(&tail.text), "tail {want} is a suffix");
-        assert_eq!(tail.from_start, tail.text == full, "tail {want}");
-        assert_eq!(tail.text.len(), want.min(full.len()), "tail {want} length");
-    }
-
+#[tokio::test]
+async fn a_version_10_schema_is_upgraded_in_place() {
+    let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL upgrade test skipped: BFM_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_upgrade_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let probe = "select to_regclass('idempotency') is not null, to_regclass('documents') is not null, to_regclass('stream_entries') is not null, (select version from schema_version)";
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .batch_execute(
+            "drop table idempotency; \
+             create table documents (key text primary key, body bytea not null); \
+             create table stream_entries (sequence bigint generated always as identity primary key, key text not null, body bytea not null); \
+             update schema_version set version = 10",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let store = pg_test_store(&url, &schema).await;
+    let row = store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .query_one(probe, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (
+            row.get::<_, bool>(0),
+            row.get::<_, bool>(1),
+            row.get::<_, bool>(2),
+            row.get::<_, i32>(3)
+        ),
+        (true, false, false, crate::store::schema::CURRENT_VERSION)
+    );
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
@@ -439,7 +424,6 @@ async fn the_default_schema_is_bfm() {
     let fresh = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: None,
-        cache: None,
         pool_max: None,
     })
     .await
@@ -459,7 +443,6 @@ async fn schema_version_reports_current_stale_and_closed() {
     let store = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: Some(schema.clone()),
-        cache: None,
         pool_max: None,
     })
     .await

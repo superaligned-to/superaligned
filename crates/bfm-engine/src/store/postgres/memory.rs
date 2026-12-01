@@ -8,10 +8,7 @@ use tokio_postgres::types::ToSql;
 
 use super::derive::Scope;
 use super::record::{COUNTER_COLUMNS, Counters, NODE_COLUMNS, RECORDS, file_of, node_of, split};
-use super::{
-    Backend, EPOCH_ISO, encode_uri_component, file_json, namespace_of, parse_cached_file,
-    store_error,
-};
+use super::{Backend, EPOCH_ISO, namespace_of, store_error};
 use crate::store::port::{MemoryPatch, StoreError};
 
 const SELECT_COUNTERS: &str = "select access_count, last_accessed, recurrence_count, first_seen, last_seen from node_counters where node_id = $1";
@@ -46,50 +43,6 @@ impl Backend {
 
     pub(super) async fn read_id(&self, id: &str) -> Result<Option<MemoryFile>, StoreError> {
         Ok(self.records(" and id = $1", &[&id]).await?.pop())
-    }
-
-    /// `cachedMemory`: the revision that wrote the open version is the
-    /// coherence key, the cache holds the serialized record, and a cache
-    /// problem never replaces the read. The counters are read fresh, because
-    /// bumping one writes no version.
-    pub(super) async fn cached_memory(&self, id: &str) -> Result<Option<MemoryFile>, StoreError> {
-        let Some(cache) = &self.cache else {
-            return self.read_id(id).await;
-        };
-        if self.in_transaction() {
-            return self.read_id(id).await;
-        }
-        let sql =
-            format!("select revision_from::text, {COUNTER_COLUMNS} from {RECORDS} and id = $1");
-        let rows = self
-            .work_client()
-            .await?
-            .client()
-            .query(&sql, &[&id])
-            .await
-            .map_err(store_error)?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
-        let version: String = row.get(0);
-        let key = format!(
-            "memory:{}:{}:{}:{}",
-            self.identity,
-            self.graph,
-            version,
-            encode_uri_component(id)
-        );
-        if let Some(value) = cache.get(&key).await
-            && let Some(mut parsed) = parse_cached_file(&value, &self.locator_for(id), id)
-        {
-            Counters::of(row, 1).apply(&mut parsed.frontmatter);
-            return Ok(Some(parsed));
-        }
-        let result = self.read_id(id).await?;
-        if let Some(file) = &result {
-            cache.set(&key, &file_json(file)).await;
-        }
-        Ok(result)
     }
 
     pub(super) async fn record_for_update(

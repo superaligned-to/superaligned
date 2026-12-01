@@ -1,7 +1,6 @@
 //! One memory service per graph of an installation, opened on first use.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::core::access::{
@@ -13,10 +12,7 @@ use crate::core::ontology::{
     compile_ontology,
 };
 use crate::store::postgres::{Graph, Graphs, PostgresStorage};
-use crate::store::postgres_vectors::ensure_vector_schema;
-use crate::store::registry::{AnyStateStore, StateBinding, bind_state_store};
 use crate::store::schema::DEFAULT_GRAPH;
-use crate::store::vectors::AnyVectorStore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -38,28 +34,21 @@ pub struct OntologyImportOutcome {
     pub edge_types: usize,
 }
 
-struct Open {
-    svc: Arc<MemoryService<PostgresStorage>>,
-    _root: Option<StateBinding>,
-}
-
 /// The services of one installation, one per graph, sharing one projection
 /// memory budget and a compiled ontology cache keyed by `(ontology_graph, revision)`.
 /// `default` runs on the dependencies given at construction; every other graph
-/// runs on a copy of them with its own storage and its own state root,
-/// `<data_dir>/graphs/<name>`, bound to that graph's schema.
+/// runs on a copy of them with its own storage.
 pub struct GraphServices {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
-    open: std::sync::Mutex<HashMap<String, Open>>,
+    open: std::sync::Mutex<HashMap<String, Arc<MemoryService<PostgresStorage>>>>,
     opening: Mutex<()>,
     ontology_cache: SharedOntologyCache,
 }
 
 impl GraphServices {
-    /// `deps` are the `default` graph's: its storage, and a `data_dir` the
-    /// caller has bound to that graph's state store.
+    /// `deps` are the `default` graph's.
     #[must_use]
     pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
         let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
@@ -175,8 +164,6 @@ impl GraphServices {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(g, _), _| g != name);
-        let graph_dir = Path::new(&self.deps.cfg.data_dir).join("graphs").join(name);
-        crate::service::embeddings::vector_store::evict_vector_stores(&graph_dir);
         let dropped = self.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
@@ -394,21 +381,12 @@ impl GraphServices {
             .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
         let mut deps = self.deps.clone();
         deps.ontology_cache = Some(Arc::clone(&self.ontology_cache));
-        let mut root = None;
         if name != DEFAULT_GRAPH {
             let store = self
                 .graphs
                 .open_graph(name)
                 .await?
                 .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
-            let vectors = ensure_vector_schema(&store).await?;
-            let dir = Path::new(&deps.cfg.data_dir).join("graphs").join(name);
-            root = Some(bind_state_store(
-                &dir,
-                AnyStateStore::Postgres(store.state()),
-                Some(AnyVectorStore::Postgres(vectors)),
-            ));
-            deps.cfg.data_dir = dir.to_string_lossy().into_owned();
             deps.storage = Arc::new(store.storage());
         }
         deps.ontology = match &meta.ontology_ref {
@@ -435,13 +413,7 @@ impl GraphServices {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                name.to_owned(),
-                Open {
-                    svc: Arc::clone(&svc),
-                    _root: root,
-                },
-            );
+            .insert(name.to_owned(), Arc::clone(&svc));
         Ok(svc)
     }
 
@@ -450,7 +422,7 @@ impl GraphServices {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(name)
-            .map(|open| Arc::clone(&open.svc))
+            .map(Arc::clone)
     }
 }
 
@@ -458,8 +430,7 @@ impl GraphServices {
 mod tests {
     use crate::core::compat::Env;
     use crate::core::types::{MemoryFrontmatter, MemoryWrite};
-    use crate::store::port::{StateStore, StorageLike};
-    use crate::store::registry::write_state_file;
+    use crate::store::port::StorageLike;
     use crate::store::testing::TempDir;
 
     use super::*;
@@ -485,9 +456,8 @@ mod tests {
             .create_graph(&name)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let raw = serde_json::json!({"data_dir": dir.path(), "projection_memory_mb": megabytes});
-        let cfg =
-            parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+        let raw = serde_json::json!({"projection_memory_mb": megabytes});
+        let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
         let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
         let services = GraphServices::new(Arc::clone(&graphs), deps);
         (graphs, name, services)
@@ -499,20 +469,18 @@ mod tests {
 
     async fn read(svc: &MemoryService<PostgresStorage>) -> Arc<Projection> {
         svc.projections
-            .get(svc.storage(), svc.data_dir(), &["team".to_owned()])
+            .get(svc.storage(), "team")
             .await
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[tokio::test]
-    async fn a_graph_gets_one_service_on_its_own_storage_and_state_root() {
+    async fn a_graph_gets_one_service_on_its_own_storage() {
         let dir = temp_dir("memory-graph-services-");
         let (graphs, name, services) = open(&dir, 4096).await;
         let default = service(&services, DEFAULT_GRAPH).await;
         let named = service(&services, &name).await;
         assert!(Arc::ptr_eq(&named, &service(&services, &name).await));
-        assert_eq!(default.data_dir(), dir.path());
-        assert_eq!(named.data_dir(), dir.path().join("graphs").join(&name));
         assert_eq!(
             services.get("absent").await.err(),
             Some(Fault::not_found("graph absent does not exist"))
@@ -525,26 +493,6 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read(&named).await.bm25.size(), 1);
         assert_eq!(read(&default).await.bm25.size(), 0);
-
-        write_state_file(&named.data_dir().join("state").join("probe.json"), "{}")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let store = graphs
-            .open_graph(&name)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("the catalog lists {name}"));
-        assert_eq!(
-            store.state().read("state/probe.json").await.ok().flatten(),
-            Some("{}".to_owned())
-        );
-        let outer = dir.store().state();
-        for key in [
-            "state/probe.json".to_owned(),
-            format!("graphs/{name}/state/probe.json"),
-        ] {
-            assert_eq!(outer.read(&key).await.ok().flatten(), None, "{key}");
-        }
 
         drop(services);
         graphs
@@ -589,10 +537,12 @@ mod tests {
         let (_graphs, name, services) = open(&dir, 64).await;
         let default = service(&services, DEFAULT_GRAPH).await;
         let named = service(&services, &name).await;
-        let named_dir = named.data_dir().to_path_buf();
         let space = crate::service::embeddings::make_space("stub", 3.0, None)
             .unwrap_or_else(|e| panic!("{e}"));
-        let vs = crate::service::embeddings::vector_store::vector_store_for(&named_dir, &space);
+        let vs = crate::service::embeddings::vector_store::VectorStore::open(
+            named.storage().vectors(),
+            &space,
+        );
 
         assert!(
             services.drop_graph(DEFAULT_GRAPH).await.is_err(),
@@ -611,29 +561,12 @@ mod tests {
         );
 
         assert!(
-            crate::store::registry::state_store_at(&named_dir).is_err(),
-            "dropped graph root must not resolve to default"
-        );
-        assert!(
-            crate::store::registry::write_state_file(&named_dir.join("leak.txt"), "oops")
-                .await
-                .is_err(),
-            "in-flight write against held named.data_dir() must error instead of writing to default"
-        );
-        assert!(
             vs.search(&[1.0, 0.0, 0.0], 5).await.is_err(),
             "held VectorStore for dropped graph must error instead of touching default"
         );
         assert!(
-            crate::store::registry::read_state(
-                &default
-                    .data_dir()
-                    .join("graphs")
-                    .join(&name)
-                    .join("leak.txt")
-            )
-            .await
-            .is_err()
+            default.storage().vectors().layout().await.is_ok(),
+            "default graph vectors stay reachable"
         );
     }
 }

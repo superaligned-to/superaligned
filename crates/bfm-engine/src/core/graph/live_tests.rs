@@ -39,8 +39,7 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
     a.links.push(("bad-kind".to_owned(), "b".to_owned()));
     let mut b = make("b", "team");
     b.superseded_by = Some("a".to_owned());
-    let c = make("c", "other");
-    let key = ["team".to_owned(), "other".to_owned()];
+    let c = make("c", "team");
     let all = &[a, b, c];
     for roles in [
         &[
@@ -51,9 +50,9 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
         &[],
     ] {
         let vocab = vocab(roles);
-        let mut live = LiveGraph::build(all.iter().take(2), &key, None, &vocab);
+        let mut live = LiveGraph::build(all.iter().take(2), None, &vocab);
         assert!(live.patch(&["c".to_owned()], vec![all[2].clone()]));
-        let facts = live_facts(all, &key);
+        let facts = live_facts(all, "team");
         assert_eq!(*live.view(), facts_view(&facts, None, &vocab));
 
         let view = live.view();
@@ -69,10 +68,6 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
             1
         );
         assert!(edges.iter().all(|edge| edge.kind != "bad-kind"));
-        assert!(
-            !view.adjacency.contains_key("c")
-                || view.adjacency["c"].iter().all(|e| e.kind != "disputes")
-        );
         let disputes = edges.iter().filter(|e| e.kind == "disputes");
         if roles.is_empty() {
             assert_eq!(view.thread_kind, None);
@@ -86,9 +81,11 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
             assert_eq!(view.thread_kind.as_deref(), Some("nearby"));
             assert!(pairs.contains(&("names", "entity:acme")));
             assert!(pairs.contains(&("nearby", "b")));
-            assert!(disputes.clone().all(|e| e.bidirectional == (e.to == "b")
-                && e.is_timeless()
-                && e.weight_of() == 0.25));
+            assert!(
+                disputes
+                    .clone()
+                    .all(|e| e.bidirectional && e.is_timeless() && e.weight_of() == 0.25)
+            );
         }
         assert_eq!(disputes.count(), 2);
     }
@@ -115,14 +112,13 @@ const ENTITIES: [&str; 6] = [
     "svc",
     "person:ann ",
 ];
-const NAMESPACES: [&str; 3] = ["team", "scratch:me", "other"];
 const RELATIONS: [&str; 3] = ["depends_on", "owned_by", "unmapped"];
 
 fn fact(r: &mut Rng, id: &str) -> GraphFacts {
     let pick = |r: &mut Rng, n: usize| format!("mem-{:03}", r.next(n));
     GraphFacts {
         id: id.to_owned(),
-        namespace: NAMESPACES[r.next(3)].to_owned(),
+        namespace: "team".to_owned(),
         created_ms: [None, Some(1.0), Some(2.0), Some(3.0)][r.next(4)],
         indexable: r.next(5) != 0,
         valid_at: None,
@@ -159,14 +155,14 @@ fn defs() -> Vocabulary {
     )
 }
 
-fn full(all: &BTreeMap<String, GraphFacts>, key: &[String], vocab: &Vocabulary) -> GraphView {
+fn full(all: &BTreeMap<String, GraphFacts>, ns: &str, vocab: &Vocabulary) -> GraphView {
     let facts: Vec<GraphFacts> = all.values().cloned().collect();
-    facts_view(&live_facts(&facts, key), None, vocab)
+    facts_view(&live_facts(&facts, ns), None, vocab)
 }
 
-fn live(all: &BTreeMap<String, GraphFacts>, key: &[String]) -> Vec<GraphFacts> {
+fn live(all: &BTreeMap<String, GraphFacts>, ns: &str) -> Vec<GraphFacts> {
     let facts: Vec<GraphFacts> = all.values().cloned().collect();
-    live_facts(&facts, key).into_iter().cloned().collect()
+    live_facts(&facts, ns).into_iter().cloned().collect()
 }
 
 fn make(r: &mut Rng, id: &str, rel: bool) -> GraphFacts {
@@ -177,14 +173,14 @@ fn make(r: &mut Rng, id: &str, rel: bool) -> GraphFacts {
 fn check(rel: bool, defs: &Vocabulary) {
     for seed in [1u64, 7, 42, 1234] {
         let mut r = Rng(seed);
-        let key = vec!["scratch:me".to_owned(), "team".to_owned()];
+        let key = "team";
         let mut all: BTreeMap<String, GraphFacts> = BTreeMap::new();
         for i in 0..30 {
             let id = format!("mem-{i:03}");
             all.insert(id.clone(), make(&mut r, &id, rel));
         }
-        let mut g = LiveGraph::build(live(&all, &key).iter(), &key, None, defs);
-        assert_eq!(*g.view(), full(&all, &key, defs), "seed {seed} build");
+        let mut g = LiveGraph::build(live(&all, key).iter(), None, defs);
+        assert_eq!(*g.view(), full(&all, key, defs), "seed {seed} build");
         for step in 0..150 {
             let mut changed = Vec::new();
             for _ in 0..1 + r.next(3) {
@@ -199,16 +195,16 @@ fn check(rel: bool, defs: &Vocabulary) {
             }
             changed.sort();
             changed.dedup();
-            let lives = live(&all, &key);
+            let lives = live(&all, key);
             let fresh: Vec<GraphFacts> = lives
                 .iter()
                 .filter(|f| changed.contains(&f.id))
                 .cloned()
                 .collect();
             if !g.patch(&changed, fresh) {
-                g = LiveGraph::build(lives.iter(), &key, None, defs);
+                g = LiveGraph::build(lives.iter(), None, defs);
             }
-            assert_eq!(*g.view(), full(&all, &key, defs), "seed {seed} step {step}");
+            assert_eq!(*g.view(), full(&all, key, defs), "seed {seed} step {step}");
         }
     }
 }
@@ -247,14 +243,13 @@ fn a_custom_vocabulary_types_entity_nodes_in_the_live_view_as_in_a_full_build() 
     };
     let vocab = extended(&[], &[("module", false)], &[]);
     let id = entity_node_id("module:auth", None);
-    let key = vec!["team".to_owned()];
-    let live = LiveGraph::build([&f], &key, None, &vocab);
+    let live = LiveGraph::build([&f], None, &vocab);
     let built = crate::core::graph::build::assemble(std::slice::from_ref(&f), None, &vocab);
     let want = Some("module".to_owned());
     assert_eq!(live.view().nodes[&id].subtype, want);
     assert_eq!(built.nodes[&id].subtype, want);
     assert_eq!(
-        LiveGraph::build([&f], &key, None, &defaults()).view().nodes[&id].subtype,
+        LiveGraph::build([&f], None, &defaults()).view().nodes[&id].subtype,
         None
     );
 }

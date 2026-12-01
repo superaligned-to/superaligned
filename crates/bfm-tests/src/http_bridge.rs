@@ -65,11 +65,10 @@ impl Backend for Stub {
 #[must_use]
 pub fn server_cfg() -> ServerCfg {
     let raw = obj(vec![
-        ("data_dir", s("/tmp/memory-http-bridge")),
         ("auth_mode", s("tokens")),
         ("public_url", s("http://memory.test:8787")),
     ]);
-    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|err| panic!("{err:?}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|err| panic!("{err:?}"));
     ServerCfg {
         policy: guard_policy_for(&cfg),
     }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
-use crate::core::content_hash::compute_hash;
+use crate::core::content_hash::{compute_hash, sha256_hex};
 use crate::core::graph::types::{Edge, Node};
 use crate::core::importance::score_importance_in;
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, compile_ontology};
@@ -19,11 +19,7 @@ use crate::core::write_envelope::{
     ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
     sealed_to_memory_write,
 };
-use crate::store::idempotency::{
-    read_fingerprint_payload, record_fingerprint_payload, write_lock_path,
-};
 use crate::store::port::{MemoryPatch, StorageLike, StoreError};
-use crate::store::registry::with_state_lock_result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -298,25 +294,30 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .filter(|k| !k.is_empty())
             .map(|k| format!("{namespace}\u{0}batch\u{0}{k}"));
 
-        let lock = write_lock_path(&self.data_dir, &namespace);
+        let lock = format!("write:{}", sha256_hex(&namespace));
         let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
 
-        let tx_outcome = with_state_lock_result(&lock, || async {
-            match self
-                .execute_batch_tx(req, &namespace, &actor, &policy, fingerprint.as_deref())
-                .await
-            {
-                Ok(outcome) => Ok(outcome),
-                Err(fault) => {
-                    let msg = fault.to_string();
-                    if let Ok(mut guard) = held_fault.lock() {
-                        *guard = Some(fault);
+        let tx_outcome = self
+            .storage
+            .with_lock(
+                &lock,
+                Box::pin(async {
+                    match self
+                        .execute_batch_tx(req, &namespace, &actor, &policy, fingerprint.as_deref())
+                        .await
+                    {
+                        Ok(outcome) => Ok(outcome),
+                        Err(fault) => {
+                            let msg = fault.to_string();
+                            if let Ok(mut guard) = held_fault.lock() {
+                                *guard = Some(fault);
+                            }
+                            Err(StoreError::message(msg))
+                        }
                     }
-                    Err(StoreError::message(msg))
-                }
-            }
-        })
-        .await;
+                }),
+            )
+            .await;
 
         let (mut outcome, changed) = match tx_outcome {
             Ok(pair) => pair,
@@ -340,7 +341,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if let Some(fp) = &fingerprint
             && let Ok(payload) = serde_json::to_string(&outcome)
         {
-            let _ = record_fingerprint_payload(&self.data_dir, fp, &payload).await;
+            let _ = self.storage.idem_put(fp, &payload).await;
         }
 
         if changed {
@@ -377,7 +378,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         fingerprint: Option<&str>,
     ) -> Result<(ApplyOutcome, bool), Fault> {
         if let Some(fp) = fingerprint
-            && let Some(raw) = read_fingerprint_payload(&self.data_dir, fp).await?
+            && let Some(raw) = self.storage.idem_get(fp).await?
         {
             if let Ok(mut cached) = serde_json::from_str::<ApplyOutcome>(&raw) {
                 cached.idempotent_replay = true;
@@ -492,7 +493,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                                 "links[{i}].targetId names the memory itself"
                             )));
                         }
-                        self.link_target(i, link, &[namespace.to_owned()]).await?;
+                        self.link_target(i, link, namespace).await?;
                     }
                     let (_, changed) = self.append_links(&links_op.target_id, &parsed).await?;
                     if changed {
@@ -742,7 +743,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if let Some(fp) = fingerprint {
             let payload =
                 serde_json::to_string(&outcome).map_err(|e| Fault::internal(e.to_string()))?;
-            record_fingerprint_payload(&self.data_dir, fp, &payload).await?;
+            self.storage.idem_put(fp, &payload).await?;
         }
 
         Ok((outcome, any_changed))
@@ -799,8 +800,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .as_deref()
             .or(batch_session)
             .unwrap_or("direct");
-        let namespaces = [namespace.to_owned()];
-
         let sources = match &op.sources {
             Some(raw) => Some(parse_sources(raw, session_key, &at)?),
             None => None,
@@ -810,7 +809,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             None => Vec::new(),
         };
         for (i, link) in links.iter().enumerate() {
-            self.link_target(i, link, &namespaces).await?;
+            self.link_target(i, link, namespace).await?;
         }
 
         let importance = score_importance_in(

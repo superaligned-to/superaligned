@@ -82,7 +82,6 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
             let dir = temp_dir("memory-recall-budget-wire-");
             let config = serde_json::from_str::<Value>(
                 &json!({
-                    "data_dir": dir.path(),
                     "database_url": dir.database_url(),
                     "embedding_driver": "none",
                     "listen_address": "127.0.0.1"
@@ -90,8 +89,7 @@ fn recall_semantic_budget_validation_over_http_and_mcp() {
                 .to_string(),
             )
             .expect("parse wire test configuration");
-            let cfg = parse_config(&config, &Env::new(), "/home/test")
-                .expect("validate wire test configuration");
+            let cfg = parse_config(&config, &Env::new()).expect("validate wire test configuration");
             let live = boot(
                 cfg,
                 BootOpts {
@@ -232,7 +230,6 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
         let dir = temp_dir("memory-budget-propagation-");
         let config = serde_json::from_str::<Value>(
             &json!({
-                "data_dir": dir.path(),
                     "database_url": dir.database_url(),
                 "embedding_driver": "openai-compatible",
                 "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
@@ -245,7 +242,7 @@ fn recall_semantic_budget_reaches_embedding_over_http_and_mcp() {
             .to_string(),
         )
         .expect("parse propagation configuration");
-        let cfg = parse_config(&config, &Env::new(), "/home/test")
+        let cfg = parse_config(&config, &Env::new())
             .expect("validate propagation configuration");
         let live = boot(
             cfg,

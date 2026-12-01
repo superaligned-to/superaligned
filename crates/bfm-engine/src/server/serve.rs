@@ -357,7 +357,6 @@ mod tests {
         let cfg = crate::service::config::parse_config(
             &Value::Object(Map::new()),
             &crate::core::compat::Env::new(),
-            "/home/test",
         )?;
         let server = Arc::new(Server::new(
             crate::server::LocalAuth::new(),

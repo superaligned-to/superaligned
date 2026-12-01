@@ -1,7 +1,7 @@
 //! The graph, namespace and alias vectors for the recall pipeline.
 //!
 //! Each asserts the same result with and without the graph where the claim is
-//! about traversal, and namespace cases assert selection across namespaces.
+//! about traversal, and namespace cases assert other namespaces stay out.
 
 use super::fixtures::*;
 use super::*;
@@ -24,7 +24,6 @@ fn traversal_reaches_a_record_sharing_no_words_with_the_question() {
             &[("entityRef", "svc-checkout".into())],
         ),
     ]);
-    let namespaces = vec!["team".to_owned()];
     let ask = RecallRequest::new("which port does checkout listen on", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
@@ -38,7 +37,7 @@ fn traversal_reaches_a_record_sharing_no_words_with_the_question() {
         "search found it unaided, so this proves nothing about traversal"
     );
 
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let with_graph = match run_full(
         &source,
         &ask,
@@ -78,8 +77,7 @@ fn a_superseded_neighbour_is_hidden_now_and_reachable_as_of_its_own_window() {
             ],
         ),
     ]);
-    let namespaces = vec!["team".to_owned()];
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let ask = RecallRequest::new("which port does checkout listen on", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
@@ -133,8 +131,7 @@ fn zero_hops_or_a_zero_beam_turns_expansion_off_entirely() {
             &[("entityRef", "svc-checkout".into())],
         ),
     ]);
-    let namespaces = vec!["team".to_owned()];
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let ask = RecallRequest::new("which port does checkout listen on", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
@@ -181,8 +178,7 @@ fn expansion_is_deterministic_against_an_unchanged_corpus() {
         ));
     }
     let source = source_of(&files);
-    let namespaces = vec!["team".to_owned()];
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let ask = RecallRequest::new("checkout service", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
@@ -224,8 +220,7 @@ fn expansion_respects_the_token_budget_rather_than_overflowing_it() {
         ));
     }
     let source = source_of(&files);
-    let namespaces = vec!["team".to_owned()];
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let result = match run_full(
         &source,
         &RecallRequest::new("checkout", "team")
@@ -263,11 +258,10 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
         ),
     ];
     let source = source_of(&files);
-    let namespaces = vec!["team".to_owned()];
     let ask = RecallRequest::new("which port does checkout listen on", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
-    let view = graph_view_for(&source, &namespaces);
+    let view = graph_view_for(&source, "team");
     let before = match run_full(
         &source,
         &ask,
@@ -303,58 +297,6 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
         !ids(&stale).contains(&"doomed".to_owned()),
         "an archived record reached the caller, so the read-path filter is broken too"
     );
-}
-
-#[test]
-fn a_namespace_set_recall_reads_selected_namespaces_and_excludes_others() {
-    let source = source_of(&[
-        mem(
-            "project-notes",
-            "acme signed the enterprise contract in march",
-            "project-notes",
-            &[("entityRef", "acme".into())],
-        ),
-        mem(
-            "mine",
-            "acme contract renewal notes are in my drafts folder",
-            "alpha",
-            &[("entityRef", "acme".into())],
-        ),
-        mem(
-            "hers",
-            "acme contract draft two lives on alice's laptop",
-            "gamma",
-            &[("entityRef", "acme".into())],
-        ),
-    ]);
-    let ask = RecallRequest {
-        namespaces: Some(vec!["alpha".to_owned(), "project-notes".to_owned()]),
-        trace: true,
-        ..RecallRequest::new("acme contract", "alpha")
-    };
-    let result = match run_full(&source, &ask, None, None, None, None) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    let mut gotten = ids(&result);
-    gotten.sort();
-    assert_eq!(
-        gotten,
-        ["mine", "project-notes"],
-        "selected namespaces share a budget"
-    );
-    let trace = match result.trace {
-        Some(trace) => trace,
-        None => panic!("trace missing"),
-    };
-    assert!(
-        !trace
-            .dropped
-            .iter()
-            .any(|dropped| dropped.reason == "other namespace"),
-        "hits from the read set are kept"
-    );
-    assert!(!trace.merged.iter().any(|hit| hit.id == "hers"));
 }
 
 #[test]
@@ -405,114 +347,6 @@ fn a_namespace_recall_excludes_records_in_other_namespaces() {
 }
 
 #[test]
-fn a_seed_reaches_a_relevant_memory_in_another_namespace_through_the_entity() {
-    let source = source_of(&[
-        mem(
-            "mine",
-            "quokka rollout checklist for my laptop",
-            "alpha",
-            &[("entityRef", "quokka".into())],
-        ),
-        mem(
-            "shared",
-            "the service ships behind the blue gateway",
-            "project-notes",
-            &[("entityRef", "quokka".into())],
-        ),
-    ]);
-    let namespaces = vec!["alpha".to_owned(), "project-notes".to_owned()];
-    let ask = RecallRequest {
-        namespaces: Some(namespaces.clone()),
-        ..RecallRequest::new("quokka rollout checklist", "alpha")
-    };
-    let without = match run_full(&source, &ask, None, None, None, None) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert_eq!(
-        ids(&without),
-        ["mine"],
-        "no words in common, so seeds alone miss it"
-    );
-
-    let view = graph_view_for(&source, &namespaces);
-    let with_graph = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    let mut gotten = ids(&with_graph);
-    gotten.sort();
-    assert_eq!(gotten, ["mine", "shared"]);
-
-    let shared_view = graph_view_for(&source, &["team".to_owned()]);
-    let shared_only = match run_full(
-        &source,
-        &RecallRequest::new("quokka rollout checklist", "team"),
-        Some(&shared_view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert!(
-        ids(&shared_only).is_empty(),
-        "a namespace-set walk does not reach an unselected seed"
-    );
-}
-
-#[test]
-fn with_namespaces_unset_a_recall_behaves_exactly_as_a_single_namespace_one() {
-    let source = source_of(&[
-        mem(
-            "shared",
-            "acme signed the enterprise contract in march",
-            "team",
-            &[("entityRef", "acme".into())],
-        ),
-        mem(
-            "mine",
-            "acme contract renewal notes are in my drafts folder",
-            "alpha",
-            &[("entityRef", "acme".into())],
-        ),
-    ]);
-    let ask = RecallRequest {
-        trace: true,
-        count_access: Some(false),
-        ..RecallRequest::new("acme contract", "team")
-    };
-    let unset = match run_full(&source, &ask, None, None, None, None) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    let single = match run_full(
-        &source,
-        &RecallRequest {
-            namespaces: Some(vec!["team".to_owned()]),
-            ..ask
-        },
-        None,
-        None,
-        None,
-        None,
-    ) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert_eq!(unset.context, single.context);
-    assert_eq!(unset.trace, single.trace);
-}
-
-#[test]
 fn the_profile_rides_ahead_of_the_memories() {
     let source = source_of(&[mem("m", "the release train leaves on tuesday", "team", &[])]);
     let result = match run_full(
@@ -543,7 +377,7 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
         mem(
             "mine",
             "my kettle notes for the project",
-            "alpha",
+            "team",
             &[("entityRef", "project:orbit".into())],
         ),
     ]);
@@ -555,10 +389,7 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
             at: String::new(),
             reason: None,
         }]);
-    let ask = RecallRequest {
-        namespaces: Some(vec!["alpha".to_owned(), "team".to_owned()]),
-        ..RecallRequest::new("kettle notes", "alpha")
-    };
+    let ask = RecallRequest::new("kettle notes", "team");
     let result = match run_full(&source, &ask, None, None, None, Some(&table)) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
@@ -586,7 +417,7 @@ fn the_graph_store_builds_the_view_a_recall_walks() {
         &[("entityRef", "svc".into())],
     ));
     let mut store = GraphStore::new(&source, None, &crate::memory::FIXTURE);
-    let view = store.view(&["team".to_owned()]);
+    let view = store.view("team");
     assert!(view.nodes.contains_key("m1"));
     assert!(view.nodes.contains_key("entity:svc"));
 }
@@ -606,7 +437,7 @@ fn priya_corpus() -> MapSource {
 #[test]
 fn an_entity_named_in_the_prompt_seeds_the_walk_to_its_memories() {
     let source = priya_corpus();
-    let view = graph_view_for(&source, &["team".to_owned()]);
+    let view = graph_view_for(&source, "team");
     let ask = RecallRequest {
         trace: true,
         ..RecallRequest::new("what does Priya handle", "team").with_budget(6000, 1500)
@@ -638,7 +469,7 @@ fn an_entity_named_in_the_prompt_seeds_the_walk_to_its_memories() {
 #[test]
 fn an_alias_in_the_prompt_seeds_the_entity_it_resolves_to() {
     let source = priya_corpus();
-    let view = graph_view_for(&source, &["team".to_owned()]);
+    let view = graph_view_for(&source, "team");
     let aliases =
         crate::core::entity_alias::build_alias_table(&[crate::core::entity_alias::AliasEntry {
             from: "Priyanka Rao".to_owned(),
@@ -693,7 +524,7 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
             &[],
         ),
     ]);
-    let view = graph_view_for(&source, &["team".to_owned()]);
+    let view = graph_view_for(&source, "team");
     let ask = RecallRequest::new("staging port", "team")
         .with_limit(1)
         .with_budget(6000, 1500);

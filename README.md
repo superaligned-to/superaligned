@@ -12,7 +12,6 @@
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> ·
-  <a href="docs/demo.md">Demo</a> ·
   <a href="docs/agents.md">Agents</a> ·
   <a href="docs/api.md">API</a> ·
   <a href="docs/sdks.md">SDKs</a> ·
@@ -49,29 +48,10 @@ Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the refere
 - **Retrieval and graph primitives.** Lexical search, vector search (server-embedded or caller-supplied vectors), weighted hybrid search, structured property queries, best-first traversal, shortest-path discovery, Personalized PageRank, named subgraph projections, derived Leiden community runs with evolution tracking, and token-budgeted recall (`POST /v1/recalls`).
 - **Model-free operation.** With embeddings left off (the default), BFM makes zero external model calls while serving every graph, search, query, traversal, projection, community, and keyword-recall endpoint.
 
-## PostgreSQL recall latency
-
-| Records | p50 ms | p95 ms | p50 limit (ms) | p95 limit (ms) |
-| ------- | ------ | ------ | -------------- | -------------- |
-| 10,000  | 21.18  | 25.39  | 26             | 31             |
-| 30,000  | 24.12  | 27.98  | 29             | 34             |
-| 100,000 | 35.83  | 43.28  | 43             | 52             |
-| 150,000 | 45.57  | 51.54  | 55             | 62             |
-
-Measured on November 25, 2026, on BFM `ce1b023` and an Apple M4 with 16 GiB RAM. PostgreSQL 18.6 with pgvector 0.8.7 ran in a Docker VM with 4 CPUs and 5.8 GiB RAM. This synthetic workload uses 64-dimensional hash embeddings and a 4,000-token budget, with no network model calls. Each row times 70 sequential service calls (14 prompts, five measured passes after one warmup pass). Timings exclude seeding and HTTP. Provisional limits allow 20% above this run, rounded up to whole milliseconds.
-
-To reproduce, set `BFM_TEST_DATABASE_URL` to a disposable PostgreSQL database with `pgvector` and schema creation rights:
+To verify recall-cache behavior on a disposable PostgreSQL database with `pgvector` (set `BFM_TEST_DATABASE_URL`):
 
 ```sh
-CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16 \
-  cargo run --locked -q -p bfm-tests --example postgres_recall_latency
-```
-
-To verify correction, supersession, and recall-cache behavior on the same disposable database without a live LLM provider:
-
-```sh
-cargo test --locked -p bfm-tests \
-  --test curation_correction --test curation_note_corrections --test service_recall_cache
+cargo test --locked -p bfm-tests --test service_recall_cache
 ```
 
 ## Without and with BFM
@@ -92,7 +72,7 @@ BFM adds, before the model runs:
 Claude: Your queue is a Postgres table so an enqueue commits with the business write, and you re-checked Redis streams in June and stayed. Want me to look at the retry backoff instead?
 ```
 
-The injected lines are real output from a generated team store. The replies are examples. [More examples](docs/demo.md).
+The injected lines are real output from a generated team store. The replies are examples.
 
 ## Quickstart
 

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use bfm_engine::core::access::{Access, GraphName};
@@ -12,7 +12,7 @@ use bfm_engine::service::config::parse_config;
 use bfm_engine::service::embeddings::{
     EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
 };
-use bfm_engine::service::entity_alias::read_alias_table_for_namespaces;
+use bfm_engine::service::entity_alias::read_alias_table;
 use bfm_engine::service::http::TransportFuture;
 use bfm_engine::service::service::{
     ArmedSearch, Clock, MemoryService, ServiceDeps, arm_one, snapshot,
@@ -76,9 +76,7 @@ pub struct Bench {
     pub storage: Arc<PostgresStorage>,
     pub embeddings: Arc<HashEmbeddings>,
     pub token_id: String,
-    pub read_namespaces: Vec<String>,
     pub write_namespace: String,
-    pub data_dir: PathBuf,
 }
 
 pub async fn open_bench(
@@ -90,33 +88,25 @@ pub async fn open_bench(
 ) -> Result<Bench, String> {
     let storage = Arc::new(store_at(work));
     let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
-    let svc = open_service(work, storage.clone(), embeddings.clone(), clock).await?;
+    let svc = open_service(storage.clone(), embeddings.clone(), clock).await?;
     Ok(Bench {
         svc,
         storage,
         embeddings,
         token_id: "tok-bench".to_owned(),
-        read_namespaces: vec![ns.to_owned()],
         write_namespace: ns.to_owned(),
-        data_dir: work.to_path_buf(),
     })
 }
 
 /// The service over `storage` with no model and deterministic hash
-/// embeddings, its state kept under `work`.
+/// embeddings.
 pub async fn open_service<S: StorageLike + 'static>(
-    work: &Path,
     storage: Arc<S>,
     embeddings: Arc<dyn Embeddings>,
     clock: Clock,
 ) -> Result<Arc<MemoryService<S>>, String> {
-    let s = |v: &str| Value::String(v.to_owned());
-    let raw = Value::Object(
-        vec![("data_dir".to_owned(), s(&work.to_string_lossy()))]
-            .into_iter()
-            .collect(),
-    );
-    let cfg = parse_config(&raw, &Env::new(), "/nonexistent-home").map_err(|e| e.to_string())?;
+    let cfg = parse_config(&Value::Object(serde_json::Map::new()), &Env::new())
+        .map_err(|e| e.to_string())?;
     storage
         .ensure_directories()
         .await
@@ -152,7 +142,6 @@ impl Bench {
         let rreq = RecallRequest {
             prompt: p.text.clone(),
             namespace: self.write_namespace.clone(),
-            namespaces: Some(self.read_namespaces.clone()),
             as_of_ms: None,
             limit,
             budget_chars: (settings.budget_tokens * 4.0) as i64,
@@ -162,15 +151,15 @@ impl Bench {
             include_derived: false,
             workspace: None,
         };
-        let snap = snapshot(&*self.storage, &self.read_namespaces)
+        let snap = snapshot(&*self.storage, &self.write_namespace)
             .await
             .map_err(|e| e.to_string())?;
-        let aliases = read_alias_table_for_namespaces(&self.data_dir, &self.read_namespaces)
+        let aliases = read_alias_table(&*self.storage, &self.write_namespace)
             .await
             .map_err(|e| e.to_string())?;
         let emb: &dyn Embeddings = self.embeddings.as_ref();
         let vectors = arm_one(
-            &self.data_dir,
+            self.storage.vectors(),
             Some(emb),
             &p.text,
             seed_width(limit, settings.budget_tokens as i64),
@@ -180,7 +169,7 @@ impl Bench {
         let vocab = crate::vocab();
         let mut search = ArmedSearch::new(&snap, vectors);
         let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
-        let view = store.view(&self.read_namespaces);
+        let view = store.view(&self.write_namespace);
         let deps = RecallDeps {
             source: &snap,
             search: &mut search,

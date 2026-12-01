@@ -1,5 +1,4 @@
 use crate::core::json::num;
-use crate::server::transport::ParsedUrl;
 use serde_json::Value;
 
 pub fn s(v: &str) -> Value {
@@ -33,10 +32,6 @@ pub fn bnum(body: &Value, k: &str) -> Option<f64> {
 
 pub fn bflag(body: &Value, k: &str) -> bool {
     body.get(k).and_then(Value::as_bool) == Some(true)
-}
-
-pub fn qstr(url: &ParsedUrl, k: &str) -> Option<String> {
-    url.get(k).map(str::to_owned)
 }
 
 pub fn form_escape(text: &str) -> String {

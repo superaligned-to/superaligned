@@ -8,9 +8,8 @@ use super::*;
 use crate::harness::plan::{InstallOpts, plan_for};
 
 fn cfg(extra: &str) -> Config {
-    let raw = format!("data_dir = \"/tmp/nm-doctor-none\"\n{extra}");
-    let v = bfm_engine::core::toml_json::parse(&raw).unwrap_or(Value::Null);
-    match parse_config(&v, &Env::new(), "/home/x") {
+    let v = bfm_engine::core::toml_json::parse(extra).unwrap_or(Value::Null);
+    match parse_config(&v, &Env::new()) {
         Ok(c) => c,
         Err(e) => panic!("{}", e.text()),
     }

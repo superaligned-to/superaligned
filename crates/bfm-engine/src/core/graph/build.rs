@@ -9,7 +9,7 @@
 //! copy on the newer record to keep correct.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::core::entity_type::{classify_entity_subtype_in, majority_subtype};
 use crate::core::graph::types::{
@@ -178,7 +178,6 @@ pub(crate) fn raw_link(
     from: &GraphFacts,
     kind: &str,
     target: &str,
-    same_namespace: bool,
     vocab: &Vocabulary,
 ) -> Option<GraphEdge> {
     if !vocab.is_link(kind) {
@@ -187,17 +186,13 @@ pub(crate) fn raw_link(
     let mut edge = GraphEdge::new(from.id.as_str(), target, kind)
         .stamped(vocab)
         .confident(from.confidence);
-    // Only contradictions within a namespace may be walked backwards.
-    edge.bidirectional = same_namespace
-        && vocab
-            .edge_for(EdgeRole::Contradiction)
-            .is_some_and(|def| def.name == kind);
+    edge.bidirectional = vocab
+        .edge_for(EdgeRole::Contradiction)
+        .is_some_and(|def| def.name == kind);
     Some(edge)
 }
 
-/// The graph a set of records' facts make. An entity node takes the namespace
-/// of the first record that names it, so `facts` come grouped by namespace in
-/// the order the view lists them; order inside a namespace does not matter.
+/// The graph a set of records' facts make.
 #[must_use]
 pub fn assemble<F: Borrow<GraphFacts>>(
     facts: &[F],
@@ -223,14 +218,8 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         }
     };
 
-    let namespace_of: HashMap<&str, &str> = facts
-        .iter()
-        .map(|f| {
-            let f = f.borrow();
-            (f.id.as_str(), f.namespace.as_str())
-        })
-        .collect();
-    let known = |id: &str| namespace_of.contains_key(id);
+    let ids: HashSet<&str> = facts.iter().map(|f| f.borrow().id.as_str()).collect();
+    let known = |id: &str| ids.contains(id);
     let mention_kind = vocab
         .edge_for(EdgeRole::Mention)
         .map(|def| def.name.as_str());
@@ -300,12 +289,8 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         }
 
         for (link_kind, target_id) in &f.links {
-            // A link to a record that is not in this corpus is a dangling
-            // reference. Following it would either miss or, worse, cross a
-            // namespace.
-            if let Some(&namespace) = namespace_of.get(target_id.as_str())
-                && let Some(edge) =
-                    raw_link(f, link_kind, target_id, namespace == f.namespace, vocab)
+            if known(target_id)
+                && let Some(edge) = raw_link(f, link_kind, target_id, vocab)
             {
                 add(edge);
             }
@@ -360,21 +345,17 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     BuiltGraph { nodes, edges }
 }
 
-/// The chains produced by the configured thread edge, grouped by namespace.
+/// The chains produced by the configured thread edge.
 #[must_use]
 pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> Vec<GraphEdge> {
     let Some(thread) = vocab.edge_for(EdgeRole::Thread) else {
         return Vec::new();
     };
-    let mut by_thread: BTreeMap<(&str, &str), Vec<&GraphFacts>> = BTreeMap::new();
+    let mut by_thread: BTreeMap<&str, Vec<&GraphFacts>> = BTreeMap::new();
     for f in facts {
         let f = f.borrow();
         if let Some(thread) = f.thread.as_deref() {
-            // Keyed by namespace too, so threads never chain across namespaces.
-            by_thread
-                .entry((f.namespace.as_str(), thread))
-                .or_default()
-                .push(f);
+            by_thread.entry(thread).or_default().push(f);
         }
     }
 
@@ -771,36 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn a_contradicts_link_across_namespaces_is_emitted_one_way() {
-        let links = serde_json::from_str::<serde_json::Value>(
-            "[{\"kind\":\"contradicts\",\"targetId\":\"s\"}]",
-        )
-        .unwrap_or(serde_json::Value::Null);
-        let g = build_graph(
-            &[
-                mem(
-                    "p",
-                    &[("namespace", "alpha".into()), ("links", links.clone())],
-                ),
-                mem("s", &[]),
-            ],
-            None,
-            &FIXTURE,
-        );
-        let edge = g
-            .edges
-            .iter()
-            .find(|edge| edge.from == "p" && edge.to == "s");
-        assert_eq!(
-            edge.map(|edge| edge.kind.clone()),
-            Some("contradicts".to_owned())
-        );
-        assert_eq!(
-            edge.map(|edge| edge.bidirectional),
-            Some(false),
-            "nothing leads back across namespaces"
-        );
-
+    fn a_contradiction_stays_two_way() {
         let same_links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"contradicts\",\"targetId\":\"b\"}]",
         )
@@ -813,54 +765,7 @@ mod tests {
         assert_eq!(
             same.edges.first().map(|edge| edge.bidirectional),
             Some(true),
-            "inside one namespace a contradiction stays two-way"
-        );
-    }
-
-    #[test]
-    fn memories_in_different_namespaces_about_one_entity_join_at_a_single_entity_node() {
-        let g = build_graph(
-            &[
-                mem(
-                    "p",
-                    &[("namespace", "alpha".into()), ("entityRef", "Acme".into())],
-                ),
-                mem("s", &[("entityRef", "acme".into())]),
-            ],
-            None,
-            &FIXTURE,
-        );
-        let entity = entity_node_id("Acme", None);
-        assert_eq!(kinds_between(&g.edges, "p", &entity), ["about"]);
-        assert_eq!(kinds_between(&g.edges, "s", &entity), ["about"]);
-        assert_eq!(
-            g.nodes
-                .values()
-                .filter(|node| node.kind == NodeKind::Entity)
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn thread_edges_stay_inside_their_namespace() {
-        let edges = chain(&[
-            mem(
-                "p1",
-                &[("namespace", "alpha".into()), ("threadId", "t".into())],
-            ),
-            mem(
-                "p2",
-                &[("namespace", "alpha".into()), ("threadId", "t".into())],
-            ),
-            mem("s1", &[("threadId", "t".into())]),
-        ]);
-        assert_eq!(
-            edges
-                .iter()
-                .map(|edge| (edge.from.as_str(), edge.to.as_str()))
-                .collect::<Vec<_>>(),
-            [("p1", "p2")]
+            "a contradiction stays two-way"
         );
     }
 
@@ -1272,9 +1177,8 @@ mod tests {
             ],
         );
         let facts: Vec<GraphFacts> = [live_one, gone].iter().filter_map(graph_facts).collect();
-        let key = vec!["team".to_owned()];
         let view = crate::core::graph::store::facts_view(
-            &crate::core::graph::store::live_facts(&facts, &key),
+            &crate::core::graph::store::live_facts(&facts, "team"),
             None,
             &FIXTURE,
         );

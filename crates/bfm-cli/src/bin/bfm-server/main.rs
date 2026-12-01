@@ -4,7 +4,7 @@
 use bfm_engine::core::compat::{Env, env_value, process_env};
 use bfm_engine::server::boot::{BootOpts, boot, runtime};
 use bfm_engine::service::config::{
-    ADMIN_TOKEN_ENV, Config, default_home, env_config, parse_config, require_database_url,
+    ADMIN_TOKEN_ENV, Config, env_config, parse_config, require_database_url,
 };
 
 mod probe;
@@ -46,8 +46,7 @@ fn config_of(env: &Env) -> Result<Config, String> {
             "{ADMIN_TOKEN_ENV} must be at least 32 letters, digits, _ or -, such as the output of `openssl rand -hex 32`"
         ));
     }
-    let data_dir = trimmed(env, "BFM_DATA_DIR").unwrap_or_else(|| "/data".to_owned());
-    parse_config(&env_config(env, &data_dir), env, &default_home())
+    parse_config(&env_config(env), env)
         .and_then(require_database_url)
         .map_err(|e| e.text().to_owned())
 }
@@ -169,12 +168,5 @@ mod tests {
             assert!(e.starts_with("BFM_ADMIN_TOKEN must be"), "{e}");
             assert!(!e.contains(weak), "{e}");
         }
-    }
-
-    #[test]
-    fn the_data_dir_is_trimmed() {
-        let cfg = config_of(&env_of([URL, ("BFM_DATA_DIR", " /srv/bfm ")]))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cfg.data_dir, "/srv/bfm");
     }
 }

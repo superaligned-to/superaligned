@@ -76,7 +76,6 @@ Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume 
 
 | Variable                   | Key                    | Default   |
 | -------------------------- | ---------------------- | --------- |
-| `BFM_CACHE_DRIVER`         | `cache_driver`         | none      |
 | `BFM_LOG_LEVEL`            | `log_level`            | `info`    |
 | `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
@@ -90,7 +89,7 @@ Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume 
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 | `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
 
-Only `BFM_CACHE_DRIVER` and `BFM_LOG_LEVEL` override a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
+Only `BFM_LOG_LEVEL` overrides a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
 BFM keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
 

@@ -1,21 +1,16 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::core::compat::{Env, process_env};
 use crate::core::json::num;
 use crate::core::scrub::scrub_text;
-use crate::service::config::{AuthMode, CacheDriver, Config};
+use crate::service::config::{AuthMode, Config};
 use crate::service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use crate::service::service::{Clock, GraphServices, MemoryService, ServiceDeps};
-use crate::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions, NoopCache};
 use crate::store::port::StorageLike;
 use crate::store::postgres::{Accounts, Graphs, PostgresOptions, PostgresStorage};
-use crate::store::postgres_vectors::ensure_vector_schema;
-use crate::store::registry::{AnyStateStore, bind_state_store};
 use crate::store::schema::DEFAULT_GRAPH;
-use crate::store::vectors::AnyVectorStore;
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -152,18 +147,11 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
     let env = opts.env.clone().unwrap_or_else(process_env);
     opts.env = Some(env);
     crate::service::tls::install_crypto_provider();
-    let dir = PathBuf::from(&cfg.data_dir);
     let mut at = std::time::Instant::now();
     let url = cfg.database_url.clone();
-    let cache: AnyCache = match cfg.cache_driver {
-        CacheDriver::Memory => AnyCache::Memory(MemoryCache::new(MemoryCacheOptions::default())),
-        CacheDriver::None => AnyCache::Noop(NoopCache),
-    };
-    let cache = Arc::new(cache);
     let store = crate::store::postgres::open_postgres_storage(PostgresOptions {
         url,
         schema: None,
-        cache: Some(Arc::clone(&cache)),
         pool_max: Some(cfg.pg_pool_max as usize),
     })
     .await
@@ -180,20 +168,11 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
         }
     };
     phase("store open", &mut at);
-    let vectors = ensure_vector_schema(&store).await.map_err(fail)?;
-    phase("vector schema", &mut at);
-    let binding = bind_state_store(
-        &dir,
-        AnyStateStore::Postgres(store.state()),
-        Some(AnyVectorStore::Postgres(vectors)),
-    );
     let storage = Arc::new(store.storage());
     let graphs = Arc::new(Graphs::new(store.clone()));
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
         tokio::spawn(async move {
-            drop(binding);
             let _ = store.close().await;
-            cache.close().await;
         })
     });
     assemble(cfg, opts, storage, graphs, accounts, closer).await
@@ -307,12 +286,11 @@ async fn assemble(
         None => spawn_listeners(LocalAuth::new(), backend, listener, &cfg, &rx),
         Some(accounts) => spawn_listeners(TokenAuth::new(accounts), backend, listener, &cfg, &rx),
     };
-    let warm_namespaces = vec![DEFAULT_GRAPH.to_owned()];
     {
         let svc = Arc::clone(&svc);
         tokio::spawn(async move {
             let mut started = std::time::Instant::now();
-            for (name, ms) in svc.warm(&warm_namespaces).await {
+            for (name, ms) in svc.warm(DEFAULT_GRAPH).await {
                 log::info(
                     "server",
                     "startup phase",
@@ -386,19 +364,14 @@ mod tests {
 
     async fn refusal(extra: serde_json::Value) -> String {
         let mut raw = serde_json::json!({
-            "data_dir": "/nonexistent",
             "database_url": "postgres://u@127.0.0.1:1/x",
             "listen_address": "0.0.0.0",
         });
         for (k, v) in extra.as_object().into_iter().flatten() {
             raw[k] = v.clone();
         }
-        let cfg = crate::service::config::parse_config(
-            &raw,
-            &crate::core::compat::Env::new(),
-            "/home/test",
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
+        let cfg = crate::service::config::parse_config(&raw, &crate::core::compat::Env::new())
+            .unwrap_or_else(|e| panic!("{e:?}"));
         boot(cfg, BootOpts::default())
             .await
             .err()

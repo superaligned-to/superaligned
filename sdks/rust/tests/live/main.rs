@@ -51,8 +51,7 @@ async fn start() -> Server {
     std::fs::write(
         &cfg,
         format!(
-            "data_dir = \"{}\"\ndatabase_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\n",
-            dir.join("data").display(),
+            "database_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\n",
             std::process::id()
         ),
     )

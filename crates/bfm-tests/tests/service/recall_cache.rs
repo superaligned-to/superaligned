@@ -147,9 +147,8 @@ async fn a_graph_ontology_is_used_by_writes_and_recall() {
     }))
     .unwrap_or_else(|e| panic!("{e}"));
     let compiled = Arc::new(compile_document(&doc).unwrap_or_else(|e| panic!("{e}")));
-    let raw = serde_json::json!({"data_dir": dir.path()});
-    let cfg =
-        parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+    let raw = serde_json::json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
     let storage = Arc::new(bfm_engine::store::testing::store_at(dir.path()));
     storage
         .ensure_directories()

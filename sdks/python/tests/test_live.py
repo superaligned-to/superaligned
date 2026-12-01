@@ -44,7 +44,6 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     sep = "&" if "?" in (LIVE_DB or "") else "?"
     config = root / "bfm.toml"
     config.write_text(
-        f'data_dir = "{root / "data"}"\n'
         f'database_url = "{LIVE_DB}{sep}schema=live_py_{os.getpid()}_{port}"\n'
         'embedding_driver = "none"\n'
         'listen_address = "127.0.0.1"\n'

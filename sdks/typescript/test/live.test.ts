@@ -46,7 +46,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     const cfg = join(dir, 'bfm.toml')
     writeFileSync(
       cfg,
-      `data_dir = "${join(dir, 'data')}"\nlisten_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
+      `listen_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {

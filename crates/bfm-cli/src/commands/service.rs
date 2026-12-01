@@ -248,7 +248,7 @@ async fn answered<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>, mut out: Vec<String>)
 
 async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
     let target = absolute(config_path);
-    let log_path = server_log_path(&cfg.data_dir);
+    let log_path = server_log_path(&c.home);
     let plist = plist_path(&c.home);
     for p in [&log_path, &plist] {
         if let Some(d) = Path::new(p).parent() {
@@ -376,7 +376,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             "nothing answered on {}:{}; check {}",
             cfg.listen_address,
             cfg.listen_port,
-            server_log_path(&cfg.data_dir)
+            server_log_path(&c.home)
         )],
     )
 }
@@ -423,7 +423,7 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         format!("state: {}", state.unwrap_or_else(|| "unknown".to_owned())),
         format!("pid: {}", pid.map_or("none".to_owned(), |p| p.to_string())),
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
-        format!("log: {}", server_log_path(&cfg.data_dir)),
+        format!("log: {}", server_log_path(&c.home)),
     ];
     if domain.starts_with("user/") {
         out.push(BOOT_NOTE.to_owned());
@@ -463,7 +463,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
         err.push(format!(
             "service: {label} is loaded in {domain} but nothing listens for agents on {}:{port}; run `bfm service restart` and check {}",
             cfg.listen_address,
-            server_log_path(&cfg.data_dir)
+            server_log_path(&c.home)
         ));
     }
     if domain.starts_with("user/") {
@@ -640,7 +640,6 @@ mod tests {
     fn temp() -> String {
         let p = std::env::temp_dir().join(format!("bfm-svc-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(p.join("Library/LaunchAgents"));
-        let _ = std::fs::create_dir_all(p.join("data/logs"));
         p.to_string_lossy().into_owned()
     }
 
@@ -659,15 +658,15 @@ mod tests {
         }
     }
 
-    fn cfg(home: &str) -> Config {
+    fn cfg() -> Config {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_or(0, |a| a.port());
         let raw = bfm_engine::core::toml_json::parse(&format!(
-            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\ndata_dir = \"{home}/data\"\n"
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\nlisten_port = {port}\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new(), home)
+        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
             .unwrap_or_else(|e| panic!("{}", e.text()))
     }
 
@@ -711,7 +710,7 @@ mod tests {
         let run = |a: &[String]| fake.call(a);
         let ops = NoOps::default();
         let c = ctx(&h, &run, &ops);
-        let r = run_service_with(&cfg(&h), &argv(&["install"]), "/x.toml", &c).await;
+        let r = run_service_with(&cfg(), &argv(&["install"]), "/x.toml", &c).await;
         assert!(
             fake.saw(&format!("bootstrap user/501 {}", plist_path(&h))),
             "{:?}",
@@ -729,7 +728,7 @@ mod tests {
         let run = |a: &[String]| fake.call(a);
         let ops = NoOps::default();
         let c = ctx(&h, &run, &ops);
-        let r = run_service_with(&cfg(&h), &argv(&["install"]), "/x.toml", &c).await;
+        let r = run_service_with(&cfg(), &argv(&["install"]), "/x.toml", &c).await;
         assert!(fake.has(&format!("gui/501/{LABEL}")), "{:?}", r.err);
         assert!(!r.out.iter().any(|l| l == BOOT_NOTE), "{:?}", r.out);
         let _ = std::fs::remove_dir_all(&h);
@@ -742,7 +741,7 @@ mod tests {
         let run = |a: &[String]| fake.call(a);
         let ops = NoOps::default();
         let c = ctx(&h, &run, &ops);
-        let st = run_service_with(&cfg(&h), &argv(&["status"]), "/x.toml", &c).await;
+        let st = run_service_with(&cfg(), &argv(&["status"]), "/x.toml", &c).await;
         assert!(
             st.out.iter().any(|l| l == "domain: user/501"),
             "{:?}",
@@ -759,18 +758,18 @@ mod tests {
         let quiet = NoOps::default();
         let none = Fake::new(false, &[]);
         let run = |a: &[String]| none.call(a);
-        let (_, err) = doctor_report(&cfg(&h), &ctx(&h, &run, &quiet)).await;
+        let (_, err) = doctor_report(&cfg(), &ctx(&h, &run, &quiet)).await;
         assert!(err[0].contains("installed but not loaded"), "{err:?}");
         let up = Fake::new(true, &[format!("gui/501/{LABEL}")]);
         let run = |a: &[String]| up.call(a);
-        let (_, err) = doctor_report(&cfg(&h), &ctx(&h, &run, &quiet)).await;
+        let (_, err) = doctor_report(&cfg(), &ctx(&h, &run, &quiet)).await;
         assert!(err[0].contains("nothing listens for agents"), "{err:?}");
         assert!(err[0].contains("bfm service restart"), "{err:?}");
         let live = NoOps {
             listening: true,
             ..NoOps::default()
         };
-        let (out, err) = doctor_report(&cfg(&h), &ctx(&h, &run, &live)).await;
+        let (out, err) = doctor_report(&cfg(), &ctx(&h, &run, &live)).await;
         assert!(err.is_empty(), "{err:?}");
         assert!(
             out[0].contains("loaded in gui/501 and listening"),

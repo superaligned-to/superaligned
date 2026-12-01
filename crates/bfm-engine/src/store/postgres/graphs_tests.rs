@@ -1,10 +1,7 @@
-use std::sync::Arc;
-
 use crate::core::types::{MemoryFrontmatter, MemoryWrite};
 
 use super::{Graph, Graphs, PostgresOptions, PostgresStore, open_postgres_storage};
-use crate::store::cache::{AnyCache, MemoryCache, MemoryCacheOptions};
-use crate::store::port::{StateStore, StorageLike};
+use crate::store::port::StorageLike;
 
 const AT: &str = "2026-03-01T00:00:00.000Z";
 
@@ -16,11 +13,10 @@ fn target() -> Option<(String, String)> {
     Some((url, format!("t_{}", uuid::Uuid::new_v4().simple())))
 }
 
-async fn open(url: &str, schema: &str, cache: Option<Arc<AnyCache>>) -> PostgresStore {
+async fn open(url: &str, schema: &str) -> PostgresStore {
     open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
-        cache,
         pool_max: None,
     })
     .await
@@ -93,7 +89,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     let Some((url, schema)) = target() else {
         return;
     };
-    let store = open(&url, &schema, None).await;
+    let store = open(&url, &schema).await;
     let graphs = Graphs::new(store.clone());
     let named = |name: &str| Graph {
         name: name.to_owned(),
@@ -120,9 +116,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
         "the graph ran its own ladder"
     );
     assert!(
-        crate::store::postgres_vectors::ensure_vector_schema(&research)
-            .await
-            .is_ok(),
+        research.storage().vectors().layout().await.is_ok(),
         "the graph keeps its own vectors"
     );
     assert_eq!(
@@ -184,7 +178,7 @@ async fn an_invalid_graph_name_is_refused_before_any_statement() {
     let Some((url, schema)) = target() else {
         return;
     };
-    let store = open(&url, &schema, None).await;
+    let store = open(&url, &schema).await;
     let graphs = Graphs::new(store.clone());
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     let long = "a".repeat(64);
@@ -221,14 +215,11 @@ async fn an_invalid_graph_name_is_refused_before_any_statement() {
 }
 
 #[tokio::test]
-async fn two_graphs_keep_the_same_memory_id_apart_in_storage_and_in_the_row_cache() {
+async fn two_graphs_keep_the_same_memory_id_apart() {
     let Some((url, schema)) = target() else {
         return;
     };
-    let cache = Arc::new(AnyCache::Memory(MemoryCache::new(
-        MemoryCacheOptions::default(),
-    )));
-    let store = open(&url, &schema, Some(Arc::clone(&cache))).await;
+    let store = open(&url, &schema).await;
     let twin = Graphs::new(store.clone())
         .create_graph("twin")
         .await
@@ -286,7 +277,6 @@ async fn two_graphs_keep_the_same_memory_id_apart_in_storage_and_in_the_row_cach
 
     assert_eq!(graphs.drop_graph("twin").await.ok(), Some(true));
     finish(&url, &schema, store).await;
-    cache.close().await;
 }
 
 #[tokio::test]
@@ -294,57 +284,36 @@ async fn each_graph_counts_its_own_revisions() {
     let Some((url, schema)) = target() else {
         return;
     };
-    let store = open(&url, &schema, None).await;
+    let store = open(&url, &schema).await;
     let graphs = Graphs::new(store.clone());
     let other = graphs
         .create_graph("other")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let revisions = |s: &PostgresStore| {
-        let (storage, state) = (s.storage(), s.state());
+        let storage = s.storage();
         async move {
-            (
-                storage
-                    .memory_revision()
-                    .await
-                    .unwrap_or_else(|e| panic!("{e}")),
-                state.revision().await.unwrap_or_else(|e| panic!("{e}")),
-            )
+            storage
+                .memory_revision()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
         }
     };
     put(&store, "mem-1", "one").await;
     put(&store, "mem-2", "two").await;
     let (default_before, other_before) = (revisions(&store).await, revisions(&other).await);
+    assert_eq!(other_before, Some(format!("{}:0", other.identity())));
     assert_eq!(
-        other_before,
-        (
-            Some(format!("{}:0", other.identity())),
-            format!("{}:0", other.identity())
-        )
-    );
-    assert_eq!(
-        default_before.1,
-        format!("{}:2", store.identity()),
+        default_before,
+        Some(format!("{}:2", store.identity())),
         "the default graph counted its own two writes"
     );
 
     put(&other, "mem-1", "one").await;
-    other
-        .state()
-        .write("state/sample.json", "{}")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(revisions(&store).await, default_before);
     assert_eq!(
         revisions(&other).await,
-        (
-            Some(format!("{}:1", other.identity())),
-            format!("{}:2", other.identity())
-        )
-    );
-    assert_eq!(
-        store.state().read("state/sample.json").await.ok().flatten(),
-        None
+        Some(format!("{}:1", other.identity()))
     );
 
     assert_eq!(graphs.drop_graph("other").await.ok(), Some(true));

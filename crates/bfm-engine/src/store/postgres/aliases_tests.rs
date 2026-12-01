@@ -3,6 +3,7 @@ use crate::core::graph::types::Node;
 use serde_json::json;
 
 use super::memory_tests::{AT, finish, ok, open, target};
+use crate::store::port::StorageLike;
 use crate::store::testing::alias_node;
 
 fn decision(from: &str, to: &str, verdict: Verdict) -> AliasEntry {
@@ -21,7 +22,7 @@ async fn alias_nodes_read_back_by_namespace_in_the_order_they_were_made() {
         return;
     };
     let store = open(&url, &schema).await;
-    let (storage, state) = (store.storage(), store.state());
+    let storage = store.storage();
     let first = decision("project:Orbit", "orbit", Verdict::Same);
     let other = decision("x", "y", Verdict::Same);
     let undone = decision("orbit", "atlas", Verdict::Distinct);
@@ -32,10 +33,10 @@ async fn alias_nodes_read_back_by_namespace_in_the_order_they_were_made() {
     bare.properties.remove("namespace");
     ok(storage.add_node(bare).await);
 
-    assert_eq!(ok(state.aliases("team").await), [first.clone(), undone]);
-    assert_eq!(ok(state.aliases("main").await), [other]);
-    assert_eq!(ok(state.aliases("elsewhere").await), []);
-    assert_eq!(ok(state.aliases(store.graph()).await), [first]);
+    assert_eq!(ok(storage.aliases("team").await), [first.clone(), undone]);
+    assert_eq!(ok(storage.aliases("main").await), [other]);
+    assert_eq!(ok(storage.aliases("elsewhere").await), []);
+    assert_eq!(ok(storage.aliases(store.graph()).await), [first]);
     let nodes: Vec<Node> = ok(storage.nodes_at(None).await);
     assert_eq!(nodes.len(), 4);
     assert!(

@@ -11,8 +11,6 @@ pub struct SearchQuery {
     pub text: String,
     /// Required, not an optional post-filter: an un-namespaced scan leaks.
     pub namespace: String,
-    /// The namespaces to search. Absent means `[namespace]`.
-    pub namespaces: Option<Vec<String>>,
     pub limit: i64,
 }
 
@@ -22,7 +20,6 @@ impl SearchQuery {
         Self {
             text: text.into(),
             namespace: namespace.into(),
-            namespaces: None,
             limit,
         }
     }

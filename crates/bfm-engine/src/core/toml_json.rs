@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn round_trips_scalars_tables_and_table_arrays() {
         let src = serde_json::json!({
-            "data_dir": "~/d",
+            "listen_address": "~/d",
             "listen_port": 8080,
             "mmr_lambda": 0.7,
             "signal_words": ["a", "b"],

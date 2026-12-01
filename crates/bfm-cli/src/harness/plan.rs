@@ -166,18 +166,6 @@ pub fn obj(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
-pub fn shell_quote(arg: &str, always: bool) -> String {
-    let plain = !always
-        && !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_./:=@%+-".contains(c));
-    if plain {
-        return arg.to_owned();
-    }
-    format!("'{}'", arg.replace('\'', "'\"'\"'"))
-}
-
 fn pretty(v: &Value) -> String {
     format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
 }

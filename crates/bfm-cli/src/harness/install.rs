@@ -302,31 +302,6 @@ pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), Insta
     Ok(())
 }
 
-pub type Run<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
-
-pub fn run_command(argv: &[String], home: &str, path: &str) -> Result<String, String> {
-    let Some((cmd, args)) = argv.split_first() else {
-        return Err("empty command".to_owned());
-    };
-    let res = std::process::Command::new(cmd)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .env("HOME", home)
-        .env("PATH", path)
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&res.stdout),
-        String::from_utf8_lossy(&res.stderr)
-    );
-    if res.status.success() {
-        Ok(text)
-    } else {
-        Err(format!("{} failed: {}", argv.join(" "), text.trim()))
-    }
-}
-
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     let key = match t.merge {
         Merge::Replace => {
@@ -530,17 +505,5 @@ mod tests {
         assert!(is_current_mcp_client(&entry));
         let other = serde_json::json!({"type": "local", "command": ["npx", "x"]});
         assert!(!is_current_mcp_client(&other));
-    }
-
-    #[test]
-    fn commands_run_with_the_install_home_and_path() {
-        let h = Home::new();
-        let out = run_command(
-            &["sh".to_owned(), "-c".to_owned(), "echo $HOME".to_owned()],
-            &h.s(),
-            "/bin:/usr/bin",
-        );
-        assert_eq!(out.map(|o| o.trim().to_owned()), Ok(h.s()));
-        assert!(run_command(&["memory-missing-command".to_owned()], &h.s(), "").is_err());
     }
 }

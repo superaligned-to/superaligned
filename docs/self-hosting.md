@@ -43,7 +43,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
 
 See [api.md](api.md) for creating named graphs, importing ontologies, running projections and Leiden communities, and querying with `revision` / `as_of`.
 
-Stop the stack with `docker compose down`; add `-v` to delete the database and `/data` volumes.
+Stop the stack with `docker compose down`; add `-v` to delete the database volume.
 
 ### Add embeddings
 
@@ -88,8 +88,6 @@ The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a val
 | `BFM_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                         |
 | `BFM_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                          |
 | `BFM_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                         |
-| `BFM_DATA_DIR`             | `/data`   | Scratch state directory; declared as a volume in the image                                 |
-| `BFM_CACHE_DRIVER`         | `none`    | `none` or `memory`                                                                         |
 | `BFM_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                              |
 
 To change the startup ontology, import a JSON ontology at runtime via `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](configuration.md#ontologies).

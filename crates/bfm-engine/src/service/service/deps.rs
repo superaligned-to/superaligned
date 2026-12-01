@@ -1,7 +1,6 @@
 //! The service's dependencies and the `MemoryService` they open.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use crate::core::access::{GraphName, Need, Permit};
@@ -62,7 +61,6 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
 pub struct MemoryService<S: StorageLike + 'static> {
     graph: GraphName,
     pub(crate) cfg: Config,
-    pub(crate) data_dir: PathBuf,
     pub(crate) storage: Arc<S>,
     pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
     pub(crate) settings: Eff,
@@ -94,7 +92,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let name = GraphName::parse(graph)
             .ok_or_else(|| Fault::bad_request(format!("{graph} is not a graph name")))?;
         let settings = Eff(crate::service::config::effective(&deps.cfg));
-        let data_dir = PathBuf::from(&deps.cfg.data_dir);
         let (ontology, ontology_binding) = deps
             .ontology
             .unwrap_or_else(|| (Arc::new(default_ontology().clone()), GraphOntology::Unset));
@@ -102,7 +99,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage));
         Ok(Self {
             graph: name,
-            data_dir,
             cfg: deps.cfg,
             storage: deps.storage,
             embeddings: deps.embeddings,
@@ -187,11 +183,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
-    pub fn data_dir(&self) -> &std::path::Path {
-        &self.data_dir
-    }
-
-    #[must_use]
     pub fn storage(&self) -> &S {
         &self.storage
     }
@@ -232,11 +223,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     pub fn reindex(&self, namespace: &str) {
-        self.projections.spawn_refresh(
-            self.storage.clone(),
-            self.data_dir.clone(),
-            namespace.to_owned(),
-        );
+        self.projections
+            .spawn_refresh(self.storage.clone(), namespace.to_owned());
     }
 }
 
@@ -258,12 +246,10 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let cfg = parse_config(
             &serde_json::json!({
-                "data_dir": dir.path(),
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
             }),
             &Env::new(),
-            "/nonexistent-home",
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -295,12 +281,10 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let cfg = parse_config(
             &serde_json::json!({
-                "data_dir": dir.path(),
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
             }),
             &Env::new(),
-            "/nonexistent-home",
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let svc =

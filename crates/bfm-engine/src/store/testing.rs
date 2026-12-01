@@ -1,4 +1,4 @@
-//! Temp directories with a PostgreSQL store bound at them, for tests that touch state paths.
+//! Temp directories paired with a PostgreSQL store, for store-backed tests.
 //!
 //! Each store lives in its own schema of the database `BFM_TEST_DATABASE_URL` names.
 
@@ -8,18 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::core::namespaces::NAMESPACE;
 use crate::core::types::{MemoryFrontmatter, MemoryWrite};
 
 use crate::store::port::StorageLike as _;
 use crate::store::postgres::{
     PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage,
 };
-use crate::store::postgres_vectors::ensure_vector_schema;
-use crate::store::registry::{AnyStateStore, StateBinding, bind_state_store};
-use crate::store::vectors::AnyVectorStore;
 
 pub const URL_VAR: &str = "BFM_TEST_DATABASE_URL";
+const NAMESPACE: &str = "default";
 
 static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -69,23 +66,8 @@ fn schemas<T>(f: impl FnOnce(&mut Held) -> T) -> T {
     f(held.get_or_insert_with(HashMap::new))
 }
 
-/// The URL that opens the store bound at `dir`, for a test that boots a server on it.
-///
-/// # Panics
-///
-/// When no test store is bound at `dir`.
-#[must_use]
-pub fn url_at(dir: &Path) -> String {
-    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    match schemas(|m| m.get(&dir).map(|(schema, _)| schema.clone())) {
-        Some(schema) => url_in(&schema),
-        None => panic!("no test store is bound at {}", dir.display()),
-    }
-}
-
 struct Bound {
     store: PostgresStore,
-    binding: StateBinding,
     schema: String,
     path: PathBuf,
 }
@@ -95,30 +77,19 @@ impl Bound {
         let url = database_url();
         let schema = format!("t_{}", uuid::Uuid::new_v4().simple());
         let named = schema.clone();
-        let (store, vectors) = wait(async move {
-            let store = open_postgres_storage(PostgresOptions {
+        let store = wait(async move {
+            open_postgres_storage(PostgresOptions {
                 url,
                 schema: Some(named),
-                cache: None,
                 pool_max: None,
             })
             .await
-            .unwrap_or_else(|e| panic!("{e}"));
-            let vectors = ensure_vector_schema(&store)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-            (store, vectors)
+            .unwrap_or_else(|e| panic!("{e}"))
         });
-        let binding = bind_state_store(
-            path,
-            AnyStateStore::Postgres(store.state()),
-            Some(AnyVectorStore::Postgres(vectors)),
-        );
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         schemas(|m| m.insert(path.clone(), (schema.clone(), store.storage())));
         Self {
             store,
-            binding,
             schema,
             path,
         }
@@ -127,12 +98,10 @@ impl Bound {
     fn close(self) {
         let Self {
             store,
-            binding,
             schema,
             path,
         } = self;
         schemas(|m| m.remove(&path));
-        drop(binding);
         let url = database_url();
         RT.spawn(async move {
             let _ = tokio::time::timeout(CLOSE_LIMIT, store.close()).await;
@@ -231,7 +200,7 @@ impl Drop for TempDir {
     }
 }
 
-/// A temp directory with a store bound at it, so state paths under it resolve.
+/// A temp directory with its own store.
 #[must_use]
 pub fn temp_dir(prefix: &str) -> TempDir {
     bound_at(fresh_dir(prefix))
@@ -245,14 +214,6 @@ pub fn bound_at(path: PathBuf) -> TempDir {
         path,
         bound: Some(bound),
     }
-}
-
-/// Like `temp_dir`, for tests that only hold the path: the binding lives until the process exits.
-#[must_use]
-pub fn bound_dir(prefix: &str) -> PathBuf {
-    let path = fresh_dir(prefix);
-    drop(store_at(&path));
-    path
 }
 
 /// The store bound at `dir`; when none is, opens one that stays bound until the process exits.

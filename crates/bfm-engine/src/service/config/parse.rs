@@ -43,20 +43,17 @@ macro_rules! enum_field {
     };
 }
 
-enum_field!(CacheDriver, None => "none", Memory => "memory");
 enum_field!(EmbeddingDriver, OpenAiCompatible => "openai-compatible", None => "none");
 enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
 enum_field!(AuthMode, None => "none", Tokens => "tokens");
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    pub data_dir: String,
     pub listen_address: String,
     pub public_url: Option<String>,
     pub listen_port: u32,
     pub log_level: LogLevel,
     pub database_url: String,
-    pub cache_driver: CacheDriver,
     pub embedding_driver: EmbeddingDriver,
     pub embedding_base_url: String,
     pub embedding_api_key: Option<String>,
@@ -64,8 +61,6 @@ pub struct Config {
     pub embedding_dimensions: Option<u32>,
     pub embedding_timeout_ms: u32,
     pub vector_max_dimensions: u32,
-    pub log_retention_days: u32,
-    pub log_max_age_days: u32,
     pub auth_mode: AuthMode,
     pub users: Vec<User>,
     pub tokens: Vec<Token>,
@@ -116,13 +111,11 @@ impl Config {
             }
         };
         Self {
-            data_dir: string_of(object, "data_dir"),
             listen_address: string_of(object, "listen_address"),
             public_url: optional_string_of(object, "public_url"),
             listen_port: number_of(object, "listen_port"),
             log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             database_url: string_of(object, "database_url"),
-            cache_driver: CacheDriver::parse(enum_of("cache_driver")).unwrap_or(CacheDriver::None),
             embedding_driver: EmbeddingDriver::parse(enum_of("embedding_driver"))
                 .unwrap_or(EmbeddingDriver::None),
             embedding_base_url: string_of(object, "embedding_base_url"),
@@ -131,8 +124,6 @@ impl Config {
             embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
             embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
             vector_max_dimensions: number_of(object, "vector_max_dimensions"),
-            log_retention_days: number_of(object, "log_retention_days"),
-            log_max_age_days: number_of(object, "log_max_age_days"),
             auth_mode: AuthMode::parse(enum_of("auth_mode")).unwrap_or(AuthMode::None),
             users: users_of(object),
             tokens: tokens_of(object),
@@ -249,20 +240,10 @@ fn is_ipv6_private(host: &str) -> bool {
     false
 }
 
-#[must_use]
-pub fn config_invariant(log_max_age_days: u32, log_retention_days: u32) -> Option<String> {
-    (log_max_age_days <= log_retention_days).then(|| {
-        format!(
-            "log_max_age_days ({log_max_age_days}) must exceed log_retention_days ({log_retention_days})"
-        )
-    })
-}
-
 impl Config {
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
-        config_invariant(self.log_max_age_days, self.log_retention_days)
-        .or_else(|| unowned_token(&self.users, &self.tokens))
+        unowned_token(&self.users, &self.tokens)
         .or_else(|| {
             let ignored = self.auth_mode == AuthMode::None
                 && !(self.users.is_empty() && self.tokens.is_empty());
@@ -299,10 +280,6 @@ pub fn home_config_path(home: &str) -> String {
     crate::core::compat::home_config(home)
 }
 
-fn default_from_home(home: &str, file: &str) -> String {
-    format!("{}/{file}", crate::core::compat::state_dir(home))
-}
-
 pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String, ConfigError> {
     if let Some(index) = argv.iter().position(|argument| argument == "--config") {
         return match argv.get(index + 1) {
@@ -329,7 +306,6 @@ pub fn require_database_url(cfg: Config) -> Result<Config, ConfigError> {
 pub fn load_config_file(
     config_path: &str,
     env: &Env,
-    home: &str,
     check_permissions: bool,
 ) -> Result<Config, ConfigError> {
     let resolved = expand_tilde(config_path);
@@ -366,7 +342,7 @@ pub fn load_config_file(
             )));
         }
     };
-    parse_config(&parsed, env, home).and_then(require_database_url)
+    parse_config(&parsed, env).and_then(require_database_url)
 }
 
 fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
@@ -382,17 +358,11 @@ fn unix_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-pub fn parse_config(raw: &Value, env: &Env, home: &str) -> Result<Config, ConfigError> {
+pub fn parse_config(raw: &Value, env: &Env) -> Result<Config, ConfigError> {
     let Value::Object(input) = raw else {
         return Err(ConfigError::message("config must be a TOML table"));
     };
     let mut merged = input.clone();
-    if !merged.contains_key("data_dir") {
-        merged.insert(
-            "data_dir".to_owned(),
-            Value::String(default_from_home(home, "data")),
-        );
-    }
     for entry in &SECRET_ENV {
         if let Some(value) = secret_env_value(env, entry.key) {
             merged.insert(entry.key.to_owned(), Value::String(value));
@@ -450,17 +420,12 @@ impl Config {
     pub fn to_json_value(&self) -> Value {
         let mut object: Vec<(String, Value)> = Vec::with_capacity(FIELDS.len());
         let mut put = |key: &str, value: Value| object.push((key.to_owned(), value));
-        put("data_dir", Value::String(self.data_dir.clone()));
         put("listen_address", Value::String(self.listen_address.clone()));
         put_optional(&mut put, "public_url", self.public_url.as_deref());
         put("listen_port", num(f64::from(self.listen_port)));
         if !self.database_url.is_empty() {
             put("database_url", Value::String(self.database_url.clone()));
         }
-        put(
-            "cache_driver",
-            Value::String(self.cache_driver.as_str().to_owned()),
-        );
         put(
             "embedding_driver",
             Value::String(self.embedding_driver.as_str().to_owned()),
@@ -489,11 +454,6 @@ impl Config {
             "vector_max_dimensions",
             num(f64::from(self.vector_max_dimensions)),
         );
-        put(
-            "log_retention_days",
-            num(f64::from(self.log_retention_days)),
-        );
-        put("log_max_age_days", num(f64::from(self.log_max_age_days)));
         put(
             "log_level",
             Value::String(self.log_level.as_str().to_owned()),
@@ -545,7 +505,7 @@ mod tests {
             Ok(value) => value,
             Err(error) => panic!("{raw} is not JSON: {error}"),
         };
-        parse_config(&value, &Env::new(), "/fixture-home")
+        parse_config(&value, &Env::new())
     }
 
     #[test]
@@ -600,10 +560,7 @@ mod tests {
             "{toml}"
         );
         let reread = crate::core::toml_json::parse(&toml).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(
-            parse_config(&reread, &Env::new(), "/fixture-home").as_ref(),
-            Ok(&cfg)
-        );
+        assert_eq!(parse_config(&reread, &Env::new()).as_ref(), Ok(&cfg));
     }
 
     #[test]
@@ -692,9 +649,7 @@ mod tests {
     #[test]
     fn the_defaults_are_the_node_defaults() {
         let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.data_dir, "/fixture-home/.bfm/data");
         assert_eq!(config.listen_port, 8787);
-        assert_eq!(config.cache_driver, CacheDriver::None);
         assert_eq!(config.public_url, None);
     }
 
@@ -714,8 +669,8 @@ mod tests {
                 "invalid config - listen_port: must be an integer in [1, 65535], got 3.5; <root>: Unrecognized key(s) in object: 'nope'",
             ),
             (
-                r#"{"data_dir":""}"#,
-                "invalid config - data_dir: String must contain at least 1 character(s)",
+                r#"{"listen_address":""}"#,
+                "invalid config - listen_address: String must contain at least 1 character(s)",
             ),
             (
                 r#"{"database_url":"sqlite:///tmp/x.sqlite3"}"#,
@@ -724,10 +679,6 @@ mod tests {
             (
                 r#"{"database_url":"mysql://user@host/db"}"#,
                 "invalid config - database_url: must use postgres protocol",
-            ),
-            (
-                r#"{"log_max_age_days":2}"#,
-                "log_max_age_days (2) must exceed log_retention_days (14)",
             ),
         ] {
             assert_eq!(error_of(raw), expected, "{raw}");
@@ -763,15 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn an_invariant_that_only_shows_up_on_a_later_edit_is_reported() {
-        assert!(parse(r#"{"log_max_age_days":30,"log_retention_days":20}"#).is_ok());
-        assert_eq!(
-            error_of(r#"{"log_max_age_days":7,"log_retention_days":7}"#),
-            "log_max_age_days (7) must exceed log_retention_days (7)"
-        );
-    }
-
-    #[test]
     fn the_env_chain_supplies_secrets_and_drivers() {
         let env = env_of([
             ("BFM_EMBEDDING_API_KEY", "from-env"),
@@ -781,7 +723,6 @@ mod tests {
             &serde_json::from_str::<Value>(r#"{"embedding_driver":"openai-compatible"}"#)
                 .unwrap_or_else(|error| panic!("{error}")),
             &env,
-            "/fixture-home",
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.embedding_api_key.as_deref(), Some("from-env"));
@@ -800,7 +741,6 @@ mod tests {
         let cfg = parse_config(
             &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,
-            "/fixture-home",
         )
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.log_level, LogLevel::Warn);
@@ -808,7 +748,6 @@ mod tests {
         let res = parse_config(
             &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,
-            "/fixture-home",
         );
         assert!(res.is_err());
         assert!(parse(r#"{"log_level":"debug"}"#).is_err());

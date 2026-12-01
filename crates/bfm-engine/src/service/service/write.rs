@@ -40,12 +40,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         i: usize,
         link: &MemoryLink,
-        namespaces: &[String],
+        namespace: &str,
     ) -> Result<(), Fault> {
         let found = self.storage.get_memory_by_id(&link.target_id, None).await?;
         let readable = found.is_some_and(|f| {
             let ns = f.frontmatter.get("namespace").and_then(Value::as_str);
-            is_indexable(&f.frontmatter) && ns.is_some_and(|ns| namespaces.iter().any(|n| n == ns))
+            is_indexable(&f.frontmatter) && ns == Some(namespace)
         });
         if readable {
             return Ok(());

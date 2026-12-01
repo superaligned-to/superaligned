@@ -199,9 +199,8 @@ mod tests {
     use crate::service::test_support::temp_dir;
 
     fn open_service(dir: &TempDir) -> MemoryService<PostgresStorage> {
-        let raw = json!({"data_dir": dir.path()});
-        let cfg =
-            parse_config(&raw, &Env::new(), "/nonexistent-home").unwrap_or_else(|e| panic!("{e}"));
+        let raw = json!({});
+        let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
         let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
         deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
         MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))

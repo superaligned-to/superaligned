@@ -1,43 +1,21 @@
 //! The storage seam: the ports every backend implements, the vocabulary they
 //! share, and the errors they raise.
 //!
-//! The seam exists so the conformance lane can run against any backend.
-//!
-//! **Convention:** the pinned toolchain has no
-//! dyn-compatible `async fn` in traits, and `StateStore::with_lock<T>` carries
-//! a generic result that a trait object cannot express at all. The ports are
-//! therefore native async traits (not object-safe), the conformance lanes are
-//! generic over the implementation, and the closed set of runtime backends is
-//! dispatched by `registry::AnyStateStore` — adding a backend is a new enum
-//! arm, never a new trait object. Every `async fn` is written as
-//! `-> impl Future<Output = …> + Send` so the `Send` contract is explicit and
-//! the `async_fn_in_trait` lint stays quiet under `-D warnings`.
+//! The ports are native async traits (not object-safe). Every `async fn` is
+//! written as `-> impl Future<Output = …> + Send` so the `Send` contract is
+//! explicit and the `async_fn_in_trait` lint stays quiet under `-D warnings`.
 
-use crate::core::log;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 
+use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
+use crate::store::vectors::AnyVectorStore;
 use serde_json::Value;
-
-/// Which backend a store is, as `StateStore.kind` is in the Node port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateStoreKind {
-    Postgres,
-}
-
-impl StateStoreKind {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            StateStoreKind::Postgres => "postgres",
-        }
-    }
-}
 
 /// Everything a store can refuse with. Messages that the Node implementation
 /// emits verbatim are reproduced verbatim, because the contract lanes assert
@@ -63,12 +41,6 @@ impl StoreError {
         StoreError::Message(text.into())
     }
 
-    /// `invalid persistence resource key` — the `resourceKey` refusal.
-    #[must_use]
-    pub fn invalid_resource_key() -> Self {
-        StoreError::message("invalid persistence resource key")
-    }
-
     /// `unsafe ${what}: ${JSON.stringify(value)}` — `assertSafeSegment`.
     #[must_use]
     pub fn unsafe_segment(what: &str, value: &str) -> Self {
@@ -81,12 +53,6 @@ impl StoreError {
         StoreError::message(format!(
             "memory \"created\" is not an ISO timestamp: {value}"
         ))
-    }
-
-    /// `State resource does not exist` — `readStateFile` with `code: ENOENT`.
-    #[must_use]
-    pub fn state_missing() -> Self {
-        StoreError::message("State resource does not exist")
     }
 
     /// True for the database-class error callers must not swallow when they
@@ -138,50 +104,35 @@ impl From<crate::core::frontmatter::FrontmatterParseError> for StoreError {
     }
 }
 
-/// `resourceKey`: the one validator every keyed access goes through. A key is
-/// relative, free of backslashes, and has no empty, `.` or `..` segment.
-pub fn resource_key(key: &str) -> Result<(), StoreError> {
-    if key.is_empty()
-        || key.starts_with('/')
-        || key.contains('\\')
-        || key
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return Err(StoreError::invalid_resource_key());
-    }
-    Ok(())
-}
-
-/// The tail window a backend can hand out when it can seek.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TailRead {
-    pub text: String,
-    /// True when the window begins at the start of the resource, so the caller
-    /// knows it has seen everything.
-    pub from_start: bool,
-}
-
-/// The last `want` bytes of a resource, from its parts newest first (the rows
-/// covering them), flagged as the whole resource when nothing older was left
-/// unread and it fits in the window.
-pub(crate) fn tail_of_parts(parts_newest_first: &[Vec<u8>], want: usize, older: bool) -> TailRead {
-    let mut buf: Vec<u8> = Vec::with_capacity(parts_newest_first.iter().map(Vec::len).sum());
-    for part in parts_newest_first.iter().rev() {
-        buf.extend_from_slice(part);
-    }
-    let start = buf.len().saturating_sub(want);
-    TailRead {
-        text: String::from_utf8_lossy(&buf[start..]).into_owned(),
-        from_start: !older && buf.len() <= want,
-    }
-}
+pub type LockedWork<'a, T> =
+    std::pin::Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
 
 /// The storage surface the conformance suites exercise, mirroring
 /// `StorageLike`. `write_memory` answers the path the record landed at;
 /// `MemoryFile::locator` is the backend-issued relative handle.
 pub trait StorageLike: Send + Sync {
     fn ensure_directories(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    fn vectors(&self) -> AnyVectorStore;
+
+    fn aliases(
+        &self,
+        namespace: &str,
+    ) -> impl Future<Output = Result<Vec<AliasEntry>, StoreError>> + Send;
+
+    /// The stored outcome of the apply batch with idempotency fingerprint `fp`.
+    fn idem_get(&self, fp: &str)
+    -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
+
+    fn idem_put(&self, fp: &str, body: &str)
+    -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Runs `work` in one transaction holding the advisory lock on `key`.
+    fn with_lock<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: LockedWork<'a, T>,
+    ) -> LockedWork<'a, T>;
 
     fn write_memory(
         &self,
@@ -224,9 +175,9 @@ pub trait StorageLike: Send + Sync {
 
     fn memory_versions(
         &self,
-        namespaces: &[String],
+        ns: &str,
     ) -> impl Future<Output = Result<Option<Vec<(String, String)>>, StoreError>> + Send {
-        let _ = namespaces;
+        let _ = ns;
         async { Ok(None) }
     }
 
@@ -252,14 +203,14 @@ pub trait StorageLike: Send + Sync {
         }
     }
 
-    /// Each record's [`GraphFacts`] in `namespaces`, from the rows a database
+    /// Each record's [`GraphFacts`] in `ns`, from the rows a database
     /// store writes next to its records. `None` means the store keeps no such
     /// rows and a caller derives the facts from the records it read.
     fn graph_facts(
         &self,
-        namespaces: &[String],
+        ns: &str,
     ) -> impl Future<Output = Result<Option<Vec<GraphFacts>>, StoreError>> + Send {
-        let _ = namespaces;
+        let _ = ns;
         std::future::ready(Ok(None))
     }
 
@@ -698,206 +649,15 @@ impl MemoryPatch {
     }
 }
 
-/// Durable serialized state and append-only streams. Keys are backend-issued
-/// resource IDs (see [`resource_key`]).
-pub trait StateStore: Send + Sync {
-    fn kind(&self) -> StateStoreKind;
-
-    fn read(&self, key: &str) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
-    fn write(&self, key: &str, body: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
-    fn append(&self, key: &str, body: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
-    fn remove(&self, key: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
-    fn list(&self, prefix: &str) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
-
-    /// Whether this backend can seek to the end of a resource. The Node seam
-    /// distinguishes "backend has no `readTail`" from "this file could not be
-    /// read"; the ledger's windowed reader depends on the difference.
-    fn has_read_tail(&self) -> bool {
-        false
-    }
-
-    /// The last `bytes` of a resource. `Ok(None)` means the resource could not
-    /// be read this way (absent, or not seekable); `Err` is a backend failure.
-    fn read_tail(
-        &self,
-        key: &str,
-        bytes: usize,
-    ) -> impl Future<Output = Result<Option<TailRead>, StoreError>> + Send {
-        let _ = (key, bytes);
-        std::future::ready(Ok(None))
-    }
-
-    /// Whether this backend answers [`stream_bounds`](Self::stream_bounds) and
-    /// [`stream_seek`](Self::stream_seek).
-    fn has_stream_seek(&self) -> bool {
-        false
-    }
-
-    /// The lowest and highest sequence a resource holds. A resource written
-    /// whole counts as sequence 0, ahead of the entries appended after it.
-    fn stream_bounds(
-        &self,
-        key: &str,
-    ) -> impl Future<Output = Result<Option<(i64, i64)>, StoreError>> + Send {
-        let _ = key;
-        std::future::ready(Ok(None))
-    }
-
-    /// Up to `limit` parts of a resource with a sequence of at least `from`,
-    /// in sequence order.
-    fn stream_seek(
-        &self,
-        key: &str,
-        from: i64,
-        limit: usize,
-    ) -> impl Future<Output = Result<Vec<(i64, String)>, StoreError>> + Send {
-        let _ = (key, from, limit);
-        std::future::ready(Ok(Vec::new()))
-    }
-
-    /// How many entries a resource holds in its stream.
-    fn stream_count(&self, key: &str) -> impl Future<Output = Result<u64, StoreError>> + Send {
-        let _ = key;
-        std::future::ready(Ok(0))
-    }
-
-    /// The sequence of the `n`th entry, counting from zero in sequence order.
-    fn stream_nth(
-        &self,
-        key: &str,
-        n: u64,
-    ) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send {
-        let _ = (key, n);
-        std::future::ready(Ok(None))
-    }
-
-    /// Replaces the body of each listed entry in place, in one transaction. An
-    /// empty body removes the entry. Entries keep their sequence, so a reader
-    /// that seeks by sequence is unaffected.
-    fn stream_replace_many(
-        &self,
-        key: &str,
-        entries: &[(i64, String)],
-    ) -> impl Future<Output = Result<(), StoreError>> + Send {
-        let _ = (key, entries);
-        std::future::ready(Err(StoreError::message("stream rewrite is not supported")))
-    }
-
-    /// Changes after every committed mutation; used to invalidate derived
-    /// indexes across replicas.
-    fn revision(&self) -> impl Future<Output = Result<String, StoreError>> + Send;
-
-    /// Only memory and entity-alias changes invalidate search/graph
-    /// projections; a backend that cannot tell answers `None` and the caller
-    /// falls back to `revision`.
-    fn projection_revision(
-        &self,
-    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send {
-        std::future::ready(Ok(None))
-    }
-
-    /// Serializes read/modify/write operations for one key: the PostgreSQL
-    /// backend takes an advisory lock inside a transaction.
-    fn with_lock<T, F, Fut>(&self, key: &str, work: F) -> impl Future<Output = T> + Send
-    where
-        T: Send + LockFailed,
-        F: FnOnce() -> Fut + Send,
-        Fut: Future<Output = T> + Send;
-
-    fn close(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
-}
-
-/// What a locked operation answers when the lock itself could not be taken,
-/// such as an exhausted connection pool: the work never ran.
-pub trait LockFailed {
-    fn lock_failed(err: StoreError) -> Self;
-}
-
-impl<X, E: From<StoreError>> LockFailed for Result<X, E> {
-    fn lock_failed(err: StoreError) -> Self {
-        Err(err.into())
-    }
-}
-
-/// Background passes with no error channel skip the round and say so.
-pub fn skipped_round(err: &StoreError) {
-    log::warn(
-        "store",
-        "state lock unavailable, round skipped",
-        &[("error", Value::String(err.to_string()))],
-    );
-}
-
-impl LockFailed for () {
-    fn lock_failed(err: StoreError) -> Self {
-        skipped_round(&err);
-    }
-}
-
-impl LockFailed for bool {
-    fn lock_failed(err: StoreError) -> Self {
-        skipped_round(&err);
-        false
-    }
-}
-
-impl LockFailed for u64 {
-    fn lock_failed(err: StoreError) -> Self {
-        skipped_round(&err);
-        0
-    }
-}
-
-impl<X> LockFailed for Option<X> {
-    fn lock_failed(err: StoreError) -> Self {
-        skipped_round(&err);
-        None
-    }
-}
-
 impl From<StoreError> for String {
     fn from(err: StoreError) -> Self {
         err.to_string()
     }
 }
 
-/// Disposable storage acceleration. Callers own namespace isolation and
-/// revision keys.
-pub trait Cache: Send + Sync {
-    fn get(&self, key: &str) -> impl Future<Output = Option<String>> + Send;
-    fn set(&self, key: &str, value: &str) -> impl Future<Output = ()> + Send;
-    fn delete(&self, key: &str) -> impl Future<Output = ()> + Send;
-    fn close(&self) -> impl Future<Output = ()> + Send;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn resource_keys_are_relative_and_segment_clean() {
-        for key in ["state/settings.json", "events/log.jsonl", "a", "a/b/c"] {
-            assert!(resource_key(key).is_ok(), "{key} should be accepted");
-        }
-        for key in [
-            "",
-            "/absolute",
-            "a\\b",
-            "..",
-            "../escape",
-            "a/../b",
-            "a/./b",
-            "a//b",
-            "a/",
-            "./a",
-        ] {
-            let error = match resource_key(key) {
-                Ok(()) => panic!("{key:?} should be refused"),
-                Err(error) => error,
-            };
-            assert_eq!(error.to_string(), "invalid persistence resource key");
-        }
-    }
 
     #[test]
     fn refusal_messages_are_the_node_texts() {
@@ -908,14 +668,6 @@ mod tests {
         assert_eq!(
             StoreError::not_iso_timestamp("yesterday").to_string(),
             "memory \"created\" is not an ISO timestamp: yesterday"
-        );
-        assert_eq!(
-            StoreError::state_missing().to_string(),
-            "State resource does not exist"
-        );
-        assert_eq!(
-            StoreError::invalid_resource_key().to_string(),
-            "invalid persistence resource key"
         );
     }
 

@@ -147,13 +147,12 @@ async fn call(port: u16, method: &str, target: &str, body: Option<&Value>) -> Se
 async fn start() -> (bfm_engine::server::boot::Booted, bfm_tests::TempDir) {
     let dir = temp_dir("openapi-rec-");
     let cfg = json!({
-        "data_dir": dir.path().to_string_lossy(),
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });
     let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
-    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {

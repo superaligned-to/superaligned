@@ -8,7 +8,6 @@
 use super::*;
 use crate::core::graph::store::{build_view, live_corpus};
 use crate::core::graph::traverse::GraphView;
-use crate::core::namespaces::namespace_set;
 use crate::core::search::local::LocalSearchBackend;
 use crate::core::source::MapSource;
 use crate::core::types::MemoryFrontmatter;
@@ -84,12 +83,8 @@ pub(super) fn ok(result: &RecallResult) -> bool {
     !result.context.is_empty()
 }
 
-pub(super) fn graph_view_for(source: &MapSource, namespaces: &[String]) -> GraphView {
-    build_view(
-        &live_corpus(source, &namespace_set(namespaces)),
-        None,
-        &crate::memory::FIXTURE,
-    )
+pub(super) fn graph_view_for(source: &MapSource, ns: &str) -> GraphView {
+    build_view(&live_corpus(source, ns), None, &crate::memory::FIXTURE)
 }
 
 pub(super) fn graph_options() -> GraphRecallOptions {

@@ -126,7 +126,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     bfm_engine::core::log::set_sink(Some(collect));
     let dir = temp_dir("token-auth-");
     let mut raw = json!({
-        "data_dir": dir.path().to_string_lossy(),
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
@@ -134,7 +133,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     for (k, v) in extra.as_object().into_iter().flatten() {
         raw[k] = v.clone();
     }
-    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {
@@ -473,10 +472,9 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
         .cloned()
         .collect();
     next["tokens"] = Value::Array(kept);
-    next["data_dir"] = Value::String(dir.path().to_string_lossy().into_owned());
     next["database_url"] = Value::String(dir.database_url());
     next["embedding_driver"] = json!("none");
-    let cfg = parse_config(&next, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&next, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {

@@ -121,7 +121,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
         .unwrap_or_else(|_| config_path.into())
         .to_string_lossy()
         .into_owned();
-    let log_path = server_log_path(&cfg.data_dir);
+    let log_path = server_log_path(&c.home);
     let unit = unit_path(&c.home);
 
     for p in [&log_path, &unit] {
@@ -219,7 +219,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         "nothing answered on {}:{}; check {}",
         cfg.listen_address,
         cfg.listen_port,
-        server_log_path(&cfg.data_dir)
+        server_log_path(&c.home)
     );
 
     res(1, vec![format!("restarted {UNIT}")], vec![msg])
@@ -257,7 +257,7 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         format!("state: {state}"),
         format!("pid: {}", pid.map_or("none".to_owned(), |p| p.to_string())),
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
-        format!("log: {}", server_log_path(&cfg.data_dir)),
+        format!("log: {}", server_log_path(&c.home)),
     ];
 
     out.extend(linger_note(c));
@@ -340,16 +340,13 @@ mod tests {
     async fn install_without_linger_says_bfm_starts_at_login() {
         let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
         let home = home.to_string_lossy().into_owned();
-        let raw = bfm_engine::core::toml_json::parse(&format!(
-            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\ndata_dir = \"{home}/data\"\n"
-        ))
-        .unwrap_or_else(|e| panic!("{e}"));
-        let cfg = bfm_engine::service::config::parse_config(
-            &raw,
-            &bfm_engine::core::compat::Env::new(),
-            &home,
+        let raw = bfm_engine::core::toml_json::parse(
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\n",
         )
-        .unwrap_or_else(|e| panic!("{}", e.text()));
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cfg =
+            bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
+                .unwrap_or_else(|e| panic!("{}", e.text()));
         let seen = std::sync::Mutex::new(Vec::<String>::new());
         let fake = |p: &str, a: &[&str]| {
             seen.lock()

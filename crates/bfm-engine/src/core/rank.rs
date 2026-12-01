@@ -58,11 +58,7 @@ pub struct Weights {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RankRequest {
     pub prompt: String,
-    /// The write namespace: what the search keys on when no read set is given.
     pub namespace: String,
-    /// The namespaces to read, defaulting to `[namespace]`. A hit from any
-    /// namespace in the set is kept.
-    pub namespaces: Option<Vec<String>>,
     /// the instant the run is pinned to; the caller's `now` when absent.
     pub as_of_ms: Option<f64>,
     /// How many candidates the seed search draws.
@@ -181,7 +177,6 @@ pub fn seed_stage(
     let outcome = deps.search.search(&SearchQuery {
         text: request.prompt.clone(),
         namespace: request.namespace.clone(),
-        namespaces: request.namespaces.clone(),
         limit: request.width,
     });
     match outcome {
@@ -344,11 +339,11 @@ fn named_in(query: &[&str], name: &str) -> bool {
     })
 }
 
-/// Why a record may not be ranked for this read set and instant, or `None`.
+/// Why a record may not be ranked for this namespace and instant, or `None`.
 #[must_use]
 pub fn rejection(
     file: &MemoryFile,
-    namespaces: &[String],
+    namespace: &str,
     as_of_ms: f64,
     include_derived: bool,
 ) -> Option<&'static str> {
@@ -357,7 +352,7 @@ pub fn rejection(
         .get("namespace")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !namespaces.iter().any(|n| n == ns) {
+    if ns != namespace {
         return Some("other namespace");
     }
     if is_generic_recall_excluded(&file.locator) {
@@ -509,10 +504,6 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
-    let namespaces = request
-        .namespaces
-        .clone()
-        .unwrap_or_else(|| vec![request.namespace.clone()]);
     let raw_seeds = merge_hits(&seeded.lexical, &seeded.vector);
     let named = deps
         .graph
@@ -558,7 +549,9 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             });
             continue;
         };
-        if let Some(reason) = rejection(&file, &namespaces, as_of_ms, request.include_derived) {
+        if let Some(reason) =
+            rejection(&file, &request.namespace, as_of_ms, request.include_derived)
+        {
             dropped.push(DroppedCandidate {
                 id: hit.id.clone(),
                 reason: reason.to_owned(),
@@ -643,7 +636,6 @@ mod tests {
         RankRequest {
             prompt: "staging port".to_owned(),
             namespace: "team".to_owned(),
-            namespaces: None,
             as_of_ms: None,
             width: 30,
             depth: 10,

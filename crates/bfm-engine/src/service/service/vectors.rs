@@ -3,11 +3,9 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::core::graph::types::Node;
-use crate::core::namespaces::{namespace_set, namespace_set_key};
 use crate::core::search::bm25::Bm25Index;
 use crate::core::search::community::{
     CommunityHitMeta, CommunityMap, CommunityMode, apply_community_retrieval,
@@ -18,23 +16,16 @@ use crate::core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcom
 use crate::core::source::{MapSource, MemorySource};
 use crate::core::temporal::is_indexable;
 use crate::store::port::{StorageLike, StoreError};
-use crate::store::registry::vector_store_at;
 use crate::store::vectors::{AnyVectorStore, VectorError, VectorRow, check_vector};
 
 use super::read::check_deadline;
 use super::{MemoryService, NodeView};
 use crate::service::config::EmbeddingDriver;
-use crate::service::embeddings::vector_store::{
-    ScoredId, db_space, no_store, to_f32, vector_store_for,
-};
+use crate::service::embeddings::vector_store::{ScoredId, VectorStore, db_space, to_f32};
 use crate::service::embeddings::{EmbedOpts, EmbeddingSpace, Embeddings, space_id};
 use crate::service::fault::{Fault, ServiceCode};
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    fn vectors(&self) -> Result<Arc<AnyVectorStore>, Fault> {
-        vector_store_at(&self.data_dir).ok_or_else(|| Fault::internal(no_store(&self.data_dir)))
-    }
-
     /// Stores `vector` as node `id`'s vector in `space`, replacing the one the
     /// node holds there. The first write to name a space creates it, and no
     /// embedding provider is involved.
@@ -103,7 +94,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             memory_id: id.to_owned(),
             v: to_f32(vector),
         };
-        self.vectors()?
+        self.storage
+            .vectors()
             .upsert(&db_space(space), vec![row])
             .await
             .map_err(|err| match err {
@@ -128,7 +120,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         query: &[f64],
         limit: usize,
     ) -> Result<Vec<ScoredId>, Fault> {
-        let db = self.vectors()?;
+        let db = self.storage.vectors();
         let space = db
             .space(space_id)
             .await?
@@ -510,7 +502,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         space_required: bool,
         limit: usize,
     ) -> Result<Vec<(Node, f64)>, Fault> {
-        if !space_required && self.vectors()?.space(space).await?.is_none() {
+        if !space_required && self.storage.vectors().space(space).await?.is_none() {
             return Ok(Vec::new());
         }
         let scored = self.nearest(p, space, query, overfetch(limit)).await?;
@@ -561,15 +553,10 @@ fn lexical_arm(
         .collect())
 }
 
-pub async fn snapshot<S: StorageLike>(
-    storage: &S,
-    namespaces: &[String],
-) -> Result<MapSource, StoreError> {
+pub async fn snapshot<S: StorageLike>(storage: &S, ns: &str) -> Result<MapSource, StoreError> {
     let mut src = MapSource::new();
-    for ns in namespaces {
-        for file in storage.read_all_memories(Some(ns)).await? {
-            src.push(file);
-        }
+    for file in storage.read_all_memories(Some(ns)).await? {
+        src.push(file);
     }
     Ok(src)
 }
@@ -624,13 +611,13 @@ async fn embed_query(
 }
 
 async fn search_half(
-    data_dir: &Path,
+    db: AnyVectorStore,
     embeddings: &dyn Embeddings,
     query: &[f64],
     limit: i64,
 ) -> VectorHalf {
     let space = embeddings.space().map_err(|e| e.to_string())?;
-    let hits = vector_store_for(data_dir, &space)
+    let hits = VectorStore::open(db, &space)
         .search(query, limit.max(0) as usize)
         .await?;
     Ok(hits
@@ -643,11 +630,10 @@ async fn search_half(
 }
 
 #[must_use]
-pub(super) fn bm25_of(source: &MapSource, set: &[String]) -> Bm25Index {
-    let parts: Vec<_> = set.iter().map(|ns| source.memories(ns)).collect();
-    let docs: Vec<(&str, &str)> = parts
+pub(super) fn bm25_of(source: &MapSource, ns: &str) -> Bm25Index {
+    let part = source.memories(ns);
+    let docs: Vec<(&str, &str)> = part
         .iter()
-        .flat_map(|part| part.iter())
         .filter(|memory| is_indexable(&memory.frontmatter))
         .map(|memory| {
             (
@@ -711,10 +697,10 @@ impl<'a> ArmedSearch<'a> {
         self
     }
 
-    fn rebuild(&mut self, set: &[String]) -> usize {
-        let index = bm25_of(self.source, set);
+    fn rebuild(&mut self, ns: &str) -> usize {
+        let index = bm25_of(self.source, ns);
         let size = index.size();
-        self.indexes.insert(namespace_set_key(set), Arc::new(index));
+        self.indexes.insert(ns.to_owned(), Arc::new(index));
         size
     }
 }
@@ -734,13 +720,9 @@ impl SearchBackend for ArmedSearch<'_> {
                 degraded_reason: None,
             });
         }
-        let set = match &query.namespaces {
-            Some(list) => namespace_set(list),
-            None => namespace_set(std::slice::from_ref(&query.namespace)),
-        };
-        let key = namespace_set_key(&set);
+        let key = query.namespace.clone();
         if !self.indexes.contains_key(&key) {
-            self.rebuild(&set);
+            self.rebuild(&key);
         }
         let Some(index) = self.indexes.get(&key) else {
             return SearchOutcome::Err {
@@ -773,18 +755,12 @@ impl SearchBackend for ArmedSearch<'_> {
     }
 
     fn reindex(&mut self, namespace: &str) -> usize {
-        let keys: Vec<String> = self.indexes.keys().cloned().collect();
-        for key in keys {
-            if key != namespace && key.split('\u{0}').any(|part| part == namespace) {
-                self.indexes.remove(&key);
-            }
-        }
-        self.rebuild(&[namespace.to_owned()])
+        self.rebuild(namespace)
     }
 }
 
 pub async fn arm_one(
-    data_dir: &Path,
+    db: AnyVectorStore,
     embeddings: Option<&dyn Embeddings>,
     text: &str,
     limit: i64,
@@ -798,7 +774,7 @@ pub async fn arm_one(
         return out;
     }
     let half = match embed_query(embeddings, text, semantic_deadline).await {
-        Ok(query) => search_half(data_dir, embeddings, &query, limit).await,
+        Ok(query) => search_half(db, embeddings, &query, limit).await,
         Err(e) => Err(e),
     };
     out.insert(text.to_owned(), half);
@@ -810,7 +786,7 @@ mod tests {
     use super::*;
 
     fn armed(source: &MapSource) -> (ArmedSearch<'_>, String) {
-        let key = namespace_set_key(&namespace_set(&["ns".to_owned()]));
+        let key = "ns".to_owned();
         let mut index = Bm25Index::new();
         index.replace(&[("m1", "amber renderer deploys to fly")]);
         (

@@ -126,31 +126,33 @@ async fn the_writes_of_one_transaction_share_its_revision() {
     let storage = store.storage();
     let before = ok(storage.revision().await);
 
-    let (ann, bob) = ok(store
-        .state()
-        .with_lock_result("batch", || async {
-            let ann = storage.add_node(entity("person", "ann")).await?;
-            let mut renamed = ann.clone();
-            renamed
-                .properties
-                .insert("name".to_owned(), Value::from("Ann B"));
-            storage.set_node(&renamed).await?;
-            let bob = storage.add_node(entity("person", "bob")).await?;
-            let knows = storage.add_edge(edge("knows", &ann.id, &bob.id)).await?;
-            let mut since = knows.clone();
-            since.properties.insert("since".to_owned(), json!(2020));
-            storage.set_edge(&since).await?;
-            storage.close_node(&bob.id).await?;
-            let likes = storage.add_edge(edge("likes", &ann.id, &ann.id)).await?;
-            storage.close_edge(&likes.id).await?;
-            storage
-                .write_memory(memory("mem-1", json!({}), "first"))
-                .await?;
-            storage
-                .write_memory(memory("mem-1", json!({}), "second"))
-                .await?;
-            Ok::<_, StoreError>((renamed, bob))
-        })
+    let (ann, bob) = ok(storage
+        .with_lock(
+            "batch",
+            Box::pin(async {
+                let ann = storage.add_node(entity("person", "ann")).await?;
+                let mut renamed = ann.clone();
+                renamed
+                    .properties
+                    .insert("name".to_owned(), Value::from("Ann B"));
+                storage.set_node(&renamed).await?;
+                let bob = storage.add_node(entity("person", "bob")).await?;
+                let knows = storage.add_edge(edge("knows", &ann.id, &bob.id)).await?;
+                let mut since = knows.clone();
+                since.properties.insert("since".to_owned(), json!(2020));
+                storage.set_edge(&since).await?;
+                storage.close_node(&bob.id).await?;
+                let likes = storage.add_edge(edge("likes", &ann.id, &ann.id)).await?;
+                storage.close_edge(&likes.id).await?;
+                storage
+                    .write_memory(memory("mem-1", json!({}), "first"))
+                    .await?;
+                storage
+                    .write_memory(memory("mem-1", json!({}), "second"))
+                    .await?;
+                Ok::<_, StoreError>((renamed, bob))
+            }),
+        )
         .await);
 
     let after = ok(storage.revision().await);

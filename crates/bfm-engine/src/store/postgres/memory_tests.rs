@@ -3,7 +3,7 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::{Map, Value, json};
 
 use super::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
-use crate::store::port::{MemoryPatch, StateStore, StorageLike, StoreError};
+use crate::store::port::{MemoryPatch, StorageLike, StoreError};
 
 pub(super) const AT: &str = "2026-03-01T00:00:00.000Z";
 pub(super) const LATER: &str = "2026-03-02T00:00:00.000Z";
@@ -20,7 +20,6 @@ pub(super) async fn open(url: &str, schema: &str) -> PostgresStore {
     open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
-        cache: None,
         pool_max: None,
     })
     .await
@@ -159,7 +158,6 @@ async fn a_counter_moves_without_a_version_or_a_revision() {
         .write_memory(memory("mem-1", json!({}), "kept"))
         .await);
     let revision = ok(storage.revision().await);
-    let state = ok(store.state().revision().await);
     let projection = ok(storage.memory_revision().await);
     let node = node_at(&storage, "mem-1", None).await;
 
@@ -173,7 +171,6 @@ async fn a_counter_moves_without_a_version_or_a_revision() {
     ok(storage.record_recurrence("absent", AT).await);
 
     assert_eq!(ok(storage.revision().await), revision);
-    assert_eq!(ok(store.state().revision().await), state);
     assert_eq!(ok(storage.memory_revision().await), projection);
     assert_eq!(node_at(&storage, "mem-1", None).await, node);
     assert_eq!(
@@ -469,7 +466,6 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
 #[tokio::test]
 async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
     use crate::core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
-    use crate::store::postgres_vectors::ensure_vector_schema;
     use crate::store::vectors::{SpaceHeader, VectorRow};
 
     let Some((url, schema)) = target() else {
@@ -519,7 +515,7 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
 
     let storage = store.storage();
     ok(storage.materialize(&vocab).await);
-    let vecs = ok(ensure_vector_schema(&store).await);
+    let vecs = storage.vectors();
     let space_a = SpaceHeader {
         id: "space-a".to_owned(),
         model: "m-a".to_owned(),

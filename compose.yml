@@ -31,9 +31,6 @@ services:
       BFM_EMBEDDING_DRIVER: ${BFM_EMBEDDING_DRIVER:-none}
     ports:
       - 127.0.0.1:${BFM_PORT:-8787}:8787
-    volumes:
-      - bfm-data:/data
 
 volumes:
   pgdata:
-  bfm-data:

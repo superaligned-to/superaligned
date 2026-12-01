@@ -55,15 +55,13 @@ fn recall_takes_abstain_and_refuses_harness_vocabulary() {
         let dir = temp_dir("memory-boot-abstain-");
         let raw = serde_json::from_str::<Value>(
             &json!({
-                "data_dir": dir.path().to_string_lossy(),
                 "database_url": dir.database_url(),
                 "listen_address": "127.0.0.1",
             })
             .to_string(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        let cfg = parse_config(&raw, &Env::new(), "/home/test")
-            .unwrap_or_else(|error| panic!("{error:?}"));
+        let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|error| panic!("{error:?}"));
         let live = boot(
             cfg,
             BootOpts {
@@ -104,7 +102,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let dir = temp_dir("memory-personal-projects-");
         let raw = serde_json::from_str::<Value>(
             &json!({
-                "data_dir": dir.path().to_string_lossy(),
                 "database_url": dir.database_url(),
                 "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
@@ -112,7 +109,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             .to_string(),
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        let cfg = parse_config(&raw, &Env::new(), "/home/test")
+        let cfg = parse_config(&raw, &Env::new())
             .unwrap_or_else(|error| panic!("{error:?}"));
         let live = boot(
             cfg,

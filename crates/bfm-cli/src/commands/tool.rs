@@ -255,7 +255,7 @@ fn base_of(flags: &[String], given: Option<&str>, sys: &Sys) -> String {
         .or_else(|| read_settings(&sys.env, &sys.home).url)
         .or_else(|| {
             let path = read_config_path(flags, &sys.cwd, &sys.home).ok()?;
-            let cfg = load_config_file(&path, &sys.env, &sys.home, false).ok()?;
+            let cfg = load_config_file(&path, &sys.env, false).ok()?;
             let host = match cfg.listen_address.as_str() {
                 "0.0.0.0" | "::" | "" => "127.0.0.1",
                 other => other,

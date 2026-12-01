@@ -16,7 +16,7 @@ use crate::store::port::StoreError;
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
 /// The only schema version this engine opens, and the one a fresh schema gets.
-pub const CURRENT_VERSION: i32 = 10;
+pub const CURRENT_VERSION: i32 = 11;
 
 /// The graph every deployment holds, stored in the deployment's own schema.
 pub const DEFAULT_GRAPH: &str = "default";
@@ -86,7 +86,7 @@ pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 10, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 11, $1::text::uuid)";
 
 /// The catalog of a deployment, kept in the default graph's schema: its
 /// graphs, and the accounts and bearer tokens of token authentication.
@@ -109,11 +109,9 @@ pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextexten
 /// for edges and vectors to reference; `node_counters` holds the use counters
 /// that are not versioned. `graph_nodes`, `graph_edges` and
 /// `entity_relations` are derived rows the engine rewrites with each node.
-/// Log bodies are `bytea` because log text can carry NUL separators.
-pub const BASELINE_STATEMENTS: [&str; 38] = [
-    "create table documents (key text primary key, body bytea not null)",
-    "create table stream_entries (sequence bigint generated always as identity primary key, key text not null, body bytea not null)",
-    "create index stream_entries_key_sequence on stream_entries(key, sequence)",
+/// `idempotency` holds one apply outcome per `sha256(fingerprint)`.
+pub const BASELINE_STATEMENTS: [&str; 36] = [
+    IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
     "create table nodes (id text not null references node_ids(id) on delete cascade, revision_from bigint not null, revision_to bigint, type text not null, properties jsonb not null default '{}', content text, valid_at text, invalid_at text, provenance jsonb not null default '{}', primary key (id, revision_from))",
@@ -151,6 +149,14 @@ pub const BASELINE_STATEMENTS: [&str; 38] = [
     "create index vectors_node_id on vectors(node_id)",
 ];
 
+const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
+
+const UPGRADE_10: [&str; 3] = [
+    IDEMPOTENCY,
+    "drop table documents, stream_entries",
+    "update schema_version set version = 11",
+];
+
 async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
     client
         .batch_execute(sql)
@@ -160,7 +166,7 @@ async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
 
 /// pgvector, created once per database under its own lock so two schemas
 /// opening at once do not race. A server without it is refused. Answers the
-/// qualified name of its `vector` type.
+/// schema pgvector lives in.
 async fn ensure_vector(client: &Client) -> Result<String, StoreError> {
     client
         .execute(ADVISORY_XACT_LOCK, &[&"memory:vectors:extension"])
@@ -187,19 +193,20 @@ async fn ensure_vector(client: &Client) -> Result<String, StoreError> {
         .first()
         .map(|r| r.get(0))
         .ok_or_else(|| StoreError::message(crate::store::postgres_vectors::NO_PGVECTOR))?;
-    Ok(format!("{}.vector", quote_schema(&ext)))
+    Ok(ext)
 }
 
 /// Opens `schema` inside the caller's transaction: the advisory lock, then
 /// either the baseline for a schema that has none, or a check that the one
-/// it has is the current version. Answers the installation identity.
-pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
+/// it has is the current version, one step behind it upgraded. Answers the
+/// installation identity and pgvector's schema.
+pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<(String, String), StoreError> {
     validate_schema_name(schema)?;
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
         .await
         .map_err(|error| StoreError::message(error.to_string()))?;
-    let vector = ensure_vector(client).await?;
+    let ext = ensure_vector(client).await?;
     run(
         client,
         &format!("create schema if not exists {}", quote_schema(schema)),
@@ -212,12 +219,17 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
         .map_err(|error| StoreError::message(error.to_string()))?;
     if let Some(row) = rows.first() {
         let version: i32 = row.get(0);
-        if version != CURRENT_VERSION {
+        if version == 10 {
+            for statement in UPGRADE_10 {
+                run(client, statement).await?;
+            }
+        } else if version != CURRENT_VERSION {
             return Err(StoreError::message(unsupported_version_message(version)));
         }
-        return Ok(row.get(1));
+        return Ok((row.get(1), ext));
     }
     let identity = uuid::Uuid::new_v4().to_string();
+    let vector = format!("{}.vector", quote_schema(&ext));
     for statement in BASELINE_STATEMENTS {
         run(client, &statement.replace("{vector}", &vector)).await?;
     }
@@ -225,7 +237,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
         .execute(INSERT_SCHEMA_VERSION, &[&identity])
         .await
         .map_err(|error| StoreError::message(error.to_string()))?;
-    Ok(identity)
+    Ok((identity, ext))
 }
 
 /// Creates the graph catalog in the connection's schema and lists graph

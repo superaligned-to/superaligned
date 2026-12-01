@@ -89,7 +89,7 @@ fn a_rust_written_config_reads_back_identically() {
         }"#,
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    let config = parse_config(&raw, &empty, FIXTURE_HOME).unwrap_or_else(|error| panic!("{error}"));
+    let config = parse_config(&raw, &empty).unwrap_or_else(|error| panic!("{error}"));
     let dir = temp_dir("bfm-config-rust-");
     let file = dir.path().join("bfm.toml");
     std::fs::write(
@@ -109,7 +109,7 @@ fn a_rust_written_config_reads_back_identically() {
         assert_eq!(mode, 0o600, "config file permissions are private");
     }
 
-    let reread = load_config_file(&file.to_string_lossy(), &empty, FIXTURE_HOME, true)
+    let reread = load_config_file(&file.to_string_lossy(), &empty, true)
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         reread, config,

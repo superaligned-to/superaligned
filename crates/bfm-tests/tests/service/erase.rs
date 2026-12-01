@@ -122,7 +122,6 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
     use bfm_engine::core::compat::Env;
     use bfm_engine::service::config::parse_config;
     use bfm_engine::service::service::{MemoryService, ServiceDeps};
-    use bfm_engine::store::registry::vector_store_at;
     use bfm_engine::store::vectors::{SpaceHeader as DbSpace, VectorRow};
 
     let dir = temp_dir("memory-service-erase-complete-");
@@ -134,12 +133,10 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
     let t0 = iso_instant(T0_MS).unwrap_or_default();
     let cfg = parse_config(
         &json!({
-            "data_dir": dir.path(),
             "database_url": dir.database_url(),
             "embedding_driver": "none",
         }),
         &Env::new(),
-        "/nonexistent-home",
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
@@ -180,7 +177,7 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let db = vector_store_at(dir.path()).unwrap_or_else(|| panic!("vector store bound"));
+    let db = storage.vectors();
     for space_id in ["space-a", "space-b"] {
         let sp = DbSpace {
             id: space_id.to_owned(),

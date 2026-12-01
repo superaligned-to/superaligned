@@ -13,8 +13,6 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::namespaces::namespace_set;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
@@ -101,11 +99,6 @@ impl AliasTable {
         self.canon.get(from).cloned()
     }
 
-    #[must_use]
-    pub fn direct_target(&self, name: &str) -> Option<String> {
-        self.canon.get(&normalize_entity(name)).cloned()
-    }
-
     /// Whether this pair has already been decided, in either direction.
     #[must_use]
     pub fn decided(&self, a: &str, b: &str) -> bool {
@@ -150,12 +143,6 @@ pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
         decisions,
         canon,
     }
-}
-
-/// A deterministic order for merging alias tables from an authorized set.
-#[must_use]
-pub fn namespace_order(namespaces: &[String]) -> Vec<String> {
-    namespace_set(namespaces)
 }
 
 #[cfg(test)]
@@ -231,11 +218,5 @@ mod tests {
         assert!(table.decided("project:orbit", "orbit"));
         assert!(table.decided("orbit", "PROJECT:ORBIT"));
         assert!(!table.decided("orbit", "atlas"));
-    }
-
-    #[test]
-    fn namespace_order_is_canonical_and_policy_agnostic() {
-        let namespaces = vec!["zeta".to_owned(), "alpha".to_owned(), "beta".to_owned()];
-        assert_eq!(namespace_order(&namespaces), ["alpha", "beta", "zeta"]);
     }
 }

@@ -1321,17 +1321,6 @@ pub fn parse_edge_role(raw: &str) -> Option<EdgeRole> {
     }
 }
 
-#[must_use]
-pub const fn edge_role_str(role: EdgeRole) -> &'static str {
-    match role {
-        EdgeRole::Mention => "mention",
-        EdgeRole::Thread => "thread",
-        EdgeRole::Contradiction => "contradiction",
-        EdgeRole::Link => "link",
-        EdgeRole::Label => "label",
-    }
-}
-
 fn prop_str(props: &Map<String, Value>, key: &str) -> Option<String> {
     props.get(key).and_then(Value::as_str).map(str::to_owned)
 }
