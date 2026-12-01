@@ -1,14 +1,13 @@
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod buffer;
 pub mod check;
 pub mod config;
-pub mod connectors;
+pub mod document;
 pub mod hook;
 pub mod install;
-pub mod llm;
-pub mod ontology;
-pub mod processor;
+pub mod mcp;
 
 use std::future::Future;
 use std::io::Read as _;
@@ -16,14 +15,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bfm::Client;
+use bfm::graphs::{ApplyBatch, BatchOp, BatchWrite, BatchWriteCondition};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
-use crate::buffer::Buffer;
-use crate::config::{DEFAULT_GRAPH, WorkerConfig};
-use crate::connectors::{document, session};
-use crate::llm::build_extractor;
-use crate::processor::Processor;
+use crate::agent::{Agent, MAX_CHARS, transcript};
+use crate::buffer::{Buffer, Turn};
+use crate::config::{DEFAULT_GRAPH, InferenceProvider, WorkerConfig};
+use crate::mcp::Mcp;
 
 pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     let mut b = Client::builder(&cfg.server_url);
@@ -33,22 +32,107 @@ pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     b.build().map_err(|e| format!("build BFM SDK client: {e}"))
 }
 
-pub fn processor(cfg: &WorkerConfig) -> Result<Processor, String> {
-    Ok(
-        Processor::new(client(cfg)?, build_extractor(&cfg.provider)?)
-            .with_graph_instructions(cfg.graph_instructions.clone()),
-    )
+pub struct Worker {
+    pub client: Client,
+    pub agent: Agent,
 }
 
-pub async fn flush(proc: &Processor, buf: &Buffer, idle: Duration) {
-    for (s, turns) in buf.due(idle) {
-        let mut res = Ok(());
-        for u in session::units(&s, &turns) {
-            res = proc.write(DEFAULT_GRAPH, &u).await;
-            if res.is_err() {
-                break;
-            }
+impl Worker {
+    pub fn new(cfg: &WorkerConfig) -> Result<Self, String> {
+        let mcp = Mcp::new(&cfg.server_url, cfg.token.clone())?;
+        Ok(Self {
+            client: client(cfg)?,
+            agent: Agent::new(cfg.provider.clone(), mcp, cfg.graph_instructions.clone())?,
+        })
+    }
+
+    fn passthrough(&self) -> bool {
+        self.agent.provider == InferenceProvider::Passthrough
+    }
+
+    pub async fn session(&self, graph: &str, key: &str, turns: &[Turn]) -> Result<(), String> {
+        if self.passthrough() {
+            let ops = turns.iter().map(|t| {
+                let mut w = BatchWrite::new(&t.content, "fact")
+                    .session_key(key)
+                    .observed_at(&t.at)
+                    .condition(BatchWriteCondition::IfAbsentByHash);
+                if let Some(ws) = &t.workspace {
+                    w = w.workspace(ws);
+                }
+                BatchOp::write(w)
+            });
+            let ids = turns
+                .first()
+                .zip(turns.last())
+                .map(|(a, b)| format!("{}:{}", a.id, b.id));
+            return self
+                .store(graph, key, ops.collect(), &ids.unwrap_or_default())
+                .await;
         }
+        let parts = transcript(turns, MAX_CHARS);
+        let n = parts.len();
+        for (i, part) in parts.iter().enumerate() {
+            let src = format!(
+                "Session {key}, transcript part {} of {n}. Pass session_key \"{key}\" to graph_apply.",
+                i + 1
+            );
+            self.agent.run(graph, &src, part).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn document(&self, graph: &str, name: &str, text: &str) -> Result<usize, String> {
+        let chunks = document::chunk_text(text, document::MAX_CHUNK_CHARS);
+        let n = chunks.len();
+        let key = format!("doc:{name}");
+        if self.passthrough() {
+            let ops = chunks.iter().map(|c| {
+                BatchOp::write(
+                    BatchWrite::new(c, "fact")
+                        .session_key(&key)
+                        .document_ref(name)
+                        .condition(BatchWriteCondition::IfAbsentByHash),
+                )
+            });
+            self.store(graph, &key, ops.collect(), name).await?;
+            return Ok(n);
+        }
+        for (i, c) in chunks.iter().enumerate() {
+            let src = format!(
+                "Document {name}, part {} of {n}. Pass session_key \"{key}\" to graph_apply.",
+                i + 1
+            );
+            self.agent.run(graph, &src, c).await?;
+        }
+        Ok(n)
+    }
+
+    async fn store(
+        &self,
+        graph: &str,
+        key: &str,
+        ops: Vec<BatchOp>,
+        id: &str,
+    ) -> Result<(), String> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let batch = ApplyBatch::new(ops)
+            .idempotency_key(format!("worker:{graph}:{key}:{id}"))
+            .session_key(key);
+        self.client
+            .graphs()
+            .apply(graph, &batch)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("apply: {e}"))
+    }
+}
+
+pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
+    for (s, turns) in buf.due(idle) {
+        let res = w.session(DEFAULT_GRAPH, &s, &turns).await;
         let Err(e) = res.and_then(|()| buf.done(&s, turns.len())) else {
             continue;
         };
@@ -78,14 +162,14 @@ pub async fn serve(
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
     let buf = Arc::new(Buffer::open(&cfg.state_dir)?);
-    let proc = processor(&cfg)?;
+    let w = Worker::new(&cfg)?;
     let wake = Arc::new(Notify::new());
     let tick = (cfg.idle_flush / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
     let flusher = {
         let (buf, wake, idle) = (Arc::clone(&buf), Arc::clone(&wake), cfg.idle_flush);
         tokio::spawn(async move {
             loop {
-                flush(&proc, &buf, idle).await;
+                flush(&w, &buf, idle).await;
                 tokio::select! {
                     () = wake.notified() => {}
                     () = tokio::time::sleep(tick) => {}
@@ -103,8 +187,7 @@ pub async fn import(
     graph: &str,
     paths: &[String],
 ) -> Result<Vec<String>, String> {
-    let proc = processor(cfg)?;
-    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let w = Worker::new(cfg)?;
     let mut out = Vec::new();
     for p in paths {
         let text = if p == "-" {
@@ -117,16 +200,11 @@ pub async fn import(
             std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?
         };
         let name = if p == "-" { "stdin" } else { p.as_str() };
-        let units = document::units(name, &text, &at, document::MAX_CHUNK_CHARS);
-        for u in &units {
-            proc.write(graph, u)
-                .await
-                .map_err(|e| format!("{name}: {e}"))?;
-        }
-        out.push(format!(
-            "{name}: {} chunk(s) written to {graph}",
-            units.len()
-        ));
+        let n = w
+            .document(graph, name, &text)
+            .await
+            .map_err(|e| format!("{name}: {e}"))?;
+        out.push(format!("{name}: {n} chunk(s) written to {graph}"));
     }
     Ok(out)
 }

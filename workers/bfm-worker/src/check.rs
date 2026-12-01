@@ -1,14 +1,13 @@
-use crate::config::InferenceProvider;
-use crate::llm::{ExtractionInput, build_extractor};
-use crate::ontology::OntologySpec;
-
-const NOTE: &str = "The team standup moved to 10am on Tuesdays.";
+use crate::Worker;
+use crate::agent::{CHECK, called};
+use crate::config::{DEFAULT_GRAPH, InferenceProvider, WorkerConfig};
+use crate::mcp::TOOLS;
 
 #[must_use]
 pub fn describe(provider: &InferenceProvider) -> String {
     match provider {
         InferenceProvider::Passthrough => {
-            "passthrough (no model; items are stored as written)".to_owned()
+            "passthrough (no model; turns are stored as written)".to_owned()
         }
         InferenceProvider::OpenAi {
             base_url, model, ..
@@ -20,9 +19,9 @@ pub fn describe(provider: &InferenceProvider) -> String {
     }
 }
 
-pub async fn probe(provider: &InferenceProvider) -> Result<(), String> {
-    let res = extract_note(provider).await;
-    match provider {
+pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
+    let res = verify(cfg).await;
+    match &cfg.provider {
         InferenceProvider::OpenAi {
             api_key: Some(key), ..
         } if !key.is_empty() => res.map_err(|e| e.replace(key.as_str(), "***")),
@@ -30,23 +29,28 @@ pub async fn probe(provider: &InferenceProvider) -> Result<(), String> {
     }
 }
 
-async fn extract_note(provider: &InferenceProvider) -> Result<(), String> {
-    let at = chrono::Utc::now();
-    let input = ExtractionInput {
-        graph: "check".to_owned(),
-        source: "check".to_owned(),
-        session_key: "check".to_owned(),
-        role: "user".to_owned(),
-        content: NOTE.to_owned(),
-        at: at.to_rfc3339(),
-        document_ref: None,
-        ontology: OntologySpec::default(),
-        instructions: None,
-        related: Vec::new(),
-    };
-    let plan = build_extractor(provider)?.extract(&input).await?;
-    if plan.memories.is_empty() && plan.nodes.is_empty() {
-        return Err("the model returned no memory or node for the synthetic note".to_owned());
+async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
+    let w = Worker::new(cfg)?;
+    let n = w.agent.mcp.tools().await?.len();
+    if n < TOOLS.len() {
+        return Err(format!(
+            "{} lists {n} of the {} graph tools the agent needs",
+            w.agent.mcp.url,
+            TOOLS.len()
+        ));
     }
-    Ok(())
+    if w.agent.provider == InferenceProvider::Passthrough {
+        return Ok(format!("graph tools reachable at {}", w.agent.mcp.url));
+    }
+    let out = w
+        .agent
+        .run(DEFAULT_GRAPH, "This is a connectivity check.", CHECK)
+        .await?;
+    if !called(&w.agent.provider, &out, "graph_ontology_get") {
+        return Err("the agent finished without calling graph_ontology_get".to_owned());
+    }
+    Ok(format!(
+        "the agent called graph_ontology_get at {}",
+        w.agent.mcp.url
+    ))
 }

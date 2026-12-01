@@ -1,12 +1,13 @@
 # bfm-worker
 
-`bfm-worker` is a program we ship on top of the public BFM API. It listens to agent harnesses over ACLP, answers prompts with recalled context, buffers each session, extracts it, and writes the result to the engine over HTTP. The engine has no worker-specific routes, settings or behaviour, and `bfm` does not start or manage the worker. Anything the worker does, another client could do with the same API.
+`bfm-worker` is a program we ship on top of the public BFM API. It listens to agent harnesses over ACLP, answers prompts with recalled context, buffers each session, and hands it to an agent that updates the graph through the engine's MCP tools. The engine has no worker-specific routes, settings or behaviour, and `bfm` does not start or manage the worker. Anything the worker does, another client could do with the same API.
 
 ```text
 harness ──ACLP──▶ bfm-worker ──HTTP API──▶ bfm engine
                     │  recall on input.submitted
                     │  session buffer + spool
-                    └─ extract (passthrough | openai | harness CLI) ─▶ apply
+                    └─ agent (openai | harness CLI) ──MCP /mcp──▶ graph tools
+                       passthrough ──────────────────────────────▶ apply
 ```
 
 ## Run
@@ -47,7 +48,7 @@ This runs `aclp install <harness>` and `aclp server add bfm --url http://127.0.0
 bfm-worker --check
 ```
 
-Prints the provider, then sends one synthetic note through it: `extraction: verified` and exit 0, or `extraction: failed: <error>` and exit 1. It needs neither the engine nor ACLP.
+Prints the provider, checks that `<server_url>/mcp` lists the nine graph tools, then gives the agent one read-only task: call `graph_ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents
 
@@ -56,7 +57,7 @@ bfm-worker import --graph ops runbooks/payments.md notes.md
 cat notes.md | bfm-worker import -
 ```
 
-Each file is split on paragraphs into chunks of up to 4000 characters, extracted, and written with its path as `document_ref`.
+Each file is split on paragraphs into chunks of up to 4000 characters. The agent gets one run per chunk; `passthrough` writes each chunk as a memory with its path as `document_ref`.
 
 ## Configuration
 
@@ -68,7 +69,7 @@ aclp_port = 8788
 state_dir = "~/.bfm/worker"
 idle_flush_ms = 30000
 
-provider = "claude-code"         # passthrough, openai, claude-code, codex, opencode, agy, pi
+provider = "claude-code"         # passthrough, openai, claude-code, codex, opencode
 llm_model = "sonnet"             # optional for a harness CLI, required for openai
 llm_base_url = "https://api.openai.com/v1"   # openai only
 llm_api_key = "sk-..."                       # openai only
@@ -94,11 +95,29 @@ instructions = "Track P0/P1 incidents and affected services."
 
 Flags override the environment, which overrides the file. An unknown key in the file is an error. Session turns go to the `default` graph.
 
-A harness provider runs the CLI headless, one process per extraction, with its tools disabled, in an empty temporary directory, with BFM secrets removed from its environment.
+## Extraction agent
+
+When a session is due, the worker renders its turns as a transcript (`[at role in workspace] content`, in order) and gives it to an agent together with the target graph, that graph's `instructions`, and the session key. A transcript over 24,000 characters is cut into parts, one agent run each. The system prompt tells the agent to keep durable facts, decisions, preferences, corrections, and people, projects and services as entities; to skip chatter, tool noise and secrets; to read the ontology and search the graph before writing; to link to existing nodes and correct them rather than add duplicates; and to write with `graph_apply`.
+
+The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` as the bearer:
+
+`graph_ontology_get`, `graph_search_lexical`, `graph_search_hybrid`, `graph_query`, `graph_node_get`, `graph_nodes_list`, `graph_edges_list`, `graph_traverse`, `graph_apply`
+
+Erase, delete, admin, projection and community tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
+
+| Provider      | How the tools are wired                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds. |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.        |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`. |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                 |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                        |
+
+A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and BFM secrets removed from its environment.
 
 ## Session buffer
 
-Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"session", "id", "role", "content", "at", "workspace"?}`. On start the worker replays the file and rewrites it without any torn last line. A session is extracted when the harness sends `session.ended` or after `idle_flush_ms` without a new turn; once every turn is written the session is dropped from the file. A failed write leaves the session in the spool and is retried on the next pass.
+Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"session", "id", "role", "content", "at", "workspace"?}`. On start the worker replays the file and rewrites it without any torn last line. A session is extracted when the harness sends `session.ended` or after `idle_flush_ms` without a new turn; once every turn is written the session is dropped from the file. A failed run leaves the session in the spool and is retried on the next pass; after three failures its turns move to `<state_dir>/failed.jsonl`.
 
 ## Embedding in an application
 

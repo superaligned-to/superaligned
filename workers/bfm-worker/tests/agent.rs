@@ -1,0 +1,389 @@
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use bfm_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
+use bfm_worker::check::{describe, probe};
+use bfm_worker::config::{DEFAULT_GRAPH, HarnessKind, InferenceProvider, WorkerConfig};
+use bfm_worker::mcp::TOOLS;
+use bfm_worker::{Worker, flush};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+const KEY: &str = "sk-agent-secret";
+
+#[derive(Clone, Default)]
+struct Mock {
+    answers: Arc<Mutex<VecDeque<(StatusCode, Value)>>>,
+    chats: Arc<Mutex<Vec<Value>>>,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    applies: Arc<Mutex<Vec<Value>>>,
+    tools: Arc<Mutex<Vec<&'static str>>>,
+}
+
+fn lock<T: Clone>(m: &Mutex<T>) -> T {
+    m.lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
+    let id = req["id"].clone();
+    match req["method"].as_str() {
+        Some("tools/list") => {
+            let tools: Vec<Value> = lock(&m.tools)
+                .into_iter()
+                .map(|n| json!({"name": n, "description": format!("{n} tool"), "inputSchema": {"type": "object"}}))
+                .collect();
+            Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+        }
+        _ => {
+            let name = req["params"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if let Ok(mut c) = m.calls.lock() {
+                c.push((name.clone(), req["params"]["arguments"].clone()));
+            }
+            let text = json!({"tool": name, "hits": []}).to_string();
+            Json(
+                json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}], "isError": false}}),
+            )
+        }
+    }
+}
+
+async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
+    if let Ok(mut c) = m.chats.lock() {
+        c.push(req);
+    }
+    let next = m.answers.lock().ok().and_then(|mut a| a.pop_front());
+    let (status, body) = next.unwrap_or_else(|| (StatusCode::OK, say("done")));
+    (status, Json(body))
+}
+
+async fn apply(State(m): State<Mock>, Path(_): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+    if let Ok(mut a) = m.applies.lock() {
+        a.push(b);
+    }
+    Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
+}
+
+async fn spawn(m: &Mock, answers: Vec<(StatusCode, Value)>) -> String {
+    if let Ok(mut a) = m.answers.lock() {
+        a.extend(answers);
+    }
+    if let Ok(mut t) = m.tools.lock()
+        && t.is_empty()
+    {
+        t.extend(TOOLS);
+        t.push("graph_node_erase");
+    }
+    let router = Router::new()
+        .route("/mcp", post(mcp))
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/graphs/{graph}/apply", post(apply))
+        .with_state(m.clone());
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    format!("http://{addr}")
+}
+
+fn say(text: &str) -> Value {
+    json!({"choices": [{"message": {"role": "assistant", "content": text}}]})
+}
+
+fn use_tool(id: &str, name: &str, args: &Value) -> Value {
+    json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+        {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}
+    ]}}]})
+}
+
+fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
+    WorkerConfig {
+        server_url: url.to_owned(),
+        token: None,
+        provider,
+        graph_instructions: BTreeMap::from([(
+            DEFAULT_GRAPH.to_owned(),
+            "Track deploy targets.".to_owned(),
+        )]),
+        aclp_port: 0,
+        state_dir: dir,
+        idle_flush: Duration::from_millis(1),
+    }
+}
+
+fn openai(url: &str) -> InferenceProvider {
+    InferenceProvider::OpenAi {
+        base_url: format!("{url}/v1"),
+        model: "m1".to_owned(),
+        api_key: Some(KEY.to_owned()),
+    }
+}
+
+fn tmp() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "bfm-worker-agent-it-{}",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+fn turn(id: &str, role: &str, content: &str) -> Turn {
+    Turn {
+        id: id.to_owned(),
+        role: role.to_owned(),
+        content: content.to_owned(),
+        at: "2026-11-30T10:00:00Z".to_owned(),
+        workspace: Some("atlas".to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn the_model_works_the_graph_through_mcp_until_it_answers() {
+    let m = Mock::default();
+    let search = json!({"graph": "default", "text": "amber renderer"});
+    let write = json!({"graph": "default", "session_key": "s1", "operations": [
+        {"op": "write", "content": "The amber renderer deploys behind the copper gateway.", "category": "fact"}
+    ]});
+    let url = spawn(
+        &m,
+        vec![
+            (
+                StatusCode::OK,
+                use_tool("c1", "graph_search_lexical", &search),
+            ),
+            (StatusCode::OK, use_tool("c2", "graph_apply", &write)),
+            (StatusCode::OK, say("Stored one fact.")),
+        ],
+    )
+    .await;
+    let dir = tmp();
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    for t in [
+        turn("t1", "user", "Where does the amber renderer deploy?"),
+        turn("t2", "assistant", "Behind the copper gateway."),
+    ] {
+        buf.push("s1", t).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let w = Worker::new(&cfg(&url, openai(&url), dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    flush(&w, &buf, Duration::from_millis(1)).await;
+
+    let calls = lock(&m.calls);
+    assert_eq!(
+        calls,
+        [
+            ("graph_search_lexical".to_owned(), search),
+            ("graph_apply".to_owned(), write)
+        ]
+    );
+    let chats = lock(&m.chats);
+    assert_eq!(chats.len(), 3);
+    let offered: Vec<&str> = chats[0]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+        .collect();
+    assert_eq!(offered, TOOLS);
+    let user = chats[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(user.contains("Graph: default"), "{user}");
+    assert!(user.contains("Track deploy targets."), "{user}");
+    assert!(user.contains("Session s1"), "{user}");
+    assert!(
+        user.contains("[2026-11-30T10:00:00Z user in atlas] Where does the amber renderer deploy?"),
+        "{user}"
+    );
+    let last = &chats[2]["messages"];
+    let tool_msgs: Vec<&Value> = last
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|x| x["role"] == "tool")
+        .collect();
+    assert_eq!(tool_msgs.len(), 2);
+    assert_eq!(tool_msgs[1]["tool_call_id"], "c2");
+    assert!(
+        tool_msgs[1]["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("graph_apply"))
+    );
+    assert!(lock(&m.applies).is_empty());
+    assert_eq!(buf.pending(), 0);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default(),
+        ""
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_tool_outside_the_allowlist_is_refused_without_reaching_mcp() {
+    let m = Mock::default();
+    let url = spawn(
+        &m,
+        vec![(
+            StatusCode::OK,
+            use_tool(
+                "c1",
+                "graph_node_erase",
+                &json!({"graph": "default", "id": "n1"}),
+            ),
+        )],
+    )
+    .await;
+    let w = Worker::new(&cfg(&url, openai(&url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    w.session("default", "s1", &[turn("t1", "user", "forget n1")])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(lock(&m.calls).is_empty());
+    let chats = lock(&m.chats);
+    let reply = &chats[1]["messages"][3];
+    assert_eq!(reply["content"], "error: graph_node_erase is not available");
+}
+
+#[tokio::test]
+async fn a_failing_session_stays_spooled_then_parks_after_three_tries() {
+    let m = Mock::default();
+    let refused = (
+        StatusCode::UNAUTHORIZED,
+        json!({"error": {"message": format!("bad key {KEY}")}}),
+    );
+    let url = spawn(&m, vec![refused.clone(), refused.clone(), refused]).await;
+    let dir = tmp();
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let w = Worker::new(&cfg(&url, openai(&url), dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    for i in 1..=3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
+        let spooled = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
+        assert_eq!(spooled.contains("Fridays"), i < 3, "try {i}");
+    }
+    assert_eq!(buf.pending(), 0);
+    let parked = std::fs::read_to_string(dir.join(FAILED)).unwrap_or_default();
+    assert!(parked.contains("We deploy on Fridays."), "{parked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn passthrough_writes_each_turn_as_a_memory_through_apply() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let w = Worker::new(&cfg(&url, InferenceProvider::Passthrough, tmp()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    w.session(
+        "default",
+        "s1",
+        &[
+            turn("t1", "user", "We deploy on Fridays."),
+            turn("t2", "assistant", "Noted."),
+        ],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(lock(&m.chats).is_empty());
+    assert!(lock(&m.calls).is_empty());
+    let applies = lock(&m.applies);
+    assert_eq!(applies.len(), 1);
+    let ops = &applies[0]["operations"];
+    assert_eq!(ops[0]["op"], "write");
+    assert_eq!(ops[0]["content"], "We deploy on Fridays.");
+    assert_eq!(ops[0]["session_key"], "s1");
+    assert_eq!(ops[0]["workspace"], "atlas");
+    assert_eq!(ops[0]["condition"], "if_absent_by_hash");
+    assert_eq!(ops[1]["content"], "Noted.");
+    assert_eq!(applies[0]["idempotency_key"], "worker:default:s1:t1:t2");
+}
+
+#[tokio::test]
+async fn check_verifies_an_agent_that_reads_the_ontology() {
+    let m = Mock::default();
+    let url = spawn(
+        &m,
+        vec![(
+            StatusCode::OK,
+            use_tool("c1", "graph_ontology_get", &json!({"graph": "default"})),
+        )],
+    )
+    .await;
+    let res = probe(&cfg(&url, openai(&url), tmp())).await;
+    assert!(res.is_ok(), "{res:?}");
+    assert_eq!(lock(&m.calls)[0].0, "graph_ontology_get");
+    assert!(lock(&m.applies).is_empty());
+}
+
+#[tokio::test]
+async fn check_fails_an_agent_that_never_calls_a_tool() {
+    let m = Mock::default();
+    let url = spawn(&m, vec![(StatusCode::OK, say("I cannot use tools."))]).await;
+    let e = probe(&cfg(&url, openai(&url), tmp()))
+        .await
+        .err()
+        .unwrap_or_default();
+    assert!(e.contains("without calling graph_ontology_get"), "{e}");
+}
+
+#[tokio::test]
+async fn check_fails_a_refusal_without_printing_the_key() {
+    let m = Mock::default();
+    let body = json!({"error": {"message": format!("Incorrect API key provided: {KEY}")}});
+    let url = spawn(&m, vec![(StatusCode::UNAUTHORIZED, body)]).await;
+    let e = probe(&cfg(&url, openai(&url), tmp()))
+        .await
+        .err()
+        .unwrap_or_default();
+    assert!(e.contains("401"), "{e}");
+    assert!(!e.contains(KEY), "{e}");
+}
+
+#[tokio::test]
+async fn check_needs_every_graph_tool_even_for_passthrough() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let ok = probe(&cfg(&url, InferenceProvider::Passthrough, tmp())).await;
+    assert!(ok.is_ok(), "{ok:?}");
+    if let Ok(mut t) = m.tools.lock() {
+        t.retain(|n| *n != "graph_apply");
+    }
+    let e = probe(&cfg(&url, InferenceProvider::Passthrough, tmp()))
+        .await
+        .err()
+        .unwrap_or_default();
+    assert!(e.contains("lists 8 of the 9 graph tools"), "{e}");
+}
+
+#[test]
+fn each_provider_is_described_without_its_key() {
+    assert_eq!(
+        describe(&InferenceProvider::Passthrough),
+        "passthrough (no model; turns are stored as written)"
+    );
+    assert_eq!(
+        describe(&openai("http://127.0.0.1:8080")),
+        "openai-compatible at http://127.0.0.1:8080/v1, model m1"
+    );
+    let harness = |model: Option<&str>| InferenceProvider::Harness {
+        kind: HarnessKind::OpenCode,
+        model: model.map(str::to_owned),
+        bin: None,
+    };
+    assert_eq!(describe(&harness(None)), "opencode CLI");
+    assert_eq!(describe(&harness(Some("m2"))), "opencode CLI, model m2");
+}

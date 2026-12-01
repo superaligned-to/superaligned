@@ -3,21 +3,18 @@
 use std::collections::BTreeMap;
 
 use bfm_worker::check::{describe, probe};
-use bfm_worker::config::{InferenceProvider, ParseOutcome, parse_args, usage};
+use bfm_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
 use bfm_worker::install::{base, install, run_command};
 
-async fn check(provider: &InferenceProvider) -> i32 {
-    println!("provider: {}", describe(provider));
-    if *provider == InferenceProvider::Passthrough {
-        return 0;
-    }
-    match probe(provider).await {
-        Ok(()) => {
-            println!("extraction: verified");
+async fn check(cfg: &WorkerConfig) -> i32 {
+    println!("provider: {}", describe(&cfg.provider));
+    match probe(cfg).await {
+        Ok(msg) => {
+            println!("verified: {msg}");
             0
         }
         Err(e) => {
-            eprintln!("extraction: failed: {e}");
+            eprintln!("failed: {e}");
             1
         }
     }
@@ -79,7 +76,7 @@ async fn main() {
             aclp_port,
             dry,
         }) => done(base(&env).and_then(|b| install(&run_command, &b, &harness, aclp_port, dry))),
-        Ok(ParseOutcome::Check(provider)) => check(&provider).await,
+        Ok(ParseOutcome::Check(cfg)) => check(&cfg).await,
         Ok(ParseOutcome::Help) => {
             println!("{}", usage());
             0

@@ -11,14 +11,12 @@ pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.bfm/worker.toml";
 
-/// Supported local agent harness CLIs usable as headless extraction inference providers.
+/// Agent harness CLIs that can run headless against the bfm MCP server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessKind {
     ClaudeCode,
     Codex,
     OpenCode,
-    Agy,
-    Pi,
 }
 
 impl HarnessKind {
@@ -28,8 +26,6 @@ impl HarnessKind {
             "claude-code" | "claude" => Some(Self::ClaudeCode),
             "codex" => Some(Self::Codex),
             "opencode" => Some(Self::OpenCode),
-            "agy" => Some(Self::Agy),
-            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -40,8 +36,6 @@ impl HarnessKind {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
-            Self::Agy => "agy",
-            Self::Pi => "pi",
         }
     }
 }
@@ -49,7 +43,7 @@ impl HarnessKind {
 /// Inference provider configured on the worker (never on the engine).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum InferenceProvider {
-    /// Deterministic local pass-through extractor (no external LLM call).
+    /// No model: each turn is stored as a memory as written.
     #[default]
     Passthrough,
     /// OpenAI-compatible HTTP `/v1/chat/completions` provider.
@@ -58,7 +52,7 @@ pub enum InferenceProvider {
         model: String,
         api_key: Option<String>,
     },
-    /// Headless local agent harness CLI (`claude-code`, `codex`, `opencode`, `agy`, `pi`).
+    /// Headless agent harness CLI (`claude-code`, `codex`, `opencode`).
     Harness {
         kind: HarnessKind,
         model: Option<String>,
@@ -90,7 +84,7 @@ pub enum ParseOutcome {
         aclp_port: u16,
         dry: bool,
     },
-    Check(InferenceProvider),
+    Check(Box<WorkerConfig>),
     Help,
     Version,
 }
@@ -315,17 +309,6 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         });
     }
 
-    if check {
-        return resolve_provider(
-            provider_name.as_deref(),
-            llm_base_url,
-            llm_model,
-            llm_api_key,
-            harness_bin,
-        )
-        .map(ParseOutcome::Check);
-    }
-
     if url::Url::parse(&server_url).is_err() {
         return Err(format!("invalid --server-url: {server_url}"));
     }
@@ -353,6 +336,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         state_dir: expand(&state_dir, env),
         idle_flush: Duration::from_millis(idle_ms),
     });
+    if check {
+        return Ok(ParseOutcome::Check(cfg));
+    }
     if !import {
         return Ok(ParseOutcome::Run(cfg));
     }
@@ -398,7 +384,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, opencode, agy, or pi"
+                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, or opencode"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -420,18 +406,18 @@ pub fn usage() -> &'static str {
        bfm-worker --check [OPTIONS]\n\n\
      OPTIONS:\n  \
        --config <PATH>                  Worker TOML config file (env: BFM_WORKER_CONFIG, default: ~/.bfm/worker.toml)\n  \
-       --check                          Verify the configured provider with one synthetic extraction and exit\n  \
+       --check                          Verify the provider reaches the bfm graph tools (read-only) and exit\n  \
        --server-url <URL>               BFM engine HTTP base URL (env: BFM_SERVER_URL, default: http://127.0.0.1:8787)\n  \
        --token <TOKEN>                  Bearer token for the engine (env: BFM_WORKER_TOKEN)\n  \
        --aclp-port <PORT>               ACLP listener on 127.0.0.1 (default: 8788)\n  \
        --state-dir <DIR>                Session spool directory (env: BFM_WORKER_STATE_DIR, default: ~/.bfm/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
-       --provider <NAME>                passthrough|openai|claude-code|codex|opencode|agy|pi (env: BFM_WORKER_PROVIDER)\n  \
+       --provider <NAME>                passthrough|openai|claude-code|codex|opencode (env: BFM_WORKER_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary (env: BFM_HARNESS_BIN)\n  \
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: BFM_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the openai or harness provider (env: BFM_LLM_MODEL)\n  \
        --llm-api-key <KEY>              API key for the openai provider (env: BFM_LLM_API_KEY)\n  \
-       --graph-instructions <G>=<TEXT>  Per-graph extraction instructions (repeatable; env: BFM_GRAPH_INSTRUCTIONS JSON)\n  \
+       --graph-instructions <G>=<TEXT>  Per-graph agent instructions (repeatable; env: BFM_GRAPH_INSTRUCTIONS JSON)\n  \
        --graph <NAME>                   import only: target graph (default: default)\n  \
        --dry-run                        install only: print the aclp commands without running them\n  \
        -h, --help                       Show this help\n  \
@@ -471,8 +457,6 @@ mod tests {
             ("claude-code", HarnessKind::ClaudeCode),
             ("codex", HarnessKind::Codex),
             ("opencode", HarnessKind::OpenCode),
-            ("agy", HarnessKind::Agy),
-            ("pi", HarnessKind::Pi),
         ] {
             let mut env = BTreeMap::new();
             env.insert(
@@ -578,12 +562,13 @@ instructions = "Extract incidents and affected services."
     }
 
     #[test]
-    fn check_resolves_the_provider_and_flags_override_the_file() {
+    fn check_resolves_the_full_config_and_flags_override_the_file() {
         let env = BTreeMap::new();
-        assert_eq!(
-            parse_args(&["--check".to_owned()], &env),
-            Ok(ParseOutcome::Check(InferenceProvider::Passthrough))
-        );
+        let Ok(ParseOutcome::Check(cfg)) = parse_args(&["--check".to_owned()], &env) else {
+            panic!("expected Check");
+        };
+        assert_eq!(cfg.provider, InferenceProvider::Passthrough);
+        assert_eq!(cfg.server_url, DEFAULT_SERVER_URL);
         let (dir, mut args) = write_cfg("provider = \"codex\"\nllm_model = \"from-file\"\n");
         args.extend(
             ["--check", "--llm-model", "from-flag"]
@@ -591,13 +576,16 @@ instructions = "Extract incidents and affected services."
                 .map(|s| (*s).to_owned()),
         );
         let env = BTreeMap::from([("BFM_LLM_MODEL".to_owned(), "from-env".to_owned())]);
+        let Ok(ParseOutcome::Check(cfg)) = parse_args(&args, &env) else {
+            panic!("expected Check");
+        };
         assert_eq!(
-            parse_args(&args, &env),
-            Ok(ParseOutcome::Check(InferenceProvider::Harness {
+            cfg.provider,
+            InferenceProvider::Harness {
                 kind: HarnessKind::Codex,
                 model: Some("from-flag".to_owned()),
                 bin: None,
-            }))
+            }
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

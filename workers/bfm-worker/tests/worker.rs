@@ -27,12 +27,11 @@ fn record(calls: &Calls, path: String, body: Value) {
     }
 }
 
-fn turns(calls: &Calls) -> Vec<Value> {
+fn writes(calls: &Calls) -> Vec<Value> {
     seen(calls, "/apply")
         .iter()
         .flat_map(|b| b["operations"].as_array().cloned().unwrap_or_default())
-        .filter(|op| op["type"] == "turn")
-        .map(|op| op["properties"].clone())
+        .filter(|op| op["op"] == "write")
         .collect()
 }
 
@@ -195,10 +194,10 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     }
     let _ = live.client.flush().await;
 
-    assert!(until(|| seen(&calls, "/apply").len() == 3).await);
-    let turns = turns(&calls);
-    let texts: Vec<&str> = turns.iter().filter_map(|t| t["content"].as_str()).collect();
-    assert_eq!(turns.len(), 3, "{turns:?}");
+    assert!(until(|| seen(&calls, "/apply").len() == 1).await);
+    let ws = writes(&calls);
+    let texts: Vec<&str> = ws.iter().filter_map(|t| t["content"].as_str()).collect();
+    assert_eq!(ws.len(), 3, "{ws:?}");
     assert!(texts[0].starts_with("Where does"), "{texts:?}");
     assert_eq!(
         texts[1],
@@ -206,8 +205,12 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     );
     assert!(!texts.iter().any(|t| t.contains("secret")));
     let apply = &seen(&calls, "/v1/graphs/default/apply")[0];
-    assert_eq!(apply["operations"][0]["properties"]["workspace"], "atlas");
-    assert_eq!(apply["operations"][1]["workspace"], "atlas");
+    assert_eq!(apply["session_key"], "s1");
+    assert!(
+        apply["operations"]
+            .as_array()
+            .is_some_and(|ops| ops.iter().all(|op| op["workspace"] == "atlas"))
+    );
     assert!(until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.is_empty())).await);
 
     halt(live).await;
@@ -239,7 +242,7 @@ async fn buffered_turns_survive_a_restart_and_flush_when_idle() {
     let live = start(cfg(&url, &dir, Duration::from_millis(100))).await;
     assert!(until(|| seen(&calls, "/apply").len() == 1).await);
     assert_eq!(
-        turns(&calls)[0]["content"],
+        writes(&calls)[0]["content"],
         "Release notes go in CHANGELOG.md."
     );
     halt(live).await;
@@ -247,7 +250,7 @@ async fn buffered_turns_survive_a_restart_and_flush_when_idle() {
 }
 
 #[tokio::test]
-async fn import_chunks_a_file_and_writes_it_without_turns() {
+async fn import_chunks_a_file_and_writes_it_as_memories() {
     let (url, calls) = engine().await;
     let dir = tmp();
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -266,7 +269,6 @@ async fn import_chunks_a_file_and_writes_it_without_turns() {
     .await
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(out, [format!("{path}: 1 chunk(s) written to ops")]);
-    assert!(turns(&calls).is_empty());
     let m = &seen(&calls, "/v1/graphs/ops/apply")[0];
     assert_eq!(m["operations"][0]["document_ref"], path);
     assert_eq!(
