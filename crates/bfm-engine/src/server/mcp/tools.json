@@ -962,5 +962,243 @@
         }
       }
     }
+  },
+  {
+    "name": "graph_community_runs_list",
+    "scope": "read",
+    "description": "List the derived community runs stored on a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum runs"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "runs to skip"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_create",
+    "scope": "read",
+    "description": "Run Leiden community detection on a graph or projection, pinned to a revision; returns the stored run when the same parameters already ran.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "graph revision to pin (default: current)"
+        },
+        "projection": {
+          "type": "string",
+          "description": "named projection to run on instead of the whole graph"
+        },
+        "projection_version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "projection version"
+        },
+        "resolution": {
+          "type": "number",
+          "description": "Leiden resolution; higher gives smaller communities"
+        },
+        "max_iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum Leiden iterations"
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "node cap"
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "edge cap"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "random seed"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_get",
+    "scope": "read",
+    "description": "Read a stored community run and its level summaries.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "community run id"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_delete",
+    "scope": "write",
+    "description": "Delete a stored community run with its levels and memberships.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "community run id"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_cancel",
+    "scope": "read",
+    "description": "Ask an in-flight community run to stop.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "community run id"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_levels",
+    "scope": "read",
+    "description": "Read a run's hierarchy levels and the parent of each community.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "community run id"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_community_run_members",
+    "scope": "read",
+    "description": "Read node memberships of a community run, filtered by level, community or node.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "id": {
+          "type": "string",
+          "description": "community run id"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "hierarchy level (default 0)"
+        },
+        "community": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "community id"
+        },
+        "node_id": {
+          "type": "string",
+          "description": "only this node"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum members"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "members to skip"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_communities_evolution",
+    "scope": "read",
+    "description": "Compare two community runs: shared, added and removed nodes, overlaps, and split, merge, birth and dissolution events.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "from": {
+          "type": "string",
+          "description": "earlier run id"
+        },
+        "to": {
+          "type": "string",
+          "description": "later run id"
+        },
+        "from_level": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "level in the earlier run"
+        },
+        "to_level": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "level in the later run"
+        }
+      }
+    }
   }
 ]

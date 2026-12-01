@@ -95,7 +95,7 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 27] = [
+const ROUTE_TOOLS: [RouteTool; 35] = [
     plain_route(
         "recall_run",
         "POST /v1/recalls",
@@ -340,6 +340,71 @@ const ROUTE_TOOLS: [RouteTool; 27] = [
         "GET /v1/graphs/{graph}/projections/{id}/resolve",
         Some("id"),
         &["version", "revision"],
+        &[],
+    ),
+    graph_route(
+        "graph_community_runs_list",
+        "GET /v1/graphs/{graph}/communities/runs",
+        None,
+        &["limit", "offset"],
+        &[],
+    ),
+    graph_route(
+        "graph_community_run_create",
+        "POST /v1/graphs/{graph}/communities/runs",
+        None,
+        &[],
+        &[
+            "revision",
+            "projection",
+            "projection_version",
+            "resolution",
+            "max_iterations",
+            "max_nodes",
+            "max_edges",
+            "seed",
+        ],
+    ),
+    graph_route(
+        "graph_community_run_get",
+        "GET /v1/graphs/{graph}/communities/runs/{id}",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_community_run_delete",
+        "DELETE /v1/graphs/{graph}/communities/runs/{id}",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_community_run_cancel",
+        "POST /v1/graphs/{graph}/communities/runs/{id}/cancel",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_community_run_levels",
+        "GET /v1/graphs/{graph}/communities/runs/{id}/levels",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    graph_route(
+        "graph_community_run_members",
+        "GET /v1/graphs/{graph}/communities/runs/{id}/members",
+        Some("id"),
+        &["level", "community", "node_id", "limit", "offset"],
+        &[],
+    ),
+    graph_route(
+        "graph_communities_evolution",
+        "GET /v1/graphs/{graph}/communities/evolution",
+        None,
+        &["from", "to", "from_level", "to_level"],
         &[],
     ),
 ];

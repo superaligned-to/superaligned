@@ -79,7 +79,6 @@ fn auth_extra() -> Value {
 async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("mcp-graph-");
     let mut raw = json!({
-        "data_dir": dir.path().to_string_lossy(),
         "database_url": dir.database_url(),
         "embedding_driver": "none",
         "listen_address": "127.0.0.1",
@@ -87,7 +86,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     for (k, v) in extra.as_object().into_iter().flatten() {
         raw[k] = v.clone();
     }
-    let cfg = parse_config(&raw, &Env::new(), "/home/test").unwrap_or_else(|e| panic!("{e:?}"));
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,
         BootOpts {
@@ -535,6 +534,60 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     )
     .await;
     assert_eq!(proj_del["deleted"], true);
+
+    let run = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_community_run_create",
+        json!({"graph": "alpha", "seed": 7}),
+    )
+    .await;
+    let run_id = run["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{run}"))
+        .to_owned();
+    let rid = json!({"graph": "alpha", "id": run_id});
+    for name in [
+        "graph_community_run_get",
+        "graph_community_run_levels",
+        "graph_community_run_members",
+    ] {
+        let got = call_ok(port, ALPHA_READ_TOK, name, rid.clone()).await;
+        assert!(got.is_object(), "{name}: {got}");
+    }
+    let runs = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_community_runs_list",
+        json!({"graph": "alpha", "limit": 5}),
+    )
+    .await;
+    assert_eq!(runs["runs"].as_array().map(Vec::len), Some(1), "{runs}");
+    let evo = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_communities_evolution",
+        json!({"graph": "alpha", "from": run_id, "to": run_id}),
+    )
+    .await;
+    assert!(evo["events"].is_array(), "{evo}");
+    call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_community_run_cancel",
+        rid.clone(),
+    )
+    .await;
+    let denied = call_err(
+        port,
+        ALPHA_READ_TOK,
+        "graph_community_run_delete",
+        rid.clone(),
+    )
+    .await;
+    assert!(denied["error"].is_object(), "{denied}");
+    let gone = call_ok(port, ALPHA_RW_TOK, "graph_community_run_delete", rid).await;
+    assert_eq!(gone["deleted"], true, "{gone}");
 
     // 5. Erase node and delete graph.
     let erased = call_ok(
