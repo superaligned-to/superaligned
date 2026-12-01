@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import AliasChoices, Field, JsonValue
 
@@ -10,22 +10,6 @@ from ._base import GraphModel
 
 __all__ = [
     "ApplyBatchResponse",
-    "CommunityEventRecord",
-    "CommunityEvolutionResponse",
-    "CommunityEvolutionRunRef",
-    "CommunityLevelDetail",
-    "CommunityLevelSummary",
-    "CommunityMemberRecord",
-    "CommunityOverlapRecord",
-    "CommunityRunCancelled",
-    "CommunityRunDeleted",
-    "CommunityRunDetail",
-    "CommunityRunLevelsResponse",
-    "CommunityRunList",
-    "CommunityRunMembersResponse",
-    "CommunityRunRecord",
-    "CommunitySummaryItem",
-    "DiscoveredPath",
     "EdgeList",
     "GraphDeleted",
     "GraphEdgeRecord",
@@ -34,9 +18,6 @@ __all__ = [
     "GraphNodeRecord",
     "GraphOntologyBinding",
     "GraphOntologyRef",
-    "GraphPageRankResponse",
-    "GraphPageRankScore",
-    "GraphPathResponse",
     "GraphSearchHit",
     "GraphSearchResponse",
     "GraphSeedWeighted",
@@ -48,20 +29,7 @@ __all__ = [
     "NodeList",
     "OntologyDocument",
     "OntologyImportOutcome",
-    "ProjectionAnyTemporal",
-    "ProjectionAsOfTemporal",
-    "ProjectionDefinition",
-    "ProjectionDefinitionInput",
-    "ProjectionDeleted",
-    "ProjectionList",
-    "ProjectionRecord",
-    "ProjectionSubgraphEdge",
-    "ProjectionSubgraphNode",
-    "ProjectionVersions",
-    "ProjectionWithinTemporal",
     "PutVectorResponse",
-    "ResolvedProjection",
-    "TemporalConstraint",
     "VectorSearchResponse",
     "VectorSpace",
 ]
@@ -240,120 +208,7 @@ class OntologyImportOutcome(GraphModel):
     edge_types: int
 
 
-class ProjectionAnyTemporal(GraphModel):
-    """Include all nodes and edges regardless of validity interval."""
-
-    kind: Literal["any"] = "any"
-
-
-class ProjectionAsOfTemporal(GraphModel):
-    """Include nodes and edges valid at ``at``."""
-
-    kind: Literal["as_of"] = "as_of"
-    at: str
-
-
-class ProjectionWithinTemporal(GraphModel):
-    """Include nodes and edges whose validity interval overlaps ``[from_at, to]``."""
-
-    kind: Literal["within"] = "within"
-    from_at: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("from_at", "from"),
-        serialization_alias="from",
-    )
-    to: str | None = None
-
-
-TemporalConstraint = Annotated[
-    ProjectionAnyTemporal | ProjectionAsOfTemporal | ProjectionWithinTemporal,
-    Field(discriminator="kind"),
-]
-
-
-class ProjectionDefinitionInput(GraphModel):
-    """Input projection definition for ``graphs.put_projection()``."""
-
-    node_types: list[str] = Field(min_length=1)
-    edge_types: dict[str, float] | None = None
-    temporal: TemporalConstraint | None = None
-
-
-class ProjectionDefinition(GraphModel):
-    """Stored projection definition."""
-
-    node_types: list[str]
-    edge_types: dict[str, float]
-    temporal: TemporalConstraint
-
-
-class ProjectionRecord(GraphModel):
-    """One stored version of a named projection."""
-
-    name: str
-    version: int
-    definition: ProjectionDefinition
-    deleted: bool | None = None
-    created_at: str
-    created_by: str | None = None
-
-
-class ProjectionList(GraphModel):
-    """Live projection definitions of a graph."""
-
-    graph: str
-    projections: list[ProjectionRecord]
-
-
-class ProjectionDeleted(GraphModel):
-    """Confirmation of retiring a projection."""
-
-    name: str
-    deleted: bool
-
-
-class ProjectionVersions(GraphModel):
-    """All stored versions of a projection, oldest first."""
-
-    name: str
-    versions: list[ProjectionRecord]
-
-
-class ProjectionSubgraphNode(GraphModel):
-    """Node included in a resolved projection."""
-
-    id: str
-    type: str
-
-
-class ProjectionSubgraphEdge(GraphModel):
-    """Weighted edge included in a resolved projection."""
-
-    id: str
-    type: str
-    from_id: str = Field(
-        validation_alias=AliasChoices("from_id", "from"),
-        serialization_alias="from",
-    )
-    to: str
-    weight: float
-
-
-class ResolvedProjection(GraphModel):
-    """Deterministic weighted subgraph produced by resolving a projection."""
-
-    graph: str
-    projection: str
-    version: int
-    revision: int
-    digest: str
-    nodes: list[ProjectionSubgraphNode]
-    edges: list[ProjectionSubgraphEdge]
-
-
 class GraphSeedWeighted(GraphModel):
-    """Weighted seed input for graph traversal and PageRank."""
-
     id: str
     score: float | None = None
 
@@ -394,186 +249,3 @@ class GraphTraverseResponse(GraphModel):
     as_of: str
     hits: list[GraphTraversalHit]
     telemetry: GraphTraversalTelemetry
-
-
-class DiscoveredPath(GraphModel):
-    """Shortest path found between two nodes."""
-
-    nodes: list[str]
-    via: list[str]
-    hops: int
-    score: float
-
-
-class GraphPathResponse(GraphModel):
-    """Result of ``graphs.paths()``."""
-
-    graph: str
-    revision: int
-    as_of: str
-    found: bool
-    path: DiscoveredPath | None = None
-    reason: Literal["unreachable", "budget_spent"] | None = None
-
-
-class GraphPageRankScore(GraphModel):
-    """One node's Personalized PageRank score."""
-
-    id: str
-    score: float
-
-
-class GraphPageRankResponse(GraphModel):
-    """Result of ``graphs.pagerank()``."""
-
-    graph: str
-    revision: int
-    as_of: str
-    iterations: int
-    converged: bool
-    scores: list[GraphPageRankScore]
-
-
-class CommunityLevelSummary(GraphModel):
-    """One hierarchy level of a community run."""
-
-    level: int
-    community_count: int
-    modularity: float
-
-
-class CommunityRunRecord(GraphModel):
-    """A stored community run."""
-
-    id: str
-    graph: str
-    run_key: str
-    revision: int
-    projection: str | None = None
-    projection_version: int | None = None
-    parameters: dict[str, JsonValue]
-    seed: int
-    node_count: int
-    edge_count: int
-    level_count: int
-    capped: bool
-    created_at: str
-    created_by: str | None = None
-
-
-class CommunityRunDetail(CommunityRunRecord):
-    """A community run with its level summaries."""
-
-    cached: bool | None = None
-    levels: list[CommunityLevelSummary]
-
-
-class CommunityRunList(GraphModel):
-    """Stored community runs of a graph."""
-
-    graph: str
-    runs: list[CommunityRunRecord]
-
-
-class CommunityRunDeleted(GraphModel):
-    """Result of ``graphs.delete_community_run()``."""
-
-    graph: str
-    id: str
-    deleted: bool
-
-
-class CommunityRunCancelled(GraphModel):
-    """Result of ``graphs.cancel_community_run()``."""
-
-    graph: str
-    id: str
-    cancelled: bool
-
-
-class CommunitySummaryItem(GraphModel):
-    """One community of a hierarchy level and its parent one level up."""
-
-    community_id: int
-    size: int
-    parent_community_id: int | None = None
-
-
-class CommunityLevelDetail(GraphModel):
-    """One hierarchy level with its communities."""
-
-    level: int
-    community_count: int
-    modularity: float
-    communities: list[CommunitySummaryItem]
-
-
-class CommunityRunLevelsResponse(GraphModel):
-    """Result of ``graphs.community_run_levels()``."""
-
-    graph: str
-    run_id: str
-    revision: int
-    levels: list[CommunityLevelDetail]
-
-
-class CommunityMemberRecord(GraphModel):
-    """One node's membership at one level."""
-
-    level: int
-    node_id: str
-    community_id: int
-
-
-class CommunityRunMembersResponse(GraphModel):
-    """Result of ``graphs.community_run_members()``."""
-
-    graph: str
-    run_id: str
-    revision: int
-    level: int | None = None
-    members: list[CommunityMemberRecord]
-
-
-class CommunityEvolutionRunRef(GraphModel):
-    """One side of an evolution comparison."""
-
-    run_id: str
-    revision: int
-    level: int
-    community_count: int
-    node_count: int
-
-
-class CommunityOverlapRecord(GraphModel):
-    """Shared membership between one community of each run."""
-
-    from_community: int
-    to_community: int
-    shared_nodes: int
-    from_size: int
-    to_size: int
-    jaccard: float
-
-
-class CommunityEventRecord(GraphModel):
-    """One structural change between two runs."""
-
-    kind: Literal["continued", "split", "merged", "born", "dissolved"]
-    from_communities: list[int]
-    to_communities: list[int]
-    shared_nodes: int
-    jaccard: float
-
-
-class CommunityEvolutionResponse(GraphModel):
-    """Result of ``graphs.community_evolution()``."""
-
-    graph: str
-    from_run: CommunityEvolutionRunRef = Field(alias="from")
-    to: CommunityEvolutionRunRef
-    shared_node_count: int
-    added_nodes: list[str]
-    removed_nodes: list[str]
-    overlaps: list[CommunityOverlapRecord]
-    events: list[CommunityEventRecord]

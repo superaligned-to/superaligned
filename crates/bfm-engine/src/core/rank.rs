@@ -20,7 +20,6 @@ use crate::core::graph::traverse::{
 };
 use crate::core::graph::types::{ENTITY_PREFIX, NodeKind};
 use crate::core::search::bm25::words;
-use crate::core::search::community::{CommunityMap, boost_by_community};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{is_current, is_derived, parse_instant};
@@ -78,9 +77,6 @@ pub struct RankRequest {
     /// itself. Absent, the seeds are ranked without a walk.
     pub graph: Option<TraversalOptions>,
     pub weights: Weights,
-    /// Optional weight boosting candidates that share a community with top
-    /// seeds when [`RankDeps::communities`] is supplied.
-    pub community_weight: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,9 +127,6 @@ pub struct RankDeps<'a> {
     pub graph: Option<&'a GraphView>,
     /// Where the alias table lives. Absent means every name resolves to itself.
     pub aliases: Option<&'a AliasTable>,
-    /// Optional derived community partition for one `(run_id, level)` used when
-    /// [`RankRequest::community_weight`] is positive.
-    pub communities: Option<&'a CommunityMap>,
 }
 
 /// What one search produced, plus the instant the run is pinned to.
@@ -532,12 +525,6 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             .and_then(|graph| graph.nodes.get(&hit.id))
             .is_none_or(|node| node.kind != NodeKind::Entity)
     });
-    if let (Some(map), Some(cw)) = (deps.communities, request.community_weight)
-        && cw.is_finite()
-        && cw > 0.0
-    {
-        seeds = boost_by_community(&seeds, &raw_seeds, map, cw);
-    }
 
     let mut dropped: Vec<DroppedCandidate> = Vec::new();
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();
@@ -642,7 +629,6 @@ mod tests {
             include_derived: false,
             graph: None,
             weights,
-            community_weight: None,
         }
     }
 
@@ -658,7 +644,6 @@ mod tests {
             now_ms: JUL_MS,
             graph: None,
             aliases: None,
-            communities: None,
         };
         rank(deps, request).unwrap_or_else(|err| panic!("{err}"))
     }
@@ -918,46 +903,5 @@ mod tests {
     #[test]
     fn a_zero_limit_diversifies_to_nothing() {
         assert!(diversify(&[], 0.7, 0).is_empty());
-    }
-
-    #[test]
-    fn community_weight_lifts_candidates_sharing_a_community_with_top_seed() {
-        let mut source = MapSource::new();
-        source.push(mem("top", "staging port primary", "team", &[]));
-        source.push(mem("peer", "staging note secondary", "team", &[]));
-        source.push(mem("other", "staging note isolated", "team", &[]));
-        let mut search = LocalSearchBackend::new(&source);
-        let communities = CommunityMap::from_members([
-            ("top".into(), 0),
-            ("peer".into(), 0),
-            ("other".into(), 1),
-        ]);
-        let seeded = SeedOutcome {
-            lexical: vec![hit("top", 10.0), hit("other", 5.0), hit("peer", 4.0)],
-            vector: Vec::new(),
-            degraded: false,
-            degraded_reason: None,
-            as_of_ms: JUL_MS,
-        };
-        let deps = RankDeps {
-            source: &source,
-            search: &mut search,
-            now_ms: JUL_MS,
-            graph: None,
-            aliases: None,
-            communities: Some(&communities),
-        };
-        let without = rank_seeded(&deps, &request(weights()), seeded.clone());
-        assert_eq!(ids(&without.ranked), ["top", "other", "peer"]);
-
-        let with_boost = rank_seeded(
-            &deps,
-            &RankRequest {
-                community_weight: Some(0.5),
-                ..request(weights())
-            },
-            seeded,
-        );
-        assert_eq!(ids(&with_boost.ranked), ["top", "peer", "other"]);
     }
 }

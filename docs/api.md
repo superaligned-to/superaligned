@@ -4,14 +4,14 @@ JSON over HTTP on port `8787` (default). [openapi.json](openapi.json) is the aut
 
 When `auth_mode = "tokens"` is enabled, every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. Service tokens with `delegate = true` may also send `BFM-On-Behalf-Of: <origin_token_id>` to operate within the intersection of both tokens' grants while attributing writes to the origin token.
 
-Most read, search, query, projection, and graph-algorithm endpoints accept two optional point-in-time filters:
+Most read, search, query, and traversal endpoints accept two optional point-in-time filters:
 
 - `revision` (integer): pin an exact graph commit (transaction time).
 - `as_of` (RFC 3339 timestamp): filter to nodes and edges valid at that instant (valid time).
 
 ## Graphs
 
-BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, vector spaces, projections, community runs, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
+BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, vector spaces, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
 | Method & Path               | Scope          | Purpose                                       |
 | --------------------------- | -------------- | --------------------------------------------- |
@@ -149,7 +149,7 @@ Callers can attach vectors directly to any node in a named vector space (even wh
 
 ### Hybrid search
 
-`POST /v1/graphs/{graph}/search/hybrid` combines lexical, vector, and optional community scores with explicit `weights` (`lexical`, `vector`, `community`).
+`POST /v1/graphs/{graph}/search/hybrid` combines lexical and vector scores with explicit `weights` (`lexical`, `vector`).
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/hybrid \
@@ -167,46 +167,15 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/query \
   -d '{"type": "service", "where": {"owner": "platform"}, "order_by": "name", "order": "asc", "limit": 20}'
 ```
 
-### Traversal, path discovery, and PageRank
+### Traversal
 
 - `POST /v1/graphs/{graph}/traverse` — Best-first neighborhood traversal from `seeds` (array of node IDs or `{"id": "...", "score": 1.0}`), with `edge_types`, `edge_weights`, `direction` (`"outgoing"`, `"incoming"`, `"both"`), `max_hops`, `beam_width`, `min_score`, `hop_decay`, `max_nodes`, `max_edges`.
-- `POST /v1/graphs/{graph}/paths` — Shortest-path discovery between `from` and `to`, with `edge_types`, `edge_weights`, `direction`, `max_hops`, `max_nodes`, `max_edges`.
-- `POST /v1/graphs/{graph}/pagerank` — Personalized PageRank from `seeds`, with `edge_types`, `edge_weights`, `direction`, `damping`, `tolerance`, `max_iters`, `max_nodes`, `max_edges`, `limit`.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
   -H 'Content-Type: application/json' \
   -d '{"seeds": ["node_1"], "edge_types": ["affects"], "direction": "both", "max_hops": 2, "beam_width": 20}'
-
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/paths \
-  -H 'Content-Type: application/json' \
-  -d '{"from": "node_1", "to": "node_9", "max_hops": 4}'
-
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/pagerank \
-  -H 'Content-Type: application/json' \
-  -d '{"seeds": [{"id": "node_1", "score": 1.0}], "damping": 0.85, "limit": 10}'
 ```
-
-### Community-aware retrieval
-
-`search/lexical`, `vectors/search`, `search/hybrid`, and `query` accept an optional `community` object referencing a stored community run:
-
-```json
-{
-  "text": "retry queue",
-  "community": {
-    "run_id": "crun_01...",
-    "level": 0,
-    "expand": true,
-    "community_ids": [2, 5],
-    "weight": 0.25
-  }
-}
-```
-
-- `community_id` or `community_ids` filters results to specific communities.
-- `expand: true` expands seed hits to all visible nodes sharing their communities.
-- `weight` (on lexical, vector, and hybrid search; or `weights.community` on hybrid search) boosts community peers and scores expanded hits.
 
 ### Prompt-ready recall
 
@@ -216,54 +185,6 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/pagerank \
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "How do we ship Orbit?", "maxHops": 2, "trace": true}'
-```
-
-## Named projections
-
-Projections define reusable, versioned subgraph views over a graph's nodes, weighted edge types, and temporal window (`{"kind": "any"}`, `{"kind": "as_of", "at": "..."}`, or `{"kind": "within", "from": "...", "to": "..."}`).
-
-| Method & Path                                      | Scope            | Purpose                                                 |
-| -------------------------------------------------- | ---------------- | ------------------------------------------------------- |
-| `GET /v1/graphs/{graph}/projections`               | `read`           | List named projections                                  |
-| `PUT /v1/graphs/{graph}/projections/{id}`          | `ontology-admin` | Create or publish a new version of a projection         |
-| `GET /v1/graphs/{graph}/projections/{id}`          | `read`           | Read a projection (optional `?version=<n>`)             |
-| `DELETE /v1/graphs/{graph}/projections/{id}`       | `ontology-admin` | Delete a projection                                     |
-| `GET /v1/graphs/{graph}/projections/{id}/versions` | `read`           | List all versions of a projection                       |
-| `GET /v1/graphs/{graph}/projections/{id}/resolve`  | `read`           | Resolve matching subgraph (`?version=<n>&revision=<r>`) |
-
-```bash
-curl -fsS -X PUT http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "definition": {
-      "node_types": ["service", "incident"],
-      "edge_types": {"affects": 1.0},
-      "temporal": {"kind": "any"}
-    }
-  }'
-
-curl -fsS http://127.0.0.1:8787/v1/graphs/orbit/projections/incidents/resolve
-```
-
-## Derived communities
-
-Community detection runs Leiden clustering over a graph revision (or over a named projection) and stores hierarchical levels and memberships as derived data without modifying graph nodes or edges.
-
-| Method & Path                                          | Scope   | Purpose                                                                                                                                           |
-| ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /v1/graphs/{graph}/communities/runs`             | `read`  | Create or look up a Leiden run (`revision`, `projection`, `projection_version`, `resolution`, `max_iterations`, `max_nodes`, `max_edges`, `seed`) |
-| `GET /v1/graphs/{graph}/communities/runs`              | `read`  | List stored community runs                                                                                                                        |
-| `GET /v1/graphs/{graph}/communities/runs/{id}`         | `read`  | Inspect a run and its hierarchy level summaries                                                                                                   |
-| `DELETE /v1/graphs/{graph}/communities/runs/{id}`      | `write` | Delete a stored run and its levels/memberships                                                                                                    |
-| `POST /v1/graphs/{graph}/communities/runs/{id}/cancel` | `read`  | Request cooperative cancellation of an in-flight run                                                                                              |
-| `GET /v1/graphs/{graph}/communities/runs/{id}/levels`  | `read`  | Query hierarchy levels and parent-child community links                                                                                           |
-| `GET /v1/graphs/{graph}/communities/runs/{id}/members` | `read`  | Query node memberships (`?level=<n>&community=<c>`)                                                                                               |
-| `GET /v1/graphs/{graph}/communities/evolution`         | `read`  | Compare two runs (`?from=<run_a>&to=<run_b>&level=<n>`): classifies `continued`, `split`, `merged`, `born`, `dissolved`                           |
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/communities/runs \
-  -H 'Content-Type: application/json' \
-  -d '{"projection": "incidents", "resolution": 1.0, "seed": 42}'
 ```
 
 ## Extraction helpers and operations

@@ -103,7 +103,7 @@ The agent works the graph only through these MCP tools on `<server_url>/mcp`, wi
 
 `graph_ontology_get`, `graph_search_lexical`, `graph_search_hybrid`, `graph_query`, `graph_node_get`, `graph_nodes_list`, `graph_edges_list`, `graph_traverse`, `graph_apply`
 
-Erase, delete, admin, projection and community tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
+Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
 | Provider      | How the tools are wired                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

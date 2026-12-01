@@ -95,7 +95,7 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 35] = [
+const ROUTE_TOOLS: [RouteTool; 19] = [
     plain_route(
         "recall_run",
         "POST /v1/recalls",
@@ -261,151 +261,6 @@ const ROUTE_TOOLS: [RouteTool; 35] = [
             "revision",
             "as_of",
         ],
-    ),
-    graph_route(
-        "graph_paths",
-        "POST /v1/graphs/{graph}/paths",
-        None,
-        &[],
-        &[
-            "from",
-            "to",
-            "edge_types",
-            "edge_weights",
-            "direction",
-            "max_hops",
-            "max_nodes",
-            "max_edges",
-            "revision",
-            "as_of",
-        ],
-    ),
-    graph_route(
-        "graph_pagerank",
-        "POST /v1/graphs/{graph}/pagerank",
-        None,
-        &[],
-        &[
-            "seeds",
-            "edge_types",
-            "edge_weights",
-            "direction",
-            "damping",
-            "tolerance",
-            "max_iters",
-            "max_nodes",
-            "max_edges",
-            "limit",
-            "revision",
-            "as_of",
-        ],
-    ),
-    graph_route(
-        "graph_projections_list",
-        "GET /v1/graphs/{graph}/projections",
-        None,
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_projection_get",
-        "GET /v1/graphs/{graph}/projections/{id}",
-        Some("id"),
-        &["version"],
-        &[],
-    ),
-    graph_route(
-        "graph_projection_put",
-        "PUT /v1/graphs/{graph}/projections/{id}",
-        Some("id"),
-        &[],
-        &["definition"],
-    ),
-    graph_route(
-        "graph_projection_delete",
-        "DELETE /v1/graphs/{graph}/projections/{id}",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_projection_versions",
-        "GET /v1/graphs/{graph}/projections/{id}/versions",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_projection_resolve",
-        "GET /v1/graphs/{graph}/projections/{id}/resolve",
-        Some("id"),
-        &["version", "revision"],
-        &[],
-    ),
-    graph_route(
-        "graph_community_runs_list",
-        "GET /v1/graphs/{graph}/communities/runs",
-        None,
-        &["limit", "offset"],
-        &[],
-    ),
-    graph_route(
-        "graph_community_run_create",
-        "POST /v1/graphs/{graph}/communities/runs",
-        None,
-        &[],
-        &[
-            "revision",
-            "projection",
-            "projection_version",
-            "resolution",
-            "max_iterations",
-            "max_nodes",
-            "max_edges",
-            "seed",
-        ],
-    ),
-    graph_route(
-        "graph_community_run_get",
-        "GET /v1/graphs/{graph}/communities/runs/{id}",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_community_run_delete",
-        "DELETE /v1/graphs/{graph}/communities/runs/{id}",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_community_run_cancel",
-        "POST /v1/graphs/{graph}/communities/runs/{id}/cancel",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_community_run_levels",
-        "GET /v1/graphs/{graph}/communities/runs/{id}/levels",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_community_run_members",
-        "GET /v1/graphs/{graph}/communities/runs/{id}/members",
-        Some("id"),
-        &["level", "community", "node_id", "limit", "offset"],
-        &[],
-    ),
-    graph_route(
-        "graph_communities_evolution",
-        "GET /v1/graphs/{graph}/communities/evolution",
-        None,
-        &["from", "to", "from_level", "to_level"],
-        &[],
     ),
 ];
 
@@ -880,7 +735,6 @@ mod tests {
         assert!(!names_alpha.contains(&"memory_write"));
         assert!(!names_alpha.contains(&"graph_node_erase"));
         assert!(!names_alpha.contains(&"graph_ontology_import"));
-        assert!(!names_alpha.contains(&"graph_projection_put"));
         assert!(!names_alpha.contains(&"graph_list"));
         assert!(!names_alpha.contains(&"graph_create"));
         assert!(!names_alpha.contains(&"graph_delete"));

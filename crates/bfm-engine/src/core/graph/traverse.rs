@@ -18,7 +18,7 @@ use crate::core::types::MemoryFrontmatter;
 
 pub type Seed = crate::core::graph::beam::Seed<String>;
 pub type TraversalTelemetry = crate::core::graph::beam::Telemetry;
-pub use crate::core::graph::beam::{Cancelled, NoPath, WalkSummary};
+pub use crate::core::graph::beam::{Cancelled, WalkSummary};
 
 /// Which direction stored edges are walked in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub enum Direction {
 /// Which edge types a walk may follow and what each is worth.
 ///
 /// A type is matched by an edge's relation label when it has one, and by its
-/// kind otherwise (the same rule PageRank weights use).
+/// kind otherwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeRules {
     /// Only these types are followed. `None` follows every type.
@@ -249,71 +249,6 @@ pub fn traverse_bounded(
         })
         .collect();
     Ok((hits, summary))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PathOptions {
-    /// Longest path considered, in edges.
-    pub max_hops: usize,
-    /// Nodes settled before the search gives up.
-    pub max_nodes: usize,
-    /// Edges examined before the search gives up.
-    pub max_edges: usize,
-    pub as_of_ms: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphPath {
-    /// The nodes from the start to the target, both included.
-    pub nodes: Vec<String>,
-    /// The type of the edge taken into each node after the first.
-    pub via: Vec<String>,
-    /// The product of the edge weights along the path.
-    pub score: f64,
-}
-
-/// The path with the fewest edges from `from` to `to`, the strongest of them
-/// when several tie, over the edges valid at `opts.as_of_ms`.
-///
-/// # Errors
-///
-/// [`NoPath`] says why there is none.
-pub fn shortest_path(
-    view: &GraphView,
-    from: &str,
-    to: &str,
-    opts: &PathOptions,
-    rules: &EdgeRules,
-    cancel: &dyn Fn() -> bool,
-) -> Result<GraphPath, NoPath> {
-    if cancel() {
-        return Err(NoPath::Cancelled);
-    }
-    if !view.nodes.contains_key(from) || !view.nodes.contains_key(to) {
-        return Err(NoPath::Unreachable);
-    }
-    let g = AsOf {
-        view,
-        as_of_ms: opts.as_of_ms,
-        rules,
-    };
-    let limits = crate::core::graph::beam::PathLimits {
-        max_hops: opts.max_hops,
-        max_nodes: opts.max_nodes,
-        max_edges: opts.max_edges,
-    };
-    let path = crate::core::graph::beam::shortest_path(
-        &g,
-        &from.to_owned(),
-        &to.to_owned(),
-        &limits,
-        cancel,
-    )?;
-    Ok(GraphPath {
-        nodes: path.nodes,
-        via: path.labels,
-        score: path.score,
-    })
 }
 
 /// Options controlling how a stored `(nodes, edges)` snapshot is projected into
@@ -1005,38 +940,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shortest_path_follows_valid_edges_of_allowed_types() {
-        let nodes = [stored("a"), stored("b"), stored("c"), stored("d")];
-        let mut stale = stored_edge("a", "d", "knows");
-        stale.invalid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
-        let edges = [
-            stale,
-            stored_edge("a", "b", "knows"),
-            stored_edge("b", "d", "owns"),
-            stored_edge("a", "c", "knows"),
-            stored_edge("c", "d", "knows"),
-        ];
-        let po = PathOptions {
-            max_hops: 5,
-            max_nodes: 100,
-            max_edges: 1000,
-            as_of_ms: NOW,
-        };
-        let all = EdgeRules::default();
-        let v = view_as_of(&nodes, &edges, NOW, &all);
-        let path = shortest_path(&v, "a", "d", &po, &all, &|| false);
-        assert!(path.is_ok_and(|p| p.nodes.len() == 3 && p.via.len() == 2));
-        let knows = rules(&["knows"], &[]);
-        let v = view_as_of(&nodes, &edges, NOW, &knows);
-        let path = shortest_path(&v, "a", "d", &po, &knows, &|| false);
-        assert!(path.is_ok_and(|p| p.nodes == ["a", "c", "d"]));
-        assert_eq!(
-            shortest_path(&v, "d", "a", &po, &knows, &|| false),
-            Err(NoPath::Unreachable)
-        );
-    }
-
-    #[test]
     fn cancellation_stops_a_traversal() {
         let (v, ids) = chain(6);
         let out = traverse_with(
@@ -1107,28 +1010,5 @@ mod tests {
             .unwrap_or_default();
         let hit_a = reach(&hits, "a").unwrap_or(0.0);
         assert!((hit_a - (0.6 * 0.5 * 0.8)).abs() < 1e-12, "hit_a={hit_a}");
-    }
-
-    #[test]
-    fn shortest_path_rejects_endpoints_absent_from_view() {
-        let nodes = [stored("a")];
-        let v = view_as_of(&nodes, &[], NOW, &EdgeRules::default());
-        let po = PathOptions {
-            max_hops: 4,
-            max_nodes: 10,
-            max_edges: 100,
-            as_of_ms: NOW,
-        };
-        assert_eq!(
-            shortest_path(
-                &v,
-                "missing",
-                "missing",
-                &po,
-                &EdgeRules::default(),
-                &|| false
-            ),
-            Err(NoPath::Unreachable)
-        );
     }
 }

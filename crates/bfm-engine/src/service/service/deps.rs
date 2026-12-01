@@ -10,7 +10,6 @@ use crate::store::port::StorageLike;
 use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
-use super::communities::CommunityRuntime;
 use super::{Eff, SEMANTIC_DEDUP_THRESHOLD, WritePolicy, projection, recorder};
 use crate::service::config::Config;
 use crate::service::embeddings::Embeddings;
@@ -71,7 +70,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) recorder: recorder::Recorder,
-    pub(crate) communities: Arc<CommunityRuntime>,
     pub(crate) warming: std::sync::atomic::AtomicBool,
     instance_id: u64,
 }
@@ -110,7 +108,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             ontology_cache: deps.ontology_cache,
             recorder,
-            communities: Arc::new(CommunityRuntime::new()),
             warming: std::sync::atomic::AtomicBool::new(false),
             instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
@@ -267,10 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_service_methods_refuse_wrong_graph_permit() {
-        use super::super::{
-            GraphPageRankRequest, GraphPathRequest, GraphTraverseRequest, HybridQuery, NodeQuery,
-            NodeView, Probe,
-        };
+        use super::super::{GraphTraverseRequest, HybridQuery, NodeQuery, NodeView, Probe};
         use crate::core::access::{Access, Read};
 
         let dir = temp_dir("memory-wrong-graph-");
@@ -306,7 +300,7 @@ mod tests {
 
         assert_forbidden(
             "search_lexical",
-            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None, None)
+            svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None)
                 .await
                 .map(|_| ()),
         );
@@ -317,7 +311,6 @@ mod tests {
                 NodeView::default(),
                 Probe::Text("q"),
                 5,
-                None,
                 tokio::time::Instant::now(),
             )
             .await
@@ -333,7 +326,6 @@ mod tests {
                     probe: Probe::Text("q"),
                     lexical_weight: 0.5,
                     vector_weight: 0.5,
-                    community: None,
                 },
                 5,
                 tokio::time::Instant::now(),
@@ -351,7 +343,6 @@ mod tests {
                     conditions: vec![],
                     order_by: None,
                     limit: 5,
-                    community: None,
                 },
                 None,
             )
@@ -361,18 +352,6 @@ mod tests {
         assert_forbidden(
             "traverse_graph",
             svc.traverse_graph(wrong_read(), &GraphTraverseRequest::default(), None)
-                .await
-                .map(|_| ()),
-        );
-        assert_forbidden(
-            "shortest_path_graph",
-            svc.shortest_path_graph(wrong_read(), &GraphPathRequest::default(), None)
-                .await
-                .map(|_| ()),
-        );
-        assert_forbidden(
-            "pagerank_graph",
-            svc.pagerank_graph(wrong_read(), &GraphPageRankRequest::default(), None)
                 .await
                 .map(|_| ()),
         );

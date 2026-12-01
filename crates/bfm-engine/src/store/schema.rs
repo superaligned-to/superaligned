@@ -16,7 +16,7 @@ use crate::store::port::StoreError;
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
 /// The only schema version this engine opens, and the one a fresh schema gets.
-pub const CURRENT_VERSION: i32 = 11;
+pub const CURRENT_VERSION: i32 = 12;
 
 /// The graph every deployment holds, stored in the deployment's own schema.
 pub const DEFAULT_GRAPH: &str = "default";
@@ -86,7 +86,7 @@ pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 11, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 12, $1::text::uuid)";
 
 /// The catalog of a deployment, kept in the default graph's schema: its
 /// graphs, and the accounts and bearer tokens of token authentication.
@@ -110,7 +110,7 @@ pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextexten
 /// that are not versioned. `graph_nodes`, `graph_edges` and
 /// `entity_relations` are derived rows the engine rewrites with each node.
 /// `idempotency` holds one apply outcome per `sha256(fingerprint)`.
-pub const BASELINE_STATEMENTS: [&str; 36] = [
+pub const BASELINE_STATEMENTS: [&str; 29] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -136,13 +136,6 @@ pub const BASELINE_STATEMENTS: [&str; 36] = [
     "create index graph_edges_target on graph_edges(target)",
     "create table entity_relations (memory_id text not null references graph_nodes(id) on delete cascade, ord integer not null, type text not null, target text not null, primary key (memory_id, ord))",
     "create index entity_relations_target on entity_relations(target)",
-    "create table graph_projections (name text not null, version bigint not null, definition jsonb not null, deleted boolean not null default false, created_at timestamptz not null default now(), created_by text, primary key (name, version))",
-    "create table community_runs (id text primary key, run_key text not null unique, revision bigint not null, projection_name text, projection_version bigint, parameters jsonb not null, seed bigint not null, node_count integer not null, edge_count integer not null, level_count integer not null, capped boolean not null default false, created_at timestamptz not null default now(), created_by text)",
-    "create index community_runs_revision on community_runs(revision, created_at desc)",
-    "create table community_levels (run_id text not null references community_runs(id) on delete cascade, level integer not null, community_count integer not null, modularity double precision not null, primary key (run_id, level))",
-    "create table community_memberships (run_id text not null references community_runs(id) on delete cascade, level integer not null, node_id text not null, community_id integer not null, primary key (run_id, level, node_id))",
-    "create index community_memberships_community on community_memberships(run_id, level, community_id)",
-    "create index community_memberships_node on community_memberships(node_id)",
     "create table vector_spaces (space_id text primary key, model text not null, dimensions integer not null, revision text, distance text not null)",
     "create table vectors (space_id text not null references vector_spaces, hash text, embedding {vector} not null, node_id text not null references node_ids(id) on delete cascade)",
     "create unique index vectors_node on vectors(space_id, node_id)",
@@ -150,12 +143,6 @@ pub const BASELINE_STATEMENTS: [&str; 36] = [
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
-
-const UPGRADE_10: [&str; 3] = [
-    IDEMPOTENCY,
-    "drop table documents, stream_entries",
-    "update schema_version set version = 11",
-];
 
 async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
     client
@@ -219,11 +206,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<(String, Stri
         .map_err(|error| StoreError::message(error.to_string()))?;
     if let Some(row) = rows.first() {
         let version: i32 = row.get(0);
-        if version == 10 {
-            for statement in UPGRADE_10 {
-                run(client, statement).await?;
-            }
-        } else if version != CURRENT_VERSION {
+        if version != CURRENT_VERSION {
             return Err(StoreError::message(unsupported_version_message(version)));
         }
         return Ok((row.get(1), ext));

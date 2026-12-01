@@ -50,7 +50,7 @@ async fn req(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_revisions() {
+async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
@@ -258,185 +258,6 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
     assert_eq!(st, 200, "{tr_exp_seed}");
     assert_eq!(tr_exp_seed["hits"].as_array().map(Vec::len), Some(0));
 
-    // 2. Shortest paths:
-    // At 2026-06-01, stale_direct (a->d) is invalid; fewest hops is 2 (a-b-d vs a-c-d);
-    // a-c-d wins tie-break because 0.9*0.9 = 0.81 > 0.5*0.5 = 0.25.
-    let (st, p_now, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{p_now}");
-    assert_eq!(p_now["found"], true);
-    assert_eq!(p_now["path"]["nodes"], json!([a, c, d]));
-    assert_eq!(p_now["path"]["via"], json!(["works_on", "works_on"]));
-    assert_eq!(p_now["path"]["hops"], 2);
-    let score = p_now["path"]["score"].as_f64().unwrap_or(0.0);
-    assert!((score - 0.81).abs() < 1e-9, "score={score}");
-
-    // At 2025-06-01, stale_direct (a->d) IS valid so 1-hop direct wins!
-    let (st, p_past, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "as_of": "2025-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{p_past}");
-    assert_eq!(p_past["found"], true);
-    assert_eq!(p_past["path"]["nodes"], json!([a, d]));
-    assert_eq!(p_past["path"]["hops"], 1);
-
-    // Filter edge_types to `links` (4 hops a-e-f-g-d) with max_hops=3 -> unreachable
-    let (st, p_short, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "edge_types": ["links"],
-            "max_hops": 3,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{p_short}");
-    assert_eq!(p_short["found"], false);
-    assert_eq!(p_short["reason"], "unreachable");
-
-    // Budget spent when max_edges=1 on multi-hop path
-    let (st, p_budget, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "edge_types": ["knows"],
-            "max_edges": 1,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{p_budget}");
-    assert_eq!(p_budget["found"], false);
-    assert_eq!(p_budget["reason"], "budget_spent");
-
-    // Expired endpoint at as_of returns 404
-    let (st, _, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": expired,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 404);
-
-    // 3. Personalized PageRank:
-    // Weight knows higher than works_on -> b outranks c
-    let (st, pr, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/pagerank",
-        Some(&json!({
-            "seeds": [a],
-            "edge_types": ["knows", "works_on"],
-            "edge_weights": {"knows": 3.0, "works_on": 1.0},
-            "damping": 0.85,
-            "max_iters": 200,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{pr}");
-    assert_eq!(pr["converged"], true);
-    let scores = pr["scores"].as_array().unwrap_or_else(|| panic!("scores"));
-    let find_score = |id: &str| -> f64 {
-        scores
-            .iter()
-            .find(|s| s["id"] == id)
-            .and_then(|s| s["score"].as_f64())
-            .unwrap_or(-1.0)
-    };
-    assert!(find_score(&b) > find_score(&c), "{pr}");
-    assert!(
-        find_score(&expired) < 0.0,
-        "expired node must not appear in 2026 PageRank"
-    );
-    let total: f64 = scores.iter().filter_map(|s| s["score"].as_f64()).sum();
-    assert!((total - 1.0).abs() < 1e-6, "total={total}");
-
-    // Iteration cap 1 returns unconverged scores
-    let (st, pr_iter1, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/pagerank",
-        Some(&json!({
-            "seeds": [a],
-            "max_iters": 1,
-            "tolerance": 1e-12,
-            "limit": 2,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{pr_iter1}");
-    assert_eq!(pr_iter1["iterations"], 1);
-    assert_eq!(pr_iter1["converged"], false);
-    assert_eq!(pr_iter1["scores"].as_array().map(Vec::len), Some(2));
-
-    // TooManyNodes cap returns 400
-    let (st, _, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/pagerank",
-        Some(&json!({
-            "seeds": [a],
-            "max_nodes": 2,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 400);
-
-    // Unknown or expired seed returns 404
-    let (st, _, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/algo_g/pagerank",
-        Some(&json!({
-            "seeds": [expired],
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 404);
-
-    // 4. Revision isolation: close `c` in rev2, verify current rejects c while rev1 still sees c!
     let (st, m2, _) = req(
         port,
         "POST",
@@ -453,42 +274,42 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
     let rev2 = m2["revision"].as_i64().unwrap_or(0);
     assert!(rev2 > rev1);
 
-    // At current revision, path a->d via knows (since works_on via c is closed)
-    let (st, p_rev2, _) = req(
+    let (st, tr_rev2, _) = req(
         port,
         "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
+        "/v1/graphs/algo_g/traverse",
+        Some(&json!({"seeds": [a], "max_hops": 1, "as_of": "2026-06-01T00:00:00Z"})),
         None,
     )
     .await;
-    assert_eq!(st, 200, "{p_rev2}");
-    assert_eq!(p_rev2["revision"], rev2);
-    assert_eq!(p_rev2["path"]["nodes"], json!([a, b, d]));
+    assert_eq!(st, 200, "{tr_rev2}");
+    assert_eq!(tr_rev2["revision"], rev2);
+    let rev2_ids: Vec<&str> = tr_rev2["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("hits"))
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .collect();
+    assert!(!rev2_ids.contains(&c.as_str()));
 
-    // At rev1, path a->d via c is still intact!
-    let (st, p_rev1, _) = req(
+    let (st, tr_rev1, _) = req(
         port,
         "POST",
-        "/v1/graphs/algo_g/paths",
-        Some(&json!({
-            "from": a,
-            "to": d,
-            "revision": rev1,
-            "as_of": "2026-06-01T00:00:00Z"
-        })),
+        "/v1/graphs/algo_g/traverse",
+        Some(&json!({"seeds": [a], "max_hops": 1, "revision": rev1, "as_of": "2026-06-01T00:00:00Z"})),
         None,
     )
     .await;
-    assert_eq!(st, 200, "{p_rev1}");
-    assert_eq!(p_rev1["revision"], rev1);
-    assert_eq!(p_rev1["path"]["nodes"], json!([a, c, d]));
+    assert_eq!(st, 200, "{tr_rev1}");
+    assert_eq!(tr_rev1["revision"], rev1);
+    let rev1_ids: Vec<&str> = tr_rev1["hits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("hits"))
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .collect();
+    assert!(rev1_ids.contains(&c.as_str()));
 
-    // Out-of-range revision returns 400
     let (st, _, _) = req(
         port,
         "POST",
@@ -499,7 +320,6 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
     .await;
     assert_eq!(st, 400);
 
-    // Invalid parameters return 400
     for (path, body) in [
         ("/v1/graphs/algo_g/traverse", json!({"seeds": []})),
         (
@@ -509,14 +329,6 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
         (
             "/v1/graphs/algo_g/traverse",
             json!({"seeds": [a], "edge_weights": {"k": -1.0}}),
-        ),
-        (
-            "/v1/graphs/algo_g/paths",
-            json!({"from": a, "to": d, "max_hops": 999}),
-        ),
-        (
-            "/v1/graphs/algo_g/pagerank",
-            json!({"seeds": [a], "damping": 1.0}),
         ),
     ] {
         let (st, _, _) = req(port, "POST", path, Some(&body), None).await;
@@ -528,7 +340,7 @@ async fn traverse_paths_and_pagerank_honor_filters_weights_caps_validity_and_rev
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_scopes_control_traversal_paths_and_pagerank_per_graph() {
+async fn read_scopes_control_traversal_per_graph() {
     let admin_tok = "adm-aaaa111111111111111111111111111111111111";
     let read_x_tok = "rdx-bbbb222222222222222222222222222222222222";
     let write_x_only = "wrx-cccc333333333333333333333333333333333333";
@@ -595,46 +407,37 @@ async fn read_scopes_control_traversal_paths_and_pagerank_per_graph() {
     .await;
     assert_eq!(st, 200);
     let n1 = m["results"][0]["id"].as_str().unwrap_or("");
-    let n2 = m["results"][1]["id"].as_str().unwrap_or("");
+    let body = json!({"seeds": [n1]});
+    let suffix = "traverse";
+    let (st, v, _) = req(
+        port,
+        "POST",
+        &format!("/v1/graphs/graph_x/{suffix}"),
+        Some(&body),
+        Some(read_x_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "graph_x/{suffix}: {v}");
 
-    // Reader on graph_x succeeds on all 3 routes for graph_x
-    for (suffix, body) in [
-        ("traverse", json!({"seeds": [n1]})),
-        ("paths", json!({"from": n1, "to": n2})),
-        ("pagerank", json!({"seeds": [n1]})),
-    ] {
-        let (st, v, _) = req(
-            port,
-            "POST",
-            &format!("/v1/graphs/graph_x/{suffix}"),
-            Some(&body),
-            Some(read_x_tok),
-        )
-        .await;
-        assert_eq!(st, 200, "graph_x/{suffix}: {v}");
+    let (st, _, _) = req(
+        port,
+        "POST",
+        &format!("/v1/graphs/graph_y/{suffix}"),
+        Some(&body),
+        Some(read_x_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "graph_y/{suffix} must be forbidden");
 
-        // Same token gets 403 on graph_y
-        let (st, _, _) = req(
-            port,
-            "POST",
-            &format!("/v1/graphs/graph_y/{suffix}"),
-            Some(&body),
-            Some(read_x_tok),
-        )
-        .await;
-        assert_eq!(st, 403, "graph_y/{suffix} must be forbidden");
-
-        // Write-only token on graph_x gets 403 (requires Read scope)
-        let (st, _, _) = req(
-            port,
-            "POST",
-            &format!("/v1/graphs/graph_x/{suffix}"),
-            Some(&body),
-            Some(write_x_only),
-        )
-        .await;
-        assert_eq!(st, 403, "write-only on graph_x/{suffix} must be forbidden");
-    }
+    let (st, _, _) = req(
+        port,
+        "POST",
+        &format!("/v1/graphs/graph_x/{suffix}"),
+        Some(&body),
+        Some(write_x_only),
+    )
+    .await;
+    assert_eq!(st, 403, "write-only on graph_x/{suffix} must be forbidden");
 
     for name in ["graph_x", "graph_y"] {
         let _ = req(

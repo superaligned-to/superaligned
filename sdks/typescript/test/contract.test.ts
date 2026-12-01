@@ -43,10 +43,7 @@ describe('vendored contract', () => {
 const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.Decoder<unknown>]> = [
   ['health', S.Health, S.Health],
   ['recalls.run', S.RecallRequest, S.RecallResult],
-  ['graphs.projections.put', S.PutProjectionRequest, S.ProjectionRecord],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
-  ['graphs.paths', S.GraphPathRequest, S.GraphPathResponse],
-  ['graphs.pagerank', S.GraphPageRankRequest, S.GraphPageRankResponse],
 ]
 
 const examples = (id: string) => {

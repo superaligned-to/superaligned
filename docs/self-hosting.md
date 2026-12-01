@@ -4,7 +4,7 @@ BFM self-hosts as the `bfm-server` Docker image (the graph engine) plus a Postgr
 
 ## Quickstart
 
-The repository ships a `compose.yml` with `bfm-server` and a `pgvector/pgvector:pg18` PostgreSQL database. This default path needs no provider keys: embeddings are off (`BFM_EMBEDDING_DRIVER=none`) and the engine serves all graph, lexical search, query, traversal, projection, community, and keyword-recall endpoints directly.
+The repository ships a `compose.yml` with `bfm-server` and a `pgvector/pgvector:pg18` PostgreSQL database. This default path needs no provider keys: embeddings are off (`BFM_EMBEDDING_DRIVER=none`) and the engine serves all graph, lexical search, query, traversal, and keyword-recall endpoints directly.
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
@@ -41,7 +41,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -d '{"prompt": "How do we ship Orbit?"}' | jq -r .context
 ```
 
-See [api.md](api.md) for creating named graphs, importing ontologies, running projections and Leiden communities, and querying with `revision` / `as_of`.
+See [api.md](api.md) for creating named graphs, importing ontologies, and querying with `revision` / `as_of`.
 
 Stop the stack with `docker compose down`; add `-v` to delete the database volume.
 

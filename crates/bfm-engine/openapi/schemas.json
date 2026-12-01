@@ -1,11 +1,16 @@
 {
   "Error": {
     "type": "object",
-    "required": ["error"],
+    "required": [
+      "error"
+    ],
     "properties": {
       "error": {
         "type": "object",
-        "required": ["code", "message"],
+        "required": [
+          "code",
+          "message"
+        ],
         "properties": {
           "code": {
             "type": "string",
@@ -32,14 +37,18 @@
   },
   "Health": {
     "type": "object",
-    "required": ["ok"],
+    "required": [
+      "ok"
+    ],
     "properties": {
       "ok": {
         "type": "boolean"
       },
       "database": {
         "type": "object",
-        "required": ["ok"],
+        "required": [
+          "ok"
+        ],
         "properties": {
           "ok": {
             "type": "boolean"
@@ -60,7 +69,9 @@
   },
   "RecallRequest": {
     "type": "object",
-    "required": ["prompt"],
+    "required": [
+      "prompt"
+    ],
     "properties": {
       "prompt": {
         "type": "string",
@@ -136,7 +147,10 @@
   },
   "ScoredId": {
     "type": "object",
-    "required": ["id", "score"],
+    "required": [
+      "id",
+      "score"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -152,7 +166,14 @@
   },
   "RecallResult": {
     "type": "object",
-    "required": ["context", "truncated", "includedMemories", "omitted", "degraded", "settings"],
+    "required": [
+      "context",
+      "truncated",
+      "includedMemories",
+      "omitted",
+      "degraded",
+      "settings"
+    ],
     "properties": {
       "context": {
         "type": "string",
@@ -165,7 +186,9 @@
         "type": "array",
         "items": {
           "type": "object",
-          "required": ["id"],
+          "required": [
+            "id"
+          ],
           "properties": {
             "id": {
               "type": "string"
@@ -269,7 +292,10 @@
         "description": "Present when the request set withMemories.",
         "items": {
           "type": "object",
-          "required": ["id", "content"],
+          "required": [
+            "id",
+            "content"
+          ],
           "properties": {
             "id": {
               "type": "string"
@@ -286,11 +312,18 @@
   },
   "GraphOntologyBinding": {
     "type": "object",
-    "required": ["mode"],
+    "required": [
+      "mode"
+    ],
     "properties": {
       "mode": {
         "type": "string",
-        "enum": ["unset", "none", "metamodel", "pinned"]
+        "enum": [
+          "unset",
+          "none",
+          "metamodel",
+          "pinned"
+        ]
       },
       "graph": {
         "type": "string"
@@ -303,7 +336,10 @@
   },
   "GraphInfo": {
     "type": "object",
-    "required": ["name", "ontology"],
+    "required": [
+      "name",
+      "ontology"
+    ],
     "properties": {
       "name": {
         "type": "string"
@@ -319,7 +355,9 @@
   },
   "GraphList": {
     "type": "object",
-    "required": ["graphs"],
+    "required": [
+      "graphs"
+    ],
     "properties": {
       "graphs": {
         "type": "array",
@@ -332,7 +370,9 @@
   },
   "CreateGraphRequest": {
     "type": "object",
-    "required": ["name"],
+    "required": [
+      "name"
+    ],
     "properties": {
       "name": {
         "type": "string"
@@ -341,11 +381,17 @@
         "oneOf": [
           {
             "type": "string",
-            "enum": ["default", "none", "metamodel"]
+            "enum": [
+              "default",
+              "none",
+              "metamodel"
+            ]
           },
           {
             "type": "object",
-            "required": ["graph"],
+            "required": [
+              "graph"
+            ],
             "properties": {
               "graph": {
                 "type": "string"
@@ -361,7 +407,10 @@
   },
   "GraphDeleted": {
     "type": "object",
-    "required": ["name", "deleted"],
+    "required": [
+      "name",
+      "deleted"
+    ],
     "properties": {
       "name": {
         "type": "string"
@@ -374,7 +423,12 @@
   },
   "GraphNodeRecord": {
     "type": "object",
-    "required": ["id", "type", "properties", "provenance"],
+    "required": [
+      "id",
+      "type",
+      "properties",
+      "provenance"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -404,7 +458,11 @@
   },
   "NodeList": {
     "type": "object",
-    "required": ["graph", "revision", "nodes"],
+    "required": [
+      "graph",
+      "revision",
+      "nodes"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -417,16 +475,16 @@
         "items": {
           "$ref": "#/components/schemas/GraphNodeRecord"
         }
-      },
-      "community": {
-        "$ref": "#/components/schemas/CommunityQuerySummary"
       }
     },
     "additionalProperties": false
   },
   "NodeErased": {
     "type": "object",
-    "required": ["id", "erased"],
+    "required": [
+      "id",
+      "erased"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -439,7 +497,14 @@
   },
   "GraphEdgeRecord": {
     "type": "object",
-    "required": ["id", "type", "from", "to", "properties", "provenance"],
+    "required": [
+      "id",
+      "type",
+      "from",
+      "to",
+      "properties",
+      "provenance"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -472,7 +537,11 @@
   },
   "EdgeList": {
     "type": "object",
-    "required": ["graph", "revision", "edges"],
+    "required": [
+      "graph",
+      "revision",
+      "edges"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -491,7 +560,9 @@
   },
   "ApplyBatchRequest": {
     "type": "object",
-    "required": ["operations"],
+    "required": [
+      "operations"
+    ],
     "properties": {
       "idempotency_key": {
         "type": "string"
@@ -510,7 +581,11 @@
   },
   "ApplyBatchResponse": {
     "type": "object",
-    "required": ["revision", "idempotent_replay", "results"],
+    "required": [
+      "revision",
+      "idempotent_replay",
+      "results"
+    ],
     "properties": {
       "revision": {
         "type": "integer"
@@ -530,11 +605,16 @@
   },
   "PutVectorRequest": {
     "type": "object",
-    "required": ["space", "vector"],
+    "required": [
+      "space",
+      "vector"
+    ],
     "properties": {
       "space": {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -560,7 +640,11 @@
   },
   "PutVectorResponse": {
     "type": "object",
-    "required": ["id", "space", "dimensions"],
+    "required": [
+      "id",
+      "space",
+      "dimensions"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -570,155 +654,6 @@
       },
       "dimensions": {
         "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRetrievalOptions": {
-    "type": "object",
-    "required": ["run_id"],
-    "properties": {
-      "run_id": {
-        "type": "string",
-        "description": "Derived community run id in this graph."
-      },
-      "level": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "Hierarchy level within the run (defaults to 0)."
-      },
-      "expand": {
-        "type": "boolean",
-        "description": "Expand seed hits to all visible nodes sharing their communities."
-      },
-      "community_id": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "Restrict results to one community id."
-      },
-      "community_ids": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "description": "Restrict results to a set of community ids."
-      },
-      "weight": {
-        "type": "number",
-        "minimum": 0,
-        "description": "Optional community scoring weight boosting peers of top seeds and scoring expanded hits."
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityQueryOptions": {
-    "type": "object",
-    "required": ["run_id"],
-    "properties": {
-      "run_id": {
-        "type": "string",
-        "description": "Derived community run id in this graph."
-      },
-      "level": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "Hierarchy level within the run (defaults to 0)."
-      },
-      "expand": {
-        "type": "boolean",
-        "description": "Expand matched seed nodes to all visible nodes sharing their communities."
-      },
-      "community_id": {
-        "type": "integer",
-        "minimum": 0,
-        "description": "Restrict results to one community id."
-      },
-      "community_ids": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "description": "Restrict results to a set of community ids."
-      }
-    },
-    "additionalProperties": false
-  },
-  "GraphSearchHitCommunity": {
-    "type": "object",
-    "required": ["run_id", "level", "community_id", "expanded"],
-    "properties": {
-      "run_id": {
-        "type": "string"
-      },
-      "level": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "community_id": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "expanded": {
-        "type": "boolean"
-      },
-      "seed_node_id": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityQueryMember": {
-    "type": "object",
-    "required": ["node_id", "community_id", "expanded"],
-    "properties": {
-      "node_id": {
-        "type": "string"
-      },
-      "community_id": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "expanded": {
-        "type": "boolean"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityQuerySummary": {
-    "type": "object",
-    "required": ["run_id", "level", "mode", "community_ids", "expanded_count", "memberships"],
-    "properties": {
-      "run_id": {
-        "type": "string"
-      },
-      "level": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "mode": {
-        "type": "string",
-        "enum": ["annotate", "filter", "expand"]
-      },
-      "community_ids": {
-        "type": "array",
-        "items": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "expanded_count": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "memberships": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityQueryMember"
-        }
       }
     },
     "additionalProperties": false
@@ -740,9 +675,6 @@
           "type": "number"
         },
         "description": "Caller-supplied query embedding."
-      },
-      "community": {
-        "$ref": "#/components/schemas/CommunityRetrievalOptions"
       },
       "as_of": {
         "type": "string",
@@ -766,7 +698,12 @@
   },
   "GraphSearchHit": {
     "type": "object",
-    "required": ["id", "type", "score", "node"],
+    "required": [
+      "id",
+      "type",
+      "score",
+      "node"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -785,9 +722,6 @@
         "type": "integer",
         "minimum": 1
       },
-      "community": {
-        "$ref": "#/components/schemas/GraphSearchHitCommunity"
-      },
       "node": {
         "$ref": "#/components/schemas/GraphNodeRecord"
       }
@@ -796,7 +730,13 @@
   },
   "VectorSearchResponse": {
     "type": "object",
-    "required": ["graph", "revision", "space", "hits", "degraded"],
+    "required": [
+      "graph",
+      "revision",
+      "space",
+      "hits",
+      "degraded"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -824,13 +764,12 @@
   },
   "LexicalSearchRequest": {
     "type": "object",
-    "required": ["text"],
+    "required": [
+      "text"
+    ],
     "properties": {
       "text": {
         "type": "string"
-      },
-      "community": {
-        "$ref": "#/components/schemas/CommunityRetrievalOptions"
       },
       "as_of": {
         "type": "string"
@@ -853,7 +792,9 @@
   },
   "HybridSearchRequest": {
     "type": "object",
-    "required": ["text"],
+    "required": [
+      "text"
+    ],
     "properties": {
       "text": {
         "type": "string"
@@ -877,16 +818,9 @@
           "vector": {
             "type": "number",
             "minimum": 0
-          },
-          "community": {
-            "type": "number",
-            "minimum": 0
           }
         },
         "additionalProperties": false
-      },
-      "community": {
-        "$ref": "#/components/schemas/CommunityRetrievalOptions"
       },
       "as_of": {
         "type": "string"
@@ -909,7 +843,12 @@
   },
   "GraphSearchResponse": {
     "type": "object",
-    "required": ["graph", "revision", "hits", "degraded"],
+    "required": [
+      "graph",
+      "revision",
+      "hits",
+      "degraded"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -950,10 +889,10 @@
       },
       "order": {
         "type": "string",
-        "enum": ["asc", "desc"]
-      },
-      "community": {
-        "$ref": "#/components/schemas/CommunityQueryOptions"
+        "enum": [
+          "asc",
+          "desc"
+        ]
       },
       "as_of": {
         "type": "string"
@@ -976,10 +915,16 @@
   },
   "OntologyDocument": {
     "type": "object",
-    "required": ["node_types", "edge_types"],
+    "required": [
+      "node_types",
+      "edge_types"
+    ],
     "properties": {
       "name": {
-        "type": ["string", "null"]
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "node_types": {
         "type": "array",
@@ -1004,7 +949,12 @@
   },
   "OntologyImportOutcome": {
     "type": "object",
-    "required": ["graph", "revision", "node_types", "edge_types"],
+    "required": [
+      "graph",
+      "revision",
+      "node_types",
+      "edge_types"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -1025,22 +975,31 @@
     "oneOf": [
       {
         "type": "object",
-        "required": ["kind"],
+        "required": [
+          "kind"
+        ],
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["any"]
+            "enum": [
+              "any"
+            ]
           }
         },
         "additionalProperties": false
       },
       {
         "type": "object",
-        "required": ["kind", "at"],
+        "required": [
+          "kind",
+          "at"
+        ],
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["as_of"]
+            "enum": [
+              "as_of"
+            ]
           },
           "at": {
             "type": "string"
@@ -1050,224 +1009,32 @@
       },
       {
         "type": "object",
-        "required": ["kind"],
+        "required": [
+          "kind"
+        ],
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["within"]
+            "enum": [
+              "within"
+            ]
           },
           "from": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "to": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
       }
     ]
-  },
-  "ProjectionDefinitionInput": {
-    "type": "object",
-    "required": ["node_types"],
-    "properties": {
-      "node_types": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "string"
-        }
-      },
-      "edge_types": {
-        "type": "object",
-        "additionalProperties": {
-          "type": "number"
-        }
-      },
-      "temporal": {
-        "$ref": "#/components/schemas/TemporalConstraint"
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionDefinition": {
-    "type": "object",
-    "required": ["node_types", "edge_types", "temporal"],
-    "properties": {
-      "node_types": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "type": "string"
-        }
-      },
-      "edge_types": {
-        "type": "object",
-        "additionalProperties": {
-          "type": "number"
-        }
-      },
-      "temporal": {
-        "$ref": "#/components/schemas/TemporalConstraint"
-      }
-    },
-    "additionalProperties": false
-  },
-  "PutProjectionRequest": {
-    "oneOf": [
-      {
-        "type": "object",
-        "required": ["definition"],
-        "properties": {
-          "definition": {
-            "$ref": "#/components/schemas/ProjectionDefinitionInput"
-          }
-        },
-        "additionalProperties": false
-      },
-      {
-        "$ref": "#/components/schemas/ProjectionDefinitionInput"
-      }
-    ]
-  },
-  "ProjectionRecord": {
-    "type": "object",
-    "required": ["name", "version", "definition", "created_at"],
-    "properties": {
-      "name": {
-        "type": "string"
-      },
-      "version": {
-        "type": "integer"
-      },
-      "definition": {
-        "$ref": "#/components/schemas/ProjectionDefinition"
-      },
-      "deleted": {
-        "type": "boolean"
-      },
-      "created_at": {
-        "type": "string"
-      },
-      "created_by": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionList": {
-    "type": "object",
-    "required": ["graph", "projections"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "projections": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/ProjectionRecord"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionVersions": {
-    "type": "object",
-    "required": ["name", "versions"],
-    "properties": {
-      "name": {
-        "type": "string"
-      },
-      "versions": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/ProjectionRecord"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionDeleted": {
-    "type": "object",
-    "required": ["name", "deleted"],
-    "properties": {
-      "name": {
-        "type": "string"
-      },
-      "deleted": {
-        "type": "boolean"
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionSubgraphNode": {
-    "type": "object",
-    "required": ["id", "type"],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "type": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
-  "ProjectionSubgraphEdge": {
-    "type": "object",
-    "required": ["id", "type", "from", "to", "weight"],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "type": {
-        "type": "string"
-      },
-      "from": {
-        "type": "string"
-      },
-      "to": {
-        "type": "string"
-      },
-      "weight": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "ResolvedProjection": {
-    "type": "object",
-    "required": ["graph", "projection", "version", "revision", "digest", "nodes", "edges"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "projection": {
-        "type": "string"
-      },
-      "version": {
-        "type": "integer"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "digest": {
-        "type": "string"
-      },
-      "nodes": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/ProjectionSubgraphNode"
-        }
-      },
-      "edges": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/ProjectionSubgraphEdge"
-        }
-      }
-    },
-    "additionalProperties": false
   },
   "GraphSeedInput": {
     "oneOf": [
@@ -1276,7 +1043,9 @@
       },
       {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -1291,7 +1060,9 @@
   },
   "GraphTraverseRequest": {
     "type": "object",
-    "required": ["seeds"],
+    "required": [
+      "seeds"
+    ],
     "properties": {
       "seeds": {
         "type": "array",
@@ -1314,7 +1085,11 @@
       },
       "direction": {
         "type": "string",
-        "enum": ["outgoing", "incoming", "both"]
+        "enum": [
+          "outgoing",
+          "incoming",
+          "both"
+        ]
       },
       "max_hops": {
         "type": "integer",
@@ -1350,7 +1125,11 @@
   },
   "GraphTraversalHit": {
     "type": "object",
-    "required": ["id", "score", "hops"],
+    "required": [
+      "id",
+      "score",
+      "hops"
+    ],
     "properties": {
       "id": {
         "type": "string"
@@ -1422,7 +1201,13 @@
   },
   "GraphTraverseResponse": {
     "type": "object",
-    "required": ["graph", "revision", "as_of", "hits", "telemetry"],
+    "required": [
+      "graph",
+      "revision",
+      "as_of",
+      "hits",
+      "telemetry"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -1441,651 +1226,6 @@
       },
       "telemetry": {
         "$ref": "#/components/schemas/GraphTraversalTelemetry"
-      }
-    },
-    "additionalProperties": false
-  },
-  "GraphPathRequest": {
-    "type": "object",
-    "required": ["from", "to"],
-    "properties": {
-      "from": {
-        "type": "string"
-      },
-      "to": {
-        "type": "string"
-      },
-      "edge_types": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "edge_weights": {
-        "type": "object",
-        "additionalProperties": {
-          "type": "number"
-        }
-      },
-      "direction": {
-        "type": "string",
-        "enum": ["outgoing", "incoming", "both"]
-      },
-      "max_hops": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "max_nodes": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "max_edges": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "revision": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "as_of": {
-        "type": "string"
-      }
-    }
-  },
-  "GraphPath": {
-    "type": "object",
-    "required": ["nodes", "via", "hops", "score"],
-    "properties": {
-      "nodes": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "via": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "hops": {
-        "type": "integer"
-      },
-      "score": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "GraphPathResponse": {
-    "type": "object",
-    "required": ["graph", "revision", "as_of", "found"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "as_of": {
-        "type": "string"
-      },
-      "found": {
-        "type": "boolean"
-      },
-      "path": {
-        "$ref": "#/components/schemas/GraphPath"
-      },
-      "reason": {
-        "type": "string",
-        "enum": ["unreachable", "budget_spent"]
-      }
-    },
-    "additionalProperties": false
-  },
-  "GraphPageRankRequest": {
-    "type": "object",
-    "required": ["seeds"],
-    "properties": {
-      "seeds": {
-        "type": "array",
-        "minItems": 1,
-        "items": {
-          "$ref": "#/components/schemas/GraphSeedInput"
-        }
-      },
-      "edge_types": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "edge_weights": {
-        "type": "object",
-        "additionalProperties": {
-          "type": "number"
-        }
-      },
-      "direction": {
-        "type": "string",
-        "enum": ["outgoing", "incoming", "both"]
-      },
-      "damping": {
-        "type": "number"
-      },
-      "tolerance": {
-        "type": "number"
-      },
-      "max_iters": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "max_nodes": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "max_edges": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "limit": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "revision": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "as_of": {
-        "type": "string"
-      }
-    }
-  },
-  "GraphPageRankScore": {
-    "type": "object",
-    "required": ["id", "score"],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "score": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "GraphPageRankResponse": {
-    "type": "object",
-    "required": ["graph", "revision", "as_of", "iterations", "converged", "scores"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "as_of": {
-        "type": "string"
-      },
-      "iterations": {
-        "type": "integer"
-      },
-      "converged": {
-        "type": "boolean"
-      },
-      "scores": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/GraphPageRankScore"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunRequest": {
-    "type": "object",
-    "properties": {
-      "revision": {
-        "type": "integer"
-      },
-      "projection": {
-        "type": "string"
-      },
-      "projection_version": {
-        "type": "integer"
-      },
-      "resolution": {
-        "type": "number"
-      },
-      "max_iterations": {
-        "type": "integer"
-      },
-      "max_nodes": {
-        "type": "integer"
-      },
-      "max_edges": {
-        "type": "integer"
-      },
-      "seed": {
-        "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityLevelSummary": {
-    "type": "object",
-    "required": ["level", "community_count", "modularity"],
-    "properties": {
-      "level": {
-        "type": "integer"
-      },
-      "community_count": {
-        "type": "integer"
-      },
-      "modularity": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunRecord": {
-    "type": "object",
-    "required": [
-      "id",
-      "graph",
-      "run_key",
-      "revision",
-      "parameters",
-      "seed",
-      "node_count",
-      "edge_count",
-      "level_count",
-      "capped",
-      "created_at"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "graph": {
-        "type": "string"
-      },
-      "run_key": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "projection": {
-        "type": "string"
-      },
-      "projection_version": {
-        "type": "integer"
-      },
-      "parameters": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "seed": {
-        "type": "integer"
-      },
-      "node_count": {
-        "type": "integer"
-      },
-      "edge_count": {
-        "type": "integer"
-      },
-      "level_count": {
-        "type": "integer"
-      },
-      "capped": {
-        "type": "boolean"
-      },
-      "created_at": {
-        "type": "string"
-      },
-      "created_by": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunDetail": {
-    "type": "object",
-    "required": [
-      "id",
-      "graph",
-      "run_key",
-      "revision",
-      "parameters",
-      "seed",
-      "node_count",
-      "edge_count",
-      "level_count",
-      "capped",
-      "created_at",
-      "levels"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "graph": {
-        "type": "string"
-      },
-      "run_key": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "projection": {
-        "type": "string"
-      },
-      "projection_version": {
-        "type": "integer"
-      },
-      "parameters": {
-        "type": "object",
-        "additionalProperties": true
-      },
-      "seed": {
-        "type": "integer"
-      },
-      "node_count": {
-        "type": "integer"
-      },
-      "edge_count": {
-        "type": "integer"
-      },
-      "level_count": {
-        "type": "integer"
-      },
-      "capped": {
-        "type": "boolean"
-      },
-      "created_at": {
-        "type": "string"
-      },
-      "created_by": {
-        "type": "string"
-      },
-      "cached": {
-        "type": "boolean"
-      },
-      "levels": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityLevelSummary"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunList": {
-    "type": "object",
-    "required": ["graph", "runs"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "runs": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityRunRecord"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunDeleted": {
-    "type": "object",
-    "required": ["graph", "id", "deleted"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "id": {
-        "type": "string"
-      },
-      "deleted": {
-        "type": "boolean"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunCancelled": {
-    "type": "object",
-    "required": ["graph", "id", "cancelled"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "id": {
-        "type": "string"
-      },
-      "cancelled": {
-        "type": "boolean"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunitySummaryItem": {
-    "type": "object",
-    "required": ["community_id", "size"],
-    "properties": {
-      "community_id": {
-        "type": "integer"
-      },
-      "size": {
-        "type": "integer"
-      },
-      "parent_community_id": {
-        "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityLevelDetail": {
-    "type": "object",
-    "required": ["level", "community_count", "modularity", "communities"],
-    "properties": {
-      "level": {
-        "type": "integer"
-      },
-      "community_count": {
-        "type": "integer"
-      },
-      "modularity": {
-        "type": "number"
-      },
-      "communities": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunitySummaryItem"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunLevelsResponse": {
-    "type": "object",
-    "required": ["graph", "run_id", "revision", "levels"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "run_id": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "levels": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityLevelDetail"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityMemberRecord": {
-    "type": "object",
-    "required": ["level", "node_id", "community_id"],
-    "properties": {
-      "level": {
-        "type": "integer"
-      },
-      "node_id": {
-        "type": "string"
-      },
-      "community_id": {
-        "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityRunMembersResponse": {
-    "type": "object",
-    "required": ["graph", "run_id", "revision", "members"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "run_id": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "level": {
-        "type": "integer"
-      },
-      "members": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityMemberRecord"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityEvolutionRunRef": {
-    "type": "object",
-    "required": ["run_id", "revision", "level", "community_count", "node_count"],
-    "properties": {
-      "run_id": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "level": {
-        "type": "integer"
-      },
-      "community_count": {
-        "type": "integer"
-      },
-      "node_count": {
-        "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityOverlapRecord": {
-    "type": "object",
-    "required": ["from_community", "to_community", "shared_nodes", "from_size", "to_size", "jaccard"],
-    "properties": {
-      "from_community": {
-        "type": "integer"
-      },
-      "to_community": {
-        "type": "integer"
-      },
-      "shared_nodes": {
-        "type": "integer"
-      },
-      "from_size": {
-        "type": "integer"
-      },
-      "to_size": {
-        "type": "integer"
-      },
-      "jaccard": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityEventRecord": {
-    "type": "object",
-    "required": ["kind", "from_communities", "to_communities", "shared_nodes", "jaccard"],
-    "properties": {
-      "kind": {
-        "type": "string",
-        "enum": ["continued", "split", "merged", "born", "dissolved"]
-      },
-      "from_communities": {
-        "type": "array",
-        "items": {
-          "type": "integer"
-        }
-      },
-      "to_communities": {
-        "type": "array",
-        "items": {
-          "type": "integer"
-        }
-      },
-      "shared_nodes": {
-        "type": "integer"
-      },
-      "jaccard": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "CommunityEvolutionResponse": {
-    "type": "object",
-    "required": ["graph", "from", "to", "shared_node_count", "added_nodes", "removed_nodes", "overlaps", "events"],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "from": {
-        "$ref": "#/components/schemas/CommunityEvolutionRunRef"
-      },
-      "to": {
-        "$ref": "#/components/schemas/CommunityEvolutionRunRef"
-      },
-      "shared_node_count": {
-        "type": "integer"
-      },
-      "added_nodes": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "removed_nodes": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "overlaps": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityOverlapRecord"
-        }
-      },
-      "events": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/CommunityEventRecord"
-        }
       }
     },
     "additionalProperties": false

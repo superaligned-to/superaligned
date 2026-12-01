@@ -2,33 +2,18 @@
 
 mod algo;
 mod apply;
-mod communities;
 mod links;
-mod projections;
 mod types;
 
 pub use algo::{
-    DiscoveredPath, GraphDirection, GraphPageRank, GraphPageRankResponse, GraphPageRankScore,
-    GraphPath, GraphPathResponse, GraphSeed, GraphTraversalHit, GraphTraversalTelemetry,
-    GraphTraverse, GraphTraverseResponse,
+    GraphDirection, GraphSeed, GraphTraversalHit, GraphTraversalTelemetry, GraphTraverse,
+    GraphTraverseResponse,
 };
 pub use apply::{
     ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,
     BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, SupersessionCause,
 };
-pub use communities::{
-    CommunityEvent, CommunityEventKind, CommunityEvolution, CommunityEvolutionResponse,
-    CommunityEvolutionRun, CommunityLevel, CommunityLevelSummary, CommunityMember,
-    CommunityMemberQuery, CommunityOverlap, CommunityRun, CommunityRunCancelled,
-    CommunityRunDeleted, CommunityRunLevels, CommunityRunList, CommunityRunMembers,
-    CommunityRunRecord, CommunitySummary,
-};
 pub use links::{Link, LinkKind, Source};
-pub use projections::{
-    ProjectionDefinition, ProjectionDeleted, ProjectionList, ProjectionRecord,
-    ProjectionSubgraphEdge, ProjectionSubgraphNode, ProjectionVersions, ResolvedProjection,
-    TemporalConstraint,
-};
 pub use types::{
     CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord, GraphInfo, GraphList,
     GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
@@ -36,8 +21,6 @@ pub use types::{
     NodeQuery, OntologyDocument, OntologyImportOutcome, PutVector, PutVectorResponse, QueryOrder,
     VectorSearch, VectorSearchResponse, VectorSpace,
 };
-
-use serde::Serialize;
 
 use crate::client::Client;
 use crate::error::Error;
@@ -52,16 +35,10 @@ pub struct Graphs<'a> {
 
 impl Client {
     /// Graph-scoped operations: graph catalog, nodes, edges, atomic apply batches,
-    /// search, structured query, ontology import/export, projections, communities,
-    /// traversal, shortest paths, and Personalized PageRank.
+    /// search, structured query, ontology import/export, and traversal.
     pub fn graphs(&self) -> Graphs<'_> {
         Graphs { client: self }
     }
-}
-
-#[derive(Serialize)]
-struct PutProjectionBody<'a> {
-    definition: &'a ProjectionDefinition,
 }
 
 fn push_view_query(
@@ -377,135 +354,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// List live projection definitions of `graph` (`GET /v1/graphs/{graph}/projections`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn list_projections(&self, graph: &str) -> Result<ProjectionList, Error> {
-        self.client
-            .send(Call::new(ops::GRAPHS_PROJECTIONS_LIST).param(graph))
-            .await
-    }
-
-    /// Create or store a new version of a named projection definition
-    /// (`PUT /v1/graphs/{graph}/projections/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn put_projection(
-        &self,
-        graph: &str,
-        id: &str,
-        definition: &ProjectionDefinition,
-    ) -> Result<ProjectionRecord, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_PROJECTIONS_PUT)
-                    .param(graph)
-                    .param(id)
-                    .accepting(&[200, 201])
-                    .json(&PutProjectionBody { definition })?,
-            )
-            .await
-    }
-
-    /// Read the live version or a numbered version of a projection definition
-    /// (`GET /v1/graphs/{graph}/projections/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn get_projection(
-        &self,
-        graph: &str,
-        id: &str,
-        version: Option<u64>,
-    ) -> Result<ProjectionRecord, Error> {
-        let query = version
-            .map(|v| vec![("version", v.to_string())])
-            .unwrap_or_default();
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_PROJECTIONS_GET)
-                    .param(graph)
-                    .param(id)
-                    .query(query),
-            )
-            .await
-    }
-
-    /// Retire a projection definition while keeping its numbered versions readable
-    /// (`DELETE /v1/graphs/{graph}/projections/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn delete_projection(
-        &self,
-        graph: &str,
-        id: &str,
-    ) -> Result<ProjectionDeleted, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_PROJECTIONS_DELETE)
-                    .param(graph)
-                    .param(id),
-            )
-            .await
-    }
-
-    /// List all stored versions of a projection definition, oldest first
-    /// (`GET /v1/graphs/{graph}/projections/{id}/versions`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn projection_versions(
-        &self,
-        graph: &str,
-        id: &str,
-    ) -> Result<ProjectionVersions, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_PROJECTIONS_VERSIONS)
-                    .param(graph)
-                    .param(id),
-            )
-            .await
-    }
-
-    /// Resolve a projection at a graph revision into a deterministic weighted subgraph
-    /// (`GET /v1/graphs/{graph}/projections/{id}/resolve`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn resolve_projection(
-        &self,
-        graph: &str,
-        id: &str,
-        version: Option<u64>,
-        revision: Option<u64>,
-    ) -> Result<ResolvedProjection, Error> {
-        let mut query = Vec::new();
-        if let Some(v) = version {
-            query.push(("version", v.to_string()));
-        }
-        if let Some(rev) = revision {
-            query.push(("revision", rev.to_string()));
-        }
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_PROJECTIONS_RESOLVE)
-                    .param(graph)
-                    .param(id)
-                    .query(query),
-            )
-            .await
-    }
-
     /// Best-first traversal from seed nodes (`POST /v1/graphs/{graph}/traverse`).
     ///
     /// # Errors
@@ -518,32 +366,6 @@ impl Graphs<'_> {
     ) -> Result<GraphTraverseResponse, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_TRAVERSE).param(graph).json(req)?)
-            .await
-    }
-
-    /// Find the shortest path between two nodes (`POST /v1/graphs/{graph}/paths`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn paths(&self, graph: &str, req: &GraphPath) -> Result<GraphPathResponse, Error> {
-        self.client
-            .send(Call::new(ops::GRAPHS_PATHS).param(graph).json(req)?)
-            .await
-    }
-
-    /// Compute Personalized PageRank scores from seed nodes (`POST /v1/graphs/{graph}/pagerank`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn pagerank(
-        &self,
-        graph: &str,
-        req: &GraphPageRank,
-    ) -> Result<GraphPageRankResponse, Error> {
-        self.client
-            .send(Call::new(ops::GRAPHS_PAGERANK).param(graph).json(req)?)
             .await
     }
 }

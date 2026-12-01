@@ -85,81 +85,8 @@ pub(crate) const GRAPHS_ONTOLOGY_IMPORT: Op = op(
     Verb::Post,
     "/v1/graphs/{graph}/ontology/import",
 );
-pub(crate) const GRAPHS_PROJECTIONS_LIST: Op = op(
-    "graphs.projections.list",
-    Verb::Get,
-    "/v1/graphs/{graph}/projections",
-);
-pub(crate) const GRAPHS_PROJECTIONS_PUT: Op = op(
-    "graphs.projections.put",
-    Verb::Put,
-    "/v1/graphs/{graph}/projections/{id}",
-);
-pub(crate) const GRAPHS_PROJECTIONS_GET: Op = op(
-    "graphs.projections.get",
-    Verb::Get,
-    "/v1/graphs/{graph}/projections/{id}",
-);
-pub(crate) const GRAPHS_PROJECTIONS_DELETE: Op = op(
-    "graphs.projections.delete",
-    Verb::Delete,
-    "/v1/graphs/{graph}/projections/{id}",
-);
-pub(crate) const GRAPHS_PROJECTIONS_VERSIONS: Op = op(
-    "graphs.projections.versions",
-    Verb::Get,
-    "/v1/graphs/{graph}/projections/{id}/versions",
-);
-pub(crate) const GRAPHS_PROJECTIONS_RESOLVE: Op = op(
-    "graphs.projections.resolve",
-    Verb::Get,
-    "/v1/graphs/{graph}/projections/{id}/resolve",
-);
 pub(crate) const GRAPHS_TRAVERSE: Op =
     op("graphs.traverse", Verb::Post, "/v1/graphs/{graph}/traverse");
-pub(crate) const GRAPHS_PATHS: Op = op("graphs.paths", Verb::Post, "/v1/graphs/{graph}/paths");
-pub(crate) const GRAPHS_PAGERANK: Op =
-    op("graphs.pagerank", Verb::Post, "/v1/graphs/{graph}/pagerank");
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_CREATE: Op = op(
-    "graphs.communities.runs.create",
-    Verb::Post,
-    "/v1/graphs/{graph}/communities/runs",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_LIST: Op = op(
-    "graphs.communities.runs.list",
-    Verb::Get,
-    "/v1/graphs/{graph}/communities/runs",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_GET: Op = op(
-    "graphs.communities.runs.get",
-    Verb::Get,
-    "/v1/graphs/{graph}/communities/runs/{id}",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_DELETE: Op = op(
-    "graphs.communities.runs.delete",
-    Verb::Delete,
-    "/v1/graphs/{graph}/communities/runs/{id}",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_CANCEL: Op = op(
-    "graphs.communities.runs.cancel",
-    Verb::Post,
-    "/v1/graphs/{graph}/communities/runs/{id}/cancel",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_LEVELS: Op = op(
-    "graphs.communities.runs.levels",
-    Verb::Get,
-    "/v1/graphs/{graph}/communities/runs/{id}/levels",
-);
-pub(crate) const GRAPHS_COMMUNITIES_RUNS_MEMBERS: Op = op(
-    "graphs.communities.runs.members",
-    Verb::Get,
-    "/v1/graphs/{graph}/communities/runs/{id}/members",
-);
-pub(crate) const GRAPHS_COMMUNITIES_EVOLUTION: Op = op(
-    "graphs.communities.evolution",
-    Verb::Get,
-    "/v1/graphs/{graph}/communities/evolution",
-);
 
 #[cfg(test)]
 pub(crate) const ALL: &[Op] = &[
@@ -182,21 +109,5 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_QUERY,
     GRAPHS_ONTOLOGY_EXPORT,
     GRAPHS_ONTOLOGY_IMPORT,
-    GRAPHS_PROJECTIONS_LIST,
-    GRAPHS_PROJECTIONS_PUT,
-    GRAPHS_PROJECTIONS_GET,
-    GRAPHS_PROJECTIONS_DELETE,
-    GRAPHS_PROJECTIONS_VERSIONS,
-    GRAPHS_PROJECTIONS_RESOLVE,
     GRAPHS_TRAVERSE,
-    GRAPHS_PATHS,
-    GRAPHS_PAGERANK,
-    GRAPHS_COMMUNITIES_RUNS_CREATE,
-    GRAPHS_COMMUNITIES_RUNS_LIST,
-    GRAPHS_COMMUNITIES_RUNS_GET,
-    GRAPHS_COMMUNITIES_RUNS_DELETE,
-    GRAPHS_COMMUNITIES_RUNS_CANCEL,
-    GRAPHS_COMMUNITIES_RUNS_LEVELS,
-    GRAPHS_COMMUNITIES_RUNS_MEMBERS,
-    GRAPHS_COMMUNITIES_EVOLUTION,
 ];

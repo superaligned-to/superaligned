@@ -57,7 +57,11 @@
         }
       }
     },
-    "errors": [400, 403, 413]
+    "errors": [
+      400,
+      403,
+      413
+    ]
   },
   "GET /v1/graphs": {
     "operationId": "graphs.list",
@@ -69,7 +73,10 @@
         "ref": "GraphList"
       }
     },
-    "errors": [401, 403]
+    "errors": [
+      401,
+      403
+    ]
   },
   "POST /v1/graphs": {
     "operationId": "graphs.create",
@@ -85,7 +92,13 @@
         "ref": "GraphInfo"
       }
     },
-    "errors": [400, 401, 403, 404, 409]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      409
+    ]
   },
   "GET /v1/graphs/{graph}": {
     "operationId": "graphs.get",
@@ -97,7 +110,12 @@
         "ref": "GraphInfo"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "DELETE /v1/graphs/{graph}": {
     "operationId": "graphs.delete",
@@ -109,7 +127,12 @@
         "ref": "GraphDeleted"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "GET /v1/graphs/{graph}/nodes": {
     "operationId": "graphs.nodes.list",
@@ -139,7 +162,12 @@
         "ref": "NodeList"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "GET /v1/graphs/{graph}/nodes/{id}": {
     "operationId": "graphs.nodes.get",
@@ -161,7 +189,12 @@
         "ref": "GraphNodeRecord"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "DELETE /v1/graphs/{graph}/nodes/{id}": {
     "operationId": "graphs.nodes.erase",
@@ -173,7 +206,12 @@
         "ref": "NodeErased"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "GET /v1/graphs/{graph}/edges": {
     "operationId": "graphs.edges.list",
@@ -211,7 +249,12 @@
         "ref": "EdgeList"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "GET /v1/graphs/{graph}/edges/{id}": {
     "operationId": "graphs.edges.get",
@@ -233,7 +276,12 @@
         "ref": "GraphEdgeRecord"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "POST /v1/graphs/{graph}/apply": {
     "operationId": "graphs.apply",
@@ -249,7 +297,14 @@
         "ref": "ApplyBatchResponse"
       }
     },
-    "errors": [400, 401, 403, 404, 409, 413]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      409,
+      413
+    ]
   },
   "PUT /v1/graphs/{graph}/nodes/{id}/vectors": {
     "operationId": "graphs.nodes.putVector",
@@ -265,7 +320,13 @@
         "ref": "PutVectorResponse"
       }
     },
-    "errors": [400, 401, 403, 404, 409]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      409
+    ]
   },
   "POST /v1/graphs/{graph}/vectors/search": {
     "operationId": "graphs.vectors.search",
@@ -281,7 +342,14 @@
         "ref": "VectorSearchResponse"
       }
     },
-    "errors": [400, 401, 403, 404, 503, 504]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      503,
+      504
+    ]
   },
   "POST /v1/graphs/{graph}/search/lexical": {
     "operationId": "graphs.search.lexical",
@@ -297,7 +365,14 @@
         "ref": "GraphSearchResponse"
       }
     },
-    "errors": [400, 401, 403, 404, 503, 504]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      503,
+      504
+    ]
   },
   "POST /v1/graphs/{graph}/search/hybrid": {
     "operationId": "graphs.search.hybrid",
@@ -313,7 +388,14 @@
         "ref": "GraphSearchResponse"
       }
     },
-    "errors": [400, 401, 403, 404, 503, 504]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      503,
+      504
+    ]
   },
   "POST /v1/graphs/{graph}/query": {
     "operationId": "graphs.query",
@@ -329,7 +411,14 @@
         "ref": "NodeList"
       }
     },
-    "errors": [400, 401, 403, 404, 503, 504]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      503,
+      504
+    ]
   },
   "GET /v1/graphs/{graph}/ontology": {
     "operationId": "graphs.ontology.export",
@@ -347,7 +436,12 @@
         "ref": "OntologyDocument"
       }
     },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404
+    ]
   },
   "POST /v1/graphs/{graph}/ontology/import": {
     "operationId": "graphs.ontology.import",
@@ -363,113 +457,13 @@
         "ref": "OntologyImportOutcome"
       }
     },
-    "errors": [400, 401, 403, 404, 413]
-  },
-  "GET /v1/graphs/{graph}/projections": {
-    "operationId": "graphs.projections.list",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "List live projection definitions of a graph",
-    "responses": {
-      "200": {
-        "ref": "ProjectionList"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "PUT /v1/graphs/{graph}/projections/{id}": {
-    "operationId": "graphs.projections.put",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Create or store a new version of a named projection definition",
-    "body": {
-      "ref": "PutProjectionRequest",
-      "required": true,
-      "example": {
-        "definition": {
-          "node_types": ["person", "project"],
-          "edge_types": {
-            "works_on": 1.5
-          },
-          "temporal": {
-            "kind": "any"
-          }
-        }
-      }
-    },
-    "responses": {
-      "200": {
-        "ref": "ProjectionRecord"
-      },
-      "201": {
-        "ref": "ProjectionRecord"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/projections/{id}": {
-    "operationId": "graphs.projections.get",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Read the live version or a numbered version of a projection definition",
-    "query": [
-      {
-        "name": "version",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "ProjectionRecord"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "DELETE /v1/graphs/{graph}/projections/{id}": {
-    "operationId": "graphs.projections.delete",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Retire a projection definition while keeping its numbered versions readable",
-    "responses": {
-      "200": {
-        "ref": "ProjectionDeleted"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/projections/{id}/versions": {
-    "operationId": "graphs.projections.versions",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "List all stored versions of a projection definition, oldest first",
-    "responses": {
-      "200": {
-        "ref": "ProjectionVersions"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/projections/{id}/resolve": {
-    "operationId": "graphs.projections.resolve",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Resolve a projection at a graph revision into a deterministic weighted subgraph",
-    "query": [
-      {
-        "name": "version",
-        "type": "integer"
-      },
-      {
-        "name": "revision",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "ResolvedProjection"
-      }
-    },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      413
+    ]
   },
   "POST /v1/graphs/{graph}/traverse": {
     "operationId": "graphs.traverse",
@@ -481,8 +475,12 @@
       "ref": "GraphTraverseRequest",
       "required": true,
       "example": {
-        "seeds": ["node_1"],
-        "edge_types": ["works_on"],
+        "seeds": [
+          "node_1"
+        ],
+        "edge_types": [
+          "works_on"
+        ],
         "edge_weights": {
           "works_on": 0.9
         },
@@ -520,256 +518,24 @@
             "skipped_by_max_nodes": 0,
             "capped_by_max_nodes": 0,
             "stopped_by_max_edges": false,
-            "culled_by_score": [0, 0],
-            "evicted_by_beam": [0, 0]
+            "culled_by_score": [
+              0,
+              0
+            ],
+            "evicted_by_beam": [
+              0,
+              0
+            ]
           }
         }
       }
     },
-    "errors": [400, 401, 403, 404, 503]
-  },
-  "POST /v1/graphs/{graph}/paths": {
-    "operationId": "graphs.paths",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Find the shortest path between two nodes (fewest hops, then strongest edge weight product)",
-    "description": "Searches the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/hop caps.",
-    "body": {
-      "ref": "GraphPathRequest",
-      "required": true,
-      "example": {
-        "from": "node_1",
-        "to": "node_2",
-        "edge_types": ["knows", "works_on"],
-        "max_hops": 6,
-        "max_nodes": 500,
-        "max_edges": 5000
-      }
-    },
-    "responses": {
-      "200": {
-        "ref": "GraphPathResponse",
-        "example": {
-          "graph": "team_graph",
-          "revision": 1,
-          "as_of": "2026-11-27T10:00:00.000Z",
-          "found": true,
-          "path": {
-            "nodes": ["node_1", "node_2"],
-            "via": ["works_on"],
-            "hops": 1,
-            "score": 0.9
-          }
-        }
-      }
-    },
-    "errors": [400, 401, 403, 404, 503]
-  },
-  "POST /v1/graphs/{graph}/pagerank": {
-    "operationId": "graphs.pagerank",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Compute Personalized PageRank scores from seed nodes",
-    "description": "Propagates relevance from seeds over the graph as of an instant or revision, honoring validity windows, edge-type filters, per-type weights, and node/edge/iteration caps.",
-    "body": {
-      "ref": "GraphPageRankRequest",
-      "required": true,
-      "example": {
-        "seeds": [
-          {
-            "id": "node_1",
-            "score": 1.0
-          }
-        ],
-        "damping": 0.85,
-        "max_iters": 100,
-        "max_nodes": 5000,
-        "max_edges": 50000
-      }
-    },
-    "responses": {
-      "200": {
-        "ref": "GraphPageRankResponse",
-        "example": {
-          "graph": "team_graph",
-          "revision": 1,
-          "as_of": "2026-11-27T10:00:00.000Z",
-          "iterations": 12,
-          "converged": true,
-          "scores": [
-            {
-              "id": "node_1",
-              "score": 0.6
-            },
-            {
-              "id": "node_2",
-              "score": 0.4
-            }
-          ]
-        }
-      }
-    },
-    "errors": [400, 401, 403, 404, 503]
-  },
-  "POST /v1/graphs/{graph}/communities/runs": {
-    "operationId": "graphs.communities.runs.create",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Run or look up a derived community detection run pinned to a graph revision",
-    "description": "Keyed by (graph, revision, projection, parameters, seed). Returns 200 with cached=true if the run already exists, or 201 after computing Leiden communities without modifying graph nodes or edges.",
-    "body": {
-      "ref": "CommunityRunRequest",
-      "required": false,
-      "example": {
-        "projection": "social",
-        "resolution": 1.0,
-        "seed": 42
-      }
-    },
-    "responses": {
-      "200": {
-        "ref": "CommunityRunDetail"
-      },
-      "201": {
-        "ref": "CommunityRunDetail"
-      }
-    },
-    "errors": [400, 401, 403, 404, 413, 429, 503]
-  },
-  "GET /v1/graphs/{graph}/communities/runs": {
-    "operationId": "graphs.communities.runs.list",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "List derived community runs of a graph",
-    "query": [
-      {
-        "name": "limit",
-        "type": "integer"
-      },
-      {
-        "name": "offset",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "CommunityRunList"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/communities/runs/{id}": {
-    "operationId": "graphs.communities.runs.get",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Read a stored derived community run and its hierarchy level summaries",
-    "responses": {
-      "200": {
-        "ref": "CommunityRunDetail"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "DELETE /v1/graphs/{graph}/communities/runs/{id}": {
-    "operationId": "graphs.communities.runs.delete",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Delete a stored derived community run and its levels and memberships",
-    "responses": {
-      "200": {
-        "ref": "CommunityRunDeleted"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "POST /v1/graphs/{graph}/communities/runs/{id}/cancel": {
-    "operationId": "graphs.communities.runs.cancel",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Signal cooperative cancellation for an in-flight community run",
-    "responses": {
-      "200": {
-        "ref": "CommunityRunCancelled"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/communities/runs/{id}/levels": {
-    "operationId": "graphs.communities.runs.levels",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Query hierarchy levels and parent-child community links of a stored run",
-    "responses": {
-      "200": {
-        "ref": "CommunityRunLevelsResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/communities/runs/{id}/members": {
-    "operationId": "graphs.communities.runs.members",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Query node memberships of a stored community run",
-    "query": [
-      {
-        "name": "level",
-        "type": "integer"
-      },
-      {
-        "name": "community",
-        "type": "integer"
-      },
-      {
-        "name": "node_id",
-        "type": "string"
-      },
-      {
-        "name": "limit",
-        "type": "integer"
-      },
-      {
-        "name": "offset",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "CommunityRunMembersResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
-  },
-  "GET /v1/graphs/{graph}/communities/evolution": {
-    "operationId": "graphs.communities.evolution",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Compare community structure and evolution between two stored runs",
-    "query": [
-      {
-        "name": "from",
-        "type": "string",
-        "required": true
-      },
-      {
-        "name": "to",
-        "type": "string",
-        "required": true
-      },
-      {
-        "name": "from_level",
-        "type": "integer"
-      },
-      {
-        "name": "to_level",
-        "type": "integer"
-      }
-    ],
-    "responses": {
-      "200": {
-        "ref": "CommunityEvolutionResponse"
-      }
-    },
-    "errors": [400, 401, 403, 404]
+    "errors": [
+      400,
+      401,
+      403,
+      404,
+      503
+    ]
   }
 }

@@ -77,11 +77,9 @@ asyncio.run(main())
 | --- | --- |
 | `client` | `health()` |
 | `client.recalls` | `run()`, `list()`, `iter()` |
-| `client.graphs` | Graph catalog CRUD, nodes, edges, `apply()`, vectors, search, `query()`, ontology import/export, projections, `traverse()`, `paths()`, `pagerank()`, community runs |
+| `client.graphs` | Graph catalog CRUD, nodes, edges, `apply()`, vectors, search, `query()`, ontology import/export, `traverse()` |
 
 `graphs.apply()` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
-
-Community detection lives on `client.graphs`: `create_community_run()`, `list_community_runs()`, `get_community_run()`, `delete_community_run()`, `cancel_community_run()`, `community_run_levels()`, `community_run_members()`, and `community_evolution()` between two runs.
 
 ## Errors
 

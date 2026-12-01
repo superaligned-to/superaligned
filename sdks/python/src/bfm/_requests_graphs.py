@@ -11,7 +11,6 @@ from ._models_graphs import (
     GraphOntologyRef,
     GraphSeedWeighted,
     HybridWeights,
-    ProjectionDefinitionInput,
     VectorSpace,
 )
 
@@ -76,10 +75,6 @@ class OntologyImportBody(GraphModel):
     pass
 
 
-class PutProjectionRequest(GraphModel):
-    definition: ProjectionDefinitionInput
-
-
 class GraphTraverseRequest(GraphModel):
     seeds: list[str | GraphSeedWeighted] = Field(min_length=1)
     edge_types: list[str] | None = None
@@ -93,42 +88,3 @@ class GraphTraverseRequest(GraphModel):
     max_edges: int | None = Field(default=None, ge=1)
     revision: int | None = Field(default=None, ge=0)
     as_of: str | None = None
-
-
-class GraphPathRequest(GraphModel):
-    from_node: str = Field(alias="from")
-    to: str
-    edge_types: list[str] | None = None
-    edge_weights: dict[str, float] | None = None
-    direction: Literal["outgoing", "incoming", "both"] | None = None
-    max_hops: int | None = Field(default=None, ge=0)
-    max_nodes: int | None = Field(default=None, ge=1)
-    max_edges: int | None = Field(default=None, ge=1)
-    revision: int | None = Field(default=None, ge=0)
-    as_of: str | None = None
-
-
-class GraphPageRankRequest(GraphModel):
-    seeds: list[str | GraphSeedWeighted] = Field(min_length=1)
-    edge_types: list[str] | None = None
-    edge_weights: dict[str, float] | None = None
-    direction: Literal["outgoing", "incoming", "both"] | None = None
-    damping: float | None = None
-    tolerance: float | None = None
-    max_iters: int | None = Field(default=None, ge=0)
-    max_nodes: int | None = Field(default=None, ge=1)
-    max_edges: int | None = Field(default=None, ge=1)
-    limit: int | None = Field(default=None, ge=1)
-    revision: int | None = Field(default=None, ge=0)
-    as_of: str | None = None
-
-
-class CommunityRunRequest(GraphModel):
-    revision: int | None = Field(default=None, ge=0)
-    projection: str | None = None
-    projection_version: int | None = Field(default=None, ge=0)
-    resolution: float | None = None
-    max_iterations: int | None = Field(default=None, ge=0)
-    max_nodes: int | None = Field(default=None, ge=0)
-    max_edges: int | None = Field(default=None, ge=0)
-    seed: int | None = Field(default=None, ge=0)

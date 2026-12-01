@@ -33,10 +33,6 @@ name = "wire_graph_routes"
 path = "tests/wire/graph_routes.rs"
 
 [[test]]
-name = "wire_graph_projections"
-path = "tests/wire/graph_projections.rs"
-
-[[test]]
 name = "wire_graph_algo_routes"
 path = "tests/wire/graph_algo_routes.rs"
 
@@ -127,7 +123,3 @@ path = "tests/wire/mcp_graph.rs"
 [[test]]
 name = "wire_acceptance_isolation"
 path = "tests/wire/acceptance_isolation/mod.rs"
-
-[[test]]
-name = "wire_communities"
-path = "tests/wire/communities.rs"

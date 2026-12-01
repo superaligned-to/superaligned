@@ -1,8 +1,6 @@
 pub mod agent;
 pub mod agent_conv;
-mod communities;
 mod graph_algo;
-mod graph_projections;
 mod graphs;
 mod graphs_search;
 mod mcp;
@@ -83,12 +81,6 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
                 body: call.body,
                 url: call.url,
             };
-            if let Some(r) = graph_projections::handle(self, call).await {
-                return r;
-            }
-            if let Some(r) = communities::handle(self, call).await {
-                return r;
-            }
             if let Some(r) = graphs_search::handle(self, call).await {
                 return r;
             }

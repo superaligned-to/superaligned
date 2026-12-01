@@ -43,7 +43,7 @@ curl -fsS http://127.0.0.1:8787/v1/recalls \
   -d '{"prompt": "How do we ship Orbit?"}'
 ```
 
-For named graphs, ontologies, projections, traversals, PageRank, and communities, see [api.md](api.md) and [sdks.md](sdks.md).
+For named graphs, ontologies, and traversals, see [api.md](api.md) and [sdks.md](sdks.md).
 
 ## Connect an agent harness
 

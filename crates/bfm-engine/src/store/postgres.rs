@@ -8,9 +8,6 @@ mod accounts_tests;
 mod aliases;
 #[cfg(test)]
 mod aliases_tests;
-mod communities;
-#[cfg(test)]
-mod communities_tests;
 mod derive;
 #[cfg(test)]
 mod derive_tests;
@@ -28,11 +25,7 @@ mod memory_tests;
 mod nodes;
 #[cfg(test)]
 mod nodes_tests;
-mod projections;
-#[cfg(test)]
-mod projections_tests;
 mod record;
-pub use crate::store::port::StoredProjection;
 pub use accounts::Accounts;
 pub use aliases::ALIAS;
 pub use derive::DERIVED;
@@ -1167,89 +1160,6 @@ impl StorageLike for PostgresStorage {
 
     async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
         self.close_edge(id).await
-    }
-
-    async fn put_projection(
-        &self,
-        name: &str,
-        definition: &Value,
-        actor: &str,
-    ) -> Result<(StoredProjection, bool), StoreError> {
-        self.put_projection(name, definition, actor).await
-    }
-
-    async fn get_projection(
-        &self,
-        name: &str,
-        version: Option<i64>,
-    ) -> Result<Option<StoredProjection>, StoreError> {
-        self.get_projection(name, version).await
-    }
-
-    async fn list_projections(&self) -> Result<Vec<StoredProjection>, StoreError> {
-        self.list_projections().await
-    }
-
-    async fn projection_history(&self, name: &str) -> Result<Vec<StoredProjection>, StoreError> {
-        self.projection_history(name).await
-    }
-
-    async fn delete_projection(&self, name: &str, actor: &str) -> Result<bool, StoreError> {
-        self.delete_projection(name, actor).await
-    }
-
-    async fn get_community_run_by_key(
-        &self,
-        run_key: &str,
-    ) -> Result<Option<crate::store::port::StoredCommunityRun>, StoreError> {
-        self.get_community_run_by_key(run_key).await
-    }
-
-    async fn get_community_run(
-        &self,
-        id: &str,
-    ) -> Result<Option<crate::store::port::StoredCommunityRun>, StoreError> {
-        self.get_community_run(id).await
-    }
-
-    async fn list_community_runs(
-        &self,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<crate::store::port::StoredCommunityRun>, StoreError> {
-        self.list_community_runs(limit, offset).await
-    }
-
-    async fn save_community_run(
-        &self,
-        run: &crate::store::port::NewCommunityRun,
-    ) -> Result<(crate::store::port::StoredCommunityRun, bool), StoreError> {
-        self.save_community_run(run).await
-    }
-
-    async fn delete_community_run(&self, id: &str) -> Result<bool, StoreError> {
-        self.delete_community_run(id).await
-    }
-
-    async fn get_community_levels(
-        &self,
-        run_id: &str,
-    ) -> Result<Vec<crate::store::port::StoredCommunityLevel>, StoreError> {
-        self.get_community_levels(run_id).await
-    }
-
-    async fn get_community_members(
-        &self,
-        run_id: &str,
-        filter: &crate::store::port::CommunityMemberFilter,
-    ) -> Result<Vec<crate::store::port::StoredCommunityMember>, StoreError> {
-        self.get_community_members(run_id, filter).await
-    }
-
-    async fn community_storage_usage(
-        &self,
-    ) -> Result<crate::store::port::CommunityStorageUsage, StoreError> {
-        self.community_storage_usage().await
     }
 }
 

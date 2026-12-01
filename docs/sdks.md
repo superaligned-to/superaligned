@@ -17,9 +17,7 @@ For Rust applications that want to embed the graph engine in-process without run
 - **Atomic apply batches**: `apply` (`POST /v1/graphs/{graph}/apply`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
 - **Vectors & search**: `put_vector` / `nodes.putVector`, `search_vectors` / `vectors.search`, `search_lexical` / `search.lexical`, `search_hybrid` / `search.hybrid`, and structured `query`.
 - **Ontologies**: JSON `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
-- **Projections**: `list`, `put`, `get`, `delete`, `versions`, `resolve`.
-- **Graph algorithms**: `traverse`, `paths`, `pagerank`.
-- **Community runs** (`/v1/graphs/{graph}/communities/...`): create, list, get, delete, cancel, levels, members, and evolution between two runs.
+- **Traversal**: `traverse`.
 - **Prompt-ready recall**: `recalls` (`run`, `list`) and `health`.
 
 ## Rust
@@ -148,7 +146,7 @@ with Client("http://127.0.0.1:8787") as bfm:
 
 ## Point-in-time views (`revision` and `as_of`)
 
-Graph reads, lexical/vector/hybrid search, structured `query`, projection `resolve`, and `traverse`/`paths`/`pagerank` calls accept an optional integer `revision` (pinning an exact graph commit) and/or RFC 3339 `as_of` timestamp (valid-time filter).
+Graph reads, lexical/vector/hybrid search, structured `query`, and `traverse` calls accept an optional integer `revision` (pinning an exact graph commit) and/or RFC 3339 `as_of` timestamp (valid-time filter).
 
 ## Delegation (`BFM-On-Behalf-Of`)
 

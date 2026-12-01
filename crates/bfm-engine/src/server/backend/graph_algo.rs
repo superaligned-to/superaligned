@@ -5,10 +5,7 @@ use crate::core::graph::traverse::{Direction, Seed, TraversalHit};
 use crate::core::json::num;
 use crate::core::temporal::parse_instant;
 use crate::service::fault::Fault;
-use crate::service::service::{
-    GraphPageRankOutcome, GraphPageRankRequest, GraphPathOutcome, GraphPathRequest,
-    GraphTraverseOutcome, GraphTraverseRequest,
-};
+use crate::service::service::{GraphTraverseOutcome, GraphTraverseRequest};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
@@ -18,14 +15,6 @@ use crate::server::seam::{Call, Fail, Out};
 fn req_obj(body: &Value) -> Result<&Map<String, Value>, Fail> {
     body.as_object()
         .ok_or_else(|| Fail::range("request body must be a JSON object"))
-}
-
-fn req_nonempty_str<'a>(obj: &'a Map<String, Value>, field: &str) -> Result<&'a str, Fail> {
-    obj.get(field)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| Fail::range(format!("{field} must be a non-empty string")))
 }
 
 fn opt_usize(obj: &Map<String, Value>, field: &str) -> Result<Option<usize>, Fail> {
@@ -257,58 +246,6 @@ fn traverse_json(outcome: GraphTraverseOutcome) -> Value {
     })
 }
 
-fn path_json(outcome: GraphPathOutcome) -> Value {
-    let mut out = Map::new();
-    out.insert("graph".to_owned(), Value::String(outcome.graph));
-    out.insert("revision".to_owned(), Value::from(outcome.revision));
-    out.insert("as_of".to_owned(), Value::String(outcome.as_of));
-    match outcome.path {
-        Some(path) => {
-            out.insert("found".to_owned(), Value::Bool(true));
-            out.insert(
-                "path".to_owned(),
-                json!({
-                    "nodes": path.nodes,
-                    "via": path.via,
-                    "hops": path.via.len(),
-                    "score": num(path.score),
-                }),
-            );
-        }
-        None => {
-            out.insert("found".to_owned(), Value::Bool(false));
-            if let Some(reason) = outcome.reason {
-                out.insert(
-                    "reason".to_owned(),
-                    Value::String(reason.as_str().to_owned()),
-                );
-            }
-        }
-    }
-    Value::Object(out)
-}
-
-fn pagerank_json(outcome: GraphPageRankOutcome) -> Value {
-    let scores: Vec<Value> = outcome
-        .scores
-        .into_iter()
-        .map(|s| {
-            json!({
-                "id": s.id,
-                "score": num(s.score),
-            })
-        })
-        .collect();
-    json!({
-        "graph": outcome.graph,
-        "revision": outcome.revision,
-        "as_of": outcome.as_of,
-        "iterations": outcome.iterations,
-        "converged": outcome.converged,
-        "scores": scores,
-    })
-}
-
 pub(super) async fn handle<S: StorageLike + 'static>(
     b: &ServiceBackend<S>,
     c: &Call<'_>,
@@ -337,55 +274,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let outcome = svc.traverse_graph(read, &req, None).await.map_err(fault)?;
                 Ok(Out::Json(traverse_json(outcome)))
-            }
-            .await
-        }
-        "POST /v1/graphs/{graph}/paths" => {
-            async {
-                let read = c.permit::<Read>()?;
-                let obj = req_obj(c.body)?;
-                let req = GraphPathRequest {
-                    from: req_nonempty_str(obj, "from")?.to_owned(),
-                    to: req_nonempty_str(obj, "to")?.to_owned(),
-                    edge_types: parse_edge_types(obj.get("edge_types"))?,
-                    edge_weights: parse_edge_weights(obj.get("edge_weights"))?,
-                    direction: parse_direction(obj.get("direction"))?,
-                    max_hops: opt_usize(obj, "max_hops")?,
-                    max_nodes: opt_usize(obj, "max_nodes")?,
-                    max_edges: opt_usize(obj, "max_edges")?,
-                    revision: parse_revision(obj, c)?,
-                    as_of_ms: parse_as_of(obj, c)?,
-                };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let outcome = svc
-                    .shortest_path_graph(read, &req, None)
-                    .await
-                    .map_err(fault)?;
-                Ok(Out::Json(path_json(outcome)))
-            }
-            .await
-        }
-        "POST /v1/graphs/{graph}/pagerank" => {
-            async {
-                let read = c.permit::<Read>()?;
-                let obj = req_obj(c.body)?;
-                let req = GraphPageRankRequest {
-                    seeds: parse_seeds(obj.get("seeds"))?,
-                    edge_types: parse_edge_types(obj.get("edge_types"))?,
-                    edge_weights: parse_edge_weights(obj.get("edge_weights"))?,
-                    direction: parse_direction(obj.get("direction"))?,
-                    damping: opt_f64(obj, "damping")?,
-                    tolerance: opt_f64(obj, "tolerance")?,
-                    max_iters: opt_usize(obj, "max_iters")?,
-                    max_nodes: opt_usize(obj, "max_nodes")?,
-                    max_edges: opt_usize(obj, "max_edges")?,
-                    limit: opt_usize(obj, "limit")?,
-                    revision: parse_revision(obj, c)?,
-                    as_of_ms: parse_as_of(obj, c)?,
-                };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let outcome = svc.pagerank_graph(read, &req, None).await.map_err(fault)?;
-                Ok(Out::Json(pagerank_json(outcome)))
             }
             .await
         }

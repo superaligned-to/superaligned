@@ -408,27 +408,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 200, "{graph} vector put: {v}");
     }
 
-    // Create projections with the same projection ID on both graphs.
-    let (st, v, _) = req(
-        port,
-        "PUT",
-        "/v1/graphs/alpha/projections/main_view",
-        Some(&json!({"definition": {"node_types": ["researcher", "paper"], "edge_types": {"authored": 1.0}}})),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 201, "alpha projection: {v}");
-
-    let (st, v, _) = req(
-        port,
-        "PUT",
-        "/v1/graphs/beta/projections/main_view",
-        Some(&json!({"definition": {"node_types": ["service", "incident"], "edge_types": {"impacted_by": 1.0}}})),
-        Some(BETA_TOK),
-    )
-    .await;
-    assert_eq!(st, 201, "beta projection: {v}");
-
     // 6. Verify queries: POST /query, POST /search/lexical, POST /vectors/search.
     let (st, qa, _) = req(
         port,
@@ -565,43 +544,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 404, "cross-graph lookup {path} must return 404");
     }
 
-    // 8. Caches: projection cache and ontology cache.
-    // Hit projection resolve twice per graph to exercise both miss and warm-cache paths.
-    for _ in 0..2 {
-        let (st, pa, _) = req(
-            port,
-            "GET",
-            "/v1/graphs/alpha/projections/main_view/resolve",
-            None,
-            Some(ALPHA_TOK),
-        )
-        .await;
-        assert_eq!(st, 200, "alpha projection resolve: {pa}");
-        let pa_s = pa.to_string();
-        assert!(pa_s.contains(&alpha_n1), "{pa_s}");
-        assert!(
-            !pa_s.contains(&beta_n1),
-            "alpha projection cache leaked beta: {pa_s}"
-        );
-
-        let (st, pb, _) = req(
-            port,
-            "GET",
-            "/v1/graphs/beta/projections/main_view/resolve",
-            None,
-            Some(BETA_TOK),
-        )
-        .await;
-        assert_eq!(st, 200, "beta projection resolve: {pb}");
-        let pb_s = pb.to_string();
-        assert!(pb_s.contains(&beta_n1), "{pb_s}");
-        assert!(
-            !pb_s.contains(&alpha_n1),
-            "beta projection cache leaked alpha: {pb_s}"
-        );
-    }
-
-    // Repeated GETs never cross graphs.
+    // 8. Repeated GETs never cross graphs.
     for _ in 0..2 {
         let (st, na, _) = req(
             port,

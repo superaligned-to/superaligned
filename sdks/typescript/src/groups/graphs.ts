@@ -12,10 +12,6 @@ import {
   GraphInfo,
   GraphList,
   GraphNodeRecord,
-  GraphPageRankRequest,
-  GraphPageRankResponse,
-  GraphPathRequest,
-  GraphPathResponse,
   GraphSearchResponse,
   GraphTraverseRequest,
   GraphTraverseResponse,
@@ -26,19 +22,12 @@ import {
   NodeQueryRequest,
   OntologyDocument,
   OntologyImportOutcome,
-  ProjectionDeleted,
-  ProjectionList,
-  ProjectionRecord,
-  ProjectionVersions,
-  PutProjectionRequest,
   PutVectorRequest,
   PutVectorResponse,
-  ResolvedProjection,
   VectorSearchRequest,
   VectorSearchResponse,
 } from '../schemas/index.ts'
 import { call, graphPathOf, validated } from '../transport.ts'
-import { communities } from './communities.ts'
 
 export interface GraphViewOptions extends RequestOptions {
   readonly revision?: number
@@ -58,14 +47,6 @@ export interface GraphEdgeListOptions extends GraphViewOptions {
 }
 
 export interface OntologyExportOptions extends RequestOptions {
-  readonly revision?: number
-}
-
-export interface ProjectionGetOptions extends RequestOptions {
-  readonly version?: number
-}
-
-export interface ProjectionResolveOptions extends ProjectionGetOptions {
   readonly revision?: number
 }
 
@@ -207,46 +188,6 @@ export const graphs = (settings: Settings) => {
               path: graphPathOf(OPERATIONS.graphsTraverse, graph),
               body,
               response: GraphTraverseResponse,
-            },
-            opts,
-          ),
-        ),
-      ),
-
-    paths: (
-      graph: string,
-      input: GraphPathRequest,
-      opts?: RequestOptions,
-    ): Effect.Effect<GraphPathResponse, BfmError> =>
-      validated(GraphPathRequest, input, 'path request').pipe(
-        Effect.flatMap((body) =>
-          call(
-            settings,
-            {
-              op: OPERATIONS.graphsPaths,
-              path: graphPathOf(OPERATIONS.graphsPaths, graph),
-              body,
-              response: GraphPathResponse,
-            },
-            opts,
-          ),
-        ),
-      ),
-
-    pagerank: (
-      graph: string,
-      input: GraphPageRankRequest,
-      opts?: RequestOptions,
-    ): Effect.Effect<GraphPageRankResponse, BfmError> =>
-      validated(GraphPageRankRequest, input, 'pagerank request').pipe(
-        Effect.flatMap((body) =>
-          call(
-            settings,
-            {
-              op: OPERATIONS.graphsPagerank,
-              path: graphPathOf(OPERATIONS.graphsPagerank, graph),
-              body,
-              response: GraphPageRankResponse,
             },
             opts,
           ),
@@ -426,104 +367,5 @@ export const graphs = (settings: Settings) => {
     },
 
     ontology,
-
-    communities: communities(settings),
-
-    projections: {
-      list: (graph: string, opts?: RequestOptions): Effect.Effect<ProjectionList, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsProjectionsList,
-            path: graphPathOf(OPERATIONS.graphsProjectionsList, graph),
-            response: ProjectionList,
-          },
-          opts,
-        ),
-
-      put: (
-        graph: string,
-        id: string,
-        input: PutProjectionRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<ProjectionRecord, BfmError> =>
-        validated(PutProjectionRequest, input, 'projection definition').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsProjectionsPut,
-                path: graphPathOf(OPERATIONS.graphsProjectionsPut, graph, id),
-                body,
-                response: ProjectionRecord,
-                accept: [200, 201],
-              },
-              opts,
-            ),
-          ),
-        ),
-
-      get: (
-        graph: string,
-        id: string,
-        opts?: ProjectionGetOptions,
-      ): Effect.Effect<ProjectionRecord, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsProjectionsGet,
-            path: graphPathOf(OPERATIONS.graphsProjectionsGet, graph, id),
-            query: { version: opts?.version },
-            response: ProjectionRecord,
-          },
-          opts,
-        ),
-
-      delete: (
-        graph: string,
-        id: string,
-        opts?: RequestOptions,
-      ): Effect.Effect<ProjectionDeleted, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsProjectionsDelete,
-            path: graphPathOf(OPERATIONS.graphsProjectionsDelete, graph, id),
-            response: ProjectionDeleted,
-          },
-          opts,
-        ),
-
-      versions: (
-        graph: string,
-        id: string,
-        opts?: RequestOptions,
-      ): Effect.Effect<ProjectionVersions, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsProjectionsVersions,
-            path: graphPathOf(OPERATIONS.graphsProjectionsVersions, graph, id),
-            response: ProjectionVersions,
-          },
-          opts,
-        ),
-
-      resolve: (
-        graph: string,
-        id: string,
-        opts?: ProjectionResolveOptions,
-      ): Effect.Effect<ResolvedProjection, BfmError> =>
-        call(
-          settings,
-          {
-            op: OPERATIONS.graphsProjectionsResolve,
-            path: graphPathOf(OPERATIONS.graphsProjectionsResolve, graph, id),
-            query: { version: opts?.version, revision: opts?.revision },
-            response: ResolvedProjection,
-          },
-          opts,
-        ),
-    },
   }
 }

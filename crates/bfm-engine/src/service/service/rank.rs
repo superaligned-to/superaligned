@@ -61,13 +61,6 @@ pub struct RankIn {
     pub include_derived: bool,
     pub graph: TraversalOptions,
     pub weights: Weights,
-    /// Optional derived community run id to boost candidates sharing a community
-    /// with top seeds.
-    pub community_run_id: Option<String>,
-    /// Hierarchy level within `community_run_id` (defaults to `0`).
-    pub community_level: Option<i32>,
-    /// Optional weight boosting candidates that share a community with top seeds.
-    pub community_weight: Option<f64>,
 }
 
 pub struct RankOut {
@@ -81,26 +74,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     /// The engine's ranking call: seed, merge, traverse, boost and diversify
     /// the read set's memories for a prompt, under the request's weights.
     pub async fn rank(&self, p: Permit<'_, Read>, req: &RankIn) -> Result<RankOut, Fault> {
-        if let Some(w) = req.community_weight
-            && (!w.is_finite() || w < 0.0)
-        {
-            return Err(Fault::range(
-                "community_weight must be a finite non-negative number",
-            ));
-        }
-        if req.community_weight.is_some_and(|w| w > 0.0) && req.community_run_id.is_none() {
-            return Err(Fault::range("community_weight requires community_run_id"));
-        }
-        let community_map = match req.community_run_id.as_deref() {
-            Some(run_id) => {
-                self.check_graph(p)?;
-                Some(
-                    self.load_community_map(run_id, req.community_level.unwrap_or(0))
-                        .await?,
-                )
-            }
-            None => None,
-        };
         let namespace = p.graph().as_str();
         let semantic_deadline = req
             .semantic_budget_ms
@@ -115,7 +88,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             include_derived: req.include_derived,
             graph: Some(req.graph),
             weights: req.weights.clone(),
-            community_weight: req.community_weight,
         };
         laps.lap("context");
         let width = req.width;
@@ -162,7 +134,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 now_ms,
                 graph: Some(proj.graph()),
                 aliases: Some(&proj.aliases),
-                communities: community_map.as_ref(),
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");

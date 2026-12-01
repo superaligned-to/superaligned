@@ -1,5 +1,4 @@
-//! Graph retrieval primitives: traversal, shortest paths, and Personalized
-//! PageRank over a graph snapshot as of an instant and revision, with
+//! Graph traversal over a graph snapshot as of an instant and revision, with
 //! cooperative cancellation when a caller drops the future.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,11 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::access::{Permit, Read};
-use crate::core::graph::pagerank::{PageRankError, PageRankOptions, pagerank_until};
 use crate::core::graph::traverse::{
-    Cancelled, Direction, EdgeRules, GraphPath, NoPath, PathOptions, Seed, TraversalHit,
-    TraversalOptions, TraversalTelemetry, ViewOptions, WalkSummary, empty_telemetry, shortest_path,
-    traverse_bounded, view_as_of_with,
+    Cancelled, Direction, EdgeRules, Seed, TraversalHit, TraversalOptions, TraversalTelemetry,
+    ViewOptions, WalkSummary, empty_telemetry, traverse_bounded, view_as_of_with,
 };
 use crate::core::graph::types::{Edge, Node, SUPERSEDES};
 use crate::core::iso_instant;
@@ -34,23 +31,6 @@ pub const DEFAULT_TRAVERSE_MAX_NODES: usize = 200;
 pub const MAX_TRAVERSE_NODES: usize = 10_000;
 pub const DEFAULT_TRAVERSE_MAX_EDGES: usize = 2_000;
 pub const MAX_TRAVERSE_EDGES: usize = 100_000;
-
-pub const DEFAULT_PATH_MAX_HOPS: usize = 6;
-pub const MAX_PATH_HOPS: usize = 64;
-pub const DEFAULT_PATH_MAX_NODES: usize = 1_000;
-pub const MAX_PATH_NODES: usize = 50_000;
-pub const DEFAULT_PATH_MAX_EDGES: usize = 10_000;
-pub const MAX_PATH_EDGES: usize = 200_000;
-
-pub const DEFAULT_PAGERANK_DAMPING: f64 = 0.85;
-pub const DEFAULT_PAGERANK_TOLERANCE: f64 = 1e-6;
-pub const DEFAULT_PAGERANK_MAX_ITERS: usize = 100;
-pub const MAX_PAGERANK_ITERS: usize = 1_000;
-pub const DEFAULT_PAGERANK_MAX_NODES: usize = 10_000;
-pub const MAX_PAGERANK_NODES: usize = 100_000;
-pub const DEFAULT_PAGERANK_MAX_EDGES: usize = 100_000;
-pub const MAX_PAGERANK_EDGES: usize = 1_000_000;
-pub const MAX_PAGERANK_LIMIT: usize = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphTraverseRequest {
@@ -76,77 +56,6 @@ pub struct GraphTraverseOutcome {
     pub hits: Vec<TraversalHit>,
     pub telemetry: TraversalTelemetry,
     pub summary: WalkSummary,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GraphPathRequest {
-    pub from: String,
-    pub to: String,
-    pub edge_types: Option<BTreeSet<String>>,
-    pub edge_weights: BTreeMap<String, f64>,
-    pub direction: Direction,
-    pub max_hops: Option<usize>,
-    pub max_nodes: Option<usize>,
-    pub max_edges: Option<usize>,
-    pub revision: Option<i64>,
-    pub as_of_ms: Option<f64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GraphPathReason {
-    Unreachable,
-    BudgetSpent,
-}
-
-impl GraphPathReason {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unreachable => "unreachable",
-            Self::BudgetSpent => "budget_spent",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphPathOutcome {
-    pub graph: String,
-    pub revision: i64,
-    pub as_of: String,
-    pub path: Option<GraphPath>,
-    pub reason: Option<GraphPathReason>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GraphPageRankRequest {
-    pub seeds: Vec<Seed>,
-    pub edge_types: Option<BTreeSet<String>>,
-    pub edge_weights: BTreeMap<String, f64>,
-    pub direction: Direction,
-    pub damping: Option<f64>,
-    pub tolerance: Option<f64>,
-    pub max_iters: Option<usize>,
-    pub max_nodes: Option<usize>,
-    pub max_edges: Option<usize>,
-    pub limit: Option<usize>,
-    pub revision: Option<i64>,
-    pub as_of_ms: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphPageRankScore {
-    pub id: String,
-    pub score: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphPageRankOutcome {
-    pub graph: String,
-    pub revision: i64,
-    pub as_of: String,
-    pub iterations: usize,
-    pub converged: bool,
-    pub scores: Vec<GraphPageRankScore>,
 }
 
 struct CancelOnDrop {
@@ -433,233 +342,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 hits,
                 telemetry,
                 summary,
-            })
-        })
-        .await
-    }
-
-    /// Shortest path discovery from `req.from` to `req.to` (fewest edges, then
-    /// strongest weight product) over nodes and edges valid at `req.as_of_ms`
-    /// and `req.revision`.
-    pub async fn shortest_path_graph(
-        &self,
-        p: Permit<'_, Read>,
-        req: &GraphPathRequest,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<GraphPathOutcome, Fault> {
-        self.check_graph(p)?;
-        let from = req.from.trim();
-        let to = req.to.trim();
-        if from.is_empty() {
-            return Err(Fault::range("from must be a non-empty string"));
-        }
-        if to.is_empty() {
-            return Err(Fault::range("to must be a non-empty string"));
-        }
-        validate_edge_rules(req.edge_types.as_ref(), &req.edge_weights)?;
-
-        let max_hops = bound_usize(
-            "max_hops",
-            req.max_hops,
-            0,
-            MAX_PATH_HOPS,
-            DEFAULT_PATH_MAX_HOPS,
-        )?;
-        let max_nodes = bound_usize(
-            "max_nodes",
-            req.max_nodes,
-            1,
-            MAX_PATH_NODES,
-            DEFAULT_PATH_MAX_NODES,
-        )?;
-        let max_edges = bound_usize(
-            "max_edges",
-            req.max_edges,
-            1,
-            MAX_PATH_EDGES,
-            DEFAULT_PATH_MAX_EDGES,
-        )?;
-
-        let (as_of_ms, as_of) = validate_as_of_ms(req.as_of_ms, &self.clock)?;
-        let (revision, nodes, edges) = load_graph_snapshot(&*self.storage, req.revision).await?;
-        let (default_weights, timeless_kinds) = self.ontology_edge_defaults();
-        let rules = EdgeRules {
-            types: req.edge_types.clone(),
-            weights: req.edge_weights.clone(),
-        };
-        let direction = req.direction;
-        let from = from.to_owned();
-        let to = to.to_owned();
-        let opts = PathOptions {
-            max_hops,
-            max_nodes,
-            max_edges,
-            as_of_ms,
-        };
-        let graph_name = self.graph().as_str().to_owned();
-
-        run_blocking(cancel, move |poll| {
-            let view_opts = ViewOptions {
-                as_of_ms,
-                rules: &rules,
-                direction,
-                default_weights: Some(&default_weights),
-                timeless_kinds: Some(&timeless_kinds),
-            };
-            let view = view_as_of_with(&nodes, &edges, &view_opts, poll)
-                .map_err(|Cancelled| Fault::unavailable("shortest path search was cancelled"))?;
-            if !view.nodes.contains_key(&from) {
-                return Err(Fault::not_found(format!(
-                    "node {from} not found in graph {graph_name}"
-                )));
-            }
-            if !view.nodes.contains_key(&to) {
-                return Err(Fault::not_found(format!(
-                    "node {to} not found in graph {graph_name}"
-                )));
-            }
-            match shortest_path(&view, &from, &to, &opts, &rules, poll) {
-                Ok(path) => {
-                    if !path.score.is_finite() {
-                        return Err(Fault::range("path score overflowed finite range"));
-                    }
-                    Ok(GraphPathOutcome {
-                        graph: graph_name,
-                        revision,
-                        as_of,
-                        path: Some(path),
-                        reason: None,
-                    })
-                }
-                Err(NoPath::Unreachable) => Ok(GraphPathOutcome {
-                    graph: graph_name,
-                    revision,
-                    as_of,
-                    path: None,
-                    reason: Some(GraphPathReason::Unreachable),
-                }),
-                Err(NoPath::BudgetSpent) => Ok(GraphPathOutcome {
-                    graph: graph_name,
-                    revision,
-                    as_of,
-                    path: None,
-                    reason: Some(GraphPathReason::BudgetSpent),
-                }),
-                Err(NoPath::Cancelled) => {
-                    Err(Fault::unavailable("shortest path search was cancelled"))
-                }
-            }
-        })
-        .await
-    }
-
-    /// Personalized PageRank from `req.seeds` over nodes and edges valid at
-    /// `req.as_of_ms` and `req.revision`.
-    pub async fn pagerank_graph(
-        &self,
-        p: Permit<'_, Read>,
-        req: &GraphPageRankRequest,
-        cancel: Option<Arc<AtomicBool>>,
-    ) -> Result<GraphPageRankOutcome, Fault> {
-        self.check_graph(p)?;
-        validate_seeds(&req.seeds)?;
-        validate_edge_rules(req.edge_types.as_ref(), &req.edge_weights)?;
-
-        let max_iters = bound_usize(
-            "max_iters",
-            req.max_iters,
-            0,
-            MAX_PAGERANK_ITERS,
-            DEFAULT_PAGERANK_MAX_ITERS,
-        )?;
-        let max_nodes = bound_usize(
-            "max_nodes",
-            req.max_nodes,
-            1,
-            MAX_PAGERANK_NODES,
-            DEFAULT_PAGERANK_MAX_NODES,
-        )?;
-        let max_edges = bound_usize(
-            "max_edges",
-            req.max_edges,
-            1,
-            MAX_PAGERANK_EDGES,
-            DEFAULT_PAGERANK_MAX_EDGES,
-        )?;
-        let limit = match req.limit {
-            None => None,
-            Some(v) => Some(bound_usize(
-                "limit",
-                Some(v),
-                1,
-                MAX_PAGERANK_LIMIT,
-                MAX_PAGERANK_LIMIT,
-            )?),
-        };
-        let damping = req.damping.unwrap_or(DEFAULT_PAGERANK_DAMPING);
-        if !(damping.is_finite() && (0.0..1.0).contains(&damping)) {
-            return Err(Fault::range("damping must be at least 0 and below 1"));
-        }
-        let tolerance = req.tolerance.unwrap_or(DEFAULT_PAGERANK_TOLERANCE);
-        if !(tolerance.is_finite() && tolerance >= 0.0) {
-            return Err(Fault::range("tolerance must be finite and at least 0"));
-        }
-
-        let (as_of_ms, as_of) = validate_as_of_ms(req.as_of_ms, &self.clock)?;
-        let (revision, nodes, edges) = load_graph_snapshot(&*self.storage, req.revision).await?;
-        let (mut merged_weights, timeless_kinds) = self.ontology_edge_defaults();
-        for (k, w) in &req.edge_weights {
-            merged_weights.insert(k.clone(), *w);
-        }
-        let rules = EdgeRules {
-            types: req.edge_types.clone(),
-            weights: req.edge_weights.clone(),
-        };
-        let direction = req.direction;
-        let seeds = req.seeds.clone();
-        let opts = PageRankOptions {
-            damping,
-            tolerance,
-            max_iters,
-            max_nodes,
-            max_edges,
-            edge_weights: merged_weights,
-        };
-        let graph_name = self.graph().as_str().to_owned();
-
-        run_blocking(cancel, move |poll| {
-            let view_opts = ViewOptions {
-                as_of_ms,
-                rules: &rules,
-                direction,
-                default_weights: None,
-                timeless_kinds: Some(&timeless_kinds),
-            };
-            let view = view_as_of_with(&nodes, &edges, &view_opts, poll)
-                .map_err(|Cancelled| Fault::unavailable("pagerank run was cancelled"))?;
-            let pr = pagerank_until(&view, &seeds, &opts, poll).map_err(|err| match err {
-                PageRankError::Cancelled => Fault::unavailable("pagerank run was cancelled"),
-                PageRankError::UnknownSeed(id) => Fault::not_found(format!(
-                    "seed {id} is not a valid node of graph {graph_name}"
-                )),
-                other => Fault::range(other.to_string()),
-            })?;
-            let mut scores: Vec<GraphPageRankScore> = pr
-                .scores
-                .into_iter()
-                .map(|(id, score)| GraphPageRankScore { id, score })
-                .collect();
-            scores.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
-            if let Some(cap) = limit {
-                scores.truncate(cap);
-            }
-            Ok(GraphPageRankOutcome {
-                graph: graph_name,
-                revision,
-                as_of,
-                iterations: pr.iterations,
-                converged: pr.converged,
-                scores,
             })
         })
         .await

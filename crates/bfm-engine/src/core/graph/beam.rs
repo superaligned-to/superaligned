@@ -9,7 +9,7 @@
 //! path, so ties break on id and the same graph always yields the same result.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub struct Edge<Id, Label> {
     pub to: Id,
@@ -295,170 +295,6 @@ pub fn search_bounded<G: Graph>(
     ))
 }
 
-/// One path between two nodes: the nodes in walk order and the label of the
-/// edge taken into each node after the first.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Path<Id, Label> {
-    pub nodes: Vec<Id>,
-    pub labels: Vec<Label>,
-    /// The product of the edge weights along the path.
-    pub score: f64,
-}
-
-/// What bounds a path search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PathLimits {
-    /// Paths longer than this many edges are not considered.
-    pub max_hops: usize,
-    /// Nodes settled before the search gives up.
-    pub max_nodes: usize,
-    /// Edges examined before the search gives up.
-    pub max_edges: usize,
-}
-
-/// Why a path search ended without a path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoPath {
-    /// Every route within the limits was walked and none reaches the target.
-    Unreachable,
-    /// The node or edge budget ran out first, so a path may still exist.
-    BudgetSpent,
-    Cancelled,
-}
-
-struct Step<Id> {
-    hops: usize,
-    cost: f64,
-    id: Id,
-}
-
-impl<Id: Ord> PartialEq for Step<Id> {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-impl<Id: Ord> Eq for Step<Id> {}
-impl<Id: Ord> PartialOrd for Step<Id> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl<Id: Ord> Ord for Step<Id> {
-    // Reversed: `BinaryHeap` pops the greatest, and the shortest is wanted.
-    fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .hops
-            .cmp(&self.hops)
-            .then_with(|| other.cost.total_cmp(&self.cost))
-            .then_with(|| other.id.cmp(&self.id))
-    }
-}
-
-/// The path with the fewest edges from `from` to `to`; among equals, the one
-/// whose edge weights multiply to the most. Edges of weight 0 or less, or not
-/// finite, are not walked. `edges` supplies each edge as [`Graph::edges`] does.
-///
-/// Deterministic: ties on both measures break on node id.
-///
-/// # Errors
-///
-/// [`NoPath`] says why there is none.
-pub fn shortest_path<G: Graph>(
-    g: &G,
-    from: &G::Id,
-    to: &G::Id,
-    limits: &PathLimits,
-    cancel: &dyn Fn() -> bool,
-) -> Result<Path<G::Id, G::Label>, NoPath> {
-    use std::collections::BinaryHeap;
-
-    let mut settled: BTreeSet<G::Id> = BTreeSet::new();
-    let mut found: BTreeMap<G::Id, (usize, f64)> = BTreeMap::new();
-    let mut heap = BinaryHeap::new();
-    found.insert(from.clone(), (0, 0.0));
-    heap.push(Step {
-        hops: 0,
-        cost: 0.0,
-        id: from.clone(),
-    });
-    let mut parents: BTreeMap<G::Id, (G::Id, G::Label)> = BTreeMap::new();
-    let mut edges: Vec<Edge<G::Id, G::Label>> = Vec::new();
-    let mut walked_edges = 0usize;
-    let mut spent = false;
-    while let Some(Step { hops, cost, id }) = heap.pop() {
-        if settled.contains(&id) {
-            continue;
-        }
-        if found.get(&id).is_some_and(|best| (hops, cost) != *best) {
-            continue;
-        }
-        if cancel() {
-            return Err(NoPath::Cancelled);
-        }
-        settled.insert(id.clone());
-        if id == *to {
-            let mut nodes = vec![id.clone()];
-            let mut labels = Vec::new();
-            let mut at = id;
-            while let Some((prev, label)) = parents.get(&at) {
-                nodes.push(prev.clone());
-                labels.push(label.clone());
-                at = prev.clone();
-            }
-            nodes.reverse();
-            labels.reverse();
-            return Ok(Path {
-                nodes,
-                labels,
-                score: (-cost).exp(),
-            });
-        }
-        if settled.len() > limits.max_nodes {
-            spent = true;
-            break;
-        }
-        if hops >= limits.max_hops {
-            continue;
-        }
-        edges.clear();
-        g.edges(&id, &mut edges);
-        for e in edges.drain(..) {
-            if walked_edges >= limits.max_edges {
-                spent = true;
-                break;
-            }
-            walked_edges += 1;
-            if walked_edges.is_multiple_of(256) && cancel() {
-                return Err(NoPath::Cancelled);
-            }
-            if !(e.weight.is_finite() && e.weight > 0.0) || settled.contains(&e.to) {
-                continue;
-            }
-            let next = (hops + 1, cost - e.weight.ln());
-            let better = found
-                .get(&e.to)
-                .is_none_or(|&(h, c)| h.cmp(&next.0).then_with(|| c.total_cmp(&next.1)).is_gt());
-            if better {
-                found.insert(e.to.clone(), next);
-                parents.insert(e.to.clone(), (id.clone(), e.label));
-                heap.push(Step {
-                    hops: next.0,
-                    cost: next.1,
-                    id: e.to,
-                });
-            }
-        }
-        if spent {
-            break;
-        }
-    }
-    Err(if spent {
-        NoPath::BudgetSpent
-    } else {
-        NoPath::Unreachable
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,79 +560,8 @@ mod tests {
         assert!(never.is_ok_and(|hits| !hits.is_empty()));
     }
 
-    fn limits() -> PathLimits {
-        PathLimits {
-            max_hops: 8,
-            max_nodes: 100,
-            max_edges: 1000,
-        }
-    }
-
     #[test]
-    fn the_shortest_path_has_the_fewest_edges_and_then_the_strongest() {
-        // 0-1-3 is two hops at 0.5*0.5; 0-2-3 is two hops at 0.9*0.9; 0-4-5-6-3 is longer but strong.
-        let g = G(vec![
-            (0, 1, 0.5),
-            (1, 3, 0.5),
-            (0, 2, 0.9),
-            (2, 3, 0.9),
-            (0, 4, 1.0),
-            (4, 5, 1.0),
-            (5, 6, 1.0),
-            (6, 3, 1.0),
-        ]);
-        let path = shortest_path(&g, &0, &3, &limits(), &|| false);
-        let Ok(path) = path else {
-            panic!("a path exists");
-        };
-        assert_eq!(path.nodes, [0, 2, 3]);
-        assert!((path.score - 0.81).abs() < 1e-9);
-        assert_eq!(path.labels.len(), 2);
-    }
-
-    #[test]
-    fn a_path_search_says_why_it_found_nothing() {
-        let g = G(vec![(0, 1, 1.0), (1, 2, 1.0), (2, 3, 1.0), (10, 11, 1.0)]);
-        assert_eq!(
-            shortest_path(&g, &0, &11, &limits(), &|| false),
-            Err(NoPath::Unreachable)
-        );
-        let short = PathLimits {
-            max_hops: 2,
-            ..limits()
-        };
-        assert_eq!(
-            shortest_path(&g, &0, &3, &short, &|| false),
-            Err(NoPath::Unreachable),
-            "the hop cap hides a longer route"
-        );
-        let tight = PathLimits {
-            max_nodes: 1,
-            ..limits()
-        };
-        assert_eq!(
-            shortest_path(&g, &0, &3, &tight, &|| false),
-            Err(NoPath::BudgetSpent)
-        );
-        assert_eq!(
-            shortest_path(&g, &0, &3, &limits(), &|| true),
-            Err(NoPath::Cancelled)
-        );
-        let same = shortest_path(&g, &0, &0, &limits(), &|| false);
-        assert!(same.is_ok_and(|p| p.nodes == [0] && p.score == 1.0));
-    }
-
-    #[test]
-    fn zero_weight_edges_are_not_walked() {
-        let g = G(vec![(0, 1, 0.0)]);
-        assert_eq!(
-            shortest_path(&g, &0, &1, &limits(), &|| false),
-            Err(NoPath::Unreachable)
-        );
-    }
-
-    #[test]
-    fn edge_cap_bounds_both_traversal_and_shortest_path() {
+    fn edge_cap_bounds_traversal() {
         let g = chain(8);
         let mut t = Telemetry::default();
         let out = search_bounded(&g, &[seed(0)], &opts(), Some(2), Some(&mut t), &|| false);
@@ -807,15 +572,6 @@ mod tests {
         assert_eq!(summary.edges_walked, 2);
         assert!(!t.exhausted);
         assert!(hits.len() <= 3);
-
-        let tight_edges = PathLimits {
-            max_edges: 2,
-            ..limits()
-        };
-        assert_eq!(
-            shortest_path(&g, &0, &5, &tight_edges, &|| false),
-            Err(NoPath::BudgetSpent)
-        );
     }
 
     #[test]
@@ -829,11 +585,6 @@ mod tests {
         assert_eq!(
             search_bounded(&g, &[seed(0)], &opts(), None, None, &cancel).err(),
             Some(Cancelled)
-        );
-        polls.set(0);
-        assert_eq!(
-            shortest_path(&g, &0, &600, &limits(), &cancel),
-            Err(NoPath::Cancelled)
         );
     }
 }

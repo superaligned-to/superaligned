@@ -241,22 +241,6 @@ def test_graph_api_routes_round_trip(server):
             == node_a
         )
 
-        proj = client.graphs.put_projection(
-            "data_py",
-            "people",
-            bfm.ProjectionDefinitionInput(
-                node_types=["person"],
-                edge_types={"knows": 1.5},
-                temporal=bfm.ProjectionAnyTemporal(),
-            ),
-        )
-        assert proj.version == 1
-        assert len(client.graphs.list_projections("data_py").projections) == 1
-        assert client.graphs.get_projection("data_py", "people").name == "people"
-        assert len(client.graphs.projection_versions("data_py", "people").versions) == 1
-        assert len(client.graphs.resolve_projection("data_py", "people", revision=rev1).nodes) == 2
-        assert client.graphs.delete_projection("data_py", "people").deleted is True
-
         mem_mut = client.graphs.apply(
             "data_py",
             [
@@ -285,8 +269,6 @@ def test_graph_api_routes_round_trip(server):
             )
             == 2
         )
-        assert client.graphs.paths("data_py", node_a, node_b, revision=rev1).found is True
-        assert len(client.graphs.pagerank("data_py", [node_a], revision=rev1).scores) > 0
 
         assert client.graphs.erase_node("data_py", node_a).erased is True
         assert client.graphs.delete("data_py").deleted is True

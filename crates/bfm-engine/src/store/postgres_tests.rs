@@ -369,53 +369,6 @@ async fn an_idempotency_body_is_kept_per_fingerprint_and_replaced() {
 }
 
 #[tokio::test]
-async fn a_version_10_schema_is_upgraded_in_place() {
-    let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
-        eprintln!("PostgreSQL upgrade test skipped: BFM_TEST_DATABASE_URL is unset");
-        return;
-    };
-    let schema = format!("test_upgrade_{}", uuid::Uuid::new_v4().simple());
-    let store = pg_test_store(&url, &schema).await;
-    let probe = "select to_regclass('idempotency') is not null, to_regclass('documents') is not null, to_regclass('stream_entries') is not null, (select version from schema_version)";
-    store
-        .backend()
-        .work_client()
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .client()
-        .batch_execute(
-            "drop table idempotency; \
-             create table documents (key text primary key, body bytea not null); \
-             create table stream_entries (sequence bigint generated always as identity primary key, key text not null, body bytea not null); \
-             update schema_version set version = 10",
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    store.close().await.unwrap_or_else(|e| panic!("{e}"));
-    let store = pg_test_store(&url, &schema).await;
-    let row = store
-        .backend()
-        .work_client()
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .client()
-        .query_one(probe, &[])
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(
-        (
-            row.get::<_, bool>(0),
-            row.get::<_, bool>(1),
-            row.get::<_, bool>(2),
-            row.get::<_, i32>(3)
-        ),
-        (true, false, false, crate::store::schema::CURRENT_VERSION)
-    );
-    store.close().await.unwrap_or_else(|e| panic!("{e}"));
-    crate::store::tests_support::drop_schema(&url, &schema).await;
-}
-
-#[tokio::test]
 async fn the_default_schema_is_bfm() {
     let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("default schema test skipped: BFM_TEST_DATABASE_URL is unset");

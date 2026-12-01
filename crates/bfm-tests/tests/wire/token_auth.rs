@@ -207,7 +207,7 @@ fn requests() -> Vec<Req> {
         out.push(rpc(method, method, json!({})));
     }
     let tools = bfm_engine::server::mcp::tools();
-    assert!(tools.len() >= 20, "only {} MCP tools", tools.len());
+    assert!(tools.len() >= 15, "only {} MCP tools", tools.len());
     for tool in tools {
         let name = tool["name"].as_str().unwrap_or_else(|| panic!("{tool}"));
         out.push(rpc(

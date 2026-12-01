@@ -30,23 +30,7 @@ OPERATIONS: dict[str, str] = {
     "graphs.query": "graphs.query",
     "graphs.export_ontology": "graphs.ontology.export",
     "graphs.import_ontology": "graphs.ontology.import",
-    "graphs.list_projections": "graphs.projections.list",
-    "graphs.put_projection": "graphs.projections.put",
-    "graphs.get_projection": "graphs.projections.get",
-    "graphs.delete_projection": "graphs.projections.delete",
-    "graphs.projection_versions": "graphs.projections.versions",
-    "graphs.resolve_projection": "graphs.projections.resolve",
     "graphs.traverse": "graphs.traverse",
-    "graphs.paths": "graphs.paths",
-    "graphs.pagerank": "graphs.pagerank",
-    "graphs.create_community_run": "graphs.communities.runs.create",
-    "graphs.list_community_runs": "graphs.communities.runs.list",
-    "graphs.get_community_run": "graphs.communities.runs.get",
-    "graphs.delete_community_run": "graphs.communities.runs.delete",
-    "graphs.cancel_community_run": "graphs.communities.runs.cancel",
-    "graphs.community_run_levels": "graphs.communities.runs.levels",
-    "graphs.community_run_members": "graphs.communities.runs.members",
-    "graphs.community_evolution": "graphs.communities.evolution",
 }
 
 CALLS = {
@@ -77,39 +61,7 @@ CALLS = {
     "graphs.import_ontology": lambda c: c.graphs.import_ontology(
         "team", bfm.OntologyDocument(node_types=[{"name": "person"}])
     ),
-    "graphs.list_projections": lambda c: c.graphs.list_projections("team"),
-    "graphs.put_projection": lambda c: c.graphs.put_projection(
-        "team",
-        "work",
-        bfm.ProjectionDefinitionInput(
-            node_types=["person"],
-            edge_types={"works_on": 1.0},
-            temporal=bfm.ProjectionAnyTemporal(),
-        ),
-    ),
-    "graphs.get_projection": lambda c: c.graphs.get_projection("team", "work"),
-    "graphs.delete_projection": lambda c: c.graphs.delete_projection("team", "work"),
-    "graphs.projection_versions": lambda c: c.graphs.projection_versions("team", "work"),
-    "graphs.resolve_projection": lambda c: c.graphs.resolve_projection("team", "work"),
     "graphs.traverse": lambda c: c.graphs.traverse("team", ["n1"], max_hops=2),
-    "graphs.paths": lambda c: c.graphs.paths("team", "n1", "n2", max_hops=4),
-    "graphs.pagerank": lambda c: c.graphs.pagerank(
-        "team", [bfm.GraphSeedWeighted(id="n1", score=1.0)]
-    ),
-    "graphs.create_community_run": lambda c: c.graphs.create_community_run(
-        "team", projection="social", resolution=1.0, seed=42
-    ),
-    "graphs.list_community_runs": lambda c: c.graphs.list_community_runs("team", limit=5, offset=0),
-    "graphs.get_community_run": lambda c: c.graphs.get_community_run("team", "r1"),
-    "graphs.delete_community_run": lambda c: c.graphs.delete_community_run("team", "r1"),
-    "graphs.cancel_community_run": lambda c: c.graphs.cancel_community_run("team", "r1"),
-    "graphs.community_run_levels": lambda c: c.graphs.community_run_levels("team", "r1"),
-    "graphs.community_run_members": lambda c: c.graphs.community_run_members(
-        "team", "r1", level=0, community=1, node_id="n1", limit=5, offset=0
-    ),
-    "graphs.community_evolution": lambda c: c.graphs.community_evolution(
-        "team", "r1", "r2", from_level=0, to_level=0
-    ),
 }
 
 MODELS = {
@@ -132,23 +84,7 @@ MODELS = {
     "graphs.query": bfm.NodeList,
     "graphs.export_ontology": bfm.OntologyDocument,
     "graphs.import_ontology": bfm.OntologyImportOutcome,
-    "graphs.list_projections": bfm.ProjectionList,
-    "graphs.put_projection": bfm.ProjectionRecord,
-    "graphs.get_projection": bfm.ProjectionRecord,
-    "graphs.delete_projection": bfm.ProjectionDeleted,
-    "graphs.projection_versions": bfm.ProjectionVersions,
-    "graphs.resolve_projection": bfm.ResolvedProjection,
     "graphs.traverse": bfm.GraphTraverseResponse,
-    "graphs.paths": bfm.GraphPathResponse,
-    "graphs.pagerank": bfm.GraphPageRankResponse,
-    "graphs.create_community_run": bfm.CommunityRunDetail,
-    "graphs.list_community_runs": bfm.CommunityRunList,
-    "graphs.get_community_run": bfm.CommunityRunDetail,
-    "graphs.delete_community_run": bfm.CommunityRunDeleted,
-    "graphs.cancel_community_run": bfm.CommunityRunCancelled,
-    "graphs.community_run_levels": bfm.CommunityRunLevelsResponse,
-    "graphs.community_run_members": bfm.CommunityRunMembersResponse,
-    "graphs.community_evolution": bfm.CommunityEvolutionResponse,
 }
 
 
@@ -197,27 +133,6 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
 GRAPH_INFO = {"name": "team", "ontology": {"mode": "metamodel"}, "revision": 1}
 NODE_REC = {"id": "n1", "type": "person", "properties": {}}
 EDGE_REC = {"id": "e1", "type": "knows", "from": "n1", "to": "n2", "properties": {}}
-PROJ_REC = {
-    "name": "work",
-    "version": 1,
-    "definition": {"node_types": ["person"], "edge_types": {}, "temporal": {"kind": "any"}},
-    "created_at": "2026-11-27T00:00:00Z",
-}
-RUN_REC = {
-    "id": "r1",
-    "graph": "team",
-    "run_key": "k1",
-    "revision": 1,
-    "parameters": {"resolution": 1.0},
-    "seed": 42,
-    "node_count": 2,
-    "edge_count": 1,
-    "level_count": 1,
-    "capped": False,
-    "created_at": "2026-11-27T00:00:00Z",
-}
-RUN_DETAIL = {**RUN_REC, "levels": [{"level": 0, "community_count": 1, "modularity": 0.4}]}
-RUN_SIDE = {"run_id": "r1", "revision": 1, "level": 0, "community_count": 1, "node_count": 2}
 
 REPLIES = {
     "health": {"ok": True},
@@ -252,20 +167,6 @@ REPLIES = {
     "graphs.query": {"graph": "team", "revision": 1, "nodes": [NODE_REC]},
     "graphs.export_ontology": {"name": "team", "node_types": [], "edge_types": []},
     "graphs.import_ontology": {"graph": "team", "revision": 1, "node_types": 1, "edge_types": 0},
-    "graphs.list_projections": {"graph": "team", "projections": [PROJ_REC]},
-    "graphs.put_projection": PROJ_REC,
-    "graphs.get_projection": PROJ_REC,
-    "graphs.delete_projection": {"name": "work", "deleted": True},
-    "graphs.projection_versions": {"name": "work", "versions": [PROJ_REC]},
-    "graphs.resolve_projection": {
-        "graph": "team",
-        "projection": "work",
-        "version": 1,
-        "revision": 1,
-        "digest": "abc",
-        "nodes": [],
-        "edges": [],
-    },
     "graphs.traverse": {
         "graph": "team",
         "revision": 1,
@@ -282,64 +183,6 @@ REPLIES = {
             "culled_by_score": [],
             "evicted_by_beam": [],
         },
-    },
-    "graphs.paths": {
-        "graph": "team",
-        "revision": 1,
-        "as_of": "2026-11-27T00:00:00Z",
-        "found": False,
-        "reason": "unreachable",
-    },
-    "graphs.pagerank": {
-        "graph": "team",
-        "revision": 1,
-        "as_of": "2026-11-27T00:00:00Z",
-        "iterations": 1,
-        "converged": True,
-        "scores": [],
-    },
-    "graphs.create_community_run": RUN_DETAIL,
-    "graphs.list_community_runs": {"graph": "team", "runs": [RUN_REC]},
-    "graphs.get_community_run": RUN_DETAIL,
-    "graphs.delete_community_run": {"graph": "team", "id": "r1", "deleted": True},
-    "graphs.cancel_community_run": {"graph": "team", "id": "r1", "cancelled": False},
-    "graphs.community_run_levels": {
-        "graph": "team",
-        "run_id": "r1",
-        "revision": 1,
-        "levels": [
-            {
-                "level": 0,
-                "community_count": 1,
-                "modularity": 0.4,
-                "communities": [{"community_id": 0, "size": 2}],
-            }
-        ],
-    },
-    "graphs.community_run_members": {
-        "graph": "team",
-        "run_id": "r1",
-        "revision": 1,
-        "level": 0,
-        "members": [{"level": 0, "node_id": "n1", "community_id": 1}],
-    },
-    "graphs.community_evolution": {
-        "graph": "team",
-        "from": RUN_SIDE,
-        "to": RUN_SIDE,
-        "shared_node_count": 2,
-        "added_nodes": [],
-        "removed_nodes": [],
-        "overlaps": [],
-        "events": [
-            {
-                "kind": "continued",
-                "from_communities": [0],
-                "to_communities": [0],
-                "shared_nodes": 2,
-                "jaccard": 1.0,
-            }
-        ],
     },
 }
 

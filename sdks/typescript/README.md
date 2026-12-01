@@ -102,15 +102,13 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group     | Methods                                                                                                                                                         |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `health`  | `health()`                                                                                                                                                      |
-| `recalls` | `run`                                                                                                                                                           |
-| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `vectors`, `search`, `query`, `ontology`, `projections`, `communities`, `corrections`, `traverse`, `paths`, `pagerank` |
+| Group     | Methods                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------- |
+| `health`  | `health()`                                                                                    |
+| `recalls` | `run`                                                                                         |
+| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `vectors`, `search`, `query`, `ontology`, `traverse` |
 
 `graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
-
-`graphs.communities` runs and reads community detection: `runs.create`, `runs.list`, `runs.get`, `runs.delete`, `runs.cancel`, `runs.levels`, `runs.members`, and `evolution` between two runs.
 
 The other server routes, such as the recall diagnosis and the settings, are not in this client yet.
 

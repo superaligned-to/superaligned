@@ -171,7 +171,6 @@ async fn real_responses_match_their_documented_schemas() {
     let d = doc();
     let (live, _dir) = start().await;
     let port = live.port();
-    let empty = json!({});
     let mut covered: BTreeSet<String> = BTreeSet::new();
     let mut problems: Vec<String> = Vec::new();
 
@@ -302,10 +301,6 @@ async fn real_responses_match_their_documented_schemas() {
         .as_str()
         .unwrap_or_else(|| panic!("node id: {:?}", applied.body))
         .to_owned();
-    let node_b_id = applied.body["results"][1]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("node b id: {:?}", applied.body))
-        .to_owned();
     let edge_id = applied.body["results"][2]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("edge id: {:?}", applied.body))
@@ -427,181 +422,11 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
-        "POST /v1/graphs/{graph}/paths",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/paths",
-            Some(&json!({"from": node_id, "to": node_b_id})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/pagerank",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/pagerank",
-            Some(&json!({"seeds": [node_id]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "PUT /v1/graphs/{graph}/projections/{id}",
-        call(
-            port,
-            "PUT",
-            "/v1/graphs/data_oapi/projections/people",
-            Some(&json!({
-                "definition": {
-                    "node_types": ["person"],
-                    "edge_types": { "knows": 1.5 },
-                    "temporal": { "kind": "any" }
-                }
-            })),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/projections",
-        call(port, "GET", "/v1/graphs/data_oapi/projections", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/projections/{id}",
-        call(port, "GET", "/v1/graphs/data_oapi/projections/people", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/projections/{id}/versions",
-        call(
-            port,
-            "GET",
-            "/v1/graphs/data_oapi/projections/people/versions",
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/projections/{id}/resolve",
-        call(
-            port,
-            "GET",
-            "/v1/graphs/data_oapi/projections/people/resolve",
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "DELETE /v1/graphs/{graph}/projections/{id}",
-        call(
-            port,
-            "DELETE",
-            "/v1/graphs/data_oapi/projections/people",
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
         "DELETE /v1/graphs/{graph}/nodes/{id}",
         call(
             port,
             "DELETE",
             &format!("/v1/graphs/data_oapi/nodes/{node_id}"),
-            None,
-        )
-        .await,
-        &d,
-    );
-    let cm_run1 = call(
-        port,
-        "POST",
-        "/v1/graphs/data_oapi/communities/runs",
-        Some(&json!({"seed": 1})),
-    )
-    .await;
-    let cm_id1 = cm_run1.body["id"].as_str().unwrap_or_default().to_owned();
-    run("POST /v1/graphs/{graph}/communities/runs", cm_run1, &d);
-    let cm_run2 = call(
-        port,
-        "POST",
-        "/v1/graphs/data_oapi/communities/runs",
-        Some(&json!({"seed": 2})),
-    )
-    .await;
-    let cm_id2 = cm_run2.body["id"].as_str().unwrap_or_default().to_owned();
-    run(
-        "GET /v1/graphs/{graph}/communities/runs",
-        call(port, "GET", "/v1/graphs/data_oapi/communities/runs", None).await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/communities/runs/{id}",
-        call(
-            port,
-            "GET",
-            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}"),
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/communities/runs/{id}/levels",
-        call(
-            port,
-            "GET",
-            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/levels"),
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/communities/runs/{id}/members",
-        call(
-            port,
-            "GET",
-            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/members"),
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "GET /v1/graphs/{graph}/communities/evolution",
-        call(
-            port,
-            "GET",
-            &format!("/v1/graphs/data_oapi/communities/evolution?from={cm_id1}&to={cm_id2}"),
-            None,
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/communities/runs/{id}/cancel",
-        call(
-            port,
-            "POST",
-            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}/cancel"),
-            Some(&empty),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "DELETE /v1/graphs/{graph}/communities/runs/{id}",
-        call(
-            port,
-            "DELETE",
-            &format!("/v1/graphs/data_oapi/communities/runs/{cm_id1}"),
             None,
         )
         .await,
@@ -665,7 +490,7 @@ fn every_example_matches_its_schema() {
             }
         }
     }
-    assert!(seen >= 8, "only {seen} examples");
+    assert!(seen >= 4, "only {seen} examples");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     let has_req = d["paths"]["/v1/recalls"]["post"]["requestBody"]["content"]["application/json"]
         .get("example")

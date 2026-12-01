@@ -221,26 +221,6 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
         .nodes[0]?.id,
     ).toBe(nodeA)
 
-    const proj = await run(
-      client.graphs.projections.put('data_ts', 'people', {
-        definition: {
-          node_types: ['person'],
-          edge_types: { knows: 1.5 },
-          temporal: { kind: 'any' },
-        },
-      }),
-    )
-    expect(proj.version).toBe(1)
-    expect((await run(client.graphs.projections.list('data_ts'))).projections).toHaveLength(1)
-    expect((await run(client.graphs.projections.get('data_ts', 'people'))).name).toBe('people')
-    expect(
-      (await run(client.graphs.projections.versions('data_ts', 'people'))).versions,
-    ).toHaveLength(1)
-    expect(
-      (await run(client.graphs.projections.resolve('data_ts', 'people', { revision: rev1 }))).nodes,
-    ).toHaveLength(2)
-    expect((await run(client.graphs.projections.delete('data_ts', 'people'))).deleted).toBe(true)
-
     const memMut = await run(
       client.graphs.apply('data_ts', {
         operations: [
@@ -270,13 +250,6 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
         )
       ).hits,
     ).toHaveLength(2)
-    expect(
-      (await run(client.graphs.paths('data_ts', { from: nodeA, to: nodeB, revision: rev1 }))).found,
-    ).toBe(true)
-    expect(
-      (await run(client.graphs.pagerank('data_ts', { seeds: [nodeA], revision: rev1 }))).scores
-        .length,
-    ).toBeGreaterThan(0)
 
     expect((await run(client.graphs.nodes.erase('data_ts', nodeA))).erased).toBe(true)
     expect((await run(client.graphs.delete('data_ts'))).deleted).toBe(true)

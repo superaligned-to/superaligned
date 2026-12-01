@@ -14,21 +14,14 @@ pub use client::{Client, ClientBuilder};
 pub use error::{Error, ErrorKind};
 pub use graphs::{
     ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,
-    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, CommunityEvent,
-    CommunityEventKind, CommunityEvolution, CommunityEvolutionResponse, CommunityEvolutionRun,
-    CommunityLevel, CommunityLevelSummary, CommunityMember, CommunityMemberQuery, CommunityOverlap,
-    CommunityRun, CommunityRunCancelled, CommunityRunDeleted, CommunityRunLevels, CommunityRunList,
-    CommunityRunMembers, CommunityRunRecord, CommunitySummary, CreateGraph, DiscoveredPath,
+    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, CreateGraph,
     EdgeList, EdgeListQuery, GraphDeleted, GraphDirection, GraphEdgeRecord, GraphInfo, GraphList,
-    GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphPageRank, GraphPageRankResponse,
-    GraphPageRankScore, GraphPath, GraphPathResponse, GraphSearchHit, GraphSearchResponse,
+    GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
     GraphSeed, GraphTraversalHit, GraphTraversalTelemetry, GraphTraverse, GraphTraverseResponse,
     GraphView, Graphs, HybridSearch, HybridWeights, LexicalSearch, Link, LinkKind, NodeErased,
-    NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome,
-    ProjectionDefinition, ProjectionDeleted, ProjectionList, ProjectionRecord,
-    ProjectionSubgraphEdge, ProjectionSubgraphNode, ProjectionVersions, PutVector,
-    PutVectorResponse, QueryOrder, ResolvedProjection, Source, SupersessionCause,
-    TemporalConstraint, VectorSearch, VectorSearchResponse, VectorSpace,
+    NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, PutVector,
+    PutVectorResponse, QueryOrder, Source, SupersessionCause, VectorSearch, VectorSearchResponse,
+    VectorSpace,
 };
 pub use health::Health;
 pub use recalls::{

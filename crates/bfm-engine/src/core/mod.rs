@@ -15,7 +15,6 @@ pub mod entity_index;
 pub mod entity_type;
 pub mod frontmatter;
 pub mod graph;
-pub mod graph_projection;
 pub mod importance;
 pub mod json;
 pub mod log;

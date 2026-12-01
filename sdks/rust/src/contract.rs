@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::ops::{self, Op, Verb};
 
@@ -126,14 +126,6 @@ fn request_examples_are_what_the_builders_produce() {
         Some(request_example("recalls.run"))
     );
 
-    let proj = crate::ProjectionDefinition::new(["person", "project"])
-        .edge_type("works_on", 1.5)
-        .temporal(crate::TemporalConstraint::Any);
-    assert_eq!(
-        serde_json::to_value(json!({"definition": proj})).ok(),
-        Some(request_example("graphs.projections.put"))
-    );
-
     let traverse = crate::GraphTraverse::new(["node_1"])
         .edge_types(["works_on"])
         .edge_weight("works_on", 0.9)
@@ -143,26 +135,6 @@ fn request_examples_are_what_the_builders_produce() {
     assert_eq!(
         serde_json::to_value(traverse).ok(),
         Some(request_example("graphs.traverse"))
-    );
-
-    let paths = crate::GraphPath::new("node_1", "node_2")
-        .edge_types(["knows", "works_on"])
-        .max_hops(6)
-        .max_nodes(500)
-        .max_edges(5000);
-    assert_eq!(
-        serde_json::to_value(paths).ok(),
-        Some(request_example("graphs.paths"))
-    );
-
-    let pagerank = crate::GraphPageRank::new([crate::GraphSeed::weighted("node_1", 1.0)])
-        .damping(0.85)
-        .max_iters(100)
-        .max_nodes(5000)
-        .max_edges(50000);
-    assert_eq!(
-        serde_json::to_value(pagerank).ok(),
-        Some(request_example("graphs.pagerank"))
     );
 }
 
@@ -177,14 +149,4 @@ fn response_examples_decode_into_the_result_types() {
         serde_json::from_value(response_example("graphs.traverse", "200")).unwrap();
     assert_eq!(traverse.graph, "team_graph");
     assert_eq!(traverse.hits.len(), 2);
-
-    let paths: crate::GraphPathResponse =
-        serde_json::from_value(response_example("graphs.paths", "200")).unwrap();
-    assert!(paths.found);
-    assert_eq!(paths.path.as_ref().map(|p| p.hops), Some(1));
-
-    let pagerank: crate::GraphPageRankResponse =
-        serde_json::from_value(response_example("graphs.pagerank", "200")).unwrap();
-    assert!(pagerank.converged);
-    assert_eq!(pagerank.scores.len(), 2);
 }

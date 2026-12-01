@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use bfm::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client,
-    CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphPageRank, GraphPath,
-    GraphTraverse, GraphView, HybridSearch, LexicalSearch, Link, LinkKind, NodeListQuery,
-    NodeQuery, OntologyDocument, ProjectionDefinition, PutVector, Recall, Source,
-    TemporalConstraint, VectorSearch, VectorSpace,
+    CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphTraverse, GraphView,
+    HybridSearch, LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument,
+    PutVector, Recall, Source, VectorSearch, VectorSpace,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -391,58 +390,6 @@ async fn graph_api_routes_work_against_a_real_server() {
         node_a
     );
 
-    // 5. Projections.
-    let proj = graphs
-        .put_projection(
-            "data_live",
-            "people",
-            &ProjectionDefinition::new(["person"])
-                .edge_type("knows", 1.5)
-                .temporal(TemporalConstraint::Any),
-        )
-        .await
-        .unwrap();
-    assert_eq!(proj.version, 1);
-    assert_eq!(
-        graphs
-            .list_projections("data_live")
-            .await
-            .unwrap()
-            .projections
-            .len(),
-        1
-    );
-    assert_eq!(
-        graphs
-            .get_projection("data_live", "people", Some(1))
-            .await
-            .unwrap()
-            .name,
-        "people"
-    );
-    assert_eq!(
-        graphs
-            .projection_versions("data_live", "people")
-            .await
-            .unwrap()
-            .versions
-            .len(),
-        1
-    );
-    let resolved = graphs
-        .resolve_projection("data_live", "people", Some(1), Some(rev1))
-        .await
-        .unwrap();
-    assert_eq!(resolved.nodes.len(), 2);
-    assert!(
-        graphs
-            .delete_projection("data_live", "people")
-            .await
-            .unwrap()
-            .deleted
-    );
-
-    // 6. Memory write.
     let mem_batch = graphs
         .apply(
             "data_live",
@@ -466,7 +413,6 @@ async fn graph_api_routes_work_against_a_real_server() {
 
     assert!(!mem_id.is_empty());
 
-    // 7. Traverse, paths, pagerank (including as_of).
     let trav = graphs
         .traverse(
             "data_live",
@@ -478,26 +424,6 @@ async fn graph_api_routes_work_against_a_real_server() {
         .unwrap();
     assert_eq!(trav.hits.len(), 2);
 
-    let path = graphs
-        .paths(
-            "data_live",
-            &GraphPath::new(&node_a, &node_b).revision(rev1),
-        )
-        .await
-        .unwrap();
-    assert!(path.found);
-    assert_eq!(path.path.unwrap().hops, 1);
-
-    let pr = graphs
-        .pagerank(
-            "data_live",
-            &GraphPageRank::new([node_a.as_str()]).revision(rev1),
-        )
-        .await
-        .unwrap();
-    assert!(!pr.scores.is_empty());
-
-    // 8. Erase node + delete graphs.
     assert!(
         graphs
             .erase_node("data_live", &node_a)

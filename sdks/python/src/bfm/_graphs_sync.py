@@ -11,13 +11,6 @@ from pydantic import JsonValue
 from ._core import Call, build_call, query_of
 from ._models_graphs import (
     ApplyBatchResponse,
-    CommunityEvolutionResponse,
-    CommunityRunCancelled,
-    CommunityRunDeleted,
-    CommunityRunDetail,
-    CommunityRunLevelsResponse,
-    CommunityRunList,
-    CommunityRunMembersResponse,
     EdgeList,
     GraphDeleted,
     GraphEdgeRecord,
@@ -25,8 +18,6 @@ from ._models_graphs import (
     GraphList,
     GraphNodeRecord,
     GraphOntologyRef,
-    GraphPageRankResponse,
-    GraphPathResponse,
     GraphSearchResponse,
     GraphSeedWeighted,
     GraphTraverseResponse,
@@ -35,29 +26,19 @@ from ._models_graphs import (
     NodeList,
     OntologyDocument,
     OntologyImportOutcome,
-    ProjectionDefinitionInput,
-    ProjectionDeleted,
-    ProjectionList,
-    ProjectionRecord,
-    ProjectionVersions,
     PutVectorResponse,
-    ResolvedProjection,
     VectorSearchResponse,
     VectorSpace,
 )
 from ._requests import body
 from ._requests_graphs import (
     ApplyBatchRequest,
-    CommunityRunRequest,
     CreateGraphRequest,
-    GraphPageRankRequest,
-    GraphPathRequest,
     GraphTraverseRequest,
     HybridSearchRequest,
     LexicalSearchRequest,
     NodeQueryRequest,
     OntologyImportBody,
-    PutProjectionRequest,
     PutVectorRequest,
     VectorSearchRequest,
 )
@@ -65,7 +46,6 @@ from ._requests_graphs import (
 T = TypeVar("T")
 
 _CREATED = frozenset({201})
-_PUT_OK = frozenset({200, 201})
 
 
 class _Caller(Protocol):
@@ -77,8 +57,6 @@ def _graph_path(graph: str, suffix: str = "") -> str:
 
 
 class Graphs:
-    """Manage graphs, nodes, edges, batches, search, ontologies, projections, and algorithms."""
-
     def __init__(self, caller: _Caller) -> None:
         self._c = caller
 
@@ -487,116 +465,6 @@ class Graphs:
         )
         return self._c.call(call, timeout=timeout)
 
-    def list_projections(
-        self,
-        graph: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ProjectionList:
-        """List live projection definitions of a graph."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, "/projections"),
-            ProjectionList.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def put_projection(
-        self,
-        graph: str,
-        projection_id: str,
-        definition: ProjectionDefinitionInput | Mapping[str, JsonValue],
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ProjectionRecord:
-        """Create or store a new version of a named projection definition."""
-        payload = body(PutProjectionRequest, definition=definition)
-        call = build_call(
-            "PUT",
-            _graph_path(graph, f"/projections/{quote(projection_id, safe='')}"),
-            ProjectionRecord.model_validate_json,
-            body=payload,
-            ok=_PUT_OK,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def get_projection(
-        self,
-        graph: str,
-        projection_id: str,
-        *,
-        version: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ProjectionRecord:
-        """Read the live version or a numbered version of a projection definition."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/projections/{quote(projection_id, safe='')}"),
-            ProjectionRecord.model_validate_json,
-            query=query_of(version=version),
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def delete_projection(
-        self,
-        graph: str,
-        projection_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ProjectionDeleted:
-        """Retire a projection definition while keeping its numbered versions readable."""
-        call = build_call(
-            "DELETE",
-            _graph_path(graph, f"/projections/{quote(projection_id, safe='')}"),
-            ProjectionDeleted.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def projection_versions(
-        self,
-        graph: str,
-        projection_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ProjectionVersions:
-        """List all stored versions of a projection definition, oldest first."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/projections/{quote(projection_id, safe='')}/versions"),
-            ProjectionVersions.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def resolve_projection(
-        self,
-        graph: str,
-        projection_id: str,
-        *,
-        version: int | None = None,
-        revision: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> ResolvedProjection:
-        """Resolve a projection at a graph revision into a deterministic weighted subgraph."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/projections/{quote(projection_id, safe='')}/resolve"),
-            ResolvedProjection.model_validate_json,
-            query=query_of(version=version, revision=revision),
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
     def traverse(
         self,
         graph: str,
@@ -637,262 +505,6 @@ class Graphs:
             _graph_path(graph, "/traverse"),
             GraphTraverseResponse.model_validate_json,
             body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def paths(
-        self,
-        graph: str,
-        from_node: str,
-        to: str,
-        *,
-        edge_types: Sequence[str] | None = None,
-        edge_weights: Mapping[str, float] | None = None,
-        direction: Literal["outgoing", "incoming", "both"] | None = None,
-        max_hops: int | None = None,
-        max_nodes: int | None = None,
-        max_edges: int | None = None,
-        revision: int | None = None,
-        as_of: str | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> GraphPathResponse:
-        """Find the shortest path between two nodes."""
-        payload = body(
-            GraphPathRequest,
-            **{"from": from_node},
-            to=to,
-            edge_types=None if edge_types is None else list(edge_types),
-            edge_weights=None if edge_weights is None else dict(edge_weights),
-            direction=direction,
-            max_hops=max_hops,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            revision=revision,
-            as_of=as_of,
-        )
-        call = build_call(
-            "POST",
-            _graph_path(graph, "/paths"),
-            GraphPathResponse.model_validate_json,
-            body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def pagerank(
-        self,
-        graph: str,
-        seeds: Sequence[str | GraphSeedWeighted | Mapping[str, JsonValue]],
-        *,
-        edge_types: Sequence[str] | None = None,
-        edge_weights: Mapping[str, float] | None = None,
-        direction: Literal["outgoing", "incoming", "both"] | None = None,
-        damping: float | None = None,
-        tolerance: float | None = None,
-        max_iters: int | None = None,
-        max_nodes: int | None = None,
-        max_edges: int | None = None,
-        limit: int | None = None,
-        revision: int | None = None,
-        as_of: str | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> GraphPageRankResponse:
-        """Compute Personalized PageRank scores from seed nodes."""
-        payload = body(
-            GraphPageRankRequest,
-            seeds=list(seeds),
-            edge_types=None if edge_types is None else list(edge_types),
-            edge_weights=None if edge_weights is None else dict(edge_weights),
-            direction=direction,
-            damping=damping,
-            tolerance=tolerance,
-            max_iters=max_iters,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            limit=limit,
-            revision=revision,
-            as_of=as_of,
-        )
-        call = build_call(
-            "POST",
-            _graph_path(graph, "/pagerank"),
-            GraphPageRankResponse.model_validate_json,
-            body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def create_community_run(
-        self,
-        graph: str,
-        *,
-        revision: int | None = None,
-        projection: str | None = None,
-        projection_version: int | None = None,
-        resolution: float | None = None,
-        max_iterations: int | None = None,
-        max_nodes: int | None = None,
-        max_edges: int | None = None,
-        seed: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunDetail:
-        """Run community detection pinned to a graph revision, or return the stored run."""
-        payload = body(
-            CommunityRunRequest,
-            revision=revision,
-            projection=projection,
-            projection_version=projection_version,
-            resolution=resolution,
-            max_iterations=max_iterations,
-            max_nodes=max_nodes,
-            max_edges=max_edges,
-            seed=seed,
-        )
-        call = build_call(
-            "POST",
-            _graph_path(graph, "/communities/runs"),
-            CommunityRunDetail.model_validate_json,
-            body=payload,
-            ok=_PUT_OK,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def list_community_runs(
-        self,
-        graph: str,
-        *,
-        limit: int | None = None,
-        offset: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunList:
-        """List stored community runs of a graph."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, "/communities/runs"),
-            CommunityRunList.model_validate_json,
-            query=query_of(limit=limit, offset=offset),
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def get_community_run(
-        self,
-        graph: str,
-        run_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunDetail:
-        """Read a stored community run with its level summaries."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/communities/runs/{quote(run_id, safe='')}"),
-            CommunityRunDetail.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def delete_community_run(
-        self,
-        graph: str,
-        run_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunDeleted:
-        """Delete a stored community run with its levels and memberships."""
-        call = build_call(
-            "DELETE",
-            _graph_path(graph, f"/communities/runs/{quote(run_id, safe='')}"),
-            CommunityRunDeleted.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def cancel_community_run(
-        self,
-        graph: str,
-        run_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunCancelled:
-        """Ask an in-flight community run to stop."""
-        call = build_call(
-            "POST",
-            _graph_path(graph, f"/communities/runs/{quote(run_id, safe='')}/cancel"),
-            CommunityRunCancelled.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def community_run_levels(
-        self,
-        graph: str,
-        run_id: str,
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunLevelsResponse:
-        """Read the hierarchy levels of a stored run and each community's parent."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/communities/runs/{quote(run_id, safe='')}/levels"),
-            CommunityRunLevelsResponse.model_validate_json,
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def community_run_members(
-        self,
-        graph: str,
-        run_id: str,
-        *,
-        level: int | None = None,
-        community: int | None = None,
-        node_id: str | None = None,
-        limit: int | None = None,
-        offset: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityRunMembersResponse:
-        """Read node memberships of a stored community run."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, f"/communities/runs/{quote(run_id, safe='')}/members"),
-            CommunityRunMembersResponse.model_validate_json,
-            query=query_of(
-                level=level, community=community, node_id=node_id, limit=limit, offset=offset
-            ),
-            on_behalf_of=on_behalf_of,
-        )
-        return self._c.call(call, timeout=timeout)
-
-    def community_evolution(
-        self,
-        graph: str,
-        from_run: str,
-        to_run: str,
-        *,
-        from_level: int | None = None,
-        to_level: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> CommunityEvolutionResponse:
-        """Compare the community structure of two stored runs."""
-        call = build_call(
-            "GET",
-            _graph_path(graph, "/communities/evolution"),
-            CommunityEvolutionResponse.model_validate_json,
-            query=query_of(
-                **{"from": from_run, "to": to_run}, from_level=from_level, to_level=to_level
-            ),
             on_behalf_of=on_behalf_of,
         )
         return self._c.call(call, timeout=timeout)

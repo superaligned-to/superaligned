@@ -2,12 +2,10 @@ use std::collections::BTreeMap;
 
 use bfm::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
-    BatchSetNode, BatchWrite, BatchWriteCondition, Client, CommunityEventKind, CommunityEvolution,
-    CommunityMemberQuery, CommunityRun, CreateGraph, EdgeListQuery, GraphDirection,
-    GraphOntologyInit, GraphPageRank, GraphPath, GraphSeed, GraphTraverse, GraphView, HybridSearch,
+    BatchSetNode, BatchWrite, BatchWriteCondition, Client, CreateGraph, EdgeListQuery,
+    GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, HybridSearch,
     HybridWeights, LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument,
-    ProjectionDefinition, PutVector, QueryOrder, Source, SupersessionCause, TemporalConstraint,
-    VectorSearch, VectorSpace,
+    PutVector, QueryOrder, Source, SupersessionCause, VectorSearch, VectorSpace,
 };
 use serde_json::json;
 
@@ -374,33 +372,10 @@ async fn vectors_search_and_structured_query_routes() {
 }
 
 #[tokio::test]
-async fn ontology_projections_and_algo_routes() {
-    let proj_record = json!({
-        "name": "people",
-        "version": 1,
-        "definition": {"node_types": ["person"], "edge_types": {"knows": 1.5}, "temporal": {"kind": "any"}},
-        "created_at": "2026-11-27T10:00:00Z"
-    });
+async fn ontology_and_traverse_routes() {
     let mock = Mock::start(vec![
         Reply::json(200, &json!({"name": "onto", "node_types": [], "edge_types": []})),
         Reply::json(200, &json!({"graph": "onto", "revision": 1, "node_types": 1, "edge_types": 1})),
-        Reply::json(200, &json!({"graph": "g", "projections": [proj_record]})),
-        Reply::json(201, &proj_record),
-        Reply::json(200, &proj_record),
-        Reply::json(200, &json!({"name": "people", "deleted": true})),
-        Reply::json(200, &json!({"name": "people", "versions": [proj_record]})),
-        Reply::json(
-            200,
-            &json!({
-                "graph": "g",
-                "projection": "people",
-                "version": 1,
-                "revision": 2,
-                "digest": "abc",
-                "nodes": [{"id": "n1", "type": "person"}],
-                "edges": [{"id": "e1", "type": "knows", "from": "n1", "to": "n2", "weight": 1.5}]
-            }),
-        ),
         Reply::json(
             200,
             &json!({
@@ -413,20 +388,6 @@ async fn ontology_projections_and_algo_routes() {
                     "skipped_by_max_nodes": 0, "capped_by_max_nodes": 0, "stopped_by_max_edges": false,
                     "culled_by_score": [0], "evicted_by_beam": [0]
                 }
-            }),
-        ),
-        Reply::json(
-            200,
-            &json!({
-                "graph": "g", "revision": 2, "as_of": "2026-11-27T10:00:00Z",
-                "found": false, "reason": "unreachable"
-            }),
-        ),
-        Reply::json(
-            200,
-            &json!({
-                "graph": "g", "revision": 2, "as_of": "2026-11-27T10:00:00Z",
-                "iterations": 3, "converged": true, "scores": [{"id": "n1", "score": 1.0}]
             }),
         ),
     ])
@@ -454,58 +415,6 @@ async fn ontology_projections_and_algo_routes() {
     assert_eq!(seen[0].query, "revision=1");
     assert_eq!(seen[1].json(), json!({"node_types": [], "edge_types": []}));
 
-    assert_eq!(
-        c.graphs()
-            .list_projections("g")
-            .await
-            .unwrap()
-            .projections
-            .len(),
-        1
-    );
-    let put = c
-        .graphs()
-        .put_projection(
-            "g",
-            "people",
-            &ProjectionDefinition::new(["person"])
-                .edge_type("knows", 1.5)
-                .temporal(TemporalConstraint::Any),
-        )
-        .await
-        .unwrap();
-    assert_eq!(put.version, 1);
-    assert_eq!(
-        c.graphs()
-            .get_projection("g", "people", Some(1))
-            .await
-            .unwrap()
-            .name,
-        "people"
-    );
-    assert!(
-        c.graphs()
-            .delete_projection("g", "people")
-            .await
-            .unwrap()
-            .deleted
-    );
-    assert_eq!(
-        c.graphs()
-            .projection_versions("g", "people")
-            .await
-            .unwrap()
-            .versions
-            .len(),
-        1
-    );
-    let resolved = c
-        .graphs()
-        .resolve_projection("g", "people", Some(1), Some(2))
-        .await
-        .unwrap();
-    assert_eq!(resolved.digest, "abc");
-
     let trav = c
         .graphs()
         .traverse(
@@ -517,145 +426,6 @@ async fn ontology_projections_and_algo_routes() {
         .await
         .unwrap();
     assert!(trav.telemetry.exhausted);
-    let path = c
-        .graphs()
-        .paths("g", &GraphPath::new("n1", "n2").revision(2))
-        .await
-        .unwrap();
-    assert!(!path.found);
-    assert_eq!(path.reason.as_deref(), Some("unreachable"));
-    let pr = c
-        .graphs()
-        .pagerank("g", &GraphPageRank::new(["n1"]).revision(2))
-        .await
-        .unwrap();
-    assert!(pr.converged);
 
     let _c_ref: &Client = &c;
-}
-
-#[tokio::test]
-async fn community_runs_levels_members_and_evolution_routes() {
-    let run = json!({
-        "id": "run-1",
-        "graph": "g",
-        "run_key": "k1",
-        "revision": 4,
-        "projection": "social",
-        "projection_version": 2,
-        "parameters": {"resolution": 1.0},
-        "seed": 42,
-        "node_count": 3,
-        "edge_count": 2,
-        "level_count": 1,
-        "capped": false,
-        "created_at": "2026-11-27T10:00:00Z"
-    });
-    let mut detail = run.clone();
-    detail["cached"] = json!(false);
-    detail["levels"] = json!([{"level": 0, "community_count": 2, "modularity": 0.41}]);
-    let side = |id: &str| json!({"run_id": id, "revision": 4, "level": 0, "community_count": 2, "node_count": 3});
-    let mock = Mock::start(vec![
-        Reply::json(201, &detail),
-        Reply::json(200, &json!({"graph": "g", "runs": [run]})),
-        Reply::json(200, &detail),
-        Reply::json(
-            200,
-            &json!({"graph": "g", "run_id": "run-1", "revision": 4, "levels": [{
-                "level": 0, "community_count": 2, "modularity": 0.41,
-                "communities": [{"community_id": 0, "size": 2, "parent_community_id": 0}, {"community_id": 1, "size": 1}]
-            }]}),
-        ),
-        Reply::json(
-            200,
-            &json!({"graph": "g", "run_id": "run-1", "revision": 4, "level": 0,
-                "members": [{"level": 0, "node_id": "n1", "community_id": 1}]}),
-        ),
-        Reply::json(
-            200,
-            &json!({
-                "graph": "g", "from": side("run-1"), "to": side("run-2"),
-                "shared_node_count": 3, "added_nodes": ["n4"], "removed_nodes": [],
-                "overlaps": [{"from_community": 0, "to_community": 0, "shared_nodes": 2, "from_size": 2, "to_size": 3, "jaccard": 0.66}],
-                "events": [{"kind": "split", "from_communities": [0], "to_communities": [0, 1], "shared_nodes": 2, "jaccard": 0.5}]
-            }),
-        ),
-        Reply::json(200, &json!({"graph": "g", "id": "run-1", "cancelled": false})),
-        Reply::json(200, &json!({"graph": "g", "id": "run-1", "deleted": true})),
-    ])
-    .await;
-    let c = client(&mock);
-    let g = c.graphs();
-
-    let created = g
-        .create_community_run(
-            "g",
-            &CommunityRun::new()
-                .projection("social")
-                .resolution(1.0)
-                .seed(42),
-        )
-        .await
-        .unwrap();
-    assert_eq!(created.cached, Some(false));
-    assert_eq!(created.levels[0].community_count, 2);
-    let listed = g.list_community_runs("g", Some(10), Some(5)).await.unwrap();
-    assert_eq!(listed.runs[0].projection.as_deref(), Some("social"));
-    assert!(listed.runs[0].levels.is_empty());
-    assert_eq!(g.get_community_run("g", "run-1").await.unwrap().id, "run-1");
-    let levels = g.community_run_levels("g", "run-1").await.unwrap();
-    assert_eq!(levels.levels[0].communities[1].parent_community_id, None);
-    let members = g
-        .community_run_members(
-            "g",
-            "run-1",
-            &CommunityMemberQuery::new()
-                .level(0)
-                .community(1)
-                .node_id("n1")
-                .limit(50)
-                .offset(0),
-        )
-        .await
-        .unwrap();
-    assert_eq!(members.members[0].node_id, "n1");
-    let evo = g
-        .community_evolution(
-            "g",
-            &CommunityEvolution::new("run-1", "run-2")
-                .from_level(0)
-                .to_level(0),
-        )
-        .await
-        .unwrap();
-    assert_eq!(evo.events[0].kind, CommunityEventKind::Split);
-    assert_eq!(evo.added_nodes, ["n4"]);
-    assert!(
-        !g.cancel_community_run("g", "run-1")
-            .await
-            .unwrap()
-            .cancelled
-    );
-    assert!(g.delete_community_run("g", "run-1").await.unwrap().deleted);
-
-    let seen = mock.seen();
-    let line = |i: usize| format!("{} {}", seen[i].method, seen[i].path);
-    assert_eq!(line(0), "POST /v1/graphs/g/communities/runs");
-    assert_eq!(
-        seen[0].json(),
-        json!({"projection": "social", "resolution": 1.0, "seed": 42})
-    );
-    assert_eq!(line(1), "GET /v1/graphs/g/communities/runs");
-    assert_eq!(seen[1].query, "limit=10&offset=5");
-    assert_eq!(line(2), "GET /v1/graphs/g/communities/runs/run-1");
-    assert_eq!(line(3), "GET /v1/graphs/g/communities/runs/run-1/levels");
-    assert_eq!(line(4), "GET /v1/graphs/g/communities/runs/run-1/members");
-    assert_eq!(
-        seen[4].query,
-        "level=0&community=1&node_id=n1&limit=50&offset=0"
-    );
-    assert_eq!(line(5), "GET /v1/graphs/g/communities/evolution");
-    assert_eq!(seen[5].query, "from=run-1&to=run-2&from_level=0&to_level=0");
-    assert_eq!(line(6), "POST /v1/graphs/g/communities/runs/run-1/cancel");
-    assert_eq!(line(7), "DELETE /v1/graphs/g/communities/runs/run-1");
 }

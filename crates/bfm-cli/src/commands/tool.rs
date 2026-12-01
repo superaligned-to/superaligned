@@ -452,10 +452,6 @@ mod tests {
             Ok(json!({"text": "orbit coolify", "graph": "ops"}))
         );
         assert_eq!(
-            build("graph_paths", &["a", "b"], &[("--max-hops", "2")]),
-            Ok(json!({"from": "a", "to": "b", "max_hops": 2, "graph": "default"}))
-        );
-        assert_eq!(
             build(
                 "graph_traverse",
                 &["n1, n2"],
@@ -495,7 +491,7 @@ mod tests {
             err(build("recall_run", &["p"], &[("--limit", "many")]))
                 .contains("--limit takes an integer")
         );
-        assert!(err(build("graph_paths", &["a", "b", "c"], &[])).contains("at most <from> <to>"));
+        assert!(err(build("graph_traverse", &["a", "b"], &[])).contains("at most <seeds>"));
         assert!(err(build("graph_list", &["x"], &[])).contains("takes no positional argument"));
         assert!(err(build("graph_query", &[], &[("--where", "{")])).contains("--where takes JSON"));
         assert!(

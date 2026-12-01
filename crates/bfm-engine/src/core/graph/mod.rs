@@ -6,10 +6,7 @@
 
 pub(crate) mod beam;
 pub mod build;
-pub mod community;
-pub mod leiden;
 pub mod live;
-pub mod pagerank;
 pub mod store;
 pub mod traverse;
 pub mod types;
