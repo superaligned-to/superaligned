@@ -1,4 +1,4 @@
-"""Exceptions raised by the BFM client."""
+"""Exceptions raised by the Superaligned client."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ __all__ = [
     "InvalidRequestError",
     "NotFoundError",
     "RateLimitedError",
+    "SuperalignedError",
+    "SuperalignedTimeoutError",
     "TooLargeError",
     "TransportError",
     "UnauthenticatedError",
@@ -23,7 +25,7 @@ __all__ = [
 ]
 
 
-class BfmError(Exception):
+class SuperalignedError(Exception):
     """Base class of every error the client raises.
 
     ``str(error)`` names the kind, the HTTP status and the route only. It never
@@ -70,85 +72,89 @@ class BfmError(Exception):
         return " ".join(parts)
 
 
-class InvalidRequestError(BfmError):
+class InvalidRequestError(SuperalignedError):
     """The request is malformed or a value is out of range."""
 
     kind = "invalid_request"
 
 
-class UnauthenticatedError(BfmError):
+class UnauthenticatedError(SuperalignedError):
     """The server needs a bearer token or refused the one sent."""
 
     kind = "unauthenticated"
 
 
-class ForbiddenError(BfmError):
+class ForbiddenError(SuperalignedError):
     """The caller may not do this."""
 
     kind = "forbidden"
 
 
-class NotFoundError(BfmError):
+class NotFoundError(SuperalignedError):
     """No such record."""
 
     kind = "not_found"
 
 
-class ConflictError(BfmError):
+class ConflictError(SuperalignedError):
     """The request conflicts with the current state."""
 
     kind = "conflict"
 
 
-class TooLargeError(BfmError):
+class TooLargeError(SuperalignedError):
     """The request is over a size limit, on the client or on the server."""
 
     kind = "too_large"
 
 
-class RateLimitedError(BfmError):
+class RateLimitedError(SuperalignedError):
     """The server asked the caller to slow down; see ``retry_after``."""
 
     kind = "rate_limited"
 
 
-class CursorInvalidError(BfmError):
+class CursorInvalidError(SuperalignedError):
     """A paging cursor expired or does not belong to this query."""
 
     kind = "cursor_invalid"
 
 
-class UnavailableError(BfmError):
+class UnavailableError(SuperalignedError):
     """The server cannot serve the request now."""
 
     kind = "unavailable"
 
 
-class InternalError(BfmError):
+class InternalError(SuperalignedError):
     """The server failed."""
 
     kind = "internal"
 
 
-class ConfigError(BfmError):
+class ConfigError(SuperalignedError):
     """The client was configured with an invalid value; raised before any request."""
 
     kind = "config"
 
 
-class TransportError(BfmError):
+class TransportError(SuperalignedError):
     """No usable response arrived; ``request_sent`` says whether the request left."""
 
     kind = "transport"
 
 
-class BfmTimeoutError(BfmError):
+class SuperalignedTimeoutError(SuperalignedError):
     """The call did not finish within its timeout; ``request_sent`` says whether it left."""
 
     kind = "timeout"
 
 
-class DecodeError(BfmError):
+class DecodeError(SuperalignedError):
     """A response did not match the expected shape."""
 
     kind = "decode"
+
+
+BfmError = SuperalignedError
+BfmTimeoutError = SuperalignedTimeoutError

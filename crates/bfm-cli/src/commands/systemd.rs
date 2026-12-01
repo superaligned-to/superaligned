@@ -48,7 +48,7 @@ pub fn render_unit(exe: &str, config_path: &str, log_path: &str, env_path: &str)
 
     [
         "[Unit]".to_owned(),
-        "Description=BFM by superaligned".to_owned(),
+        "Description=Superaligned memory server".to_owned(),
         String::new(),
         "[Service]".to_owned(),
         format!(
@@ -103,7 +103,7 @@ pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
     (!lingering(c)).then(|| {
         format!(
-            "BFM starts when you log in; run `loginctl enable-linger {}` to start it at boot",
+            "Superaligned starts when you log in; run `loginctl enable-linger {}` to start it at boot",
             c.user
         )
     })
@@ -111,7 +111,7 @@ fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
 
 fn listening(cfg: &Config) -> String {
     format!(
-        "BFM listening on {}:{}",
+        "Superaligned listening on {}:{}",
         cfg.listen_address, cfg.listen_port
     )
 }
@@ -196,7 +196,7 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
 
 async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     if !Path::new(&unit_path(&c.home)).exists() {
-        let msg = format!("{UNIT} is not installed. Run `bfm service install` first.");
+        let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
 
         return res(1, Vec::new(), vec![msg]);
     }

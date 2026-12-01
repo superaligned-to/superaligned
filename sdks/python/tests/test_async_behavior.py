@@ -7,7 +7,7 @@ import time
 import httpx
 import pytest
 
-import bfm
+import superaligned
 
 
 def test_sync_client_enforces_an_overall_deadline():
@@ -17,8 +17,8 @@ def test_sync_client_enforces_an_overall_deadline():
 
     mock = httpx.MockTransport(slow)
     with (
-        bfm.Client("http://bfm.test", timeout=0.1, httpx_transport=mock) as c,
-        pytest.raises(bfm.BfmTimeoutError),
+        superaligned.Client("http://bfm.test", timeout=0.1, httpx_transport=mock) as c,
+        pytest.raises(superaligned.SuperalignedTimeoutError),
     ):
         c.health()
 
@@ -29,10 +29,10 @@ def test_async_client_enforces_an_overall_deadline():
         return httpx.Response(200, json={"ok": True})
 
     async def main() -> None:
-        async with bfm.AsyncClient(
+        async with superaligned.AsyncClient(
             "http://bfm.test", timeout=0.1, httpx_transport=httpx.MockTransport(slow)
         ) as c:
-            with pytest.raises(bfm.BfmTimeoutError):
+            with pytest.raises(superaligned.SuperalignedTimeoutError):
                 await c.health()
 
     asyncio.run(main())
@@ -44,10 +44,10 @@ def test_a_per_call_timeout_overrides_the_client_default():
         return httpx.Response(200, json={"ok": True})
 
     async def main() -> None:
-        async with bfm.AsyncClient(
+        async with superaligned.AsyncClient(
             "http://bfm.test", timeout=30, httpx_transport=httpx.MockTransport(slow)
         ) as c:
-            with pytest.raises(bfm.BfmTimeoutError):
+            with pytest.raises(superaligned.SuperalignedTimeoutError):
                 await c.health(timeout=0.1)
 
     asyncio.run(main())
@@ -62,7 +62,7 @@ def test_cancellation_is_not_swallowed():
         return httpx.Response(200, json={"ok": True})
 
     async def main() -> None:
-        async with bfm.AsyncClient(
+        async with superaligned.AsyncClient(
             "http://bfm.test", httpx_transport=httpx.MockTransport(never)
         ) as c:
             task = asyncio.create_task(c.health())
@@ -80,7 +80,9 @@ def test_concurrent_calls_share_one_client():
         return httpx.Response(200, json={"ok": True})
 
     async def main() -> list[bool]:
-        async with bfm.AsyncClient("http://bfm.test", httpx_transport=httpx.MockTransport(ok)) as c:
+        async with superaligned.AsyncClient(
+            "http://bfm.test", httpx_transport=httpx.MockTransport(ok)
+        ) as c:
             async with asyncio.TaskGroup() as group:
                 tasks = [group.create_task(c.health()) for _ in range(20)]
             return [t.result().ok for t in tasks]

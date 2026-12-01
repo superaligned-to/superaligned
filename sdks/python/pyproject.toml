@@ -3,9 +3,9 @@ requires = ["uv_build>=0.10.9,<0.11.0"]
 build-backend = "uv_build"
 
 [project]
-name = "bfm"
+name = "superaligned"
 version = "0.2.0"
-description = "Python client for the BFM (Blazingly Fast Memory) HTTP API"
+description = "Python client for the Superaligned HTTP API"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -39,7 +39,7 @@ dev = [
 ]
 
 [tool.uv.build-backend]
-module-name = "bfm"
+module-name = "superaligned"
 
 [tool.ruff]
 line-length = 100
@@ -55,8 +55,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"src/bfm/_models.py" = ["RUF012"]  # pydantic copies a mutable default for each instance
-"src/bfm/_resources_sync.py" = ["UP028"]  # generated from the async source, which cannot use yield from
+"src/superaligned/_models.py" = ["RUF012"]  # pydantic copies a mutable default for each instance
+"src/superaligned/_resources_sync.py" = ["UP028"]  # generated from the async source, which cannot use yield from
 "tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]  # tests assert freely, start local processes and hold long literals
 "scripts/**" = ["S"]  # the check scripts run subprocesses
 "examples/**" = ["S"]
@@ -72,4 +72,4 @@ venv = ".venv"
 testpaths = ["tests"]
 addopts = "-ra --doctest-modules --import-mode=importlib"
 doctest_optionflags = "ELLIPSIS NORMALIZE_WHITESPACE"
-markers = ["live: needs a bfm binary (BFM_LIVE_BIN)"]
+markers = ["live: needs a superaligned binary (BFM_LIVE_BIN)"]

@@ -12,11 +12,13 @@
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "RELEASING.md",
-    "crates/bfm-engine/README.md",
-    "docs/self-hosting.md",
+    "SECURITY.md",
+    "assets/logos/README.md",
+    "docs/*.md",
     "sdks/README.md",
     "sdks/*/README.md",
-    "sdks/*/CONTRIBUTING.md"
+    "sdks/*/CONTRIBUTING.md",
+    "workers/bfm-worker/README.md"
   ],
   "ignores": ["node_modules/**"]
 }

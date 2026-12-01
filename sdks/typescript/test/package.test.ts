@@ -36,17 +36,18 @@ describe('packed package', () => {
     run(consumer, 'pnpm', ['add', '--prefer-offline', '--ignore-scripts', join(out, tgz ?? '')])
     writeFileSync(
       join(consumer, 'check.mjs'),
-      `import * as root from '@superaligned/bfm'
-import * as schemas from '@superaligned/bfm/schemas'
-import * as errors from '@superaligned/bfm/errors'
+      `import * as root from '@superaligned/sdk'
+import * as schemas from '@superaligned/sdk/schemas'
+import * as errors from '@superaligned/sdk/errors'
 const need = (mod, names) => names.every((n) => n in mod)
 const ok =
-  need(root, ['makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
+  need(root, ['makeSuperalignedClient', 'makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
   need(schemas, ['RecallRequest', 'ApplyBatchRequest', 'Health']) &&
   need(errors, ['NotFound', 'RateLimited', 'TimeoutError', 'ConfigError', 'DecodeError'])
 if (!ok) throw new Error('missing export')
-const client = await root.runPromise(root.makeBfmClient({ baseUrl: 'http://127.0.0.1:9' }))
-if (typeof client.recalls.run !== 'function') throw new Error('no recalls.run')
+const client = await root.runPromise(root.makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9' }))
+const compat = await root.runPromise(root.makeBfmClient({ baseUrl: 'http://127.0.0.1:9' }))
+if (typeof client.recalls.run !== 'function' || typeof compat.recalls.run !== 'function') throw new Error('no recalls.run')
 console.log('exports ok')
 `,
     )

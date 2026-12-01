@@ -4,7 +4,7 @@ use url::Url;
 pub fn hook_binary_path() -> String {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "memory".to_owned())
+        .unwrap_or_else(|_| "superaligned".to_owned())
 }
 
 pub fn default_url(cfg: &Config) -> String {

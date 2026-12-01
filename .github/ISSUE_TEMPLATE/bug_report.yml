@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in memory by superaligned is broken or behaves differently than documented.
+description: Something in Superaligned is broken or behaves differently than documented.
 title: "bug: "
 labels: ["bug"]
 body:
@@ -39,7 +39,7 @@ body:
     id: version
     attributes:
       label: Version or commit
-      description: Release tag, `bfm --version`, or the commit on main.
+      description: Release tag, `superaligned --version`, or the commit on main.
     validations:
       required: true
   - type: dropdown
@@ -58,7 +58,7 @@ body:
     attributes:
       label: Engine
       options:
-        - Rust `bfm` binary
+        - Rust `superaligned` (`bfm`) binary
         - Not sure
     validations:
       required: true
@@ -66,13 +66,13 @@ body:
     id: storage
     attributes:
       label: PostgreSQL
-      description: Where PostgreSQL runs (Docker from `bfm init`, managed, self-hosted) and its version, without a database URL that identifies you.
+      description: Where PostgreSQL runs (local PG18 or `--docker` from `superaligned init`, managed, self-hosted) and its version, without a database URL that identifies you.
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostics
       description: |
-        Output of `bfm doctor`, and the relevant `pnpm check:all` or test
+        Output of `superaligned doctor`, and the relevant `pnpm check:all` or test
         failure line. Say which database lanes skipped if you ran the checks.
       render: text
   - type: textarea

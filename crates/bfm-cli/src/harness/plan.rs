@@ -158,7 +158,7 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
             HARNESS_IDS.join(", ")
         ));
     }
-    require_absolute("memory binary", &opts.bin)?;
+    require_absolute("superaligned binary", &opts.bin)?;
     require_absolute("home", &opts.home)?;
     if let Some(sf) = &opts.settings_file {
         require_absolute("settings file", sf)?;
@@ -218,7 +218,7 @@ pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
     }
 }
 
-pub const MCP_NAME: &str = "bfm";
+pub const MCP_NAME: &str = "superaligned";
 
 #[must_use]
 pub fn mcp_key(harness: &str) -> &'static [&'static str] {
@@ -312,11 +312,11 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
     );
     validate(&resolved)?;
     let mut notes = vec![format!(
-        "{} reaches BFM through the MCP server `bfm mcp-bridge`; restart it after installation.",
+        "{} reaches Superaligned through the MCP server `superaligned mcp-bridge`; restart it after installation.",
         opts.harness
     )];
     if opts.harness == "claude-code" {
-        notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: bfm doctor and /mcp".into());
+        notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: superaligned doctor and /mcp".into());
     }
     let key = mcp_key(&opts.harness);
     let doc = nest(
@@ -405,7 +405,7 @@ mod tests {
         let doc = bfm_engine::core::toml_json::parse(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp_servers": {"bfm": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            serde_json::json!({"mcp_servers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
         );
     }
 
@@ -418,7 +418,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"bfm": {"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]}}}})
         );
 
         let claw = plan_of("openclaw");
@@ -428,7 +428,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&ct.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"bfm": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}}})
         );
     }
 
@@ -444,7 +444,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcpServers": {"bfm": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            serde_json::json!({"mcpServers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
         );
     }
 
@@ -470,7 +470,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(&snip).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             parsed,
-            serde_json::json!({"mcpServers": {"bfm": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            serde_json::json!({"mcpServers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
         );
     }
 }

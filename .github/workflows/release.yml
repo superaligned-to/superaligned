@@ -50,14 +50,18 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked -p bfm-cli --target "${{ matrix.triple }}"
 
-      - name: Smoke the built binary
-        run: target/${{ matrix.triple }}/release/bfm --help && target/${{ matrix.triple }}/release/bfm --version
+      - name: Smoke the built binaries
+        run: |
+          target/${{ matrix.triple }}/release/superaligned --help
+          target/${{ matrix.triple }}/release/superaligned --version
+          target/${{ matrix.triple }}/release/bfm --help
+          target/${{ matrix.triple }}/release/bfm --version
 
       - name: Archive
         run: |
           mkdir out
-          tar -czf out/bfm-${{ matrix.name }}.tar.gz -C target/${{ matrix.triple }}/release bfm
-          (cd out && (sha256sum bfm-${{ matrix.name }}.tar.gz 2>/dev/null || shasum -a 256 bfm-${{ matrix.name }}.tar.gz) > ${{ matrix.name }}.sha256)
+          tar -czf out/superaligned-${{ matrix.name }}.tar.gz -C target/${{ matrix.triple }}/release superaligned bfm
+          (cd out && (sha256sum superaligned-${{ matrix.name }}.tar.gz 2>/dev/null || shasum -a 256 superaligned-${{ matrix.name }}.tar.gz) > ${{ matrix.name }}.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

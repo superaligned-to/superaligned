@@ -61,13 +61,15 @@ export type ServerError =
   | Unavailable
   | Internal
 
-export type BfmError =
+export type SuperalignedError =
   | ServerError
   | ConfigError
   | TransportError
   | TimeoutError
   | CancelledError
   | DecodeError
+
+export type BfmError = SuperalignedError
 
 const byCode = (code: string, failure: Failure): ServerError | undefined => {
   switch (code) {

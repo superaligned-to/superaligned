@@ -1,7 +1,7 @@
 {
-  "name": "@superaligned/bfm",
+  "name": "@superaligned/sdk",
   "version": "0.2.0",
-  "description": "TypeScript client for the BFM HTTP API, built on Effect.",
+  "description": "TypeScript client for the Superaligned HTTP API, built on Effect.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -8,13 +8,15 @@ const TOKEN_PATTERN = /^[\x21-\x7e]+$/
 
 export const isValidToken = (value: string): boolean => TOKEN_PATTERN.test(value)
 
-export interface BfmOptions {
+export interface SuperalignedOptions {
   readonly baseUrl: string
   readonly bearer?: string
   readonly onBehalfOf?: string
   readonly timeoutMs?: number
   readonly fetch?: typeof globalThis.fetch
 }
+
+export type BfmOptions = SuperalignedOptions
 
 export interface RequestOptions {
   readonly timeoutMs?: number
@@ -32,7 +34,7 @@ export interface Settings {
 
 const fail = (message: string) => Effect.fail(new ConfigError({ message }))
 
-export const settingsOf = (opts: BfmOptions): Effect.Effect<Settings, ConfigError> => {
+export const settingsOf = (opts: SuperalignedOptions): Effect.Effect<Settings, ConfigError> => {
   const url = URL.parse(opts.baseUrl)
   if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
     return fail('baseUrl must be an http or https URL')

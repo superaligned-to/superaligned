@@ -1,11 +1,11 @@
-//! Write a memory and recall it for a prompt against a local BFM server.
+//! Write a memory and recall it for a prompt against a local Superaligned server.
 
 #![expect(clippy::print_stdout, reason = "an example prints its result")]
 
-use bfm::{ApplyBatch, BatchOp, BatchWrite, Client, Recall};
+use superaligned::{ApplyBatch, BatchOp, BatchWrite, Client, Recall};
 
 #[tokio::main]
-async fn main() -> Result<(), bfm::Error> {
+async fn main() -> Result<(), superaligned::Error> {
     let client = Client::builder("http://127.0.0.1:8787").build()?;
 
     client

@@ -7,8 +7,8 @@ from typing import Any
 from hypothesis import given
 from hypothesis import strategies as st
 
-import bfm
-from bfm._requests import RecallRequest, body
+import superaligned
+from superaligned._requests import RecallRequest, body
 
 GROUPS = ("recalls", "graphs")
 
@@ -30,8 +30,8 @@ def shape(method: Any) -> tuple[list[tuple[str, str, str]], str]:
 
 
 def test_the_sync_and_async_clients_expose_the_same_methods():
-    sync = bfm.Client("http://bfm.test")
-    asynchronous = bfm.AsyncClient("http://bfm.test")
+    sync = superaligned.Client("http://bfm.test")
+    asynchronous = superaligned.AsyncClient("http://bfm.test")
     left, right = public_methods(sync), public_methods(asynchronous)
     assert left.keys() == right.keys()
     for name in left:

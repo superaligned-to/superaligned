@@ -1,5 +1,5 @@
-use bfm::{Client, ErrorKind, Recall};
 use serde_json::json;
+use superaligned::{Client, ErrorKind, Recall};
 
 use crate::support::{Mock, Reply, client};
 

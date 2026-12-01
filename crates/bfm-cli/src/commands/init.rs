@@ -11,7 +11,8 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-const USAGE: &str = "usage: bfm init [--path <file>] [--force] [--docker] [--database-url <url>]";
+const USAGE: &str =
+    "usage: superaligned init [--path <file>] [--force] [--docker] [--database-url <url>]";
 
 const CONTAINER: &str = "bfm-postgres";
 const IMAGE: &str =
@@ -226,7 +227,7 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
     out.push(format!("wrote {target} (mode 600)"));
     match url {
         Ok(_) => out.push(
-            "next: edit bfm.toml if needed, then run `bfm service install` or `bfm serve`"
+            "next: edit bfm.toml if needed, then run `superaligned service install` or `superaligned serve`"
                 .to_owned(),
         ),
         Err(e) => {

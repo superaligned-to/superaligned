@@ -9,9 +9,9 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
 1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps the version,
    refreshes `Cargo.lock` and commits `chore(release): prepare X.Y.Z`.
 2. Generate the changelog with `git-cliff -o CHANGELOG.md`.
-3. Tag `vX.Y.Z`. GitHub Actions is disabled on the repository, so nothing runs
-   on the tag: build the static binaries with `cargo zigbuild`, assemble the
-   image from them, then publish the GitHub release and the image by hand.
+3. Tag `vX.Y.Z`. `.github/workflows/release.yml` builds and smokes `superaligned`
+   and `bfm`, uploads `superaligned-<target>.tar.gz` and `checksums.txt`, and
+   `.github/workflows/image.yml` builds and publishes the container image.
 
 ## Packages
 
@@ -24,9 +24,11 @@ tag prefix: `sdk-rs-v`, `sdk-ts-v` or `sdk-py-v`.
 3. Commit `chore(release): prepare <name> X.Y.Z`.
 4. Tag `<prefix>X.Y.Z`.
 
-| Package | Path        | Tag prefix |
-| ------- | ----------- | ---------- |
-| `bfm`   | `sdks/rust` | `sdk-rs-v` |
+| Package             | Path              | Tag prefix |
+| ------------------- | ----------------- | ---------- |
+| `superaligned`      | `sdks/rust`       | `sdk-rs-v` |
+| `@superaligned/sdk` | `sdks/typescript` | `sdk-ts-v` |
+| `superaligned`      | `sdks/python`     | `sdk-py-v` |
 
 ## Internal crates
 

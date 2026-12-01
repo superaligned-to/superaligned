@@ -1,11 +1,11 @@
-import { makeBfmClient, runPromise } from '@superaligned/bfm'
+import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 
-const bfm = await runPromise(
-  makeBfmClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+const client = await runPromise(
+  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 await runPromise(
-  bfm.graphs.apply('default', {
+  client.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
@@ -13,5 +13,5 @@ await runPromise(
   }),
 )
 
-const recall = await runPromise(bfm.recalls.run({ prompt: 'Which datastore do we use?' }))
+const recall = await runPromise(client.recalls.run({ prompt: 'Which datastore do we use?' }))
 console.log(recall.context)

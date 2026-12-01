@@ -6,11 +6,11 @@ use crate::sys::Sys;
 
 pub fn uninstall_usage() -> Vec<String> {
     vec![
-        format!("usage: bfm uninstall <{}> [--dry-run]", HARNESS_IDS.join("|")),
+        format!("usage: superaligned uninstall <{}> [--dry-run]", HARNESS_IDS.join("|")),
         String::new(),
         "  --dry-run             print what would be updated and change nothing".to_owned(),
         String::new(),
-        "Removes the BFM MCP server entry from the harness's configuration while preserving unrelated settings."
+        "Removes the Superaligned MCP server entry from the harness's configuration while preserving unrelated settings."
             .to_owned(),
     ]
 }

@@ -8,13 +8,13 @@ use crate::sys::Sys;
 
 pub fn usage() -> Vec<String> {
     [
-        "usage: bfm <command> [options]",
+        "usage: superaligned <command> [options]",
         "",
         "  init                 provision local PostgreSQL 18 and write ~/.bfm/bfm.toml (--path, --force, --docker, --database-url)",
         "  serve                run the server in the foreground",
         "  service <action>     manage launchd/systemd agent (install|uninstall|restart|status)",
-        "  install <harness>    register the bfm MCP server with an agent harness",
-        "  uninstall <harness>  remove the bfm MCP server from an agent harness",
+        "  install <harness>    register the Superaligned MCP server with an agent harness",
+        "  uninstall <harness>  remove the Superaligned MCP server from an agent harness",
         "  doctor               check config, storage, and MCP registration (--fix)",
         "  recall <prompt>      packed memory context for a prompt (--with-memories, --trace)",
         "  graph <action>       apply, search, query, traverse, and read a graph",
@@ -22,7 +22,7 @@ pub fn usage() -> Vec<String> {
         "  mcp-bridge           MCP over stdio for clients that launch a command",
         "",
         "  --config <path>      config file (default ./bfm.toml, ~/.bfm/bfm.toml)",
-        "  --version            print bfm version",
+        "  --version            print superaligned version",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -53,7 +53,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return CommandResult::ok(usage());
     }
     if command == "--version" {
-        return CommandResult::ok(vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
+        return CommandResult::ok(vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]);
     }
     if command == "init" {
         return init::run_init(&argv[1..], sys).await;
@@ -85,7 +85,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         Err(err) => {
             let mut e = vec![err.text().to_owned()];
             if !explicit {
-                e.push("Run `bfm init`, or pass --config <path>.".to_owned());
+                e.push("Run `superaligned init`, or pass --config <path>.".to_owned());
             }
             return CommandResult::fail(e);
         }
@@ -127,6 +127,9 @@ mod tests {
     async fn version_flag_prints_the_crate_version() {
         let res = main_fn(&["--version".to_owned()], &Sys::process()).await;
         assert_eq!(res.exit_code, 0);
-        assert_eq!(res.out, vec![format!("bfm {}", env!("CARGO_PKG_VERSION"))]);
+        assert_eq!(
+            res.out,
+            vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]
+        );
     }
 }

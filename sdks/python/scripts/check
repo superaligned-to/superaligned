@@ -12,8 +12,14 @@ for arg in "$@"; do
 done
 
 if [ "$live" = 1 ]; then
-  bin="${BFM_LIVE_BIN:-../../target/debug/bfm}"
-  [ -x "$bin" ] || { echo "no bfm binary at $bin: run cargo build -p bfm-cli --bin bfm or set BFM_LIVE_BIN" >&2; exit 1; }
+  if [ -n "${BFM_LIVE_BIN:-}" ]; then
+    bin="$BFM_LIVE_BIN"
+  elif [ -x "../../target/debug/superaligned" ]; then
+    bin="../../target/debug/superaligned"
+  else
+    bin="../../target/debug/bfm"
+  fi
+  [ -x "$bin" ] || { echo "no superaligned binary at $bin: run cargo build -p bfm-cli --bin superaligned or set BFM_LIVE_BIN" >&2; exit 1; }
   export BFM_LIVE_BIN="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
   [ -n "${BFM_LIVE_DATABASE_URL:-}" ] || { echo "set BFM_LIVE_DATABASE_URL to a PostgreSQL database for the live lane" >&2; exit 1; }
 fi
@@ -23,7 +29,7 @@ uv run ruff check
 uv run ruff format --check
 uv run python scripts/unasync.py --check
 uv run pyright
-uv run pytest tests src/bfm
+uv run pytest tests src/superaligned
 
 rm -rf dist
 uv build
@@ -35,5 +41,5 @@ uv venv --quiet "$env_dir/venv"
 uv pip install --quiet --python "$env_dir/venv/bin/python" "$wheel" pytest hypothesis jsonschema ruff
 "$env_dir/venv/bin/python" scripts/verify_wheel.py
 (cd "$env_dir" && cp -R "$OLDPWD/tests" "$OLDPWD/contracts" "$OLDPWD/examples" "$OLDPWD/scripts" "$OLDPWD/README.md" "$OLDPWD/pyproject.toml" . \
-  && mkdir -p src/bfm && cp "$OLDPWD"/src/bfm/*.py src/bfm/ \
+  && mkdir -p src/superaligned && cp "$OLDPWD"/src/superaligned/*.py src/superaligned/ \
   && "$env_dir/venv/bin/python" -m pytest tests -q -p no:cacheprovider)

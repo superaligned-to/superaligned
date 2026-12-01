@@ -1,6 +1,6 @@
 # Self-hosting
 
-BFM self-hosts as the `bfm-server` Docker image (the graph engine) plus a PostgreSQL database. The image holds no embedded database and runs as a single engine replica.
+Superaligned self-hosts as the `bfm-server` Docker image (the graph engine) plus a PostgreSQL database. The image holds no embedded database and runs as a single engine replica.
 
 ## Quickstart
 
@@ -49,7 +49,7 @@ Stop the stack with `docker compose down`; add `-v` to delete the database volum
 
 The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a valid bearer token return `401` (`unauthenticated`); `/healthz` and `/readyz` need no token.
 
-`BFM_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `bfm serve` with a `bfm.toml` config file; see [configuration.md](configuration.md#authentication).
+`BFM_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `superaligned serve` with a `bfm.toml` config file; see [configuration.md](configuration.md#authentication).
 
 `BFM_AUTH_MODE=none` admits every caller as an administrator and is accepted on loopback `BFM_LISTEN_ADDRESS` only (refused while `BFM_ADMIN_TOKEN` is set).
 

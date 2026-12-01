@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use bfm::{Client, ErrorKind};
 use serde_json::json;
+use superaligned::{Client, ErrorKind};
 
 use crate::support::{Mock, Reply, client};
 

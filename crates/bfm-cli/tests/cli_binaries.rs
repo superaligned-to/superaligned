@@ -1,0 +1,398 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use bfm_cli::harness::HARNESS_IDS;
+use bfm_cli::harness::plan::mcp_config_path_in;
+use bfm_engine::core::compat::env_of;
+use serde_json::Value;
+
+struct TempHome {
+    root: PathBuf,
+}
+
+impl TempHome {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "sa-cli-bin-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir {}: {e}", root.display()));
+        Self { root }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    fn codex_home(&self) -> PathBuf {
+        self.root.join("codex-home")
+    }
+
+    fn xdg_config_home(&self) -> PathBuf {
+        self.root.join("xdg-config")
+    }
+
+    fn appdata(&self) -> PathBuf {
+        self.root.join("appdata")
+    }
+
+    fn cwd(&self) -> PathBuf {
+        self.root.join("cwd")
+    }
+
+    fn prepare(&self) {
+        for d in [
+            self.home(),
+            self.codex_home(),
+            self.xdg_config_home(),
+            self.appdata(),
+            self.cwd(),
+        ] {
+            fs::create_dir_all(&d).unwrap_or_else(|e| panic!("mkdir {}: {e}", d.display()));
+        }
+    }
+
+    fn run(&self, bin: &str, args: &[&str]) -> Output {
+        self.prepare();
+        let mut cmd = Command::new(bin);
+        cmd.args(args)
+            .current_dir(self.cwd())
+            .env("HOME", self.home())
+            .env("CODEX_HOME", self.codex_home())
+            .env("XDG_CONFIG_HOME", self.xdg_config_home())
+            .env("APPDATA", self.appdata())
+            .env("BFM_NO_PROMPT", "1")
+            .env_remove("BFM_URL")
+            .env_remove("BFM_TOKEN")
+            .env_remove("BFM_CONFIG")
+            .env_remove("BFM_HARNESS_CONFIG");
+        cmd.output()
+            .unwrap_or_else(|e| panic!("spawn {bin} {args:?}: {e}"))
+    }
+
+    fn env_map(&self) -> bfm_engine::core::compat::Env {
+        let codex = self.codex_home().to_string_lossy().into_owned();
+        let xdg = self.xdg_config_home().to_string_lossy().into_owned();
+        let app = self.appdata().to_string_lossy().into_owned();
+        env_of([
+            ("CODEX_HOME", codex.as_str()),
+            ("XDG_CONFIG_HOME", xdg.as_str()),
+            ("APPDATA", app.as_str()),
+        ])
+    }
+
+    fn config_path(&self, harness: &str) -> PathBuf {
+        PathBuf::from(mcp_config_path_in(
+            harness,
+            &self.home().to_string_lossy(),
+            &self.env_map(),
+        ))
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn stdout_str(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr_str(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
+    let t = TempHome::new("help");
+    let expected_ver = format!("superaligned {}\n", env!("CARGO_PKG_VERSION"));
+    for bin in [
+        env!("CARGO_BIN_EXE_superaligned"),
+        env!("CARGO_BIN_EXE_bfm"),
+    ] {
+        let ver = t.run(bin, &["--version"]);
+        assert!(ver.status.success(), "{bin}: {}", stderr_str(&ver));
+        assert_eq!(stdout_str(&ver), expected_ver);
+
+        let help = t.run(bin, &["--help"]);
+        assert!(help.status.success(), "{bin}: {}", stderr_str(&help));
+        let help_text = stdout_str(&help);
+        assert!(
+            help_text.contains("usage: superaligned <command> [options]"),
+            "{help_text}"
+        );
+    }
+}
+
+fn assert_single_superaligned_entry(harness: &str, raw: &str) {
+    if harness == "codex" {
+        let doc = bfm_engine::core::toml_json::parse(raw)
+            .unwrap_or_else(|e| panic!("codex TOML parse: {e}\n{raw}"));
+        let servers = doc["mcp_servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("no mcp_servers in {raw}"));
+        assert_eq!(servers.len(), 1, "codex servers: {servers:?}");
+        let entry = &servers["superaligned"];
+        assert_eq!(entry["args"], serde_json::json!(["mcp-bridge"]));
+        let cmd = entry["command"].as_str().unwrap_or_default();
+        assert!(!cmd.is_empty(), "{entry}");
+        return;
+    }
+
+    let doc: Value =
+        serde_json::from_str(raw).unwrap_or_else(|e| panic!("{harness} JSON parse: {e}\n{raw}"));
+    let servers = match harness {
+        "opencode" | "openclaw" => doc["mcp"]["servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{harness} missing mcp.servers: {raw}")),
+        _ => doc["mcpServers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{harness} missing mcpServers: {raw}")),
+    };
+    assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
+    let entry = servers
+        .get("superaligned")
+        .unwrap_or_else(|| panic!("{harness} missing superaligned key: {raw}"));
+    if harness == "opencode" {
+        assert_eq!(entry["type"], "local");
+        let cmd = entry["command"]
+            .as_array()
+            .unwrap_or_else(|| panic!("opencode command not array: {entry}"));
+        assert_eq!(cmd.len(), 2);
+        assert_eq!(cmd[1], "mcp-bridge");
+    } else {
+        assert_eq!(entry["args"], serde_json::json!(["mcp-bridge"]));
+    }
+}
+
+#[test]
+fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_seven_harnesses() {
+    let t = TempHome::new("all7");
+    let sa = env!("CARGO_BIN_EXE_superaligned");
+    let bfm = env!("CARGO_BIN_EXE_bfm");
+    let token = "tok_m6_isolated_secret";
+
+    assert_eq!(HARNESS_IDS.len(), 7);
+    for (idx, &h) in HARNESS_IDS.iter().enumerate() {
+        let mut args = vec!["install", h, "--url", "http://127.0.0.1:8787"];
+        if idx == 0 {
+            args.extend(["--token", token]);
+        }
+        let out = t.run(sa, &args);
+        assert!(out.status.success(), "{h}: {}", stderr_str(&out));
+        assert!(!stdout_str(&out).contains(token));
+        assert!(!stderr_str(&out).contains(token));
+
+        let path = t.config_path(h);
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_single_superaligned_entry(h, &raw);
+    }
+
+    let settings_path = t.home().join(".bfm").join("harness.toml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&settings_path)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let settings_before = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(settings_before.contains("http://127.0.0.1:8787"));
+    assert!(settings_before.contains(token));
+
+    // Reinstall via both `superaligned` and `bfm` without `--token`
+    for &h in &HARNESS_IDS {
+        let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        assert!(r1.status.success(), "{h}: {}", stderr_str(&r1));
+        let r2 = t.run(bfm, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        assert!(r2.status.success(), "{h}: {}", stderr_str(&r2));
+
+        let path = t.config_path(h);
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_single_superaligned_entry(h, &raw);
+    }
+    let settings_after = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        settings_after.contains(token),
+        "reinstall dropped token: {settings_after}"
+    );
+
+    for bin in [sa, bfm] {
+        let doc = t.run(bin, &["doctor"]);
+        assert!(doc.status.success(), "{bin}: {}", stderr_str(&doc));
+        let text = stdout_str(&doc);
+        for &h in &HARNESS_IDS {
+            assert!(
+                text.contains(&format!("mcp server ({h}): superaligned in ")),
+                "{bin} missing {h}: {text}"
+            );
+        }
+    }
+
+    for (idx, &h) in HARNESS_IDS.iter().enumerate() {
+        let bin = if idx % 2 == 0 { sa } else { bfm };
+        let off = t.run(bin, &["uninstall", h]);
+        assert!(off.status.success(), "{h}: {}", stderr_str(&off));
+    }
+
+    let doc_after = t.run(sa, &["doctor"]);
+    assert!(!doc_after.status.success());
+    assert!(
+        stderr_str(&doc_after).contains("Run: superaligned install claude-code"),
+        "{}",
+        stderr_str(&doc_after)
+    );
+}
+
+#[test]
+fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_preserved() {
+    let t = TempHome::new("legacy");
+    let sa = env!("CARGO_BIN_EXE_superaligned");
+    let bfm = env!("CARGO_BIN_EXE_bfm");
+    t.prepare();
+
+    let claude_path = t.config_path("claude-code");
+    fs::write(
+        &claude_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "bfm": {"type": "stdio", "command": "/opt/bin/bfm", "args": ["mcp-bridge"]},
+                "memory": {"type": "stdio", "command": "/opt/bin/memory", "args": ["mcp-bridge"]},
+                "other": {"command": "/usr/bin/other", "args": ["mcp"]}
+            }
+        }))
+        .unwrap_or_default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let codex_path = t.config_path("codex");
+    fs::write(
+        &codex_path,
+        "# user comment\nmodel = \"o3\"\n\n[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n\n[mcp_servers.memory]\ncommand = \"/opt/bin/memory\"\nargs = [\"mcp-bridge\"]\n\n[mcp_servers.other]\ncommand = \"/usr/bin/other\"\nargs = [\"serve\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let cursor_path = t.config_path("cursor");
+    if let Some(parent) = Path::new(&cursor_path).parent() {
+        fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::write(
+        &cursor_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "superaligned": {"command": "/usr/bin/foreign-sa", "args": ["serve"]},
+                "bfm": {"type": "stdio", "command": "/opt/bin/bfm", "args": ["mcp-bridge"]}
+            }
+        }))
+        .unwrap_or_default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    // Doctor recognizes legacy entries before migration.
+    let doc_before = t.run(sa, &["doctor"]);
+    assert!(doc_before.status.success(), "{}", stderr_str(&doc_before));
+    let out_before = stdout_str(&doc_before);
+    assert!(
+        out_before.contains("mcp server (claude-code):"),
+        "{out_before}"
+    );
+    assert!(out_before.contains("bfm"), "{out_before}");
+    assert!(out_before.contains("memory"), "{out_before}");
+    assert!(out_before.contains("mcp server (codex):"), "{out_before}");
+    assert!(
+        out_before.contains("mcp server (cursor): bfm"),
+        "{out_before}"
+    );
+
+    // Reinstall migrates legacy keys cleanly with zero duplicates and preserves foreign collisions.
+    for h in ["claude-code", "codex", "cursor"] {
+        let res = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        assert!(res.status.success(), "{h}: {}", stderr_str(&res));
+    }
+
+    let claude_after: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_path).unwrap_or_default())
+            .unwrap_or_default();
+    let claude_servers = claude_after["mcpServers"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no claude servers: {claude_after}"));
+    assert_eq!(claude_servers.len(), 2, "{claude_servers:?}");
+    assert!(claude_servers.contains_key("superaligned"));
+    assert!(claude_servers.contains_key("other"));
+    assert!(!claude_servers.contains_key("bfm"));
+    assert!(!claude_servers.contains_key("memory"));
+
+    let codex_raw_after = fs::read_to_string(&codex_path).unwrap_or_default();
+    assert!(codex_raw_after.starts_with("# user comment\n"));
+    let codex_after =
+        bfm_engine::core::toml_json::parse(&codex_raw_after).unwrap_or_else(|e| panic!("{e}"));
+    let codex_servers = codex_after["mcp_servers"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no codex servers: {codex_raw_after}"));
+    assert_eq!(codex_servers.len(), 2, "{codex_servers:?}");
+    assert!(codex_servers.contains_key("superaligned"));
+    assert!(codex_servers.contains_key("other"));
+    assert!(!codex_servers.contains_key("bfm"));
+    assert!(!codex_servers.contains_key("memory"));
+
+    let cursor_after: Value =
+        serde_json::from_str(&fs::read_to_string(&cursor_path).unwrap_or_default())
+            .unwrap_or_default();
+    let cursor_servers = cursor_after["mcpServers"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no cursor servers: {cursor_after}"));
+    assert_eq!(cursor_servers.len(), 2, "{cursor_servers:?}");
+    assert_eq!(
+        cursor_servers["superaligned"]["command"],
+        "/usr/bin/foreign-sa"
+    );
+    assert!(cursor_servers.contains_key("superaligned-local"));
+    assert!(!cursor_servers.contains_key("bfm"));
+
+    // Uninstall removes only owned entries, leaving unrelated & foreign entries intact.
+    for h in ["claude-code", "codex", "cursor"] {
+        let off = t.run(bfm, &["uninstall", h]);
+        assert!(off.status.success(), "{h}: {}", stderr_str(&off));
+    }
+
+    let claude_uninst: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_path).unwrap_or_default())
+            .unwrap_or_default();
+    assert_eq!(
+        claude_uninst["mcpServers"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["other".to_owned()])
+    );
+
+    let codex_uninst =
+        bfm_engine::core::toml_json::parse(&fs::read_to_string(&codex_path).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        codex_uninst["mcp_servers"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["other".to_owned()])
+    );
+
+    let cursor_uninst: Value =
+        serde_json::from_str(&fs::read_to_string(&cursor_path).unwrap_or_default())
+            .unwrap_or_default();
+    assert_eq!(
+        cursor_uninst["mcpServers"]
+            .as_object()
+            .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["superaligned".to_owned()])
+    );
+    assert_eq!(
+        cursor_uninst["mcpServers"]["superaligned"]["command"],
+        "/usr/bin/foreign-sa"
+    );
+}

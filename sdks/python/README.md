@@ -1,25 +1,25 @@
-# bfm
+# superaligned
 
-Python client for [BFM](https://github.com/superaligned-to/bfm), the Blazingly Fast Memory server. It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a BFM server over HTTP.
+Python client for [Superaligned](https://github.com/superaligned-to/bfm). It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a Superaligned server over HTTP.
 
 The client has a synchronous `Client` and an asynchronous `AsyncClient` with the same methods. It depends on `httpx` and `pydantic` and nothing else.
 
 ## Install
 
-The package is not published yet. Install it from a checkout of the BFM repository:
+The package is not published yet. Install it from a checkout of the repository:
 
 ```sh
 pip install ./sdks/python
 ```
 
-You need a running BFM server. Start a local one with `bfm serve`; it listens on `http://127.0.0.1:8787`.
+You need a running Superaligned server. Start a local one with `superaligned serve`; it listens on `http://127.0.0.1:8787`.
 
 ## Recall
 
 Write a fact, then recall it with a prompt:
 
 ```python
-from bfm import Client
+from superaligned import Client
 
 with Client("http://127.0.0.1:8787") as client:
     client.graphs.apply(
@@ -48,7 +48,7 @@ The same call in asyncio code:
 ```python
 import asyncio
 
-from bfm import AsyncClient
+from superaligned import AsyncClient
 
 
 async def main() -> None:
@@ -83,10 +83,10 @@ asyncio.run(main())
 
 ## Errors
 
-Every error is a `BfmError`. The server's own text is on `error.message`; `str(error)` holds only the kind, the status and the route, so it is safe to log.
+Every error is a `SuperalignedError` (with `BfmError` as a compatibility alias). The server's own text is on `error.message`; `str(error)` holds only the kind, the status and the route, so it is safe to log.
 
 ```python
-from bfm import Client, NotFoundError, RateLimitedError
+from superaligned import Client, NotFoundError, RateLimitedError
 
 with Client("http://127.0.0.1:8787") as client:
     try:
@@ -105,7 +105,7 @@ with Client("http://127.0.0.1:8787") as client:
 | `TooLargeError` | The request is over 1,000,000 bytes, or the server refused its size |
 | `RateLimitedError` | The server asked you to slow down; read `retry_after` |
 | `UnavailableError`, `InternalError` | The server cannot serve the call |
-| `TransportError`, `BfmTimeoutError` | No usable response; `request_sent` says whether the request left |
+| `TransportError`, `SuperalignedTimeoutError` | No usable response; `request_sent` says whether the request left |
 | `DecodeError` | The response did not match its model |
 | `ConfigError` | The client was configured with an invalid value |
 
@@ -113,7 +113,7 @@ The client makes one request per call. It does not retry, follow redirects or lo
 
 ## Versions
 
-This release matches the BFM HTTP API recorded in `contracts/bfm.json`. It covers the routes in the table above.
+This release matches the HTTP API recorded in `contracts/bfm.json`. It covers the routes in the table above.
 
 ## License
 

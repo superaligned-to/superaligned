@@ -1,12 +1,18 @@
 # SDKs
 
-Clients for the BFM HTTP API. Each one is an independent project with its own toolchain, lockfile, checks and version. The Rust SDK is published on crates.io as `bfm`; the other two are not published yet.
+Clients for the Superaligned HTTP API. Each one is an independent project with its own toolchain, lockfile, checks and version.
 
-| SDK        | Directory         | Package                | Checks                                |
-| ---------- | ----------------- | ---------------------- | ----------------------------------- |
-| TypeScript | `sdks/typescript` | `@superaligned/bfm` | `pnpm run check`                    |
-| Rust       | `sdks/rust`       | crate `bfm`            | `scripts/check`                     |
-| Python     | `sdks/python`     | `bfm`                  | `scripts/check` (`--live` for live) |
+| SDK        | Directory         | Package            | Checks                                |
+| ---------- | ----------------- | ------------------ | ------------------------------------- |
+| TypeScript | `sdks/typescript` | `@superaligned/sdk` | `pnpm run check`                      |
+| Rust       | `sdks/rust`       | crate `superaligned` | `scripts/check`                      |
+| Python     | `sdks/python`     | `superaligned`     | `scripts/check` (`--live` for live)   |
+
+Registry availability (verified read-only; no `END-3871` registry publishing performed):
+
+- **crates.io**: `superaligned` and `superaligned-sdk` are available (`404`); `bfm@0.2.0` remains published as the legacy crate.
+- **npm**: `@superaligned/sdk` is available (`404`) under the `@superaligned` organization (alongside `@superaligned/baton` and `@superaligned/aclp`).
+- **PyPI**: `superaligned` and `superaligned-sdk` are available (`404`).
 
 Run the checks from the SDK's own directory. Side-by-side examples are in [docs/sdks.md](../docs/sdks.md); each SDK's README has the full guide.
 
@@ -14,8 +20,8 @@ Run the checks from the SDK's own directory. Side-by-side examples are in [docs/
 
 - **Independent projects.** The Rust SDK is not a member of the root Cargo workspace (its manifest has an empty `[workspace]`), so the crate and dependency ceilings and the server build are untouched. The TypeScript SDK has its own `pnpm-workspace.yaml`, so `pnpm install` at the root never sees it and its lockfile stays separate. The Python SDK is a `uv` project. Each toolchain moves on its own schedule.
 - **Independent versions.** Each SDK uses semver and its own release tag: `sdk-ts-vX.Y.Z`, `sdk-rs-vX.Y.Z`, `sdk-py-vX.Y.Z`. Every release names the server versions it supports in its README. All three are `0.x` while the API is young, so a minor release may change them.
-- **One contract.** `docs/openapi.json` is the single source of truth. It is generated from the server's route table (`bfm openapi --write docs/openapi.json`). `scripts/sync-sdk-contracts.mjs` copies it into `sdks/*/contracts/openapi.json` and writes `sdks/*/contracts/bfm.json` (source, file, commit, hash). The repository checks run `node scripts/sync-sdk-contracts.mjs --check` and fails when a copy differs, so a spec change cannot land without the SDKs being re-synced. Each SDK's contract tests then fail until every changed route has a method.
-- **Live tests use this tree's server.** Build the binary once with `cargo build -p bfm-cli --bin bfm` and point `BFM_LIVE_BIN` at it, and `BFM_LIVE_DATABASE_URL` at a PostgreSQL database. The live lane starts the server on a schema of its own in that database and a random port, and is skipped when either variable is unset.
+- **One contract.** `docs/openapi.json` is the single source of truth. It is generated from the server's route table (`bfm_engine::server::openapi::render()`). `scripts/sync-sdk-contracts.mjs` copies it into `sdks/*/contracts/openapi.json` and writes `sdks/*/contracts/bfm.json` (source, file, commit, hash). The repository checks run `node scripts/sync-sdk-contracts.mjs --check` and fails when a copy differs, so a spec change cannot land without the SDKs being re-synced. Each SDK's contract tests then fail until every changed route has a method.
+- **Live tests use this tree's server.** Build the binary once with `cargo build -p bfm-cli --bin superaligned` and point `BFM_LIVE_BIN` at it, and `BFM_LIVE_DATABASE_URL` at a PostgreSQL database. The live lane starts the server on a schema of its own in that database and a random port, and is skipped when either variable is unset.
 
 ## CI
 

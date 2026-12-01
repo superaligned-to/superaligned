@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import importlib.resources
 
-import bfm
+import superaligned
 
 
 def main() -> None:
-    missing = [name for name in bfm.__all__ if not hasattr(bfm, name)]
+    missing = [name for name in superaligned.__all__ if not hasattr(superaligned, name)]
     if missing:
         raise SystemExit(f"names in __all__ that do not import: {missing}")
-    if not importlib.resources.files("bfm").joinpath("py.typed").is_file():
+    if not importlib.resources.files("superaligned").joinpath("py.typed").is_file():
         raise SystemExit("py.typed is missing from the wheel")
-    print(f"ok: {len(bfm.__all__)} public names import and py.typed ships")
+    print(f"ok: {len(superaligned.__all__)} public names import and py.typed ships")
 
 
 if __name__ == "__main__":

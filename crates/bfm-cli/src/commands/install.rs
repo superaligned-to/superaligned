@@ -12,14 +12,14 @@ use crate::sys::Sys;
 
 pub fn install_usage() -> Vec<String> {
     vec![
-        format!("usage: bfm install <{}> [options]", HARNESS_IDS.join("|")),
+        format!("usage: superaligned install <{}> [options]", HARNESS_IDS.join("|")),
         String::new(),
         "  --url <url>             local service base URL".to_owned(),
         "  --token <token>         bearer token for authenticated servers".to_owned(),
         "  --settings-file <path>  settings path for the harness login".to_owned(),
         "  --dry-run               print what would be written and change nothing".to_owned(),
         String::new(),
-        "Registers `bfm mcp-bridge` as the harness's `bfm` MCP server. Settings paths must be absolute."
+        "Registers `superaligned mcp-bridge` as the harness's `superaligned` MCP server. Settings paths must be absolute."
             .to_owned(),
     ]
 }
@@ -114,7 +114,7 @@ fn install_inner(
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
     let (head, written): (String, Vec<String>) = if dry {
         (
-            format!("would connect {} to BFM:", plan.harness),
+            format!("would connect {} to Superaligned:", plan.harness),
             plan.targets
                 .iter()
                 .map(|t| format!("{} ({:o}, {})", t.path, t.mode, t.merge.as_str()))
@@ -122,7 +122,10 @@ fn install_inner(
         )
     } else {
         let res = apply(&plan).map_err(|e| e.0)?;
-        (format!("connected {} to BFM:", plan.harness), res.written)
+        (
+            format!("connected {} to Superaligned:", plan.harness),
+            res.written,
+        )
     };
     let mut out = vec![head];
     out.extend(written.iter().map(|p| format!("  {p}")));

@@ -101,7 +101,7 @@ jobs:
 
       - name: Build the server once
         working-directory: .
-        run: cargo build --locked -p bfm-cli --bin bfm
+        run: cargo build --locked -p bfm-cli --bin superaligned
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -117,6 +117,6 @@ jobs:
       - name: Run the live lane
         env:
           UV_PYTHON: "3.13"
-          BFM_LIVE_BIN: ${{ github.workspace }}/target/debug/bfm
+          BFM_LIVE_BIN: ${{ github.workspace }}/target/debug/superaligned
           BFM_LIVE_DATABASE_URL: postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
         run: scripts/check --live

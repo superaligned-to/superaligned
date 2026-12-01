@@ -16,9 +16,9 @@
     "rewriteRelativeImportExtensions": true,
     "noEmit": true,
     "paths": {
-      "@superaligned/bfm": ["./src/index.ts"],
-      "@superaligned/bfm/schemas": ["./src/schemas/index.ts"],
-      "@superaligned/bfm/errors": ["./src/errors.ts"]
+      "@superaligned/sdk": ["./src/index.ts"],
+      "@superaligned/sdk/schemas": ["./src/schemas/index.ts"],
+      "@superaligned/sdk/errors": ["./src/errors.ts"]
     }
   },
   "include": ["src", "test", "examples", "vitest.config.ts"]

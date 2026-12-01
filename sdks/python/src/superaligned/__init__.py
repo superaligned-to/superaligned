@@ -1,9 +1,9 @@
-"""Python client for the BFM (Blazingly Fast Memory) HTTP API.
+"""Python client for the Superaligned HTTP API.
 
 Both clients take the server's address and expose the same resource groups.
 
->>> import bfm
->>> sorted(name for name in bfm.__all__ if name.endswith("Client"))
+>>> import superaligned
+>>> sorted(name for name in superaligned.__all__ if name.endswith("Client"))
 ['AsyncClient', 'Client']
 """
 
@@ -23,6 +23,8 @@ from ._errors import (
     InvalidRequestError,
     NotFoundError,
     RateLimitedError,
+    SuperalignedError,
+    SuperalignedTimeoutError,
     TooLargeError,
     TransportError,
     UnauthenticatedError,
@@ -101,6 +103,8 @@ __all__ = [
     "RecallTrace",
     "RecalledMemory",
     "ScoredId",
+    "SuperalignedError",
+    "SuperalignedTimeoutError",
     "TooLargeError",
     "TransportError",
     "UnauthenticatedError",

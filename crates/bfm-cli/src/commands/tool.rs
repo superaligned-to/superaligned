@@ -151,9 +151,12 @@ fn args_of(
     };
     if pos.len() > slots.len() {
         return Err(match slots.len() {
-            0 => format!("bfm {} takes no positional argument", command(tool)),
+            0 => format!(
+                "superaligned {} takes no positional argument",
+                command(tool)
+            ),
             _ => format!(
-                "bfm {} takes at most <{}> as positional arguments",
+                "superaligned {} takes at most <{}> as positional arguments",
                 command(tool),
                 slots.join("> <")
             ),
@@ -179,7 +182,7 @@ fn args_of(
         .collect();
     if !missing.is_empty() {
         return Err(format!(
-            "bfm {} needs {}; see bfm {} --help",
+            "superaligned {} needs {}; see superaligned {} --help",
             command(tool),
             missing.join(", "),
             command(tool)
@@ -195,7 +198,7 @@ fn row(left: &str, right: &str) -> String {
 fn help(tool: &Value) -> Vec<String> {
     let pos: String = slots(tool).iter().map(|s| format!(" <{s}>")).collect();
     let mut out = vec![
-        format!("usage: bfm {}{pos} [options]", command(tool)),
+        format!("usage: superaligned {}{pos} [options]", command(tool)),
         String::new(),
         text_at(tool, "description").to_owned(),
         String::new(),
@@ -236,9 +239,9 @@ fn help(tool: &Value) -> Vec<String> {
 
 fn list() -> Vec<String> {
     let mut out = vec![
-        "usage: bfm <command> [arguments] [options]".to_owned(),
+        "usage: superaligned <command> [arguments] [options]".to_owned(),
         String::new(),
-        "Each command calls one tool on the running server and prints its JSON result, the same tools and results MCP clients get. `bfm <command> --help` lists its arguments.".to_owned(),
+        "Each command calls one tool on the running server and prints its JSON result, the same tools and results MCP clients get. `superaligned <command> --help` lists its arguments.".to_owned(),
         String::new(),
     ];
     for t in tools() {
@@ -294,7 +297,7 @@ async fn call(
         Ok(r) => r,
         Err(e) => {
             return CommandResult::fail(vec![format!(
-                "{base}: {}; is `bfm serve` running there?",
+                "{base}: {}; is `superaligned serve` running there?",
                 failure_text(&e)
             )]);
         }
@@ -333,7 +336,7 @@ async fn run_tool(tool: &Value, pos: &[String], flags: &[String], sys: &Sys) -> 
     }
     let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
     let bare: Vec<&str> = bare.iter().map(String::as_str).collect();
-    let hint = || format!("see bfm {} --help", command(tool));
+    let hint = || format!("see superaligned {} --help", command(tool));
     let parsed = match parse_long(flags, &valued, &bare) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
@@ -515,7 +518,7 @@ mod tests {
     fn help_and_the_listing_come_from_the_tool_table() {
         let text = help(tool("recall_run")).join("\n");
         assert!(
-            text.starts_with("usage: bfm recall <prompt> [options]"),
+            text.starts_with("usage: superaligned recall <prompt> [options]"),
             "{text}"
         );
         assert!(text.contains("--with-memories"), "{text}");

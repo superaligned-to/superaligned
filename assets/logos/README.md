@@ -1,6 +1,6 @@
 # Logos
 
-`works-with-dark.svg` and `works-with-light.svg` list the agent hosts BFM connects to. The README picks one by color scheme. Each strip is one composite SVG with the text outlined, so it looks the same everywhere.
+`works-with-dark.svg` and `works-with-light.svg` list the agent hosts Superaligned connects to. The README picks one by color scheme. Each strip is one composite SVG with the text outlined, so it looks the same everywhere.
 
 ## Sources
 
@@ -46,4 +46,4 @@ Claude (`#D97757`, 3.12 on light), Amp (`#F34E3F`, 3.52) and the other Devin col
 
 Marks are scaled to fit a 28 px square and centered on the row's center line by their drawn shape, so every logo center sits within 0.001 px of the line. Names use one baseline per row, set from the cap height of the font.
 
-All names and marks belong to their owners. Their use here only says that BFM works with them and does not imply endorsement.
+All names and marks belong to their owners. Their use here only says that Superaligned works with them and does not imply endorsement.

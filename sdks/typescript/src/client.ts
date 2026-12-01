@@ -1,17 +1,21 @@
 import { Effect } from 'effect'
-import { type BfmOptions, settingsOf } from './config.ts'
+import { type SuperalignedOptions, settingsOf } from './config.ts'
 import type { ConfigError } from './errors.ts'
 import { graphs } from './groups/graphs.ts'
 import { health } from './groups/health.ts'
 import { recalls } from './groups/recalls.ts'
 
-export interface BfmClient {
+export interface SuperalignedClient {
   readonly health: ReturnType<typeof health>
   readonly recalls: ReturnType<typeof recalls>
   readonly graphs: ReturnType<typeof graphs>
 }
 
-export const makeBfmClient = (opts: BfmOptions): Effect.Effect<BfmClient, ConfigError> =>
+export type BfmClient = SuperalignedClient
+
+export const makeSuperalignedClient = (
+  opts: SuperalignedOptions,
+): Effect.Effect<SuperalignedClient, ConfigError> =>
   settingsOf(opts).pipe(
     Effect.map((settings) => ({
       health: health(settings),
@@ -19,3 +23,5 @@ export const makeBfmClient = (opts: BfmOptions): Effect.Effect<BfmClient, Config
       graphs: graphs(settings),
     })),
   )
+
+export const makeBfmClient = makeSuperalignedClient

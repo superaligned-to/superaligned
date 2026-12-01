@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PKG = Path(__file__).resolve().parent.parent / "src" / "bfm"
+PKG = Path(__file__).resolve().parent.parent / "src" / "superaligned"
 
 PAIRS = {
     "_resources_async.py": "_resources_sync.py",

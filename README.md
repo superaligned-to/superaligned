@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="BFM: Blazingly Fast Memory" src="assets/banner-light.png" width="100%">
+    <img alt="Superaligned: deterministic, bitemporal knowledge graph engine" src="assets/banner-light.png" width="100%">
   </picture>
 </p>
 
@@ -33,9 +33,9 @@
 
 ## Two parts
 
-BFM is deterministic graph storage and retrieval; model-driven extraction is an API client:
+Superaligned is deterministic graph storage and retrieval; model-driven extraction is an API client:
 
-1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (`bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic apply batches, and executes retrieval and traversal. Never calls an LLM or embedding model. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
+1. **Engine (`superaligned` / `bfm` compat alias / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (`superaligned init` provisions local PostgreSQL 18 by default without Docker; pass `--docker` for a container or `--database-url <url>` for an external server). Serves HTTP and MCP, manages isolated named graphs, runs atomic apply batches, and executes retrieval and traversal. Never calls an LLM or embedding model. Embeddable in-process as a Rust library (`bfm-engine`).
 2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON definitions through `/v1/graphs/{graph}/ontology`.
 
 Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the reference extractor: a separate program on the public API that reads agent activity and writes through `/v1/graphs/{graph}/apply`.
@@ -45,8 +45,8 @@ Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the refere
 - **Isolated named graphs.** `default` is created automatically, and `/v1/graphs` creates or drops additional graphs. Each graph has its own PostgreSQL schema, revision counter, ontology, and per-graph token scopes.
 - **Atomic apply batches.** `POST /v1/graphs/{graph}/apply` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node across all versions.
 - **Bitemporal history.** Every mutation advances the graph `revision` (transaction time) and records `valid_at` / `invalid_at` (valid time). Reads, search, queries, and traversal accept `revision` and `as_of`.
-- **Retrieval and graph primitives.** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall (`POST /v1/recalls`).
-- **Model-free operation.** BFM makes zero external model calls while serving every graph, search, query, traversal, and recall endpoint.
+- **Retrieval and graph primitives.** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall (`POST /v1/recalls` and `POST /v1/graphs/{graph}/recalls`).
+- **Model-free operation.** Superaligned makes zero external model calls while serving every graph, search, query, traversal, and recall endpoint.
 
 To verify recall-cache behavior on a disposable PostgreSQL database (set `BFM_TEST_DATABASE_URL`):
 
@@ -54,7 +54,7 @@ To verify recall-cache behavior on a disposable PostgreSQL database (set `BFM_TE
 cargo test --locked -p bfm-tests --test service_recall_cache
 ```
 
-## Without and with BFM
+## Without and with Superaligned
 
 ```text
 > I'm about to add Redis for notify retries. Remind me why our job queue is a Postgres table?
@@ -65,7 +65,7 @@ Claude: I don't have context on your queue design. Redis with BullMQ gives you r
 ```text
 > I'm about to add Redis for notify retries. Remind me why our job queue is a Postgres table?
 
-BFM adds, before the model runs:
+Superaligned adds, before the model runs:
 - The job queue is a Postgres table, not Redis, so an enqueue commits or rolls back together with the business write (10 Feb 2026)
 - In June 2026 the team re-checked Redis streams and decided to stay on the Postgres jobs table; the revisit threshold is 10x current load (16 Jun 2026)
 
@@ -81,15 +81,15 @@ git clone git@github.com:superaligned-to/bfm.git && cd bfm
 cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"
 
-bfm init             # PostgreSQL in Docker, writes ~/.bfm/bfm.toml
-bfm serve            # engine on that PostgreSQL, no LLM required
+superaligned init    # local PostgreSQL 18, writes ~/.bfm/bfm.toml
+superaligned serve   # engine on that PostgreSQL, no LLM required
 
-bfm graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
-bfm recall "How do we ship Orbit?" --trace
-bfm tools            # every recall and graph command, the same set MCP clients get
+superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+superaligned recall "How do we ship Orbit?" --trace
+superaligned tools   # every recall and graph command, the same set MCP clients get
 ```
 
-Every MCP tool, its `bfm` command and its HTTP route: [docs/tools.md](docs/tools.md).
+Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned install <harness>` configures `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, and `gemini-cli`.
 
 `install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
 

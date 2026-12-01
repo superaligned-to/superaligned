@@ -8,7 +8,7 @@ import jsonschema
 import pytest
 from tests.harness import json_reply, run
 
-import bfm
+import superaligned
 
 OPERATIONS: dict[str, str] = {
     "health": "health",
@@ -50,31 +50,31 @@ CALLS = {
     "graphs.query": lambda c: c.graphs.query("team", node_type="person", limit=5),
     "graphs.export_ontology": lambda c: c.graphs.export_ontology("team"),
     "graphs.import_ontology": lambda c: c.graphs.import_ontology(
-        "team", bfm.OntologyDocument(node_types=[{"name": "person"}])
+        "team", superaligned.OntologyDocument(node_types=[{"name": "person"}])
     ),
     "graphs.traverse": lambda c: c.graphs.traverse("team", ["n1"], max_hops=2),
     "graphs.recall": lambda c: c.graphs.recall("team", "p", trace=True, with_memories=True),
 }
 
 MODELS = {
-    "health": bfm.Health,
-    "recalls.run": bfm.RecallResult,
-    "graphs.list": bfm.GraphList,
-    "graphs.create": bfm.GraphInfo,
-    "graphs.get": bfm.GraphInfo,
-    "graphs.delete": bfm.GraphDeleted,
-    "graphs.list_nodes": bfm.NodeList,
-    "graphs.get_node": bfm.GraphNodeRecord,
-    "graphs.erase_node": bfm.NodeErased,
-    "graphs.list_edges": bfm.EdgeList,
-    "graphs.get_edge": bfm.GraphEdgeRecord,
-    "graphs.apply": bfm.ApplyBatchResponse,
-    "graphs.search_lexical": bfm.GraphSearchResponse,
-    "graphs.query": bfm.NodeList,
-    "graphs.export_ontology": bfm.OntologyDocument,
-    "graphs.import_ontology": bfm.OntologyImportOutcome,
-    "graphs.traverse": bfm.GraphTraverseResponse,
-    "graphs.recall": bfm.RecallResult,
+    "health": superaligned.Health,
+    "recalls.run": superaligned.RecallResult,
+    "graphs.list": superaligned.GraphList,
+    "graphs.create": superaligned.GraphInfo,
+    "graphs.get": superaligned.GraphInfo,
+    "graphs.delete": superaligned.GraphDeleted,
+    "graphs.list_nodes": superaligned.NodeList,
+    "graphs.get_node": superaligned.GraphNodeRecord,
+    "graphs.erase_node": superaligned.NodeErased,
+    "graphs.list_edges": superaligned.EdgeList,
+    "graphs.get_edge": superaligned.GraphEdgeRecord,
+    "graphs.apply": superaligned.ApplyBatchResponse,
+    "graphs.search_lexical": superaligned.GraphSearchResponse,
+    "graphs.query": superaligned.NodeList,
+    "graphs.export_ontology": superaligned.OntologyDocument,
+    "graphs.import_ontology": superaligned.OntologyImportOutcome,
+    "graphs.traverse": superaligned.GraphTraverseResponse,
+    "graphs.recall": superaligned.RecallResult,
 }
 
 
@@ -109,7 +109,7 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
     graph_ops = {op_id for op_id, (_, path, _) in ops.items() if path.startswith("/v1/graphs")}
     assert graph_ops <= set(OPERATIONS.values())
 
-    client = bfm.Client("http://bfm.test")
+    client = superaligned.Client("http://bfm.test")
     found = {"health"}
     for group in ("recalls", "graphs"):
         for name in dir(getattr(client, group)):
@@ -213,7 +213,7 @@ def test_the_error_envelope_codes_are_all_handled(openapi):
     for code in codes:
         status = {"cursor_invalid": 400}.get(code, 500)
         reply = json_reply({"error": {"code": code, "message": "m"}}, status)
-        with pytest.raises(bfm.BfmError) as info:
+        with pytest.raises(superaligned.SuperalignedError) as info:
             run("sync", reply, lambda c: c.health())
         assert info.value.code == code
-        assert type(info.value) is not bfm.BfmError
+        assert type(info.value) is not superaligned.SuperalignedError

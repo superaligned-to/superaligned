@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use bfm::{
+use serde_json::json;
+use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
     BatchSetNode, BatchWrite, BatchWriteCondition, Client, CreateGraph, EdgeListQuery,
     GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, LexicalSearch, Link,
     LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall, Source,
     SupersessionCause,
 };
-use serde_json::json;
 
 use crate::support::{Mock, Reply, client};
 

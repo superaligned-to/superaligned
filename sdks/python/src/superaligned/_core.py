@@ -11,7 +11,6 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 from ._errors import (
-    BfmError,
     ConfigError,
     ConflictError,
     CursorInvalidError,
@@ -21,6 +20,7 @@ from ._errors import (
     InvalidRequestError,
     NotFoundError,
     RateLimitedError,
+    SuperalignedError,
     TooLargeError,
     UnauthenticatedError,
     UnavailableError,
@@ -30,12 +30,12 @@ T = TypeVar("T")
 
 MAX_BODY_BYTES = 1_000_000
 DEFAULT_TIMEOUT = 30.0
-USER_AGENT = "bfm-py/0.1.0"
+USER_AGENT = "superaligned-py/0.2.0"
 
 QueryValue = str | int | float | bool | None
 _OK = frozenset({200})
 
-_BY_CODE: dict[str, type[BfmError]] = {
+_BY_CODE: dict[str, type[SuperalignedError]] = {
     "invalid_request": InvalidRequestError,
     "unauthenticated": UnauthenticatedError,
     "forbidden": ForbiddenError,
@@ -48,7 +48,7 @@ _BY_CODE: dict[str, type[BfmError]] = {
     "internal": InternalError,
 }
 
-_BY_STATUS: dict[int, type[BfmError]] = {
+_BY_STATUS: dict[int, type[SuperalignedError]] = {
     400: InvalidRequestError,
     401: UnauthenticatedError,
     403: ForbiddenError,
@@ -206,7 +206,7 @@ def decode(call: Call[T], response: Response) -> T:
     raise error_of(call, response)
 
 
-def error_of(call: Call[T], response: Response) -> BfmError:
+def error_of(call: Call[T], response: Response) -> SuperalignedError:
     code: str | None = None
     message = f"HTTP {response.status}"
     details: JsonValue = None
@@ -224,7 +224,7 @@ def error_of(call: Call[T], response: Response) -> BfmError:
             details = inner.get("details")
     cls = _BY_CODE.get(code or "") or _BY_STATUS.get(response.status)
     if cls is None:
-        cls = InternalError if response.status >= 500 else BfmError
+        cls = InternalError if response.status >= 500 else SuperalignedError
     return cls(
         message,
         status=response.status,

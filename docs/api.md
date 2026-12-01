@@ -11,7 +11,7 @@ Most read, search, query, and traversal endpoints accept two optional point-in-t
 
 ## Graphs
 
-BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
+Superaligned supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
 | Method & Path               | Scope          | Purpose                                       |
 | --------------------------- | -------------- | --------------------------------------------- |
@@ -162,7 +162,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
 
 ### Prompt-ready recall
 
-`POST /v1/recalls` packs relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. `abstain: true` returns no context when nothing in the graph is close enough to the prompt, instead of the best weak matches. Related routes: `GET /v1/recalls` (recall log) and `POST /v1/recalls/diagnoses`. From a shell: `bfm recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
+`POST /v1/recalls` (default graph) and `POST /v1/graphs/{graph}/recalls` (named graph) pack relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. `abstain: true` returns no context when nothing in the graph is close enough to the prompt, instead of the best weak matches. From a shell: `superaligned recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \

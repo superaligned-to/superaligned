@@ -24,7 +24,7 @@ fn validate_on_behalf_of(token_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A handle to one BFM server.
+/// A handle to one Superaligned server.
 ///
 /// A client is cheap to clone and shares one connection pool between its clones.
 /// Each call makes one HTTP request. There are no retries, redirects or background
@@ -179,7 +179,7 @@ impl ClientBuilder {
         }
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("bfm-rs/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("superaligned-rs/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(Error::transport)?;
         Ok(Client {

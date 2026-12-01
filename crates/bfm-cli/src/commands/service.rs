@@ -8,16 +8,16 @@ use crate::sys::Sys;
 
 pub const LABEL: &str = "com.superaligned.bfm.server";
 pub const BOOT_NOTE: &str =
-    "BFM runs until the next reboot, then starts again when you log in to the desktop";
+    "Superaligned runs until the next reboot, then starts again when you log in to the desktop";
 const POLL_MS: u64 = 100;
 const START_TIMEOUT_MS: f64 = 30_000.0;
 const UNLOAD_TIMEOUT_MS: f64 = 10_000.0;
 
 fn usage() -> Vec<String> {
     crate::args::strs(&[
-        "usage: bfm service <install|uninstall|restart|status>",
+        "usage: superaligned service <install|uninstall|restart|status>",
         "",
-        "  install         run `bfm serve` at login and after crashes (launchd agent or systemd user unit)",
+        "  install         run `superaligned serve` at login and after crashes (launchd agent or systemd user unit)",
         "  uninstall       stop it and remove the agent or unit",
         "  restart         stop the server and start it again, so it rereads the config",
         "  status          is the service loaded, and is the server answering",
@@ -171,7 +171,7 @@ fn user_domain(uid: &str) -> String {
     format!("user/{uid}")
 }
 
-/// The first launchd domain holding a BFM job: the desktop session's agent, or
+/// The first launchd domain holding a Superaligned job: the desktop session's agent, or
 /// the agent in the per-user background domain.
 pub fn locate(
     uid: &str,
@@ -231,7 +231,7 @@ fn absolute(config_path: &str) -> String {
 async fn answered<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>, mut out: Vec<String>) -> CommandResult {
     if await_answer(cfg, c.ops, START_TIMEOUT_MS).await == Health::Answering {
         out.push(format!(
-            "BFM listening on {}:{}",
+            "Superaligned listening on {}:{}",
             cfg.listen_address, cfg.listen_port
         ));
         return res(0, out, Vec::new());
@@ -336,7 +336,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             1,
             Vec::new(),
             vec![format!(
-                "{LABEL} is not loaded. Run `bfm service install` first."
+                "{LABEL} is not loaded. Run `superaligned service install` first."
             )],
         );
     };
@@ -362,7 +362,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             vec![
                 format!("restarted {label}"),
                 format!(
-                    "BFM listening on {}:{}",
+                    "Superaligned listening on {}:{}",
                     cfg.listen_address, cfg.listen_port
                 ),
             ],
@@ -403,7 +403,7 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
             format!("agent: {}", plist_path(&c.home)),
         ];
         if Path::new(&plist_path(&c.home)).exists() {
-            out.push("it is installed; run `bfm service install`".to_owned());
+            out.push("it is installed; run `superaligned service install`".to_owned());
         }
         return res(1, out, Vec::new());
     };
@@ -441,7 +441,7 @@ fn print_plist_path(stdout: &str) -> Option<String> {
     })
 }
 
-/// What `bfm doctor` says about the background service: loaded or not, in
+/// What `superaligned doctor` says about the background service: loaded or not, in
 /// which launchd domain, and whether the agent port answers.
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<String>, Vec<String>) {
     let plist = plist_path(&c.home);
@@ -460,7 +460,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
         return (
             Vec::new(),
             vec![format!(
-                "service: {LABEL} is installed but not loaded, so agents get no memory; run `bfm service install`"
+                "service: {LABEL} is installed but not loaded, so agents get no memory; run `superaligned service install`"
             )],
         );
     };
@@ -480,7 +480,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
         ));
     } else {
         err.push(format!(
-            "service: {label} is loaded in {domain} but nothing listens for agents on {}:{port}; run `bfm service restart` and check {}",
+            "service: {label} is loaded in {domain} but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
             cfg.listen_address,
             server_log_path(&c.home)
         ));
@@ -783,7 +783,7 @@ mod tests {
         let run = |a: &[String]| up.call(a);
         let (_, err) = doctor_report(&cfg(), &ctx(&h, &run, &quiet)).await;
         assert!(err[0].contains("nothing listens for agents"), "{err:?}");
-        assert!(err[0].contains("bfm service restart"), "{err:?}");
+        assert!(err[0].contains("superaligned service restart"), "{err:?}");
         let live = NoOps {
             listening: true,
             ..NoOps::default()

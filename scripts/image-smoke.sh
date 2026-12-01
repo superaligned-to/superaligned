@@ -36,7 +36,7 @@ done
 open="$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/health")"
 [ "$open" = "401" ] || { echo "a request without a token answered $open, want 401" >&2; exit 1; }
 
-curl -fsS -X POST "$base/v1/graphs/default/mutate" \
+curl -fsS -X POST "$base/v1/graphs/default/apply" \
   -H "$auth" -H 'content-type: application/json' \
   -d "{\"operations\":[{\"op\":\"write\",\"content\":\"The image smoke marker is $marker.\",\"category\":\"fact\"}]}" >/dev/null
 

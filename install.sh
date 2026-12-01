@@ -28,7 +28,7 @@ case "${os_name}/${arch_name}" in
     target="linux-aarch64"
     ;;
   *)
-    echo "BFM's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
+    echo "Superaligned's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
     echo "Build from a checkout instead: ${REPO_URL}#install" >&2
     exit 1
     ;;
@@ -48,7 +48,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-archive="bfm-${target}.tar.gz"
+archive="superaligned-${target}.tar.gz"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
@@ -67,22 +67,23 @@ if [ "${actual}" != "${expected}" ]; then
   exit 1
 fi
 
-tar -xzf "${tmp}/${archive}" -C "${tmp}" bfm
+tar -xzf "${tmp}/${archive}" -C "${tmp}" superaligned bfm
 mkdir -p "${INSTALL_DIR}"
+install -m 0755 "${tmp}/superaligned" "${INSTALL_DIR}/superaligned"
 install -m 0755 "${tmp}/bfm" "${INSTALL_DIR}/bfm"
 
-echo "installed ${INSTALL_DIR}/bfm"
+echo "installed ${INSTALL_DIR}/superaligned (and compat alias ${INSTALL_DIR}/bfm)"
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;
   *)
-    echo "add ${INSTALL_DIR} to PATH to run bfm from a shell." >&2
+    echo "add ${INSTALL_DIR} to PATH to run superaligned from a shell." >&2
     ;;
 esac
 
 if [ "${NO_PROMPT}" = "1" ]; then
-  echo "skipping init (BFM_NO_PROMPT=1); run: ${INSTALL_DIR}/bfm init"
+  echo "skipping init (BFM_NO_PROMPT=1); run: ${INSTALL_DIR}/superaligned init"
   exit 0
 fi
 
-exec "${INSTALL_DIR}/bfm" init
+exec "${INSTALL_DIR}/superaligned" init

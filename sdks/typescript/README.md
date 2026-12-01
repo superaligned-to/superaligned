@@ -1,30 +1,30 @@
-# @superaligned/bfm
+# @superaligned/sdk
 
-TypeScript client for the BFM HTTP API, built on [Effect](https://effect.website). Apply graphs and recall with a prompt.
+TypeScript client for the Superaligned HTTP API, built on [Effect](https://effect.website). Apply graphs and recall with a prompt.
 
 The package is not on npm yet. It needs Node 24 or newer and one runtime dependency, `effect`.
 
 ## Recall
 
-Start a BFM server, then write a memory and recall it with a prompt:
+Start a Superaligned server (`superaligned serve`), then write a memory and recall it with a prompt:
 
 ```ts
-import { makeBfmClient } from '@superaligned/bfm'
+import { makeSuperalignedClient } from '@superaligned/sdk'
 import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
-  const bfm = yield* makeBfmClient({
+  const client = yield* makeSuperalignedClient({
     baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
   })
 
-  yield* bfm.graphs.apply('default', {
+  yield* client.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
     ],
   })
 
-  const recall = yield* bfm.recalls.run({ prompt: 'Which datastore do we use?' })
+  const recall = yield* client.recalls.run({ prompt: 'Which datastore do we use?' })
   console.log(recall.context)
 })
 
@@ -36,14 +36,14 @@ await Effect.runPromise(program)
 The same call without Effect:
 
 ```ts
-import { makeBfmClient, runPromise } from '@superaligned/bfm'
+import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 
-const bfm = await runPromise(
-  makeBfmClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+const client = await runPromise(
+  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 await runPromise(
-  bfm.graphs.apply('default', {
+  client.graphs.apply('default', {
     idempotency_key: 'datastore-decision',
     operations: [
       { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
@@ -51,7 +51,7 @@ await runPromise(
   }),
 )
 
-const recall = await runPromise(bfm.recalls.run({ prompt: 'Which datastore do we use?' }))
+const recall = await runPromise(client.recalls.run({ prompt: 'Which datastore do we use?' }))
 console.log(recall.context)
 ```
 
@@ -61,19 +61,19 @@ A `write` of content the graph already holds is not an error: its result names t
 
 ## Failures
 
-Every method returns `Effect<A, BfmError>`. Each failure has a `_tag`, so you can handle one kind and let the rest through:
+Every method returns `Effect<A, SuperalignedError>`. Each failure has a `_tag`, so you can handle one kind and let the rest through:
 
 ```ts
-import { makeBfmClient } from '@superaligned/bfm'
+import { makeSuperalignedClient } from '@superaligned/sdk'
 import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
-  const bfm = yield* makeBfmClient({
+  const client = yield* makeSuperalignedClient({
     baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
     timeoutMs: 5_000,
   })
 
-  const recall = yield* bfm.recalls.run({ prompt: 'Which datastore do we use?' }).pipe(
+  const recall = yield* client.recalls.run({ prompt: 'Which datastore do we use?' }).pipe(
     Effect.catchTags({
       Unavailable: () => Effect.succeed(undefined),
       TimeoutError: () => Effect.succeed(undefined),
@@ -110,10 +110,10 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 `graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 
-A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeBfmClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
+A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeSuperalignedClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
 
 ## Compatibility
 
 The schemas follow the server's `docs/openapi.json`, copied into `contracts/` with the commit and hash recorded in `contracts/bfm.json` and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
 
-Exports: the client and `runPromise` from `@superaligned/bfm`, the schemas from `@superaligned/bfm/schemas`, the error classes from `@superaligned/bfm/errors`.
+Exports: the client (`makeSuperalignedClient`, with `makeBfmClient` compat alias) and `runPromise` from `@superaligned/sdk`, the schemas from `@superaligned/sdk/schemas`, the error classes from `@superaligned/sdk/errors`.

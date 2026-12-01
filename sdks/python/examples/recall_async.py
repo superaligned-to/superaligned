@@ -1,6 +1,6 @@
 import asyncio
 
-from bfm import AsyncClient
+from superaligned import AsyncClient
 
 
 async def main() -> None:

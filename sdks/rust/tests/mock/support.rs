@@ -197,8 +197,8 @@ impl Mock {
     }
 }
 
-pub(crate) fn client(mock: &Mock) -> bfm::Client {
-    bfm::Client::builder(&mock.url)
+pub(crate) fn client(mock: &Mock) -> superaligned::Client {
+    superaligned::Client::builder(&mock.url)
         .build()
         .unwrap_or_else(|e| panic!("client: {e}"))
 }

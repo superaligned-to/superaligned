@@ -1,6 +1,6 @@
 # bfm-worker
 
-Turns agent activity into graph writes. It is an ordinary client of the BFM HTTP API: the engine knows nothing about it, and nothing in `bfm` starts, configures or checks it.
+Turns agent activity into graph writes. It is an ordinary client of the Superaligned HTTP API: the engine knows nothing about it, and nothing in `superaligned` starts, configures or checks it.
 
 - **ACLP server.** Agent harnesses send their lifecycle events to the worker on `127.0.0.1:8788/aclp`. A submitted prompt is answered with recalled context (`POST /v1/recalls` with `abstain`); prompts, model replies, mutating tool summaries and workspace changes go into the session buffer.
 - **Session buffer.** Each session's turns are held in memory and appended to `~/.bfm/worker/spool.jsonl`, so a crash or restart loses nothing. A session is extracted when it ends or after `idle_flush_ms` of quiet, then removed from the spool.

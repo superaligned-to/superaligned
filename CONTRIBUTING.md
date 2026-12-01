@@ -1,4 +1,4 @@
-# Contributing to BFM by superaligned
+# Contributing to Superaligned
 
 `crates/` is the Rust engine, CLI and HTTP/MCP service. `fixtures/` holds
 recorded contracts.
@@ -41,8 +41,8 @@ part of `check:all` or the root Cargo workspace. Run each check script from its 
 directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
 `scripts/check` for Rust and for Python. Add `--live` to the Python checks, or set
 `BFM_LIVE_BIN` for the other two, to run the live lane against a server built
-with `cargo build -p bfm-cli --bin bfm`. `docs/openapi.json` is the one contract: after a route change regenerate it from
-`bfm_server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
+with `cargo build -p bfm-cli --bin superaligned`. `docs/openapi.json` is the one contract: after a route change regenerate it from
+`bfm_engine::server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
 `pnpm check:guards` fails when the SDK copies differ. See `sdks/README.md`.
 
 ## Releases
@@ -76,7 +76,7 @@ a field.
 | Ceiling                                 | Guard                           |
 | --------------------------------------- | ------------------------------- |
 | 1,500 nonblank module lines             | `scripts/check-module-size.mjs` |
-| 25 direct and 270 locked runtime crates | `scripts/check-crates.mjs`      |
+| 18 direct and 218 locked runtime crates | `scripts/check-crates.mjs`      |
 
 A ceiling raise needs its reason and the rejected alternative beside the
 constant. Ratchet baselines only shrink. Split a module at a meaningful

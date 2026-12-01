@@ -2,13 +2,13 @@
 
 | Language   | Package             | Install                      | Guide                                           |
 | ---------- | ------------------- | ---------------------------- | ----------------------------------------------- |
-| Rust       | `bfm` on crates.io  | `cargo add bfm`              | [sdks/rust](../sdks/rust/README.md)             |
-| TypeScript | `@superaligned/bfm` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
-| Python     | `bfm`               | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
+| Rust       | `superaligned`      | `cargo add superaligned`     | [sdks/rust](../sdks/rust/README.md)             |
+| TypeScript | `@superaligned/sdk` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
+| Python     | `superaligned`      | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
 
-Only the Rust SDK is published so far. All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health` and `recalls`. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
+The `superaligned` and `@superaligned/sdk` packages are not published yet (`bfm@0.2.0` remains on crates.io as the legacy Rust crate). All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health` and `recalls`. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
-For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crates `bfm-service` and `bfm-store` directly.
+For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `bfm-engine` directly.
 
 ## What the graph SDKs cover
 
@@ -18,20 +18,20 @@ For Rust applications that want to embed the graph engine in-process without run
 - **Search & queries**: `search_lexical` / `search.lexical` and structured `query`.
 - **Ontologies**: JSON `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
 - **Traversal**: `traverse`.
-- **Prompt-ready recall**: `recalls` (`run`, `list`) and `health`.
+- **Prompt-ready recall**: `recalls.run` (`POST /v1/recalls`), `graphs.recall` (`POST /v1/graphs/{graph}/recalls`), and `health`.
 
 ## Rust
 
 ```rust
-use bfm::{
-    BatchOp, BatchWrite, Client, CreateGraph, GraphTraverse, LexicalSearch, ApplyBatch,
+use superaligned::{
+    ApplyBatch, BatchOp, BatchWrite, Client, CreateGraph, GraphTraverse, LexicalSearch,
     NodeListQuery, Recall,
 };
 
 #[tokio::main]
-async fn main() -> Result<(), bfm::Error> {
-    let bfm = Client::builder("http://127.0.0.1:8787").build()?;
-    let g = bfm.graphs();
+async fn main() -> Result<(), superaligned::Error> {
+    let client = Client::builder("http://127.0.0.1:8787").build()?;
+    let g = client.graphs();
 
     let _ = g.create(&CreateGraph::new("orbit")).await?;
     let batch = ApplyBatch::new([
@@ -60,7 +60,7 @@ async fn main() -> Result<(), bfm::Error> {
     }
     println!("{} lexical hits at revision {rev}", hits.hits.len());
 
-    let recall = bfm.recalls().run(&Recall::new("How do we ship Orbit?")).await?;
+    let recall = client.recalls().run(&Recall::new("How do we ship Orbit?")).await?;
     println!("{}", recall.context);
     Ok(())
 }
@@ -71,13 +71,13 @@ async fn main() -> Result<(), bfm::Error> {
 Built on [Effect](https://effect.website): `runPromise` turns a call into a promise, or yield calls inside `Effect.gen`.
 
 ```ts
-import { makeBfmClient, runPromise } from "@superaligned/bfm";
+import { makeSuperalignedClient, runPromise } from "@superaligned/sdk";
 
-const bfm = await runPromise(makeBfmClient({ baseUrl: "http://127.0.0.1:8787" }));
+const client = await runPromise(makeSuperalignedClient({ baseUrl: "http://127.0.0.1:8787" }));
 
-await runPromise(bfm.graphs.create({ name: "orbit", ontology: "default" }));
+await runPromise(client.graphs.create({ name: "orbit", ontology: "default" }));
 const committed = await runPromise(
-  bfm.graphs.apply("orbit", {
+  client.graphs.apply("orbit", {
     idempotency_key: "orbit-seed-1",
     operations: [
       {
@@ -97,14 +97,14 @@ const committed = await runPromise(
 );
 
 const rev = committed.revision;
-const hits = await runPromise(bfm.graphs.search.lexical("orbit", { text: "Orbit Coolify" }));
-const nodes = await runPromise(bfm.graphs.nodes.list("orbit", { revision: rev, as_of: "2026-06-01T00:00:00Z" }));
+const hits = await runPromise(client.graphs.search.lexical("orbit", { text: "Orbit Coolify" }));
+const nodes = await runPromise(client.graphs.nodes.list("orbit", { revision: rev, as_of: "2026-06-01T00:00:00Z" }));
 if (nodes.nodes[0]) {
-  await runPromise(bfm.graphs.traverse("orbit", { seeds: [nodes.nodes[0].id], max_hops: 2, revision: rev }));
+  await runPromise(client.graphs.traverse("orbit", { seeds: [nodes.nodes[0].id], max_hops: 2, revision: rev }));
 }
 console.log(`${hits.hits.length} lexical hits at revision ${rev}`);
 
-const recall = await runPromise(bfm.recalls.run({ prompt: "How do we ship Orbit?" }));
+const recall = await runPromise(client.recalls.run({ prompt: "How do we ship Orbit?" }));
 console.log(recall.context);
 ```
 
@@ -113,11 +113,11 @@ console.log(recall.context);
 `Client` is synchronous; `AsyncClient` exposes the same methods for `asyncio`.
 
 ```python
-from bfm import Client
+from superaligned import Client
 
-with Client("http://127.0.0.1:8787") as bfm:
-    bfm.graphs.create("orbit", ontology="default")
-    committed = bfm.graphs.apply(
+with Client("http://127.0.0.1:8787") as client:
+    client.graphs.create("orbit", ontology="default")
+    committed = client.graphs.apply(
         "orbit",
         [
             {
@@ -136,12 +136,12 @@ with Client("http://127.0.0.1:8787") as bfm:
         idempotency_key="orbit-seed-1",
     )
     rev = committed.revision
-    hits = bfm.graphs.search_lexical("orbit", "Orbit Coolify")
-    nodes = bfm.graphs.list_nodes("orbit", revision=rev, as_of="2026-06-01T00:00:00Z")
+    hits = client.graphs.search_lexical("orbit", "Orbit Coolify")
+    nodes = client.graphs.list_nodes("orbit", revision=rev, as_of="2026-06-01T00:00:00Z")
     if nodes.nodes:
-        bfm.graphs.traverse("orbit", [nodes.nodes[0].id], max_hops=2, revision=rev)
+        client.graphs.traverse("orbit", [nodes.nodes[0].id], max_hops=2, revision=rev)
     print(f"{len(hits.hits)} lexical hits at revision {rev}")
-    print(bfm.recalls.run("How do we ship Orbit?").context)
+    print(client.recalls.run("How do we ship Orbit?").context)
 ```
 
 ## Point-in-time views (`revision` and `as_of`)
@@ -153,7 +153,7 @@ Graph reads, lexical search, structured `query`, and `traverse` calls accept an 
 Service tokens with `delegate = true` can pass `BFM-On-Behalf-Of` to act within the intersection of their own grants and the origin token's grants, attributing writes to the origin token:
 
 - **Rust**: `Client::builder(url).bearer(service_token).on_behalf_of("tok-origin").build()?` or `client.with_on_behalf_of("tok-origin")?` (plus `client.without_on_behalf_of()`).
-- **TypeScript**: `makeBfmClient({ baseUrl, bearer: serviceToken, onBehalfOf: "tok-origin" })` or per-call `{ onBehalfOf: "tok-origin" }` options on any method under `bfm.graphs.*`.
+- **TypeScript**: `makeSuperalignedClient({ baseUrl, bearer: serviceToken, onBehalfOf: "tok-origin" })` or per-call `{ onBehalfOf: "tok-origin" }` options on any method under `client.graphs.*`.
 - **Python**: `Client(base_url, bearer=service_token, on_behalf_of="tok-origin")` (or `AsyncClient`) or per-call `on_behalf_of="tok-origin"` on any method under `client.graphs.*`.
 
 ## What a recall returns

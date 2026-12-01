@@ -14,7 +14,7 @@ import httpx
 import pytest
 from tests.conftest import ROOT
 
-import bfm
+import superaligned
 
 LIVE_BIN = os.environ.get("BFM_LIVE_BIN")
 LIVE_DB = os.environ.get("BFM_LIVE_DATABASE_URL")
@@ -22,7 +22,7 @@ LIVE_DB = os.environ.get("BFM_LIVE_DATABASE_URL")
 pytestmark = [
     pytest.mark.live,
     pytest.mark.skipif(
-        not LIVE_BIN, reason="set BFM_LIVE_BIN to a bfm binary to run the live lane"
+        not LIVE_BIN, reason="set BFM_LIVE_BIN to a superaligned binary to run the live lane"
     ),
     pytest.mark.skipif(
         not LIVE_DB,
@@ -79,7 +79,7 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 
 
 def test_write_then_recall_round_trip(server):
-    with bfm.Client(server) as client:
+    with superaligned.Client(server) as client:
         assert client.health().ok is True
         ops = [
             {
@@ -117,7 +117,7 @@ def test_write_then_recall_round_trip(server):
 
 def test_the_async_client_round_trips_too(server):
     async def main() -> None:
-        async with bfm.AsyncClient(server) as client:
+        async with superaligned.AsyncClient(server) as client:
             written = await client.graphs.apply(
                 "default",
                 [{"op": "write", "content": "Deploys run on Fridays.", "category": "fact"}],
@@ -129,29 +129,29 @@ def test_the_async_client_round_trips_too(server):
 
 
 def test_errors_carry_the_server_code(server):
-    with bfm.Client(server) as client:
-        with pytest.raises(bfm.NotFoundError) as info:
+    with superaligned.Client(server) as client:
+        with pytest.raises(superaligned.NotFoundError) as info:
             client.graphs.get_node("default", "mem-000000000000000000000000")
         assert info.value.status == 404
-        with pytest.raises(bfm.InvalidRequestError):
+        with pytest.raises(superaligned.InvalidRequestError):
             client.graphs.list_nodes("default", limit=-5)
 
 
 def test_the_documented_examples_run_against_a_real_server(server, monkeypatch):
     for name in ("recall.py", "recall_async.py"):
         for cls_name in ("Client", "AsyncClient"):
-            original = getattr(bfm, cls_name)
+            original = getattr(superaligned, cls_name)
 
             def rebased(base_url, *args, _original=original, **kwargs):
                 return _original(server, *args, **kwargs)
 
-            monkeypatch.setattr(bfm, cls_name, rebased)
+            monkeypatch.setattr(superaligned, cls_name, rebased)
         runpy.run_path(str(Path(ROOT / "examples" / name)), run_name="__main__")
         monkeypatch.undo()
 
 
 def test_graph_api_routes_round_trip(server):
-    with bfm.Client(server) as client:
+    with superaligned.Client(server) as client:
         onto = client.graphs.create("onto_py", ontology="metamodel")
         assert onto.ontology.mode == "metamodel"
 
@@ -171,7 +171,9 @@ def test_graph_api_routes_round_trip(server):
         assert imp.node_types == 1
         assert client.graphs.export_ontology("onto_py").node_types
 
-        data = client.graphs.create("data_py", ontology=bfm.GraphOntologyRef(graph="onto_py"))
+        data = client.graphs.create(
+            "data_py", ontology=superaligned.GraphOntologyRef(graph="onto_py")
+        )
         assert data.ontology.mode == "pinned"
         assert "data_py" in [g.name for g in client.graphs.list().graphs]
         assert client.graphs.get("data_py").name == "data_py"

@@ -100,11 +100,11 @@ jobs:
           key: sdk-bfm-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build the server once
-        run: cargo build --locked -p bfm-cli --bin bfm
+        run: cargo build --locked -p bfm-cli --bin superaligned
 
       - name: Run the live lane
         working-directory: sdks/rust
         env:
-          BFM_LIVE_BIN: ${{ github.workspace }}/target/debug/bfm
+          BFM_LIVE_BIN: ${{ github.workspace }}/target/debug/superaligned
           BFM_LIVE_DATABASE_URL: postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
         run: cargo test --all-features --test live -- --ignored

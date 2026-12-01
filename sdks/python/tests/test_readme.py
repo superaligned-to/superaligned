@@ -8,7 +8,7 @@ import httpx
 import pytest
 from tests.conftest import ROOT
 
-import bfm
+import superaligned
 
 README = (ROOT / "README.md").read_text()
 FENCES = re.findall(r"```python\n(.*?)```", README, flags=re.S)
@@ -41,12 +41,12 @@ def server(request: httpx.Request) -> httpx.Response:
 def mocked(monkeypatch):
     mock = httpx.MockTransport(server)
     for name in ("Client", "AsyncClient"):
-        original = getattr(bfm, name)
+        original = getattr(superaligned, name)
 
         def build(*args, _original=original, **kwargs):
             return _original(*args, httpx_transport=mock, **kwargs)
 
-        monkeypatch.setattr(bfm, name, build)
+        monkeypatch.setattr(superaligned, name, build)
 
 
 def test_the_recall_fences_are_the_example_files():

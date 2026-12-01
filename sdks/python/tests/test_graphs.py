@@ -8,7 +8,7 @@ import httpx
 import pytest
 from tests.harness import json_reply, run
 
-import bfm
+import superaligned
 
 
 def body_of(request: httpx.Request) -> dict[str, Any]:
@@ -52,13 +52,13 @@ def test_on_behalf_of_header_and_validation(kind):
     )
     assert seen_override.last.headers["bfm-on-behalf-of"] == "tok-override"
 
-    with pytest.raises(bfm.ConfigError):
-        bfm.Client("http://bfm.test", on_behalf_of="")
+    with pytest.raises(superaligned.ConfigError):
+        superaligned.Client("http://bfm.test", on_behalf_of="")
 
-    with pytest.raises(bfm.ConfigError):
-        bfm.Client("http://bfm.test", on_behalf_of="bad token")
+    with pytest.raises(superaligned.ConfigError):
+        superaligned.Client("http://bfm.test", on_behalf_of="bad token")
 
-    with pytest.raises(bfm.InvalidRequestError):
+    with pytest.raises(superaligned.InvalidRequestError):
         run(
             kind,
             json_reply({"ok": True}),
@@ -77,7 +77,9 @@ def test_graphs_crud_and_url_encoding(kind):
             {"name": "work", "ontology": {"mode": "pinned", "graph": "ont", "revision": 2}},
             status=201,
         ),
-        lambda c: c.graphs.create("work", ontology=bfm.GraphOntologyRef(graph="ont", revision=2)),
+        lambda c: c.graphs.create(
+            "work", ontology=superaligned.GraphOntologyRef(graph="ont", revision=2)
+        ),
     )
     assert seen_create.last.method == "POST"
     assert body_of(seen_create.last) == {
@@ -256,7 +258,7 @@ def test_traverse(kind):
         ),
         lambda c: c.graphs.traverse(
             "team",
-            ["n1", bfm.GraphSeedWeighted(id="n2", score=0.5)],
+            ["n1", superaligned.GraphSeedWeighted(id="n2", score=0.5)],
             edge_types=["works_on"],
             edge_weights={"works_on": 0.8},
             direction="both",

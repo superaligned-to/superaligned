@@ -51,7 +51,7 @@ fn a_default_run_checks_mcp_registration() {
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(
-        text.contains("mcp server (claude-code): bfm in /home/op/.claude.json"),
+        text.contains("mcp server (claude-code): superaligned in /home/op/.claude.json"),
         "{text}"
     );
 }
@@ -69,11 +69,37 @@ fn every_harness_registration_is_found() {
         assert!(
             r.out
                 .iter()
-                .any(|l| l.starts_with(&format!("mcp server ({h}): bfm in "))),
+                .any(|l| l.starts_with(&format!("mcp server ({h}): superaligned in "))),
             "{h}: {:?}",
             r.out
         );
     }
+}
+
+#[test]
+fn legacy_bfm_and_memory_registrations_are_recognized() {
+    let mut files = BTreeMap::new();
+    files.insert(
+        "/home/op/.claude.json".to_owned(),
+        r#"{"mcpServers":{"bfm":{"type":"stdio","command":"/opt/bin/bfm","args":["mcp-bridge"]}}}"#
+            .to_owned(),
+    );
+    files.insert(
+        "/home/op/.cursor/mcp.json".to_owned(),
+        r#"{"mcpServers":{"memory":{"type":"stdio","command":"/opt/bin/memory","args":["mcp-bridge"]}}}"#
+            .to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, Env::new()));
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    let text = r.out.join("\n");
+    assert!(
+        text.contains("mcp server (claude-code): bfm in /home/op/.claude.json"),
+        "{text}"
+    );
+    assert!(
+        text.contains("mcp server (cursor): memory in /home/op/.cursor/mcp.json"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -82,6 +108,8 @@ fn no_mcp_registration_names_the_fix() {
     assert_eq!(r.exit_code, 1);
     assert_eq!(
         r.err,
-        ["mcp server: bfm is not registered with any harness. Run: bfm install claude-code"]
+        [
+            "mcp server: superaligned is not registered with any harness. Run: superaligned install claude-code"
+        ]
     );
 }

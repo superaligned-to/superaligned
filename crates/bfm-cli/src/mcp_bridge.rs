@@ -69,9 +69,9 @@ fn error_detail(status: u16, bytes: &[u8]) -> String {
             .and_then(Value::as_str)
             .filter(|m| !m.is_empty())
     {
-        return format!("BFM returned {status}: {msg}");
+        return format!("Superaligned returned {status}: {msg}");
     }
-    format!("BFM returned {status}")
+    format!("Superaligned returned {status}")
 }
 
 pub fn mcp_endpoint_url(base_url: &str) -> Result<url::Url, String> {
@@ -221,13 +221,16 @@ where
 {
     let parsed = match parse_args(args) {
         Ok(ParsedArgs::Help) => {
-            let _ = writeln!(stdout, "usage: bfm mcp-bridge [--url <url>] [--token <t>]");
+            let _ = writeln!(
+                stdout,
+                "usage: superaligned mcp-bridge [--url <url>] [--token <t>]"
+            );
             let _ = stdout.flush();
             return 0;
         }
         Ok(ParsedArgs::Run { url, token }) => (url, token),
         Err(msg) => {
-            let _ = writeln!(stderr, "bfm mcp-bridge: {msg}");
+            let _ = writeln!(stderr, "superaligned mcp-bridge: {msg}");
             return 1;
         }
     };
@@ -239,11 +242,14 @@ where
         settings.token = Some(token);
     }
     if settings.url.as_deref().is_none_or(str::is_empty) {
-        let _ = writeln!(stderr, "bfm: no harness settings; run `bfm install`");
+        let _ = writeln!(
+            stderr,
+            "superaligned: no harness settings; run `superaligned install`"
+        );
         return 1;
     }
     let Some(client) = http_client() else {
-        let _ = writeln!(stderr, "bfm: the bridge could not start");
+        let _ = writeln!(stderr, "superaligned: the bridge could not start");
         return 1;
     };
     let bridge = Arc::new(Bridge {

@@ -4,27 +4,27 @@
 
 ```toml
 # ~/.bfm/bfm.toml
-database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # bfm init writes it
+database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # superaligned init writes it
 listen_port = 8787
 ```
 
 ```bash
-bfm init                        # starts PostgreSQL in Docker, writes bfm.toml
-bfm serve                       # run the engine
-bfm doctor                      # check config, storage, MCP registration
+superaligned init               # provisions local PostgreSQL 18, writes ~/.bfm/bfm.toml
+superaligned serve              # run the engine
+superaligned doctor             # check config, storage, MCP registration
 ```
 
 Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), and `~/.bfm/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
 
-## Diagnostics (`bfm doctor`)
+## Diagnostics (`superaligned doctor`)
 
-`bfm doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have BFM registered as an MCP server, and whether the bridge reaches the server named in `~/.bfm/harness.toml`. Any failure exits 1.
+`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the bridge reaches the server named in `~/.bfm/harness.toml`. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 
-Each named graph in BFM has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology at runtime with `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (JSON); see [api.md](api.md#ontologies).
+Each named graph in Superaligned has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology at runtime with `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (JSON); see [api.md](api.md#ontologies).
 
-At startup BFM imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
+At startup Superaligned imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
 - **4 entity prefixes:** `person`, `project`, `company`, `agent`.
@@ -38,14 +38,14 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 
 ## Storage
 
-BFM stores everything in the PostgreSQL database named by `database_url`, which is required. Plain PostgreSQL is all it needs; no extra extensions are required.
+Superaligned stores everything in the PostgreSQL database named by `database_url`, which is required. Plain PostgreSQL is all it needs; no extra extensions are required.
 
-Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, set `database_url` to your server's URL.
+Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.bfm/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
 
-| Key                    | Default | Meaning                                                          |
-| ---------------------- | ------- | ---------------------------------------------------------------- |
-| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
-| `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
+| Key                    | Default | Meaning                                                                   |
+| ---------------------- | ------- | ------------------------------------------------------------------------- |
+| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                  |
+| `http_max_connections` | `64`    | Open HTTP connections `superaligned serve` accepts, 1 to 65535; read-only |
 
 `bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL` and `BFM_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
@@ -62,7 +62,7 @@ Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume 
 
 Only `BFM_LOG_LEVEL` overrides a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
-BFM keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
+Superaligned keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
 
 ## In-memory projection cache
 
@@ -87,6 +87,7 @@ When total estimated projection memory exceeds the budget, the least recently us
 `auth_mode = "tokens"` requires `Authorization: Bearer <token>` on every `/v1` and `/mcp` request (`/healthz` and `/readyz` stay unauthenticated), and allows non-loopback binds.
 
 Tokens carry:
+
 - `catalog`: optional list of catalog-wide scopes (`"admin"`, `"graph-create"`).
 - `grants`: per-graph scope map (`"*"` for all graphs, or specific graph names) with scopes from `["read", "write", "lifecycle", "ontology-admin", "erase"]`.
 - `delegate`: optional boolean (`true` allows service tokens to pass `BFM-On-Behalf-Of`).

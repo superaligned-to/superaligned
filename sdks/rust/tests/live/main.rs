@@ -1,18 +1,18 @@
-//! Tests against a real BFM server started on a schema of its own in a PostgreSQL database.
+//! Tests against a real Superaligned server started on a schema of its own in a PostgreSQL database.
 //!
-//! Run with `BFM_LIVE_BIN=/path/to/bfm BFM_LIVE_DATABASE_URL=postgres://... cargo test --test live -- --ignored`.
+//! Run with `BFM_LIVE_BIN=/path/to/superaligned BFM_LIVE_DATABASE_URL=postgres://... cargo test --test live -- --ignored`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use bfm::{
+use serde_json::json;
+use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client,
     CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphTraverse, GraphView,
     LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, Recall, Source,
 };
-use serde_json::json;
 use tokio::process::{Child, Command};
 
 struct Server {
@@ -37,7 +37,7 @@ async fn free_port() -> u16 {
 
 async fn start() -> Server {
     let bin = std::env::var("BFM_LIVE_BIN")
-        .unwrap_or_else(|_| panic!("set BFM_LIVE_BIN to a bfm binary"));
+        .unwrap_or_else(|_| panic!("set BFM_LIVE_BIN to a superaligned binary"));
     let db = std::env::var("BFM_LIVE_DATABASE_URL")
         .unwrap_or_else(|_| panic!("set BFM_LIVE_DATABASE_URL to a PostgreSQL database"));
     let sep = if db.contains('?') { '&' } else { '?' };

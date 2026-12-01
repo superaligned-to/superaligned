@@ -217,23 +217,34 @@ pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
     o.get(*last)?.as_object()
 }
 
-pub(crate) fn is_registered_in_raw(harness: &str, raw: &str) -> bool {
+pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
     let doc: Value = if harness == "codex" {
         match bfm_engine::core::toml_json::parse(raw) {
             Ok(v) => v,
-            Err(_) => return false,
+            Err(_) => return Vec::new(),
         }
     } else {
         match serde_json::from_str(&strip_jsonc(raw)) {
             Ok(v) => v,
-            Err(_) => return false,
+            Err(_) => return Vec::new(),
         }
     };
     let Some(obj) = doc.as_object() else {
-        return false;
+        return Vec::new();
     };
     servers_at(obj, mcp_key(harness))
-        .is_some_and(|servers| servers.values().any(is_current_mcp_client))
+        .map(|servers| {
+            servers
+                .iter()
+                .filter(|(_, v)| is_current_mcp_client(v))
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn is_registered_in_raw(harness: &str, raw: &str) -> bool {
+    !registered_keys_in_raw(harness, raw).is_empty()
 }
 
 fn slot(servers: &Obj, name: &str) -> String {
@@ -262,9 +273,13 @@ fn merge_mcp_servers(
         .and_then(|o| servers_at(o, key))
         .cloned()
         .unwrap_or_default();
+    let mut kept = Vec::new();
     for (name, entry) in incoming_servers {
-        servers.insert(slot(&servers, name), entry.clone());
+        let target = slot(&servers, name);
+        servers.insert(target.clone(), entry.clone());
+        kept.push(target);
     }
+    servers.retain(|k, v| kept.contains(k) || !is_current_mcp_client(v));
     Ok(write_path(
         existing.unwrap_or(&Map::new()),
         key,
@@ -312,6 +327,7 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
             .as_table_like_mut()
             .ok_or_else(|| InstallError(format!("{path}: {k} is not a table")))?;
     }
+    let mut kept = Vec::new();
     for (name, entry) in add {
         let target = slot(&servers, name);
         let Some(item) = bfm_engine::core::toml_json::json_to_item(entry) else {
@@ -326,7 +342,17 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
             item
         };
         t.insert(&target, item);
-        servers.insert(target, entry.clone());
+        servers.insert(target.clone(), entry.clone());
+        kept.push(target);
+    }
+    let doomed: Vec<String> = servers
+        .iter()
+        .filter(|(k, v)| !kept.contains(k) && is_current_mcp_client(v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in &doomed {
+        t.remove(k);
+        servers.remove(k);
     }
     Ok(doc.to_string())
 }
@@ -837,7 +863,7 @@ mod tests {
                 .unwrap_or_default();
         assert_eq!(claw_body["gateway"]["port"], 3000);
         assert_eq!(
-            claw_body["mcp"]["servers"]["bfm"],
+            claw_body["mcp"]["servers"]["superaligned"],
             serde_json::json!({"command": "/opt/bin/bfm", "args": ["mcp-bridge"]})
         );
 
@@ -895,7 +921,10 @@ mod tests {
         assert!(is_registered_in_raw("codex", &connected), "{connected}");
         let doc2 = bfm_engine::core::toml_json::parse(&connected).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc2["mcp_servers"]["other"]["command"], "/usr/bin/true");
-        assert_eq!(doc2["mcp_servers"]["bfm"]["command"], "/opt/bin/bfm");
+        assert_eq!(
+            doc2["mcp_servers"]["superaligned"]["command"],
+            "/opt/bin/bfm"
+        );
 
         let removed2 = disconnect("codex", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));
         assert!(removed2.is_some());
@@ -936,5 +965,84 @@ mod tests {
             remove_toml_at(&p, &["mcp", "servers"], true).unwrap_or_else(|e| panic!("{e}"));
         assert!(changed2);
         assert!(!Path::new(&p).exists());
+    }
+
+    #[test]
+    fn json_reinstall_prunes_legacy_bfm_and_memory_entries_with_zero_duplicates() {
+        let foreign = server_entry("/usr/bin/other", &["mcp"]);
+        let existing = mcp_config(vec![
+            ("bfm", bridge("/opt/bin/bfm")),
+            ("memory", bridge("/opt/bin/memory")),
+            ("other", foreign.clone()),
+        ]);
+        let incoming = mcp_config(vec![("superaligned", bridge("/opt/bin/superaligned"))]);
+        let merged = merge_mcp_servers(Some(&existing), &incoming, &["mcpServers"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let servers = merged
+            .get("mcpServers")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("no mcpServers"));
+        assert_eq!(servers.len(), 2, "{servers:?}");
+        assert_eq!(
+            servers.get("superaligned"),
+            Some(&bridge("/opt/bin/superaligned"))
+        );
+        assert_eq!(servers.get("other"), Some(&foreign));
+        assert!(!servers.contains_key("bfm"));
+        assert!(!servers.contains_key("memory"));
+
+        let foreign_sa = server_entry("/usr/bin/custom-sa", &["serve"]);
+        let collision_existing = mcp_config(vec![
+            ("superaligned", foreign_sa.clone()),
+            ("bfm", bridge("/opt/bin/bfm")),
+        ]);
+        let merged2 = merge_mcp_servers(Some(&collision_existing), &incoming, &["mcpServers"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let servers2 = merged2
+            .get("mcpServers")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("no mcpServers"));
+        assert_eq!(servers2.len(), 2, "{servers2:?}");
+        assert_eq!(servers2.get("superaligned"), Some(&foreign_sa));
+        assert_eq!(
+            servers2.get("superaligned-local"),
+            Some(&bridge("/opt/bin/superaligned"))
+        );
+        assert!(!servers2.contains_key("bfm"));
+    }
+
+    #[test]
+    fn codex_toml_reinstall_prunes_legacy_entries_and_preserves_foreign_collisions() {
+        let h = Home::new();
+        let p = format!("{}/config.toml", h.s());
+        let raw = "# mine\nmodel = \"o3\"\n\n[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n\n[mcp_servers.memory]\ncommand = \"/opt/bin/memory\"\nargs = [\"mcp-bridge\"]\n\n[mcp_servers.other]\ncommand = \"/usr/bin/other\"\nargs = [\"serve\"]\n";
+        let _ = fs::write(&p, raw);
+        let inc = "[mcp_servers.superaligned]\ncommand = \"/opt/bin/superaligned\"\nargs = [\"mcp-bridge\"]\n";
+        let out = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.starts_with("# mine\nmodel = \"o3\"\n"), "{out}");
+        let doc = bfm_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
+        let servers = doc["mcp_servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("no mcp_servers: {out}"));
+        assert_eq!(servers.len(), 2, "{out}");
+        assert_eq!(servers["superaligned"]["command"], "/opt/bin/superaligned");
+        assert_eq!(servers["other"]["command"], "/usr/bin/other");
+        assert!(!servers.contains_key("bfm"));
+        assert!(!servers.contains_key("memory"));
+
+        let collision_raw = "model = \"o3\"\n\n[mcp_servers.superaligned]\ncommand = \"/usr/bin/foreign\"\nargs = [\"serve\"]\n\n[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n";
+        let _ = fs::write(&p, collision_raw);
+        let out2 = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
+        let doc2 = bfm_engine::core::toml_json::parse(&out2).unwrap_or_else(|e| panic!("{e}"));
+        let servers2 = doc2["mcp_servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("no mcp_servers: {out2}"));
+        assert_eq!(servers2.len(), 2, "{out2}");
+        assert_eq!(servers2["superaligned"]["command"], "/usr/bin/foreign");
+        assert_eq!(
+            servers2["superaligned-local"]["command"],
+            "/opt/bin/superaligned"
+        );
+        assert!(!servers2.contains_key("bfm"));
     }
 }

@@ -1,16 +1,16 @@
 [package]
-name = "bfm"
+name = "superaligned"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Rust client for the BFM HTTP API"
+description = "Rust client for the Superaligned HTTP API"
 license = "MIT"
 repository = "https://github.com/superaligned-to/bfm"
 homepage = "https://github.com/superaligned-to/bfm/tree/main/sdks/rust"
 readme = "README.md"
-keywords = ["bfm", "memory", "recall", "agents", "sdk"]
+keywords = ["superaligned", "memory", "recall", "agents", "sdk"]
 categories = ["api-bindings", "asynchronous"]
-documentation = "https://docs.rs/bfm"
+documentation = "https://docs.rs/superaligned"
 
 [workspace]
 

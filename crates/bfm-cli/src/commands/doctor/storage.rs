@@ -82,7 +82,7 @@ pub async fn report(cfg: &Config, home: &str, fix: bool) -> Report {
                 )),
             },
             Ok(None) => r.out.push(format!(
-                "storage: local postgres {} ({}) installed; cluster stopped (`bfm serve` starts it and stops it on exit)",
+                "storage: local postgres {} ({}) installed; cluster stopped (`superaligned serve` starts it and stops it on exit)",
                 inst.pg, inst.target
             )),
             Err(e) => r.err.push(format!("storage: {e}")),

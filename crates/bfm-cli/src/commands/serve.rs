@@ -17,7 +17,7 @@ pub async fn run_serve(cfg: &Config, home: &str) -> CommandResult {
     match ops.probe(&cfg.listen_address, port).await {
         Health::Answering => {
             return CommandResult::fail(vec![format!(
-                "BFM is already running on {}:{} (only one local daemon is needed)",
+                "Superaligned is already running on {}:{} (only one local daemon is needed)",
                 cfg.listen_address, cfg.listen_port
             )]);
         }
@@ -54,7 +54,7 @@ pub async fn run_serve(cfg: &Config, home: &str) -> CommandResult {
     match boot(serve_cfg, BootOpts::default()).await {
         Ok(booted) => {
             println!(
-                "BFM listening on {}:{}",
+                "Superaligned listening on {}:{}",
                 cfg.listen_address, cfg.listen_port
             );
             booted.wait_for_signal().await;

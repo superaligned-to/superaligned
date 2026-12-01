@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-import bfm
+import superaligned
 
 Reply = httpx.Response | Callable[[httpx.Request], httpx.Response]
 
@@ -44,7 +44,7 @@ def run(
 
     mock = httpx.MockTransport(handler)
     if kind == "sync":
-        with bfm.Client(
+        with superaligned.Client(
             "http://bfm.test",
             bearer=bearer,
             on_behalf_of=on_behalf_of,
@@ -56,7 +56,7 @@ def run(
             return result, seen
 
     async def main() -> Any:
-        async with bfm.AsyncClient(
+        async with superaligned.AsyncClient(
             "http://bfm.test",
             bearer=bearer,
             on_behalf_of=on_behalf_of,

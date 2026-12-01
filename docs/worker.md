@@ -1,9 +1,9 @@
 # bfm-worker
 
-`bfm-worker` is a program we ship on top of the public BFM API. It listens to agent harnesses over ACLP, answers prompts with recalled context, buffers each session, and hands it to an agent that updates the graph through the engine's MCP tools. The engine has no worker-specific routes, settings or behaviour, and `bfm` does not start or manage the worker. Anything the worker does, another client could do with the same API.
+`bfm-worker` is a program we ship on top of the public Superaligned HTTP API. It listens to agent harnesses over ACLP, answers prompts with recalled context, buffers each session, and hands it to an agent that updates the graph through the engine's MCP tools. The engine has no worker-specific routes, settings or behaviour, and `superaligned` does not start or manage the worker. Anything the worker does, another client could do with the same API.
 
 ```text
-harness ──ACLP──▶ bfm-worker ──HTTP API──▶ bfm engine
+harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm-engine)
                     │  recall on input.submitted
                     │  session buffer + spool
                     └─ agent (openai | harness CLI) ──MCP /mcp──▶ graph tools
