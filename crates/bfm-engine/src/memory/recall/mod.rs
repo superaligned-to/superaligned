@@ -44,19 +44,15 @@ pub fn skipped(prompt: &str) -> bool {
     p.is_empty() || p.starts_with("<task-notification")
 }
 
-/// The best query cosine against a memory when it is under `floor`: a prompt
-/// whose closest memory is that far away has nothing to recall, so a
-/// prompt-time caller injects nothing. No vector evidence, or a zero floor,
-/// never abstains.
+/// Why a prompt-time recall injects nothing: `Some(None)` when there is no
+/// vector evidence to judge relevance by, `Some(Some(best))` when the closest
+/// memory is under `floor`, `None` when the recall stands.
 #[must_use]
-pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<f64> {
-    if floor <= 0.0 {
-        return None;
+pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<Option<f64>> {
+    match trace.vector.iter().map(|hit| hit.score).reduce(f64::max) {
+        None => Some(None),
+        Some(best) => (best < floor).then_some(Some(best)),
     }
-
-    let best = trace.vector.iter().map(|hit| hit.score).reduce(f64::max)?;
-
-    (best < floor).then_some(best)
 }
 
 /// How many candidates a budget-filled recall draws: the search width and the

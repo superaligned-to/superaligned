@@ -61,9 +61,9 @@ pub struct RecallOut {
     pub stages: Stages,
     /// The packed memories as `(id, content)`, in packed order, when asked.
     pub memories: Option<Vec<(String, String)>>,
-    /// The best vector similarity and the floor, when a prompt-time recall
-    /// found nothing close enough and returned no context.
-    pub abstained: Option<(f64, f64)>,
+    /// The best vector similarity (none when the vector stage gave no
+    /// evidence) and the floor, when a prompt-time recall returned no context.
+    pub abstained: Option<(Option<f64>, f64)>,
 }
 
 impl RecallOut {
@@ -91,7 +91,7 @@ impl RecallOut {
                 "abstained".to_owned(),
                 Value::Object(
                     vec![
-                        ("similarity".to_owned(), num(similarity)),
+                        ("similarity".to_owned(), similarity.map_or(Value::Null, num)),
                         ("floor".to_owned(), num(floor)),
                     ]
                     .into_iter()
@@ -164,7 +164,7 @@ pub async fn recall<S: StorageLike + 'static>(
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
     let RankOut {
-        ranking,
+        mut ranking,
         proj,
         mut laps,
     } = svc
@@ -185,6 +185,18 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
+    let floor = (req.abstain && svc.embeddings().is_some()).then_some(PROMPT_MIN_SIMILARITY);
+    if let Some(f) = floor {
+        let near: std::collections::HashSet<String> = ranking
+            .vector
+            .iter()
+            .filter(|h| h.score >= f)
+            .map(|h| h.id.clone())
+            .collect();
+        ranking
+            .picked
+            .retain(|r| r.file.frontmatter.id().is_some_and(|id| near.contains(id)));
+    }
     let sources = if req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
             .ranked
@@ -211,13 +223,7 @@ pub async fn recall<S: StorageLike + 'static>(
         sources.as_deref(),
     );
     laps.lap("assembly");
-    let abstained = req
-        .abstain
-        .then_some(PROMPT_MIN_SIMILARITY)
-        .and_then(|floor| {
-            let best = abstain_below(result.trace.as_ref()?, floor)?;
-            Some((best, floor))
-        });
+    let abstained = floor.and_then(|f| Some((abstain_below(result.trace.as_ref()?, f)?, f)));
     if abstained.is_some() {
         result.context.clear();
         result.included_memories.clear();

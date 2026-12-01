@@ -651,6 +651,7 @@ async fn a_prompt_with_no_close_memory_injects_nothing_when_asked_to_abstain() {
             .await
             .expect("abstaining recall succeeds");
         let (similarity, floor) = out.abstained.expect("nothing close enough to inject");
+        let similarity = similarity.expect("the vector stage ran");
         assert!(similarity < floor, "{similarity} vs {floor}");
         assert!((floor - 0.55).abs() < 1e-9);
         assert!(out.result.context.is_empty());
@@ -689,7 +690,7 @@ async fn a_prompt_with_a_close_memory_still_gets_context() {
 }
 
 #[tokio::test]
-async fn a_recall_without_vector_evidence_never_abstains() {
+async fn a_degraded_recall_abstains_instead_of_injecting_lexical_hits() {
     let provider = Provider::start().await;
     let dir = temp_dir("memory-prompt-floor-cold-");
     let storage = Arc::new(dir.storage());
@@ -700,6 +701,15 @@ async fn a_recall_without_vector_evidence_never_abstains() {
     let out = recall(&svc, permit(), &on(true))
         .await
         .expect("cold recall succeeds");
+    assert_eq!(out.abstained, Some((None, 0.55)));
+    assert!(out.result.included_memories.is_empty());
+    assert_eq!(
+        out.to_json()["abstained"]["similarity"],
+        serde_json::Value::Null
+    );
+    let out = recall(&svc, permit(), &on(false))
+        .await
+        .expect("explicit cold recall succeeds");
     assert!(out.abstained.is_none());
     assert!(
         out.result

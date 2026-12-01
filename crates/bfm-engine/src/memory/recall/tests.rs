@@ -41,16 +41,15 @@ fn trace_of(vector: &[f64]) -> RecallTrace {
 fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
     assert_eq!(
         abstain_below(&trace_of(&[0.56, 0.49, 0.31]), 0.65),
-        Some(0.56)
+        Some(Some(0.56))
     );
     assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), 0.65), None);
     assert_eq!(abstain_below(&trace_of(&[0.65]), 0.65), None);
 }
 
 #[test]
-fn no_vector_evidence_or_a_zero_floor_never_abstains() {
-    assert_eq!(abstain_below(&trace_of(&[]), 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.01]), 0.0), None);
+fn no_vector_evidence_abstains_without_a_similarity() {
+    assert_eq!(abstain_below(&trace_of(&[]), 0.65), Some(None));
 }
 
 #[test]
