@@ -21,6 +21,8 @@ import {
   NodeQueryRequest,
   OntologyDocument,
   OntologyImportOutcome,
+  RecallRequest,
+  RecallResult,
 } from '../schemas/index.ts'
 import { call, graphPathOf, validated } from '../transport.ts'
 
@@ -183,6 +185,26 @@ export const graphs = (settings: Settings) => {
               path: graphPathOf(OPERATIONS.graphsTraverse, graph),
               body,
               response: GraphTraverseResponse,
+            },
+            opts,
+          ),
+        ),
+      ),
+
+    recall: (
+      graph: string,
+      input: RecallRequest,
+      opts?: RequestOptions,
+    ): Effect.Effect<RecallResult, BfmError> =>
+      validated(RecallRequest, input, 'recall request').pipe(
+        Effect.flatMap((body) =>
+          call(
+            settings,
+            {
+              op: OPERATIONS.graphsRecall,
+              path: graphPathOf(OPERATIONS.graphsRecall, graph),
+              body,
+              response: RecallResult,
             },
             opts,
           ),

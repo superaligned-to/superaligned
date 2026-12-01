@@ -13,7 +13,7 @@ pub struct Recalls<'a> {
 }
 
 impl Client {
-    /// The recall calls: run a recall, read past recalls and send feedback.
+    /// The recall calls: run a recall.
     pub fn recalls(&self) -> Recalls<'_> {
         Recalls { client: self }
     }

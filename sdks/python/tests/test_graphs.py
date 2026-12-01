@@ -272,3 +272,39 @@ def test_traverse(kind):
     )
     assert body_of(seen_trav.last)["direction"] == "both"
     assert trav.hits[0].from_id == "n1"
+
+
+def test_graphs_recall(kind):
+    out, seen = run(
+        kind,
+        json_reply(
+            {
+                "context": "## Relevant memories\n\n- Use PG18.",
+                "truncated": False,
+                "includedMemories": [{"id": "mem-1"}],
+                "omitted": [],
+                "seedCount": 1,
+                "expandedCount": 0,
+                "settings": {"limit": 5},
+                "memories": [{"id": "mem-1", "content": "Use PG18."}],
+            }
+        ),
+        lambda c: c.graphs.recall(
+            "my graph/1",
+            "Which datastore?",
+            with_memories=True,
+            limit=5,
+            abstain=True,
+        ),
+    )
+    assert seen.last.method == "POST"
+    assert seen.last.url.raw_path == b"/v1/graphs/my%20graph%2F1/recalls"
+    assert body_of(seen.last) == {
+        "prompt": "Which datastore?",
+        "withMemories": True,
+        "limit": 5,
+        "abstain": True,
+    }
+    assert out.included_memories[0].id == "mem-1"
+    assert out.memories is not None
+    assert out.memories[0].content == "Use PG18."

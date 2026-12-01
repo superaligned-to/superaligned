@@ -460,6 +460,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
+    assert!(names_alpha.contains(&"recall_run"));
     assert!(names_alpha.contains(&"graph_nodes_list"));
     assert!(names_alpha.contains(&"graph_search_lexical"));
     assert!(names_alpha.contains(&"graph_traverse"));
@@ -503,6 +504,84 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     }
 
     // Cross-graph calls are forbidden.
+    call_ok(
+        port,
+        ALPHA_RW_TOK,
+        "graph_apply",
+        json!({
+            "graph": "alpha",
+            "operations": [{"op": "write", "category": "fact", "content": "Alpha graph uses aurora-18."}]
+        }),
+    )
+    .await;
+    let rec_alpha = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "recall_run",
+        json!({"graph": "alpha", "prompt": "aurora-18", "withMemories": true}),
+    )
+    .await;
+    assert!(
+        rec_alpha["context"]
+            .as_str()
+            .is_some_and(|c| c.contains("aurora-18")),
+        "{rec_alpha}"
+    );
+
+    let rec_default_omitted = call_ok(
+        port,
+        DEFAULT_READ_TOK,
+        "recall_run",
+        json!({"prompt": "aurora-18"}),
+    )
+    .await;
+    assert!(
+        !rec_default_omitted["context"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("aurora-18"),
+        "{rec_default_omitted}"
+    );
+
+    let rec_default_null = call_ok(
+        port,
+        DEFAULT_READ_TOK,
+        "recall_run",
+        json!({"graph": null, "prompt": "aurora-18"}),
+    )
+    .await;
+    assert!(
+        rec_default_null["context"].is_string(),
+        "{rec_default_null}"
+    );
+
+    let err_recall_default = call_err(
+        port,
+        ALPHA_READ_TOK,
+        "recall_run",
+        json!({"prompt": "aurora-18"}),
+    )
+    .await;
+    assert_eq!(err_recall_default["error"]["data"]["code"], "forbidden");
+
+    let err_recall_beta = call_err(
+        port,
+        ALPHA_READ_TOK,
+        "recall_run",
+        json!({"graph": "beta", "prompt": "aurora-18"}),
+    )
+    .await;
+    assert_eq!(err_recall_beta["error"]["data"]["code"], "forbidden");
+
+    for bad_recall in [
+        json!({"graph": "", "prompt": "aurora-18"}),
+        json!({"graph": 123, "prompt": "aurora-18"}),
+        json!({"graph": "Bad-Name!", "prompt": "aurora-18"}),
+    ] {
+        let bad = call_err(port, ALPHA_READ_TOK, "recall_run", bad_recall).await;
+        assert_eq!(bad["error"]["code"], -32602, "{bad}");
+    }
+
     let err_default = call_err(
         port,
         ALPHA_READ_TOK,

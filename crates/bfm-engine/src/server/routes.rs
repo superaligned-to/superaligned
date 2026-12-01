@@ -111,7 +111,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 17] = [
+pub const ROUTES: [Route; 18] = [
     open("GET /v1/health"),
     read("POST /v1/recalls"),
     admin("GET /v1/graphs"),
@@ -129,6 +129,7 @@ pub const ROUTES: [Route; 17] = [
     read("GET /v1/graphs/{graph}/ontology"),
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
     read("POST /v1/graphs/{graph}/traverse"),
+    read("POST /v1/graphs/{graph}/recalls"),
 ];
 
 /// Bound path parameters extracted from a matched route pattern.

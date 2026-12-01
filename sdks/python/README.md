@@ -76,8 +76,8 @@ asyncio.run(main())
 | Group | Methods |
 | --- | --- |
 | `client` | `health()` |
-| `client.recalls` | `run()`, `list()`, `iter()` |
-| `client.graphs` | Graph catalog CRUD, nodes, edges, `apply()`, lexical search, `query()`, ontology import/export, `traverse()` |
+| `client.recalls` | `run()` |
+| `client.graphs` | Graph catalog CRUD, nodes, edges, `apply()`, lexical search, `query()`, ontology import/export, `traverse()`, `recall()` |
 
 `graphs.apply()` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 

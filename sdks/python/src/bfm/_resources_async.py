@@ -44,6 +44,7 @@ class AsyncRecalls:
         include_derived: bool | None = None,
         include_source: bool | None = None,
         with_memories: bool | None = None,
+        workspace: str | None = None,
         abstain: bool | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
@@ -70,6 +71,7 @@ class AsyncRecalls:
             include_derived=include_derived,
             include_source=include_source,
             with_memories=with_memories,
+            workspace=workspace,
             abstain=abstain,
         )
         call = build_call(

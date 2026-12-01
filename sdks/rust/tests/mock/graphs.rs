@@ -4,7 +4,8 @@ use bfm::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
     BatchSetNode, BatchWrite, BatchWriteCondition, Client, CreateGraph, EdgeListQuery,
     GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, LexicalSearch, Link,
-    LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Source, SupersessionCause,
+    LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall, Source,
+    SupersessionCause,
 };
 use serde_json::json;
 
@@ -371,4 +372,46 @@ async fn ontology_and_traverse_routes() {
     assert!(trav.telemetry.exhausted);
 
     let _c_ref: &Client = &c;
+}
+
+#[tokio::test]
+async fn graph_recall_posts_to_named_graph_and_decodes_result() {
+    let mock = Mock::start(vec![Reply::json(
+        200,
+        &json!({
+            "context": "## Relevant memories\n\n- Use PG18.",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-1"}],
+            "omitted": [],
+            "seedCount": 1,
+            "expandedCount": 0,
+            "settings": {"limit": 5},
+            "memories": [{"id": "mem-1", "content": "Use PG18."}]
+        }),
+    )])
+    .await;
+    let c = client(&mock);
+
+    let out = c
+        .graphs()
+        .recall(
+            "team/a",
+            &Recall::new("Which datastore?").with_memories(true).limit(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.included_memories[0].id, "mem-1");
+    assert_eq!(out.memories.as_ref().map(Vec::len), Some(1));
+
+    let seen = mock.only();
+    assert_eq!(seen.method, "POST");
+    assert_eq!(seen.path, "/v1/graphs/team%2Fa/recalls");
+    assert_eq!(
+        seen.json(),
+        json!({
+            "prompt": "Which datastore?",
+            "withMemories": true,
+            "limit": 5
+        })
+    );
 }

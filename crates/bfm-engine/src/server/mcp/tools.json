@@ -8,6 +8,10 @@
       "required": ["prompt"],
       "additionalProperties": false,
       "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
         "prompt": {
           "type": "string",
           "description": "what the agent is about to answer"
@@ -38,7 +42,7 @@
         },
         "trace": {
           "type": "boolean",
-          "description": "also return how the recall moved through the graph: lexical and vector seeds, the walk (each node with its score, hops, and the node and edge kind it was reached from), what was dropped and why, the ranking, the selection, and stage timings"
+          "description": "also return how the recall moved through the graph: lexical seeds, the walk (each node with its score, hops, and the node and edge kind it was reached from), what was dropped and why, the ranking, the selection, and stage timings"
         },
         "abstain": {
           "type": "boolean",

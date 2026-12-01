@@ -121,8 +121,12 @@ fn response_example(id: &str, status: &str) -> Value {
 fn request_examples_are_what_the_builders_produce() {
     let recall = crate::Recall::new("Which datastore do we use?").with_memories(true);
     assert_eq!(
-        serde_json::to_value(recall).ok(),
+        serde_json::to_value(&recall).ok(),
         Some(request_example("recalls.run"))
+    );
+    assert_eq!(
+        serde_json::to_value(recall).ok(),
+        Some(request_example("graphs.recall"))
     );
 
     let traverse = crate::GraphTraverse::new(["node_1"])
@@ -143,6 +147,11 @@ fn response_examples_decode_into_the_result_types() {
         serde_json::from_value(response_example("recalls.run", "200")).unwrap();
     assert_eq!(recall.included_memories.len(), 1);
     assert_eq!(recall.memories.as_ref().map(Vec::len), Some(1));
+
+    let graph_recall: crate::RecallResult =
+        serde_json::from_value(response_example("graphs.recall", "200")).unwrap();
+    assert_eq!(graph_recall.included_memories.len(), 1);
+    assert_eq!(graph_recall.memories.as_ref().map(Vec::len), Some(1));
 
     let traverse: crate::GraphTraverseResponse =
         serde_json::from_value(response_example("graphs.traverse", "200")).unwrap();

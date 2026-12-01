@@ -481,7 +481,10 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
         "POST",
         "/v1/graphs/graph_x/apply",
         Some(&json!({
-            "operations": [{"op": "add_node", "type": "note", "properties": {"k": "v"}}]
+            "operations": [
+                {"op": "add_node", "type": "note", "properties": {"k": "v"}},
+                {"op": "write", "category": "fact", "content": "graph_x stores sapphire shards"}
+            ]
         })),
         Some(graph_x_tok),
     )
@@ -514,6 +517,15 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, _, _) = req(
         port,
         "POST",
+        "/v1/graphs/graph_y/recalls",
+        Some(&json!({"prompt": "sapphire shards"})),
+        Some(graph_x_tok),
+    )
+    .await;
+    assert_eq!(st, 403);
+    let (st, _, _) = req(
+        port,
+        "POST",
         "/v1/graphs/graph_y/apply",
         Some(&json!({"operations": [{"op": "add_node", "type": "note"}]})),
         Some(graph_x_tok),
@@ -530,7 +542,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     assert_eq!(st, 403);
 
-    // Read-only token on graph_x can read, gets 403 on write and erase
+    // Read-only token on graph_x can read & recall, gets 403 on write and erase
     let (st, _, _) = req(
         port,
         "GET",
@@ -540,6 +552,30 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     )
     .await;
     assert_eq!(st, 200);
+    let (st, rec_x, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/graph_x/recalls",
+        Some(&json!({"prompt": "sapphire shards", "withMemories": true})),
+        Some(read_only_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{rec_x}");
+    assert!(
+        rec_x["context"]
+            .as_str()
+            .is_some_and(|c| c.contains("sapphire shards")),
+        "{rec_x}"
+    );
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/missing_graph/recalls",
+        Some(&json!({"prompt": "sapphire shards"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 404);
     let (st, _, _) = req(
         port,
         "POST",

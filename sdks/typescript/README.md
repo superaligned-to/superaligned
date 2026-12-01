@@ -102,15 +102,13 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group     | Methods                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `health`  | `health()`                                                                         |
-| `recalls` | `run`                                                                              |
-| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `search`, `query`, `ontology`, `traverse` |
+| Group     | Methods                                                                                      |
+| --------- | -------------------------------------------------------------------------------------------- |
+| `health`  | `health()`                                                                                   |
+| `recalls` | `run`                                                                                        |
+| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `search`, `query`, `ontology`, `traverse`, `recall` |
 
 `graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
-
-The other server routes, such as the recall diagnosis and the settings, are not in this client yet.
 
 A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeBfmClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
 

@@ -24,6 +24,7 @@ pub use types::{
 use crate::client::Client;
 use crate::error::Error;
 use crate::ops;
+use crate::recalls::{Recall, RecallResult};
 use crate::transport::Call;
 
 /// Graph-scoped operations of a [`Client`], from [`Client::graphs`].
@@ -34,7 +35,7 @@ pub struct Graphs<'a> {
 
 impl Client {
     /// Graph-scoped operations: graph catalog, nodes, edges, atomic apply batches,
-    /// search, structured query, ontology import/export, and traversal.
+    /// search, structured query, ontology import/export, traversal, and recall.
     pub fn graphs(&self) -> Graphs<'_> {
         Graphs { client: self }
     }
@@ -304,6 +305,18 @@ impl Graphs<'_> {
     ) -> Result<GraphTraverseResponse, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_TRAVERSE).param(graph).json(req)?)
+            .await
+    }
+
+    /// Recall packed memory context for a prompt in `graph`
+    /// (`POST /v1/graphs/{graph}/recalls`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the request is over the size limit, fails, or is refused.
+    pub async fn recall(&self, graph: &str, recall: &Recall) -> Result<RecallResult, Error> {
+        self.client
+            .send(Call::new(ops::GRAPHS_RECALL).param(graph).json(recall)?)
             .await
     }
 }

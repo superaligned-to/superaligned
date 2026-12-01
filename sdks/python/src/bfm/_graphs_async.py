@@ -9,6 +9,7 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from ._core import Call, build_call, query_of
+from ._models import RecallResult
 from ._models_graphs import (
     ApplyBatchResponse,
     EdgeList,
@@ -26,7 +27,7 @@ from ._models_graphs import (
     OntologyDocument,
     OntologyImportOutcome,
 )
-from ._requests import body
+from ._requests import RecallRequest, body
 from ._requests_graphs import (
     ApplyBatchRequest,
     CreateGraphRequest,
@@ -402,6 +403,60 @@ class AsyncGraphs:
             "POST",
             _graph_path(graph, "/traverse"),
             GraphTraverseResponse.model_validate_json,
+            body=payload,
+            on_behalf_of=on_behalf_of,
+        )
+        return await self._c.call(call, timeout=timeout)
+
+    async def recall(
+        self,
+        graph: str,
+        prompt: str,
+        *,
+        session_key: str | None = None,
+        as_of: str | None = None,
+        limit: int | None = None,
+        budget_tokens: int | None = None,
+        max_hops: int | None = None,
+        beam_width: int | None = None,
+        max_nodes: int | None = None,
+        min_score: float | None = None,
+        hop_decay: float | None = None,
+        mmr_lambda: float | None = None,
+        trace: bool | None = None,
+        include_derived: bool | None = None,
+        include_source: bool | None = None,
+        with_memories: bool | None = None,
+        workspace: str | None = None,
+        abstain: bool | None = None,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> RecallResult:
+        """Recall packed memory context for ``prompt`` inside ``graph``."""
+        payload = body(
+            RecallRequest,
+            prompt=prompt,
+            session_key=session_key,
+            as_of=as_of,
+            limit=limit,
+            budget_tokens=budget_tokens,
+            max_hops=max_hops,
+            beam_width=beam_width,
+            max_nodes=max_nodes,
+            min_score=min_score,
+            hop_decay=hop_decay,
+            mmr_lambda=mmr_lambda,
+            trace=trace,
+            include_derived=include_derived,
+            include_source=include_source,
+            with_memories=with_memories,
+            workspace=workspace,
+            abstain=abstain,
+        )
+        call = build_call(
+            "POST",
+            _graph_path(graph, "/recalls"),
+            RecallResult.model_validate_json,
             body=payload,
             on_behalf_of=on_behalf_of,
         )

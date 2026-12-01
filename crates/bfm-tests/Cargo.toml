@@ -107,3 +107,7 @@ path = "tests/wire/mcp_graph.rs"
 [[test]]
 name = "wire_acceptance_isolation"
 path = "tests/wire/acceptance_isolation/mod.rs"
+
+[[test]]
+name = "wire_acceptance_s02"
+path = "tests/wire/acceptance_s02/mod.rs"

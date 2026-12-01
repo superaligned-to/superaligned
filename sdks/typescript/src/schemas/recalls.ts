@@ -19,6 +19,7 @@ export const RecallRequest = Schema.Struct({
   includeDerived: Schema.optionalKey(Schema.Boolean),
   includeSource: Schema.optionalKey(Schema.Boolean),
   withMemories: Schema.optionalKey(Schema.Boolean),
+  workspace: Schema.optionalKey(Schema.String),
   abstain: Schema.optionalKey(Schema.Boolean),
 })
 export type RecallRequest = typeof RecallRequest.Type

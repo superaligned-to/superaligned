@@ -388,6 +388,17 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "POST /v1/graphs/{graph}/recalls",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/recalls",
+            Some(&json!({"prompt": "Amber cache", "trace": true, "withMemories": true})),
+        )
+        .await,
+        &d,
+    );
+    run(
         "DELETE /v1/graphs/{graph}/nodes/{id}",
         call(
             port,

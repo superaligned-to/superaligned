@@ -28,6 +28,7 @@ OPERATIONS: dict[str, str] = {
     "graphs.export_ontology": "graphs.ontology.export",
     "graphs.import_ontology": "graphs.ontology.import",
     "graphs.traverse": "graphs.traverse",
+    "graphs.recall": "graphs.recall",
 }
 
 CALLS = {
@@ -52,6 +53,7 @@ CALLS = {
         "team", bfm.OntologyDocument(node_types=[{"name": "person"}])
     ),
     "graphs.traverse": lambda c: c.graphs.traverse("team", ["n1"], max_hops=2),
+    "graphs.recall": lambda c: c.graphs.recall("team", "p", trace=True, with_memories=True),
 }
 
 MODELS = {
@@ -72,6 +74,7 @@ MODELS = {
     "graphs.export_ontology": bfm.OntologyDocument,
     "graphs.import_ontology": bfm.OntologyImportOutcome,
     "graphs.traverse": bfm.GraphTraverseResponse,
+    "graphs.recall": bfm.RecallResult,
 }
 
 
@@ -160,6 +163,13 @@ REPLIES = {
             "culled_by_score": [],
             "evicted_by_beam": [],
         },
+    },
+    "graphs.recall": {
+        "context": "c",
+        "truncated": False,
+        "includedMemories": [],
+        "omitted": [],
+        "settings": {},
     },
 }
 

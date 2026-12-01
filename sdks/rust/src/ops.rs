@@ -70,6 +70,7 @@ pub(crate) const GRAPHS_ONTOLOGY_IMPORT: Op = op(
 );
 pub(crate) const GRAPHS_TRAVERSE: Op =
     op("graphs.traverse", Verb::Post, "/v1/graphs/{graph}/traverse");
+pub(crate) const GRAPHS_RECALL: Op = op("graphs.recall", Verb::Post, "/v1/graphs/{graph}/recalls");
 
 #[cfg(test)]
 pub(crate) const ALL: &[Op] = &[
@@ -90,4 +91,5 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_ONTOLOGY_EXPORT,
     GRAPHS_ONTOLOGY_IMPORT,
     GRAPHS_TRAVERSE,
+    GRAPHS_RECALL,
 ];

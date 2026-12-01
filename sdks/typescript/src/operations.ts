@@ -28,4 +28,5 @@ export const OPERATIONS = {
   graphsOntologyExport: op('graphs.ontology.export', 'GET', '/v1/graphs/{graph}/ontology'),
   graphsOntologyImport: op('graphs.ontology.import', 'POST', '/v1/graphs/{graph}/ontology/import'),
   graphsTraverse: op('graphs.traverse', 'POST', '/v1/graphs/{graph}/traverse'),
+  graphsRecall: op('graphs.recall', 'POST', '/v1/graphs/{graph}/recalls'),
 } as const satisfies Record<string, Operation>

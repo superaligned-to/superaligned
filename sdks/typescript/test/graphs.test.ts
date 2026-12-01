@@ -194,4 +194,31 @@ describe('graphs API', () => {
       (await Effect.runPromise(c.graphs.traverse('g', { seeds: ['n1'], revision: 2 }))).hits,
     ).toHaveLength(1)
   })
+
+  it('recalls inside a named graph', async () => {
+    const m = mockFetch(() =>
+      json({
+        context: '## Relevant memories\n\n- Use PG18.',
+        truncated: false,
+        includedMemories: [{ id: 'mem-1' }],
+        omitted: [],
+        seedCount: 1,
+        expandedCount: 0,
+        settings: { limit: 5 },
+        memories: [{ id: 'mem-1', content: 'Use PG18.' }],
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const res = await Effect.runPromise(
+      c.graphs.recall('team/a', { prompt: 'Which datastore?', withMemories: true, limit: 5 }),
+    )
+    expect(res.includedMemories[0]?.id).toBe('mem-1')
+    expect(m.calls[0]?.method).toBe('POST')
+    expect(m.calls[0]?.url.pathname).toBe('/v1/graphs/team%2Fa/recalls')
+    expect(m.calls[0]?.body).toEqual({
+      prompt: 'Which datastore?',
+      withMemories: true,
+      limit: 5,
+    })
+  })
 })

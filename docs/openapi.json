@@ -428,7 +428,7 @@
         "tags": [
           "graphs"
         ],
-        "summary": "Erase a node across all versions, vectors, and derived rows",
+        "summary": "Erase a node across all versions and derived rows",
         "description": "Permanently erases a node and its edges across all revisions, leaving a tombstone.",
         "parameters": [
           {
@@ -1018,6 +1018,95 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
+    "/v1/graphs/{graph}/recalls": {
+      "post": {
+        "operationId": "graphs.recall",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Recall packed memory context for a prompt in a graph",
+        "description": "Returns Markdown context packed under a strict token budget from the named graph. Set trace for the candidate trace and withMemories for each packed memory's id and content. A recall leaves a record in the graph's recall log.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecallRequest"
+              },
+              "example": {
+                "prompt": "Which datastore do we use?",
+                "withMemories": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecallResult"
+                },
+                "example": {
+                  "context": "## Relevant memories\n\n### Thursday 12 November 2026\n\n- Use PostgreSQL for the project datastore.",
+                  "truncated": false,
+                  "includedMemories": [
+                    {
+                      "id": "mem-c54d686ee84cb4196aa70fc8"
+                    }
+                  ],
+                  "omitted": [],
+                  "seedCount": 1,
+                  "expandedCount": 0,
+                  "settings": {
+                    "budgetTokens": 4000,
+                    "limit": 0,
+                    "maxHops": 3,
+                    "beamWidth": 16,
+                    "minScore": 0.08,
+                    "hopDecay": 0.75,
+                    "mmrLambda": 0.7
+                  },
+                  "memories": [
+                    {
+                      "id": "mem-c54d686ee84cb4196aa70fc8",
+                      "content": "Use PostgreSQL for the project datastore."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
           }
         },
         "x-coverage": "full"

@@ -46,6 +46,21 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
+        "POST /v1/graphs/{graph}/recalls" => {
+            async {
+                let permit = c.permit()?;
+                let graph_svc = b
+                    .graphs
+                    .get(c.graph.as_str())
+                    .await
+                    .map_err(|f| fail_of(&f))?;
+                recall(&*graph_svc, permit, &recall_in(body))
+                    .await
+                    .map(|o| Out::Json(o.to_json()))
+                    .map_err(|f| fail_of(&f))
+            }
+            .await
+        }
         "GET /v1/health" => Ok(Out::Json(svc.health().await)),
         _ => return None,
     };

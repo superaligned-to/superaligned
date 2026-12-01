@@ -49,13 +49,30 @@ fn fail(id: &Value, code: i64, msg: &str, stable: &str) -> Value {
     ])
 }
 
+#[derive(Clone, Copy)]
+enum GraphArg {
+    None,
+    Required(&'static str),
+    Optional(&'static str),
+}
+
+#[cfg(test)]
+impl GraphArg {
+    const fn field(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Required(k) | Self::Optional(k) => Some(k),
+        }
+    }
+}
+
 /// A tool that is a plain view of one HTTP route: `graph` names the argument
 /// filling `{graph}`, `id` the argument filling `{id}`, `query` the arguments
 /// forwarded as query parameters, `body` the ones forwarded in the request body.
 struct RouteTool {
     name: &'static str,
     key: &'static str,
-    graph: Option<&'static str>,
+    graph: GraphArg,
     id: Option<&'static str>,
     query: &'static [&'static str],
     body: &'static [&'static str],
@@ -71,7 +88,7 @@ const fn plain_route(
     RouteTool {
         name,
         key,
-        graph: None,
+        graph: GraphArg::None,
         id,
         query,
         body,
@@ -88,7 +105,24 @@ const fn graph_route(
     RouteTool {
         name,
         key,
-        graph: Some("graph"),
+        graph: GraphArg::Required("graph"),
+        id,
+        query,
+        body,
+    }
+}
+
+const fn opt_graph_route(
+    name: &'static str,
+    key: &'static str,
+    id: Option<&'static str>,
+    query: &'static [&'static str],
+    body: &'static [&'static str],
+) -> RouteTool {
+    RouteTool {
+        name,
+        key,
+        graph: GraphArg::Optional("graph"),
         id,
         query,
         body,
@@ -96,9 +130,9 @@ const fn graph_route(
 }
 
 const ROUTE_TOOLS: [RouteTool; 16] = [
-    plain_route(
+    opt_graph_route(
         "recall_run",
-        "POST /v1/recalls",
+        "POST /v1/graphs/{graph}/recalls",
         None,
         &[],
         &[
@@ -232,12 +266,21 @@ async fn run_route<B: McpBackend>(
     a: &Args<'_>,
 ) -> McpResult {
     let graph = match tool.graph {
-        None => None,
-        Some(k) => Some(
+        GraphArg::None => None,
+        GraphArg::Required(k) => Some(
             a.s(k)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| McpError::bad_request(format!("{k} must be a non-empty string")))?,
         ),
+        GraphArg::Optional(k) => match a.raw(k) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(v)) if !v.is_empty() => Some(v.clone()),
+            Some(_) => {
+                return Err(McpError::bad_request(format!(
+                    "{k} must be a non-empty string"
+                )));
+            }
+        },
     };
     let id = match tool.id {
         None => None,
@@ -618,8 +661,26 @@ mod tests {
                 rt.key
             );
             let known = known_args(tool);
+            let req: Vec<&str> = tool["inputSchema"]["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            match rt.graph {
+                GraphArg::None => assert!(!has_graph_arg(tool), "{}", rt.name),
+                GraphArg::Required(k) => {
+                    assert!(has_graph_arg(tool), "{}", rt.name);
+                    assert!(req.contains(&k), "{} must require {k}", rt.name);
+                }
+                GraphArg::Optional(k) => {
+                    assert!(has_graph_arg(tool), "{}", rt.name);
+                    assert!(!req.contains(&k), "{} must not require {k}", rt.name);
+                }
+            }
             for field in rt
                 .graph
+                .field()
                 .into_iter()
                 .chain(rt.id)
                 .chain(rt.query.iter().copied())
@@ -690,6 +751,7 @@ mod tests {
             .flatten()
             .filter_map(|t| t["name"].as_str())
             .collect();
+        assert!(names_alpha.contains(&"recall_run"));
         assert!(names_alpha.contains(&"graph_nodes_list"));
         assert!(names_alpha.contains(&"graph_apply"));
         assert!(!names_alpha.contains(&"memory_list"));
@@ -699,5 +761,59 @@ mod tests {
         assert!(!names_alpha.contains(&"graph_list"));
         assert!(!names_alpha.contains(&"graph_create"));
         assert!(!names_alpha.contains(&"graph_delete"));
+    }
+
+    #[tokio::test]
+    async fn recall_run_accepts_optional_graph_and_rejects_invalid_graph() {
+        struct CaptureBackend(Mutex<Vec<(String, Option<String>)>>);
+        impl McpBackend for CaptureBackend {
+            async fn route(&self, _ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((call.key.to_owned(), call.graph.map(str::to_owned)));
+                Ok(Value::Null)
+            }
+        }
+
+        let backend = CaptureBackend(Mutex::new(Vec::new()));
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+
+        for args in [
+            obj(vec![("prompt", text("hello"))]),
+            obj(vec![("prompt", text("hello")), ("graph", Value::Null)]),
+            obj(vec![("prompt", text("hello")), ("graph", text("alpha"))]),
+        ] {
+            let res = call_tool(&backend, &ctx, "recall_run", &args).await;
+            assert!(res.is_ok(), "{res:?}");
+        }
+
+        for bad in [
+            obj(vec![("prompt", text("hello")), ("graph", text(""))]),
+            obj(vec![("prompt", text("hello")), ("graph", Value::from(42))]),
+        ] {
+            let Err(err) = call_tool(&backend, &ctx, "recall_run", &bad).await else {
+                panic!("expected invalid_request for {bad}");
+            };
+            assert_eq!(err.kind, ErrKind::Service(ServiceCode::BadRequest));
+        }
+
+        let calls = backend.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            calls.as_slice(),
+            &[
+                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
+                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
+                (
+                    "POST /v1/graphs/{graph}/recalls".to_owned(),
+                    Some("alpha".to_owned())
+                ),
+            ]
+        );
     }
 }

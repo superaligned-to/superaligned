@@ -169,7 +169,7 @@ fn args_of(
             args.insert((*key).to_owned(), coerce(key, s, raw)?);
         }
     }
-    if schema("graph").is_some() && !args.contains_key("graph") {
+    if required(tool).contains(&"graph") && !args.contains_key("graph") {
         args.insert("graph".to_owned(), json!(DEFAULT_GRAPH));
     }
     let missing: Vec<String> = required(tool)
@@ -441,6 +441,17 @@ mod tests {
                 "withMemories": true,
                 "limit": 5,
                 "asOf": "2026-11-01T00:00:00Z"
+            }))
+        );
+        assert_eq!(
+            build(
+                "recall_run",
+                &["how", "do", "we", "ship"],
+                &[("--graph", "ops")]
+            ),
+            Ok(json!({
+                "prompt": "how do we ship",
+                "graph": "ops"
             }))
         );
         assert_eq!(

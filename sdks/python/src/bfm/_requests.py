@@ -28,6 +28,7 @@ class RecallRequest(WireModel):
     include_derived: bool | None = None
     include_source: bool | None = None
     with_memories: bool | None = None
+    workspace: str | None = None
     abstain: bool | None = None
 
 
