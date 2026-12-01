@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use bfm_engine::core::compat::Env;
+use bfm_engine::core::compat::{Env, env_of};
 use bfm_engine::service::config::{Config, parse_config};
 use serde_json::Value;
 
 use super::*;
-use crate::harness::plan::{InstallOpts, plan_for};
+use crate::harness::plan::{InstallOpts, plan_for_env};
 
 fn cfg(extra: &str) -> Config {
     let v = bfm_engine::core::toml_json::parse(extra).unwrap_or(Value::Null);
@@ -17,21 +17,26 @@ fn cfg(extra: &str) -> Config {
 
 const HOME: &str = "/home/op";
 
-fn probe(files: BTreeMap<String, String>) -> HarnessProbe {
+fn probe(files: BTreeMap<String, String>, env: Env) -> HarnessProbe {
     HarnessProbe {
         home: HOME.to_owned(),
+        env,
         read_text: Box::new(move |p| files.get(p).cloned()),
     }
 }
 
-fn installed(harness: &str) -> BTreeMap<String, String> {
-    let plan = plan_for(&InstallOpts {
-        harness: harness.to_owned(),
-        bin: "/opt/bfm/bin/bfm".to_owned(),
-        url: "http://127.0.0.1:8081".to_owned(),
-        home: HOME.to_owned(),
-        ..InstallOpts::default()
-    })
+fn installed(harness: &str, env: &Env) -> BTreeMap<String, String> {
+    let plan = plan_for_env(
+        &InstallOpts {
+            harness: harness.to_owned(),
+            bin: "/opt/bfm/bin/bfm".to_owned(),
+            url: "http://127.0.0.1:8081".to_owned(),
+            token: None,
+            home: HOME.to_owned(),
+            settings_file: None,
+        },
+        env,
+    )
     .unwrap_or_else(|e| panic!("{e}"));
     plan.targets
         .into_iter()
@@ -41,7 +46,8 @@ fn installed(harness: &str) -> BTreeMap<String, String> {
 
 #[test]
 fn a_default_run_checks_mcp_registration() {
-    let r = run_doctor_with(&cfg(""), &probe(installed("claude-code")));
+    let env = Env::new();
+    let r = run_doctor_with(&cfg(""), &probe(installed("claude-code", &env), env));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(
@@ -52,8 +58,13 @@ fn a_default_run_checks_mcp_registration() {
 
 #[test]
 fn every_harness_registration_is_found() {
+    let env = env_of([
+        ("CODEX_HOME", "/home/op/custom-codex"),
+        ("XDG_CONFIG_HOME", "/home/op/custom-xdg"),
+    ]);
+    assert_eq!(crate::harness::plan::HARNESS_IDS.len(), 7);
     for h in crate::harness::plan::HARNESS_IDS {
-        let r = run_harness_doctor_with(&probe(installed(h)));
+        let r = run_harness_doctor_with(&probe(installed(h, &env), env.clone()));
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
         assert!(
             r.out
@@ -67,7 +78,7 @@ fn every_harness_registration_is_found() {
 
 #[test]
 fn no_mcp_registration_names_the_fix() {
-    let r = run_harness_doctor_with(&probe(BTreeMap::new()));
+    let r = run_harness_doctor_with(&probe(BTreeMap::new(), Env::new()));
     assert_eq!(r.exit_code, 1);
     assert_eq!(
         r.err,

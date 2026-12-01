@@ -31,7 +31,7 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
 
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     let w = Worker::new(cfg)?;
-    let n = w.agent.mcp.tools().await?.len();
+    let n = w.agent.mcp.tools_for(DEFAULT_GRAPH).await?.len();
     if n < TOOLS.len() {
         return Err(format!(
             "{} lists {n} of the {} graph tools the agent needs",

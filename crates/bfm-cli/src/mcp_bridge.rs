@@ -74,6 +74,34 @@ fn error_detail(status: u16, bytes: &[u8]) -> String {
     format!("BFM returned {status}")
 }
 
+pub fn mcp_endpoint_url(base_url: &str) -> Result<url::Url, String> {
+    let mut url = url::Url::parse(base_url).map_err(|_| "Invalid URL".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("Invalid URL".to_owned());
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    while url.path().ends_with('/') {
+        let before = url.path().len();
+        {
+            let mut segs = url
+                .path_segments_mut()
+                .map_err(|()| "Invalid URL".to_owned())?;
+            segs.pop_if_empty();
+        }
+        if url.path().len() == before {
+            break;
+        }
+    }
+    {
+        let mut segs = url
+            .path_segments_mut()
+            .map_err(|()| "Invalid URL".to_owned())?;
+        segs.pop_if_empty().push("mcp");
+    }
+    Ok(url)
+}
+
 impl<W: Write + Send> Bridge<W> {
     fn write(&self, msg: &Value) {
         if let Ok(mut o) = self.out.lock() {
@@ -83,12 +111,10 @@ impl<W: Write + Send> Bridge<W> {
     }
 
     async fn post(&self, rpc: &Value) -> Posted {
-        let target = match self.settings.url.as_deref().map(url::Url::parse) {
-            Some(Ok(base)) => base.join("/mcp"),
-            _ => return Posted::Failure("Invalid URL".to_owned()),
-        };
-        let Ok(target) = target else {
-            return Posted::Failure("Invalid URL".to_owned());
+        let target = match self.settings.url.as_deref().map(mcp_endpoint_url) {
+            Some(Ok(url)) => url,
+            Some(Err(e)) => return Posted::Failure(e),
+            None => return Posted::Failure("Invalid URL".to_owned()),
         };
         let mut req = self
             .client
@@ -246,7 +272,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use super::{run, run_args};
+    use super::{mcp_endpoint_url, run, run_args};
 
     #[derive(Clone, Default)]
     struct SharedBuf(Arc<Mutex<Vec<u8>>>);
@@ -377,6 +403,109 @@ mod tests {
         assert!(
             msg.contains("401") && msg.contains("bearer token"),
             "{parsed}"
+        );
+    }
+
+    #[test]
+    fn mcp_endpoint_url_preserves_base_path_prefixes() {
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("http://127.0.0.1:8787/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787/")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("http://127.0.0.1:8787/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("https://host/api")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("https://host/api/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("https://host/api/")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("https://host/api/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("https://host/api///")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("https://host/api/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787///")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("http://127.0.0.1:8787/mcp")
+        );
+        assert_eq!(
+            mcp_endpoint_url("https://host/v1/sub")
+                .map(|u| u.to_string())
+                .as_deref(),
+            Ok("https://host/v1/sub/mcp")
+        );
+        assert!(mcp_endpoint_url("ftp://host/api").is_err());
+        assert!(mcp_endpoint_url("not-a-url").is_err());
+    }
+
+    #[tokio::test]
+    async fn bridge_posts_to_prefixed_mcp_path_with_bearer_token() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_srv = Arc::clone(&seen);
+        let srv = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut raw = vec![0u8; 4096];
+            let n = sock.read(&mut raw).await.unwrap_or(0);
+            if let Ok(mut guard) = seen_srv.lock() {
+                *guard = String::from_utf8_lossy(&raw[..n]).into_owned();
+            }
+            let body = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+
+        let args = vec![
+            "--url".to_owned(),
+            format!("http://127.0.0.1:{port}/api"),
+            "--token".to_owned(),
+            "prefix-tok".to_owned(),
+        ];
+        let input = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}\n";
+        let out = SharedBuf::default();
+        let mut err = Vec::new();
+        let code = run_args(
+            &args,
+            input.as_bytes(),
+            out.clone(),
+            &mut err,
+            &Env::new(),
+            "/nonexistent",
+        )
+        .await;
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        let _ = srv.await;
+        let req = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        assert!(req.starts_with("POST /api/mcp "), "{req}");
+        assert!(
+            req.to_lowercase()
+                .contains("authorization: bearer prefix-tok"),
+            "{req}"
         );
     }
 }

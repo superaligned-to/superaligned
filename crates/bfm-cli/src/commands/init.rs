@@ -6,12 +6,12 @@ use bfm_engine::core::compat::state_dir;
 use bfm_engine::service::config::read_config_path;
 use tokio::process::Command;
 
-use crate::args::{has, index_of};
+use crate::args::{has, last_of, parse_long};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-const USAGE: &str = "usage: bfm init [--path <file>] [--force] [--database-url <url>]";
+const USAGE: &str = "usage: bfm init [--path <file>] [--force] [--docker] [--database-url <url>]";
 
 const CONTAINER: &str = "bfm-postgres";
 const IMAGE: &str =
@@ -26,13 +26,6 @@ listen_port = 8787
 
 const NO_URL: &str = "# database_url = \"postgres://user:password@host:5432/db\"\n";
 
-fn value_of(argv: &[String], flag: &str) -> Result<Option<String>, ()> {
-    let Some(i) = index_of(argv, flag) else {
-        return Ok(None);
-    };
-    argv.get(i + 1).cloned().map(Some).ok_or(())
-}
-
 async fn docker(args: &[&str], env: Option<(&str, &str)>) -> std::io::Result<Output> {
     let mut cmd = Command::new("docker");
     cmd.args(args).stdin(std::process::Stdio::null());
@@ -46,7 +39,7 @@ fn stderr_of(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).trim().to_owned()
 }
 
-fn dsn(pw: &str) -> Result<String, String> {
+fn docker_dsn(pw: &str) -> Result<String, String> {
     let mut u =
         url::Url::parse(&format!("postgres://127.0.0.1:{PORT}/bfm")).map_err(|e| e.to_string())?;
     let _ = u.set_username("bfm");
@@ -80,7 +73,7 @@ async fn ready() -> bool {
     false
 }
 
-async fn local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
+async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let pw_path = Path::new(&state_dir(home)).join(PASSWORD_FILE);
     let inspect = docker(&["inspect", "--type", "container", CONTAINER], None)
         .await
@@ -99,7 +92,7 @@ async fn local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
             return Err(format!("docker start {CONTAINER}: {}", stderr_of(&start)));
         }
         out.push(format!("reusing container {CONTAINER}"));
-        return dsn(pw.trim());
+        return docker_dsn(pw.trim());
     }
     if !stderr_of(&inspect).contains("No such") {
         return Err(format!("docker: {}", stderr_of(&inspect)));
@@ -147,21 +140,45 @@ async fn local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
             "{CONTAINER} is still starting; check `docker logs {CONTAINER}`"
         ));
     }
-    dsn(&pw)
+    docker_dsn(&pw)
 }
 
 fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
+    let layout = crate::pg::Layout::local(home);
+    let msgs = crate::pg::run_install(&layout).await?;
+    out.extend(msgs);
+    let run = crate::pg::ensure_running(&layout).await?;
+    let dsn = run.dsn.clone();
+    run.stop_if_started().await?;
+    Ok(dsn)
+}
+
 pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(vec![USAGE.to_owned()]);
     }
-    let force = has(argv, "--force");
-    let (Ok(path), Ok(given)) = (value_of(argv, "--path"), value_of(argv, "--database-url")) else {
-        return CommandResult::fail(vec![USAGE.to_owned()]);
+    let parsed = match parse_long(
+        argv,
+        &["--path", "--database-url"],
+        &["--force", "--docker"],
+    ) {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
+    let force = parsed.iter().any(|(k, _)| k == "--force");
+    let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
+    let path = last_of(&parsed, "--path").map(str::to_owned);
+    let given = last_of(&parsed, "--database-url").map(str::to_owned);
+    if use_docker && given.is_some() {
+        return CommandResult::fail(vec![
+            "--docker and --database-url cannot be used together".to_owned(),
+            USAGE.to_owned(),
+        ]);
+    }
     let target = match path {
         Some(p) => p,
         None => match read_config_path(argv, &sys.cwd, &sys.home) {
@@ -184,9 +201,20 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
     }
 
     let mut out = Vec::new();
-    let url = match given {
-        Some(u) => Ok(u),
-        None => local_db(&sys.home, &mut out).await,
+    let url = if let Some(u) = given {
+        Ok(u)
+    } else if use_docker {
+        docker_local_db(&sys.home, &mut out).await
+    } else {
+        match plain_pg_local_db(&sys.home, &mut out).await {
+            Ok(u) => Ok(u),
+            Err(e) => {
+                return CommandResult::fail(vec![
+                    e,
+                    "hint: pass --docker to use a container or --database-url <url> for an existing PostgreSQL server".to_owned(),
+                ]);
+            }
+        }
     };
     let body = match &url {
         Ok(u) => format!("{DEFAULT_CONFIG}database_url = {}\n", toml_str(u)),
@@ -209,4 +237,32 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
         }
     }
     CommandResult::ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn init_refuses_mutually_exclusive_docker_and_database_url() {
+        let sys = Sys {
+            home: "/tmp".to_owned(),
+            cwd: "/tmp".to_owned(),
+            env: bfm_engine::core::compat::Env::new(),
+        };
+        let argv = vec![
+            "--docker".to_owned(),
+            "--database-url".to_owned(),
+            "postgres://u@127.0.0.1:5432/bfm".to_owned(),
+        ];
+        let res = run_init(&argv, &sys).await;
+        assert_eq!(res.exit_code, 1);
+        assert!(
+            res.err
+                .iter()
+                .any(|l| l.contains("--docker and --database-url cannot be used together")),
+            "{:?}",
+            res.err
+        );
+    }
 }

@@ -1,6 +1,10 @@
 use bfm_engine::service::config::Config;
 use bfm_engine::store::postgres::{PostgresOptions, open_postgres_storage};
 
+use crate::pg::{
+    Layout, attached, dist, installed, not_installed, read_install, run_install, upgrade,
+};
+
 #[derive(Debug, Default)]
 pub struct Report {
     pub out: Vec<String>,
@@ -29,8 +33,63 @@ fn redact(url: &str) -> String {
     }
 }
 
-pub async fn report(cfg: &Config) -> Report {
+pub async fn report(cfg: &Config, home: &str, fix: bool) -> Report {
     let mut r = Report::default();
+    let layout = Layout::local(home);
+    if layout.is_local_dsn(&cfg.database_url) {
+        if fix && !installed(&layout) {
+            match run_install(&layout).await {
+                Ok(msgs) => r.out.extend(msgs),
+                Err(e) => {
+                    r.err.push(format!("storage: {e}"));
+                    return r;
+                }
+            }
+        }
+        let inst = match read_install(&layout) {
+            Ok(Some(i)) if dist::installed(&layout.dist(&i.pg, &i.target)) => i,
+            Ok(_) => {
+                r.err.push(format!("storage: {}", not_installed()));
+                return r;
+            }
+            Err(e) => {
+                r.err.push(format!("storage: {e}"));
+                return r;
+            }
+        };
+        match upgrade::plan(layout.data_version().as_deref(), &inst.pg) {
+            upgrade::Plan::Fresh | upgrade::Plan::Same => {}
+            upgrade::Plan::Major { from, to } => {
+                r.err.push(format!(
+                    "storage: local cluster is PostgreSQL {from}, binaries are {to}"
+                ));
+                return r;
+            }
+            upgrade::Plan::Refuse(e) => {
+                r.err.push(format!("storage: {e}"));
+                return r;
+            }
+        }
+        match attached(&layout).await {
+            Ok(Some(dsn)) => match probe(&dsn).await {
+                Ok(()) => r.out.push(format!(
+                    "storage: local postgres {} ({}) running and reachable",
+                    inst.pg, inst.target
+                )),
+                Err(e) => r.err.push(format!(
+                    "storage: local postgres {} ({}): {e}",
+                    inst.pg, inst.target
+                )),
+            },
+            Ok(None) => r.out.push(format!(
+                "storage: local postgres {} ({}) installed; cluster stopped (`bfm serve` starts it and stops it on exit)",
+                inst.pg, inst.target
+            )),
+            Err(e) => r.err.push(format!("storage: {e}")),
+        }
+        return r;
+    }
+
     let url = redact(&cfg.database_url);
     match probe(&cfg.database_url).await {
         Ok(()) => r.out.push(format!("storage: postgres {url} reachable")),

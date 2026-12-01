@@ -1,5 +1,7 @@
+use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::Config;
 
+use crate::args::has;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -10,18 +12,20 @@ type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct HarnessProbe {
     pub home: String,
+    pub env: Env,
     pub read_text: Reader,
 }
 
-pub fn real_harness_probe(home: &str) -> HarnessProbe {
+pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
     HarnessProbe {
         home: home.to_owned(),
+        env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
     }
 }
 
 fn check_harness(deps: &HarnessProbe, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
-    harness::check_mcp(&deps.home, &|p| (deps.read_text)(p), out, err)
+    harness::check_mcp(&deps.home, &deps.env, &|p| (deps.read_text)(p), out, err)
 }
 
 pub fn run_harness_doctor_with(deps: &HarnessProbe) -> CommandResult {
@@ -37,16 +41,17 @@ pub fn run_harness_doctor_with(deps: &HarnessProbe) -> CommandResult {
 }
 
 pub fn run_harness_doctor(sys: &Sys) -> CommandResult {
-    run_harness_doctor_with(&real_harness_probe(&sys.home))
+    run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env))
 }
 
 pub fn run_doctor_with(_cfg: &Config, harness: &HarnessProbe) -> CommandResult {
     run_harness_doctor_with(harness)
 }
 
-pub async fn run_doctor_cli(cfg: &Config, _argv: &[String], sys: &Sys) -> CommandResult {
-    let mut res = run_doctor_with(cfg, &real_harness_probe(&sys.home));
-    let r = storage::report(cfg).await;
+pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
+    let fix = has(argv, "--fix");
+    let mut res = run_doctor_with(cfg, &real_harness_probe(&sys.home, &sys.env));
+    let r = storage::report(cfg, &sys.home, fix).await;
     res.out.extend(r.out);
     if !r.err.is_empty() {
         res.err.extend(r.err);

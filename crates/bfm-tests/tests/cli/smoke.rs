@@ -1,6 +1,6 @@
 #![recursion_limit = "256"]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bfm_cli::dispatch::main_fn;
 use bfm_cli::result::CommandResult;
@@ -80,22 +80,6 @@ fn workspace() -> Ws {
     workspace_with_port(unused_port())
 }
 
-#[cfg(unix)]
-fn use_home_config(ws: &Ws) {
-    let directory = ws.home.path().join(".bfm");
-    if let Err(e) = std::fs::create_dir_all(&directory) {
-        panic!("{e}");
-    }
-    let raw = std::fs::read_to_string(ws.cfg()).unwrap_or_else(|e| panic!("{e}"));
-    let config = directory.join("bfm.toml");
-    if let Err(e) = std::fs::write(&config, raw) {
-        panic!("{e}");
-    }
-    if let Err(e) = bfm_cli::platform::set_mode(&config, 0o600) {
-        panic!("{e}");
-    }
-}
-
 fn joined(v: &[String]) -> String {
     v.join("\n")
 }
@@ -140,39 +124,104 @@ async fn the_command_table_returns_expected_exit_codes() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn install_writes_every_harness_and_refuses_the_retired_token() {
+async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
+    use std::os::unix::fs::PermissionsExt as _;
+
     let ws = workspace();
     let url = mode_server("none").await;
-    use_home_config(&ws);
     let cwd = temp_dir("cli-install-cwd-");
-    for h in ["claude-code", "cursor", "gemini-cli"] {
+    let secret = "mn_smoke_secret_9876";
+
+    let openclaw_path = PathBuf::from(bfm_cli::harness::mcp_config_path_in(
+        "openclaw",
+        ws.home.path().to_string_lossy().as_ref(),
+        &Env::new(),
+    ));
+    let _ = std::fs::create_dir_all(openclaw_path.parent().unwrap_or(Path::new(".")));
+    let _ = std::fs::write(&openclaw_path, "{\n  \"gateway\": {\"port\": 3000}\n}\n");
+
+    let first = cli(
+        &["install", "claude-code", "--url", &url, "--token", secret],
+        ws.home.path(),
+        cwd.path(),
+    )
+    .await;
+    assert_eq!(first.exit_code, 0, "{:?}", first.err);
+    assert!(!joined(&first.out).contains(secret));
+    assert!(!joined(&first.err).contains(secret));
+
+    for h in [
+        "claude-desktop",
+        "openclaw",
+        "codex",
+        "cursor",
+        "opencode",
+        "gemini-cli",
+    ] {
         let r = cli(&["install", h, "--url", &url], ws.home.path(), cwd.path()).await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
+        assert!(!joined(&r.out).contains(secret));
+        assert!(!joined(&r.err).contains(secret));
     }
+
     let harness = ws.home.path().join(".bfm").join("harness.toml");
+    let mode = std::fs::metadata(&harness)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
     let body = std::fs::read_to_string(&harness).unwrap_or_default();
     assert!(
         body.contains("version = 2")
             && body.contains(&url)
-            && !body.contains("token")
+            && body.contains(secret)
             && !body.contains("clientId")
             && !body.contains("scope"),
         "{body}"
     );
+
+    let claw_raw = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
+    assert!(claw_raw.contains("\"gateway\"") && claw_raw.contains("mcp-bridge"));
+
     let dry = cli(
-        &["install", "cursor", "--url", &url, "--dry-run"],
+        &[
+            "install",
+            "cursor",
+            "--url",
+            &url,
+            "--token",
+            secret,
+            "--dry-run",
+        ],
         ws.home.path(),
         cwd.path(),
     )
     .await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
-    let bearer = cli(
-        &["install", "claude-code", "--token", "mn_x", "--url", &url],
-        ws.home.path(),
-        cwd.path(),
-    )
-    .await;
-    assert_eq!(bearer.exit_code, 1);
+    assert!(!joined(&dry.out).contains(secret));
+
+    let doc = cli(&["doctor"], ws.home.path(), cwd.path()).await;
+    assert_eq!(doc.exit_code, 0, "{:?}", doc.err);
+    let doc_out = joined(&doc.out);
+    for h in bfm_cli::harness::HARNESS_IDS {
+        assert!(
+            doc_out.contains(&format!("mcp server ({h})")),
+            "{h}: {doc_out}"
+        );
+    }
+
+    for h in bfm_cli::harness::HARNESS_IDS {
+        let off = cli(&["uninstall", h], ws.home.path(), cwd.path()).await;
+        assert_eq!(off.exit_code, 0, "{h}: {:?}", off.err);
+    }
+
+    let claw_after = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
+    assert!(claw_after.contains("\"gateway\"") && !claw_after.contains("mcp-bridge"));
+
+    let doc_after = cli(&["doctor"], ws.home.path(), cwd.path()).await;
+    assert_eq!(doc_after.exit_code, 1);
+
     let unknown = cli(&["install", "emacs"], ws.home.path(), cwd.path()).await;
     assert_eq!(unknown.exit_code, 1);
 }
@@ -270,4 +319,63 @@ async fn the_bfm_env_name_is_read() {
     let out = exports(home.path(), cwd.path(), &[("BFM_LOG_LEVEL", "verbose")]).await;
     assert_eq!(out.exit_code, 1);
     assert!(joined(&out.err).contains("verbose"), "{:?}", out.err);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn serve_refuses_duplicate_daemon_and_missing_local_pg() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buf = [0u8; 2048];
+        let _ = sock.read(&mut buf).await;
+        let body = format!(
+            r#"{{"status":"ok","product":"{}"}}"#,
+            bfm_engine::server::routes::HEALTHZ_PRODUCT
+        );
+        let res = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = sock.write_all(res.as_bytes()).await;
+        let _ = sock.shutdown().await;
+    });
+
+    let ws = workspace_with_port(port);
+    let dup = ws.run(&["serve", "--config", &ws.cfg()]).await;
+    assert_eq!(dup.exit_code, 1);
+    assert!(
+        joined(&dup.err).contains("already running"),
+        "{:?}",
+        dup.err
+    );
+
+    let local_ws = workspace();
+    let dsn = bfm_cli::pg::Layout::local(&local_ws.home.path().to_string_lossy())
+        .expected_dsn()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_default();
+    let local_cfg = local_ws.dir.path().join("local.toml");
+    let _ = std::fs::write(
+        &local_cfg,
+        format!(
+            "listen_port = {}\ndatabase_url = \"{dsn}\"\n",
+            unused_port()
+        ),
+    );
+    let _ = bfm_cli::platform::set_mode(&local_cfg, 0o600);
+    let miss = local_ws
+        .run(&["serve", "--config", &local_cfg.to_string_lossy()])
+        .await;
+    assert_eq!(miss.exit_code, 1);
+    assert!(
+        joined(&miss.err).contains("not installed"),
+        "{:?}",
+        miss.err
+    );
 }

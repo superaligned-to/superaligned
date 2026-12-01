@@ -272,6 +272,7 @@ pub async fn chat(
     model: &str,
     api_key: Option<&str>,
     mcp: &Mcp,
+    graph: &str,
     task: &str,
 ) -> Result<String, String> {
     let base = base_url.trim_end_matches('/');
@@ -281,7 +282,7 @@ pub async fn chat(
         format!("{base}/chat/completions")
     };
     let tools: Vec<Value> = mcp
-        .tools()
+        .tools_for(graph)
         .await?
         .into_iter()
         .map(|t| {
@@ -387,6 +388,7 @@ impl Agent {
                     model,
                     api_key.as_deref(),
                     &self.mcp,
+                    graph,
                     &task,
                 )
                 .await

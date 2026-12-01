@@ -1,0 +1,193 @@
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    pub os: String,
+    pub arch: String,
+    pub gnu: bool,
+    pub macos: Option<u32>,
+}
+
+pub const MIN_MACOS: u32 = 15;
+
+#[must_use]
+pub fn host() -> Host {
+    let os = std::env::consts::OS.to_owned();
+    let macos = if os == "macos" {
+        std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .and_then(|o| macos_major(&String::from_utf8_lossy(&o.stdout)))
+    } else {
+        None
+    };
+    Host {
+        gnu: os == "linux" && has_glibc_loader(Path::new("/")),
+        os,
+        arch: std::env::consts::ARCH.to_owned(),
+        macos,
+    }
+}
+
+#[must_use]
+pub fn macos_major(v: &str) -> Option<u32> {
+    v.trim().split('.').next()?.parse().ok()
+}
+
+#[must_use]
+pub fn has_glibc_loader(root: &Path) -> bool {
+    let Ok(dirs) = std::fs::read_dir(root) else {
+        return false;
+    };
+    dirs.flatten()
+        .filter(|d| d.file_name().to_string_lossy().starts_with("lib"))
+        .filter_map(|d| std::fs::read_dir(d.path()).ok())
+        .flat_map(|it| it.flatten())
+        .any(|f| {
+            let n = f.file_name();
+            let n = n.to_string_lossy();
+            n.starts_with("ld-linux-") && n.contains(".so")
+        })
+}
+
+pub fn target(h: &Host) -> Result<&'static str, String> {
+    let arch = match h.arch.as_str() {
+        "aarch64" => "aarch64",
+        "x86_64" => "x86_64",
+        a => {
+            return Err(format!(
+                "local PostgreSQL has no build for the {a} architecture"
+            ));
+        }
+    };
+    match h.os.as_str() {
+        "macos" => {
+            let v = h.macos.unwrap_or(0);
+            if v < MIN_MACOS {
+                return Err(format!(
+                    "local PostgreSQL needs macOS {MIN_MACOS} or newer (this Mac reports {}); pass --docker or --database-url <url>",
+                    h.macos
+                        .map_or_else(|| "an unknown version".to_owned(), |v| v.to_string())
+                ));
+            }
+            Ok(if arch == "aarch64" {
+                "aarch64-apple-darwin"
+            } else {
+                "x86_64-apple-darwin"
+            })
+        }
+        "linux" => Ok(match (arch, h.gnu) {
+            ("aarch64", true) => "aarch64-unknown-linux-gnu",
+            ("aarch64", false) => "aarch64-unknown-linux-musl",
+            (_, true) => "x86_64-unknown-linux-gnu",
+            (_, false) => "x86_64-unknown-linux-musl",
+        }),
+        "windows" if arch == "x86_64" => Ok("x86_64-pc-windows-msvc"),
+        os => Err(format!("local PostgreSQL is not supported on {os}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(os: &str, arch: &str, gnu: bool, macos: Option<u32>) -> Host {
+        Host {
+            os: os.to_owned(),
+            arch: arch.to_owned(),
+            gnu,
+            macos,
+        }
+    }
+
+    #[test]
+    fn the_target_follows_the_host_not_the_build() {
+        let cases = [
+            (
+                h("macos", "aarch64", false, Some(15)),
+                Ok("aarch64-apple-darwin"),
+            ),
+            (
+                h("macos", "x86_64", false, Some(26)),
+                Ok("x86_64-apple-darwin"),
+            ),
+            (
+                h("linux", "x86_64", true, None),
+                Ok("x86_64-unknown-linux-gnu"),
+            ),
+            (
+                h("linux", "x86_64", false, None),
+                Ok("x86_64-unknown-linux-musl"),
+            ),
+            (
+                h("linux", "aarch64", true, None),
+                Ok("aarch64-unknown-linux-gnu"),
+            ),
+            (
+                h("linux", "aarch64", false, None),
+                Ok("aarch64-unknown-linux-musl"),
+            ),
+            (
+                h("windows", "x86_64", false, None),
+                Ok("x86_64-pc-windows-msvc"),
+            ),
+        ];
+        for (host, want) in cases {
+            assert_eq!(
+                target(&host),
+                want.map_err(|e: &str| e.to_owned()),
+                "{host:?}"
+            );
+        }
+        for t in cases_targets() {
+            assert!(super::super::pins::pin(t).is_some(), "{t} has no pin");
+        }
+    }
+
+    fn cases_targets() -> [&'static str; 7] {
+        [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "aarch64-unknown-linux-gnu",
+            "aarch64-unknown-linux-musl",
+            "x86_64-pc-windows-msvc",
+        ]
+    }
+
+    #[test]
+    fn an_old_mac_or_unknown_platform_is_refused() {
+        let e = target(&h("macos", "aarch64", false, Some(14)))
+            .err()
+            .unwrap_or_default();
+        assert!(
+            e.contains("macOS 15 or newer") && e.contains("reports 14"),
+            "{e}"
+        );
+        assert!(
+            target(&h("macos", "aarch64", false, None))
+                .err()
+                .unwrap_or_default()
+                .contains("unknown")
+        );
+        assert!(target(&h("windows", "aarch64", false, None)).is_err());
+        assert!(target(&h("linux", "riscv64", true, None)).is_err());
+        assert_eq!(macos_major("15.7.1\n"), Some(15));
+        assert_eq!(macos_major("26.5.2"), Some(26));
+    }
+
+    #[test]
+    fn a_glibc_loader_under_a_lib_dir_means_gnu() {
+        let root = std::env::temp_dir().join(format!("nm-libc-{}", uuid::Uuid::new_v4()));
+        let lib = root.join("lib64");
+        let _ = std::fs::create_dir_all(&lib);
+        assert!(!has_glibc_loader(&root));
+        let _ = std::fs::write(lib.join("ld-musl-x86_64.so.1"), "");
+        assert!(!has_glibc_loader(&root));
+        let _ = std::fs::write(lib.join("ld-linux-x86-64.so.2"), "");
+        assert!(has_glibc_loader(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

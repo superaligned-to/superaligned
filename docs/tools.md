@@ -27,12 +27,13 @@ Every command also takes `--json <object|@file|->` for all arguments at once, `-
 
 ## Built-in commands
 
-| Command                 | What it does                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `bfm init`              | Write `bfm.toml`; start the local `bfm-postgres` Docker container, or take `--database-url`      |
-| `bfm serve`             | Run the server in the foreground                                                                 |
-| `bfm service <action>`  | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit |
-| `bfm install <harness>` | Register the bfm MCP server with `claude-code`, `cursor`, `gemini-cli`, `codex` or `opencode`    |
-| `bfm doctor`            | Check config, PostgreSQL connectivity and MCP registration                                       |
-| `bfm mcp-bridge`        | MCP over stdio for clients that launch a command                                                 |
-| `bfm tools`             | List every tool command                                                                          |
+| Command                   | What it does                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `bfm init`                | Provision local PostgreSQL 18 and write `bfm.toml`; or take `--docker` or `--database-url`                                |
+| `bfm serve`               | Run the server in the foreground                                                                                          |
+| `bfm service <action>`    | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit                          |
+| `bfm install <harness>`   | Register the bfm MCP server with `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli` |
+| `bfm uninstall <harness>` | Remove the bfm MCP server from a harness                                                                                  |
+| `bfm doctor`              | Check config, PostgreSQL connectivity and MCP registration (`--fix` installs missing local PG18 binaries)                 |
+| `bfm mcp-bridge`          | MCP over stdio for clients that launch a command                                                                          |
+| `bfm tools`               | List every tool command                                                                                                   |

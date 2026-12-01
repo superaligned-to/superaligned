@@ -53,8 +53,8 @@ impl Mcp {
         }
     }
 
-    pub async fn tools(&self) -> Result<Vec<Value>, String> {
-        let res = self.rpc("tools/list", json!({})).await??;
+    pub async fn tools_for(&self, graph: &str) -> Result<Vec<Value>, String> {
+        let res = self.rpc("tools/list", json!({"graph": graph})).await??;
         Ok(res
             .get("tools")
             .and_then(Value::as_array)
@@ -63,6 +63,10 @@ impl Mcp {
             .filter(|t| t["name"].as_str().is_some_and(|n| TOOLS.contains(&n)))
             .cloned()
             .collect())
+    }
+
+    pub async fn tools(&self) -> Result<Vec<Value>, String> {
+        self.tools_for(crate::config::DEFAULT_GRAPH).await
     }
 
     pub async fn call(&self, name: &str, args: Value) -> Result<String, String> {

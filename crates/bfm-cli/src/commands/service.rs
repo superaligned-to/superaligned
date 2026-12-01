@@ -431,19 +431,38 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     res(u32::from(!up), out, Vec::new())
 }
 
+fn print_plist_path(stdout: &str) -> Option<String> {
+    stdout.lines().find_map(|l| {
+        l.trim_start()
+            .strip_prefix("path = ")
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 /// What `bfm doctor` says about the background service: loaded or not, in
 /// which launchd domain, and whether the agent port answers.
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<String>, Vec<String>) {
-    let Some((domain, label)) = find(c) else {
-        if Path::new(&plist_path(&c.home)).exists() {
-            return (
-                Vec::new(),
-                vec![format!(
-                    "service: {LABEL} is installed but not loaded, so agents get no memory; run `bfm service install`"
-                )],
-            );
-        }
+    let plist = plist_path(&c.home);
+    if !Path::new(&plist).exists() {
         return (Vec::new(), Vec::new());
+    }
+    let expected = Path::new(&plist)
+        .components()
+        .collect::<std::path::PathBuf>();
+    let loaded = find(c).filter(|(domain, label)| {
+        let info = printed(c.run, &format!("{domain}/{label}")).stdout;
+        print_plist_path(&info)
+            .is_none_or(|p| Path::new(&p).components().collect::<std::path::PathBuf>() == expected)
+    });
+    let Some((domain, label)) = loaded else {
+        return (
+            Vec::new(),
+            vec![format!(
+                "service: {LABEL} is installed but not loaded, so agents get no memory; run `bfm service install`"
+            )],
+        );
     };
     let Ok(port) = u16::try_from(cfg.listen_port) else {
         return (
@@ -775,6 +794,31 @@ mod tests {
             out[0].contains("loaded in gui/501 and listening"),
             "{out:?}"
         );
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[tokio::test]
+    async fn doctor_ignores_loaded_service_without_local_plist_or_for_other_home() {
+        let h = temp();
+        let quiet = NoOps::default();
+        let up = Fake::new(true, &[format!("gui/501/{LABEL}")]);
+        let run = |a: &[String]| up.call(a);
+        let (out, err) = doctor_report(&cfg(), &ctx(&h, &run, &quiet)).await;
+        assert!(out.is_empty(), "{out:?}");
+        assert!(err.is_empty(), "{err:?}");
+
+        let _ = std::fs::write(plist_path(&h), "x");
+        let other = |a: &[String]| {
+            let mut e = up.call(a);
+            if a.first().map(String::as_str) == Some("print")
+                && a.get(1).is_some_and(|t| t.ends_with(LABEL))
+            {
+                e.stdout = format!("path = /other/home/Library/LaunchAgents/{LABEL}.plist\n");
+            }
+            e
+        };
+        let (_, err) = doctor_report(&cfg(), &ctx(&h, &other, &quiet)).await;
+        assert!(err[0].contains("installed but not loaded"), "{err:?}");
         let _ = std::fs::remove_dir_all(&h);
     }
 }

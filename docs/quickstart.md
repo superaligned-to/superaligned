@@ -15,7 +15,7 @@ bfm doctor
 bfm serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. `bfm init` starts one locally in Docker: container `bfm-postgres` (image `postgres:18-alpine`), volume `bfm-pg`, port `127.0.0.1:54329`, password in `~/.bfm/postgres.password`. It writes the URL into `bfm.toml` as `database_url`. If the container exists, `bfm init` reuses it. Without Docker, pass `bfm init --database-url <url>` or set `database_url` yourself. To run BFM itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. `bfm init` provisions a local PostgreSQL 18 binary and cluster under `~/.bfm/` (Docker-free) and writes its socket URL into `bfm.toml` as `database_url`; `bfm serve` starts it and stops it cleanly on exit. To run PostgreSQL in Docker instead, pass `bfm init --docker` (container `bfm-postgres`, image `postgres:18-alpine`, volume `bfm-pg`, port `127.0.0.1:54329`, password in `~/.bfm/postgres.password`). For an external PostgreSQL 18 server, pass `bfm init --database-url <url>` or set `database_url` yourself. To run BFM itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
-use crate::commands::{doctor, init, install, serve, service, tool};
+use crate::commands::{doctor, init, install, serve, service, tool, uninstall};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -10,11 +10,12 @@ pub fn usage() -> Vec<String> {
     [
         "usage: bfm <command> [options]",
         "",
-        "  init                 write default ~/.bfm/bfm.toml (--path, --force)",
+        "  init                 provision local PostgreSQL 18 and write ~/.bfm/bfm.toml (--path, --force, --docker, --database-url)",
         "  serve                run the server in the foreground",
         "  service <action>     manage launchd/systemd agent (install|uninstall|restart|status)",
         "  install <harness>    register the bfm MCP server with an agent harness",
-        "  doctor               check config, storage, and MCP registration",
+        "  uninstall <harness>  remove the bfm MCP server from an agent harness",
+        "  doctor               check config, storage, and MCP registration (--fix)",
         "  recall <prompt>      packed memory context for a prompt (--with-memories, --trace)",
         "  graph <action>       apply, search, query, traverse, and read a graph",
         "  tools                list every recall and graph command",
@@ -28,7 +29,7 @@ pub fn usage() -> Vec<String> {
     .collect()
 }
 
-const BOUND: [&str; 4] = ["install", "serve", "service", "doctor"];
+const BOUND: [&str; 5] = ["install", "uninstall", "serve", "service", "doctor"];
 
 fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     let p = Path::new(target);
@@ -63,6 +64,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return res;
     }
     let rest: Vec<String> = argv[1..].to_vec();
+    if command == "uninstall" {
+        return uninstall::run_uninstall(&rest, sys);
+    }
     let explicit = argv.iter().any(|a| a == "--config");
     let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
         Ok(p) => p,
@@ -98,7 +102,8 @@ async fn run_bound(
 ) -> CommandResult {
     match command {
         "install" => install::run_install(Some(cfg), rest, sys),
-        "serve" => serve::run_serve(cfg).await,
+        "uninstall" => uninstall::run_uninstall(rest, sys),
+        "serve" => serve::run_serve(cfg, &sys.home).await,
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, sys).await,
         _ => {

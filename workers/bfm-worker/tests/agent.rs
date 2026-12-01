@@ -24,6 +24,7 @@ struct Mock {
     answers: Arc<Mutex<VecDeque<(StatusCode, Value)>>>,
     chats: Arc<Mutex<Vec<Value>>>,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
+    list_params: Arc<Mutex<Vec<Value>>>,
     applies: Arc<Mutex<Vec<Value>>>,
     tools: Arc<Mutex<Vec<&'static str>>>,
 }
@@ -38,6 +39,9 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
     let id = req["id"].clone();
     match req["method"].as_str() {
         Some("tools/list") => {
+            if let Ok(mut lp) = m.list_params.lock() {
+                lp.push(req["params"].clone());
+            }
             let tools: Vec<Value> = lock(&m.tools)
                 .into_iter()
                 .map(|n| json!({"name": n, "description": format!("{n} tool"), "inputSchema": {"type": "object"}}))
@@ -326,7 +330,32 @@ async fn check_verifies_an_agent_that_reads_the_ontology() {
     let res = probe(&cfg(&url, openai(&url), tmp())).await;
     assert!(res.is_ok(), "{res:?}");
     assert_eq!(lock(&m.calls)[0].0, "graph_ontology_get");
+    assert_eq!(
+        lock(&m.list_params),
+        vec![json!({"graph": "default"}), json!({"graph": "default"})]
+    );
     assert!(lock(&m.applies).is_empty());
+}
+
+#[tokio::test]
+async fn tools_list_passes_the_target_graph_for_named_graphs() {
+    let m = Mock::default();
+    let url = spawn(&m, vec![(StatusCode::OK, say("ok"))]).await;
+    let w = Worker::new(&cfg(&url, openai(&url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    w.session("ops", "s1", &[turn("t1", "user", "Check ops deploy.")])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = w
+        .agent
+        .mcp
+        .tools_for("ops")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(listed.len(), TOOLS.len());
+    assert_eq!(
+        lock(&m.list_params),
+        vec![json!({"graph": "ops"}), json!({"graph": "ops"})]
+    );
 }
 
 #[tokio::test]

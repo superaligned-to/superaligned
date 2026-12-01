@@ -1,6 +1,6 @@
 # Agents and MCP
 
-`bfm install <target>` registers BFM as an MCP server for `claude-code`, `cursor`, `gemini-cli`, `codex` (`[mcp_servers.bfm]` in `~/.codex/config.toml`) or `opencode` (`mcp.servers.bfm` in `~/.config/opencode/opencode.json`), and writes the server URL to `~/.bfm/harness.toml`; `--dry-run` previews it. Other MCP clients, such as Claude Desktop, launch the bridge:
+`bfm install <target>` registers BFM as an MCP server for `claude-code`, `claude-desktop`, `openclaw` (`mcp.servers.bfm` in `~/.openclaw/openclaw.json`), `codex` (`[mcp_servers.bfm]` in `~/.codex/config.toml`), `cursor`, `opencode` (`mcp.servers.bfm` in `~/.config/opencode/opencode.json`), or `gemini-cli`, and writes the server URL (and optional `--token`) to `~/.bfm/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `bfm uninstall <target>` removes it. Other MCP clients launch the bridge:
 
 ```json
 {
