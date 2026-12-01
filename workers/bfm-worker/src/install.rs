@@ -5,13 +5,12 @@ use serde_json::Value;
 
 pub const PKG: &str = "@superaligned/aclp@0.1.0";
 pub const SERVER: &str = "bfm";
-pub const EVENTS: [&str; 6] = [
+pub const EVENTS: [&str; 5] = [
     "session.started",
     "session.ended",
     "input.submitted",
     "tool.finished",
     "model.finished",
-    "workspace.changed",
 ];
 
 const NEED: &str = "ACLP hooks need Node.js 22+ and either the aclp CLI (npm i -g @superaligned/aclp) or npx on PATH";
@@ -237,11 +236,9 @@ mod tests {
         assert_eq!(calls[0], "aclp install codex --yes");
         assert_eq!(
             calls[2],
-            format!(
-                "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex --events {}",
-                EVENTS.join(",")
-            )
+            "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex --events session.started,session.ended,input.submitted,tool.finished,model.finished"
         );
+        assert!(!EVENTS.contains(&"workspace.changed"));
     }
 
     #[test]
