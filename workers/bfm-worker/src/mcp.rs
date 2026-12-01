@@ -4,10 +4,9 @@ use serde_json::{Value, json};
 
 pub const SERVER: &str = "bfm";
 
-pub const TOOLS: [&str; 9] = [
+pub const TOOLS: [&str; 8] = [
     "graph_ontology_get",
     "graph_search_lexical",
-    "graph_search_hybrid",
     "graph_query",
     "graph_node_get",
     "graph_nodes_list",

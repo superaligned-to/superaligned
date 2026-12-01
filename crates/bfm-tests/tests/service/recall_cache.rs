@@ -20,9 +20,6 @@ use bfm_tests::recall_bench::{Bench, Prompt, open_bench};
 use bfm_tests::temp_dir;
 use serde_json::Value;
 
-#[path = "semantic_budget.rs"]
-mod semantic_budget;
-
 const NOW_MS: f64 = 1_790_000_000_000.0;
 const AT: &str = "2026-06-01T00:00:00.000Z";
 const NS: &str = "team";
@@ -67,7 +64,7 @@ fn prompt(text: &str) -> Prompt {
 
 async fn open(dir: &Path) -> Bench {
     let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
-    open_bench(dir, NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
+    open_bench(dir, NS, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
 }
@@ -466,4 +463,66 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     assert_eq!(listed, packed.len());
+}
+
+#[tokio::test]
+async fn abstain_uses_the_bm25_floor_and_limit_caps_packed_memories() {
+    let dir = temp_dir("memory-abstain-and-limit-");
+    let bench = open(dir.path()).await;
+    seed(&bench).await;
+    bench
+        .storage
+        .write_memory(mem(
+            999,
+            "quartz falcon zephyr cobalt nebula prism velvet mango obsidian",
+            "svc-api",
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = bench.access();
+    let graph = bench.graph();
+
+    let mut miss = RecallIn::new("unrelated acknowledgement okay thanks");
+    miss.abstain = true;
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &miss,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.abstained.is_some());
+    assert!(out.result.context.is_empty());
+    assert!(out.result.included_memories.is_empty());
+    assert_eq!(out.to_json()["abstained"]["floor"], 17);
+
+    let mut hit = RecallIn::new("quartz falcon zephyr cobalt nebula prism velvet mango obsidian");
+    hit.abstain = true;
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &hit,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.abstained.is_none());
+    assert!(
+        out.result
+            .included_memories
+            .iter()
+            .any(|m| m.id == "mem-000003e7")
+    );
+
+    let mut capped = RecallIn::new("staging cluster deploy postgres");
+    capped.overrides.limit = Some(5.0);
+    capped.with_memories = true;
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &capped,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.result.included_memories.len() <= 5);
+    assert!(out.memories.as_ref().map_or(0, Vec::len) <= 5);
 }

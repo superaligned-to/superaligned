@@ -36,7 +36,6 @@
             }
           ],
           "omitted": [],
-          "degraded": false,
           "seedCount": 1,
           "expandedCount": 0,
           "settings": {
@@ -57,11 +56,7 @@
         }
       }
     },
-    "errors": [
-      400,
-      403,
-      413
-    ]
+    "errors": [400, 403, 413]
   },
   "GET /v1/graphs": {
     "operationId": "graphs.list",
@@ -73,10 +68,7 @@
         "ref": "GraphList"
       }
     },
-    "errors": [
-      401,
-      403
-    ]
+    "errors": [401, 403]
   },
   "POST /v1/graphs": {
     "operationId": "graphs.create",
@@ -92,13 +84,7 @@
         "ref": "GraphInfo"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      409
-    ]
+    "errors": [400, 401, 403, 404, 409]
   },
   "GET /v1/graphs/{graph}": {
     "operationId": "graphs.get",
@@ -110,12 +96,7 @@
         "ref": "GraphInfo"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}": {
     "operationId": "graphs.delete",
@@ -127,12 +108,7 @@
         "ref": "GraphDeleted"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/nodes": {
     "operationId": "graphs.nodes.list",
@@ -162,12 +138,7 @@
         "ref": "NodeList"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/nodes/{id}": {
     "operationId": "graphs.nodes.get",
@@ -189,12 +160,7 @@
         "ref": "GraphNodeRecord"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "DELETE /v1/graphs/{graph}/nodes/{id}": {
     "operationId": "graphs.nodes.erase",
@@ -206,12 +172,8 @@
         "ref": "NodeErased"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404],
+    "description": "Permanently erases a node and its edges across all revisions, leaving a tombstone."
   },
   "GET /v1/graphs/{graph}/edges": {
     "operationId": "graphs.edges.list",
@@ -249,12 +211,7 @@
         "ref": "EdgeList"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "GET /v1/graphs/{graph}/edges/{id}": {
     "operationId": "graphs.edges.get",
@@ -276,12 +233,7 @@
         "ref": "GraphEdgeRecord"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/apply": {
     "operationId": "graphs.apply",
@@ -297,59 +249,7 @@
         "ref": "ApplyBatchResponse"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      409,
-      413
-    ]
-  },
-  "PUT /v1/graphs/{graph}/nodes/{id}/vectors": {
-    "operationId": "graphs.nodes.putVector",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Store a caller-supplied vector for a node in an embedding space",
-    "body": {
-      "ref": "PutVectorRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "PutVectorResponse"
-      }
-    },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      409
-    ]
-  },
-  "POST /v1/graphs/{graph}/vectors/search": {
-    "operationId": "graphs.vectors.search",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
-    "body": {
-      "ref": "VectorSearchRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "VectorSearchResponse"
-      }
-    },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      503,
-      504
-    ]
+    "errors": [400, 401, 403, 404, 409, 413]
   },
   "POST /v1/graphs/{graph}/search/lexical": {
     "operationId": "graphs.search.lexical",
@@ -365,37 +265,7 @@
         "ref": "GraphSearchResponse"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      503,
-      504
-    ]
-  },
-  "POST /v1/graphs/{graph}/search/hybrid": {
-    "operationId": "graphs.search.hybrid",
-    "tag": "graphs",
-    "coverage": "full",
-    "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
-    "body": {
-      "ref": "HybridSearchRequest",
-      "required": true
-    },
-    "responses": {
-      "200": {
-        "ref": "GraphSearchResponse"
-      }
-    },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      503,
-      504
-    ]
+    "errors": [400, 401, 403, 404, 503, 504]
   },
   "POST /v1/graphs/{graph}/query": {
     "operationId": "graphs.query",
@@ -411,14 +281,7 @@
         "ref": "NodeList"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      503,
-      504
-    ]
+    "errors": [400, 401, 403, 404, 503, 504]
   },
   "GET /v1/graphs/{graph}/ontology": {
     "operationId": "graphs.ontology.export",
@@ -436,12 +299,7 @@
         "ref": "OntologyDocument"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404
-    ]
+    "errors": [400, 401, 403, 404]
   },
   "POST /v1/graphs/{graph}/ontology/import": {
     "operationId": "graphs.ontology.import",
@@ -457,13 +315,7 @@
         "ref": "OntologyImportOutcome"
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      413
-    ]
+    "errors": [400, 401, 403, 404, 413]
   },
   "POST /v1/graphs/{graph}/traverse": {
     "operationId": "graphs.traverse",
@@ -475,12 +327,8 @@
       "ref": "GraphTraverseRequest",
       "required": true,
       "example": {
-        "seeds": [
-          "node_1"
-        ],
-        "edge_types": [
-          "works_on"
-        ],
+        "seeds": ["node_1"],
+        "edge_types": ["works_on"],
         "edge_weights": {
           "works_on": 0.9
         },
@@ -518,24 +366,12 @@
             "skipped_by_max_nodes": 0,
             "capped_by_max_nodes": 0,
             "stopped_by_max_edges": false,
-            "culled_by_score": [
-              0,
-              0
-            ],
-            "evicted_by_beam": [
-              0,
-              0
-            ]
+            "culled_by_score": [0, 0],
+            "evicted_by_beam": [0, 0]
           }
         }
       }
     },
-    "errors": [
-      400,
-      401,
-      403,
-      404,
-      503
-    ]
+    "errors": [400, 401, 403, 404, 503]
   }
 }

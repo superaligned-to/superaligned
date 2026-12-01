@@ -127,7 +127,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("token-auth-");
     let mut raw = json!({
         "database_url": dir.database_url(),
-        "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });
     for (k, v) in extra.as_object().into_iter().flatten() {
@@ -473,7 +472,6 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
         .collect();
     next["tokens"] = Value::Array(kept);
     next["database_url"] = Value::String(dir.database_url());
-    next["embedding_driver"] = json!("none");
     let cfg = parse_config(&next, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
         cfg,

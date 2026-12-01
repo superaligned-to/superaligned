@@ -2,7 +2,6 @@
 pub(crate) enum Verb {
     Get,
     Post,
-    Put,
     Delete,
 }
 
@@ -11,7 +10,6 @@ impl Verb {
         match self {
             Self::Get => reqwest::Method::GET,
             Self::Post => reqwest::Method::POST,
-            Self::Put => reqwest::Method::PUT,
             Self::Delete => reqwest::Method::DELETE,
         }
     }
@@ -54,25 +52,10 @@ pub(crate) const GRAPHS_EDGES_GET: Op = op(
     "/v1/graphs/{graph}/edges/{id}",
 );
 pub(crate) const GRAPHS_APPLY: Op = op("graphs.apply", Verb::Post, "/v1/graphs/{graph}/apply");
-pub(crate) const GRAPHS_NODES_PUT_VECTOR: Op = op(
-    "graphs.nodes.putVector",
-    Verb::Put,
-    "/v1/graphs/{graph}/nodes/{id}/vectors",
-);
-pub(crate) const GRAPHS_VECTORS_SEARCH: Op = op(
-    "graphs.vectors.search",
-    Verb::Post,
-    "/v1/graphs/{graph}/vectors/search",
-);
 pub(crate) const GRAPHS_SEARCH_LEXICAL: Op = op(
     "graphs.search.lexical",
     Verb::Post,
     "/v1/graphs/{graph}/search/lexical",
-);
-pub(crate) const GRAPHS_SEARCH_HYBRID: Op = op(
-    "graphs.search.hybrid",
-    Verb::Post,
-    "/v1/graphs/{graph}/search/hybrid",
 );
 pub(crate) const GRAPHS_QUERY: Op = op("graphs.query", Verb::Post, "/v1/graphs/{graph}/query");
 pub(crate) const GRAPHS_ONTOLOGY_EXPORT: Op = op(
@@ -102,10 +85,7 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_EDGES_LIST,
     GRAPHS_EDGES_GET,
     GRAPHS_APPLY,
-    GRAPHS_NODES_PUT_VECTOR,
-    GRAPHS_VECTORS_SEARCH,
     GRAPHS_SEARCH_LEXICAL,
-    GRAPHS_SEARCH_HYBRID,
     GRAPHS_QUERY,
     GRAPHS_ONTOLOGY_EXPORT,
     GRAPHS_ONTOLOGY_IMPORT,

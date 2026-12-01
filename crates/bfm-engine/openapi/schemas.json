@@ -1,16 +1,11 @@
 {
   "Error": {
     "type": "object",
-    "required": [
-      "error"
-    ],
+    "required": ["error"],
     "properties": {
       "error": {
         "type": "object",
-        "required": [
-          "code",
-          "message"
-        ],
+        "required": ["code", "message"],
         "properties": {
           "code": {
             "type": "string",
@@ -37,18 +32,14 @@
   },
   "Health": {
     "type": "object",
-    "required": [
-      "ok"
-    ],
+    "required": ["ok"],
     "properties": {
       "ok": {
         "type": "boolean"
       },
       "database": {
         "type": "object",
-        "required": [
-          "ok"
-        ],
+        "required": ["ok"],
         "properties": {
           "ok": {
             "type": "boolean"
@@ -69,9 +60,7 @@
   },
   "RecallRequest": {
     "type": "object",
-    "required": [
-      "prompt"
-    ],
+    "required": ["prompt"],
     "properties": {
       "prompt": {
         "type": "string",
@@ -114,12 +103,6 @@
       "mmrLambda": {
         "type": "number"
       },
-      "semanticBudgetMs": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 30000,
-        "description": "Soft budget for recall setup and one query embedding attempt. An exhausted budget degrades to lexical and graph recall."
-      },
       "trace": {
         "type": "boolean",
         "description": "Also return the candidate trace."
@@ -147,10 +130,7 @@
   },
   "ScoredId": {
     "type": "object",
-    "required": [
-      "id",
-      "score"
-    ],
+    "required": ["id", "score"],
     "properties": {
       "id": {
         "type": "string"
@@ -166,14 +146,7 @@
   },
   "RecallResult": {
     "type": "object",
-    "required": [
-      "context",
-      "truncated",
-      "includedMemories",
-      "omitted",
-      "degraded",
-      "settings"
-    ],
+    "required": ["context", "truncated", "includedMemories", "omitted", "settings"],
     "properties": {
       "context": {
         "type": "string",
@@ -186,9 +159,7 @@
         "type": "array",
         "items": {
           "type": "object",
-          "required": [
-            "id"
-          ],
+          "required": ["id"],
           "properties": {
             "id": {
               "type": "string"
@@ -204,9 +175,6 @@
         "type": "array",
         "items": {}
       },
-      "degraded": {
-        "type": "boolean"
-      },
       "seedCount": {
         "type": "integer"
       },
@@ -218,12 +186,6 @@
         "description": "Present when the request set trace.",
         "properties": {
           "lexical": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ScoredId"
-            }
-          },
-          "vector": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ScoredId"
@@ -292,10 +254,7 @@
         "description": "Present when the request set withMemories.",
         "items": {
           "type": "object",
-          "required": [
-            "id",
-            "content"
-          ],
+          "required": ["id", "content"],
           "properties": {
             "id": {
               "type": "string"
@@ -312,18 +271,11 @@
   },
   "GraphOntologyBinding": {
     "type": "object",
-    "required": [
-      "mode"
-    ],
+    "required": ["mode"],
     "properties": {
       "mode": {
         "type": "string",
-        "enum": [
-          "unset",
-          "none",
-          "metamodel",
-          "pinned"
-        ]
+        "enum": ["unset", "none", "metamodel", "pinned"]
       },
       "graph": {
         "type": "string"
@@ -336,10 +288,7 @@
   },
   "GraphInfo": {
     "type": "object",
-    "required": [
-      "name",
-      "ontology"
-    ],
+    "required": ["name", "ontology"],
     "properties": {
       "name": {
         "type": "string"
@@ -355,9 +304,7 @@
   },
   "GraphList": {
     "type": "object",
-    "required": [
-      "graphs"
-    ],
+    "required": ["graphs"],
     "properties": {
       "graphs": {
         "type": "array",
@@ -370,9 +317,7 @@
   },
   "CreateGraphRequest": {
     "type": "object",
-    "required": [
-      "name"
-    ],
+    "required": ["name"],
     "properties": {
       "name": {
         "type": "string"
@@ -381,17 +326,11 @@
         "oneOf": [
           {
             "type": "string",
-            "enum": [
-              "default",
-              "none",
-              "metamodel"
-            ]
+            "enum": ["default", "none", "metamodel"]
           },
           {
             "type": "object",
-            "required": [
-              "graph"
-            ],
+            "required": ["graph"],
             "properties": {
               "graph": {
                 "type": "string"
@@ -407,10 +346,7 @@
   },
   "GraphDeleted": {
     "type": "object",
-    "required": [
-      "name",
-      "deleted"
-    ],
+    "required": ["name", "deleted"],
     "properties": {
       "name": {
         "type": "string"
@@ -423,12 +359,7 @@
   },
   "GraphNodeRecord": {
     "type": "object",
-    "required": [
-      "id",
-      "type",
-      "properties",
-      "provenance"
-    ],
+    "required": ["id", "type", "properties", "provenance"],
     "properties": {
       "id": {
         "type": "string"
@@ -458,11 +389,7 @@
   },
   "NodeList": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "nodes"
-    ],
+    "required": ["graph", "revision", "nodes"],
     "properties": {
       "graph": {
         "type": "string"
@@ -481,10 +408,7 @@
   },
   "NodeErased": {
     "type": "object",
-    "required": [
-      "id",
-      "erased"
-    ],
+    "required": ["id", "erased"],
     "properties": {
       "id": {
         "type": "string"
@@ -497,14 +421,7 @@
   },
   "GraphEdgeRecord": {
     "type": "object",
-    "required": [
-      "id",
-      "type",
-      "from",
-      "to",
-      "properties",
-      "provenance"
-    ],
+    "required": ["id", "type", "from", "to", "properties", "provenance"],
     "properties": {
       "id": {
         "type": "string"
@@ -537,11 +454,7 @@
   },
   "EdgeList": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "edges"
-    ],
+    "required": ["graph", "revision", "edges"],
     "properties": {
       "graph": {
         "type": "string"
@@ -560,9 +473,7 @@
   },
   "ApplyBatchRequest": {
     "type": "object",
-    "required": [
-      "operations"
-    ],
+    "required": ["operations"],
     "properties": {
       "idempotency_key": {
         "type": "string"
@@ -581,11 +492,7 @@
   },
   "ApplyBatchResponse": {
     "type": "object",
-    "required": [
-      "revision",
-      "idempotent_replay",
-      "results"
-    ],
+    "required": ["revision", "idempotent_replay", "results"],
     "properties": {
       "revision": {
         "type": "integer"
@@ -603,107 +510,9 @@
     },
     "additionalProperties": false
   },
-  "PutVectorRequest": {
-    "type": "object",
-    "required": [
-      "space",
-      "vector"
-    ],
-    "properties": {
-      "space": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "dimensions": {
-            "type": "integer"
-          },
-          "revision": {
-            "type": "string"
-          }
-        }
-      },
-      "vector": {
-        "type": "array",
-        "items": {
-          "type": "number"
-        }
-      }
-    }
-  },
-  "PutVectorResponse": {
-    "type": "object",
-    "required": [
-      "id",
-      "space",
-      "dimensions"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "space": {
-        "type": "string"
-      },
-      "dimensions": {
-        "type": "integer"
-      }
-    },
-    "additionalProperties": false
-  },
-  "VectorSearchRequest": {
-    "type": "object",
-    "properties": {
-      "text": {
-        "type": "string",
-        "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
-      },
-      "space": {
-        "type": "string",
-        "description": "Vector space id when supplying an embedding."
-      },
-      "vector": {
-        "type": "array",
-        "items": {
-          "type": "number"
-        },
-        "description": "Caller-supplied query embedding."
-      },
-      "as_of": {
-        "type": "string",
-        "description": "ISO-8601 instant; defaults to now."
-      },
-      "revision": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 1000
-      },
-      "timeout_ms": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 30000
-      }
-    }
-  },
   "GraphSearchHit": {
     "type": "object",
-    "required": [
-      "id",
-      "type",
-      "score",
-      "node"
-    ],
+    "required": ["id", "type", "score", "node"],
     "properties": {
       "id": {
         "type": "string"
@@ -718,109 +527,18 @@
         "type": "integer",
         "minimum": 1
       },
-      "vector_rank": {
-        "type": "integer",
-        "minimum": 1
-      },
       "node": {
         "$ref": "#/components/schemas/GraphNodeRecord"
       }
     },
     "additionalProperties": false
   },
-  "VectorSearchResponse": {
-    "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "space",
-      "hits",
-      "degraded"
-    ],
-    "properties": {
-      "graph": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer"
-      },
-      "space": {
-        "type": "string"
-      },
-      "hits": {
-        "type": "array",
-        "items": {
-          "$ref": "#/components/schemas/GraphSearchHit"
-        }
-      },
-      "degraded": {
-        "type": "boolean"
-      },
-      "degraded_reason": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
   "LexicalSearchRequest": {
     "type": "object",
-    "required": [
-      "text"
-    ],
+    "required": ["text"],
     "properties": {
       "text": {
         "type": "string"
-      },
-      "as_of": {
-        "type": "string"
-      },
-      "revision": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 1000
-      },
-      "timeout_ms": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 30000
-      }
-    }
-  },
-  "HybridSearchRequest": {
-    "type": "object",
-    "required": [
-      "text"
-    ],
-    "properties": {
-      "text": {
-        "type": "string"
-      },
-      "space": {
-        "type": "string"
-      },
-      "vector": {
-        "type": "array",
-        "items": {
-          "type": "number"
-        }
-      },
-      "weights": {
-        "type": "object",
-        "properties": {
-          "lexical": {
-            "type": "number",
-            "minimum": 0
-          },
-          "vector": {
-            "type": "number",
-            "minimum": 0
-          }
-        },
-        "additionalProperties": false
       },
       "as_of": {
         "type": "string"
@@ -843,12 +561,7 @@
   },
   "GraphSearchResponse": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "hits",
-      "degraded"
-    ],
+    "required": ["graph", "revision", "hits"],
     "properties": {
       "graph": {
         "type": "string"
@@ -856,20 +569,11 @@
       "revision": {
         "type": "integer"
       },
-      "space": {
-        "type": "string"
-      },
       "hits": {
         "type": "array",
         "items": {
           "$ref": "#/components/schemas/GraphSearchHit"
         }
-      },
-      "degraded": {
-        "type": "boolean"
-      },
-      "degraded_reason": {
-        "type": "string"
       }
     },
     "additionalProperties": false
@@ -889,10 +593,7 @@
       },
       "order": {
         "type": "string",
-        "enum": [
-          "asc",
-          "desc"
-        ]
+        "enum": ["asc", "desc"]
       },
       "as_of": {
         "type": "string"
@@ -915,16 +616,10 @@
   },
   "OntologyDocument": {
     "type": "object",
-    "required": [
-      "node_types",
-      "edge_types"
-    ],
+    "required": ["node_types", "edge_types"],
     "properties": {
       "name": {
-        "type": [
-          "string",
-          "null"
-        ]
+        "type": ["string", "null"]
       },
       "node_types": {
         "type": "array",
@@ -949,12 +644,7 @@
   },
   "OntologyImportOutcome": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "node_types",
-      "edge_types"
-    ],
+    "required": ["graph", "revision", "node_types", "edge_types"],
     "properties": {
       "graph": {
         "type": "string"
@@ -971,71 +661,6 @@
     },
     "additionalProperties": false
   },
-  "TemporalConstraint": {
-    "oneOf": [
-      {
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "any"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      {
-        "type": "object",
-        "required": [
-          "kind",
-          "at"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "as_of"
-            ]
-          },
-          "at": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      {
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "within"
-            ]
-          },
-          "from": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "to": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      }
-    ]
-  },
   "GraphSeedInput": {
     "oneOf": [
       {
@@ -1043,9 +668,7 @@
       },
       {
         "type": "object",
-        "required": [
-          "id"
-        ],
+        "required": ["id"],
         "properties": {
           "id": {
             "type": "string"
@@ -1060,9 +683,7 @@
   },
   "GraphTraverseRequest": {
     "type": "object",
-    "required": [
-      "seeds"
-    ],
+    "required": ["seeds"],
     "properties": {
       "seeds": {
         "type": "array",
@@ -1085,11 +706,7 @@
       },
       "direction": {
         "type": "string",
-        "enum": [
-          "outgoing",
-          "incoming",
-          "both"
-        ]
+        "enum": ["outgoing", "incoming", "both"]
       },
       "max_hops": {
         "type": "integer",
@@ -1125,11 +742,7 @@
   },
   "GraphTraversalHit": {
     "type": "object",
-    "required": [
-      "id",
-      "score",
-      "hops"
-    ],
+    "required": ["id", "score", "hops"],
     "properties": {
       "id": {
         "type": "string"
@@ -1201,13 +814,7 @@
   },
   "GraphTraverseResponse": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "as_of",
-      "hits",
-      "telemetry"
-    ],
+    "required": ["graph", "revision", "as_of", "hits", "telemetry"],
     "properties": {
       "graph": {
         "type": "string"

@@ -14,7 +14,6 @@ use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
-use crate::store::vectors::AnyVectorStore;
 use serde_json::Value;
 
 /// Everything a store can refuse with. Messages that the Node implementation
@@ -112,8 +111,6 @@ pub type LockedWork<'a, T> =
 /// `MemoryFile::locator` is the backend-issued relative handle.
 pub trait StorageLike: Send + Sync {
     fn ensure_directories(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
-
-    fn vectors(&self) -> AnyVectorStore;
 
     fn aliases(
         &self,

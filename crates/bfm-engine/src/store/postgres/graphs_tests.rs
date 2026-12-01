@@ -115,10 +115,6 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
         ))),
         "the graph ran its own ladder"
     );
-    assert!(
-        research.storage().vectors().layout().await.is_ok(),
-        "the graph keeps its own vectors"
-    );
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
         [named("default"), named("research")]

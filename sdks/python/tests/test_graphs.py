@@ -165,7 +165,7 @@ def test_nodes_edges_and_as_of_parameters(kind):
     assert edge.to == "n2"
 
 
-def test_apply_vectors_search_and_query(kind):
+def test_apply_search_and_query(kind):
     mut, seen_mut = run(
         kind,
         json_reply({"revision": 4, "idempotent_replay": False, "results": [{"id": "n1"}]}),
@@ -183,64 +183,14 @@ def test_apply_vectors_search_and_query(kind):
     }
     assert mut.revision == 4
 
-    pv, seen_pv = run(
-        kind,
-        json_reply({"id": "n1", "space": "default", "dimensions": 3}),
-        lambda c: c.graphs.put_vector(
-            "team", "n1", bfm.VectorSpace(id="default", dimensions=3), [1.0, 0.0, 0.5]
-        ),
-    )
-    assert seen_pv.last.method == "PUT"
-    assert pv.dimensions == 3
-
-    vs, seen_vs = run(
-        kind,
-        json_reply(
-            {
-                "graph": "team",
-                "revision": 4,
-                "space": "default",
-                "hits": [{"id": "n1", "type": "person", "score": 0.99, "node": NODE}],
-                "degraded": False,
-            }
-        ),
-        lambda c: c.graphs.search_vectors(
-            "team",
-            space="default",
-            vector=[1.0, 0.0, 0.5],
-            revision=4,
-            as_of="2026-11-27T10:00:00Z",
-            limit=5,
-            timeout_ms=250,
-        ),
-    )
-    assert body_of(seen_vs.last)["revision"] == 4
-    assert body_of(seen_vs.last)["as_of"] == "2026-11-27T10:00:00Z"
-    assert vs.hits[0].score == pytest.approx(0.99)
-
     lex, seen_lex = run(
         kind,
-        json_reply({"graph": "team", "revision": 4, "hits": [], "degraded": False}),
+        json_reply({"graph": "team", "revision": 4, "hits": []}),
         lambda c: c.graphs.search_lexical("team", "Atlas", revision=4, limit=10),
     )
     assert body_of(seen_lex.last) == {"text": "Atlas", "revision": 4, "limit": 10}
-    assert lex.degraded is False
-
-    hyb, seen_hyb = run(
-        kind,
-        json_reply({"graph": "team", "revision": 4, "hits": [], "degraded": False}),
-        lambda c: c.graphs.search_hybrid(
-            "team",
-            "Atlas",
-            space="default",
-            vector=[1.0, 0.0, 0.5],
-            weights=bfm.HybridWeights(lexical=0.4, vector=0.6),
-            as_of="2026-11-27T10:00:00Z",
-            limit=5,
-        ),
-    )
-    assert body_of(seen_hyb.last)["weights"] == {"lexical": 0.4, "vector": 0.6}
-    assert hyb.revision == 4
+    assert lex.revision == 4
+    assert lex.hits == []
 
     queried, seen_q = run(
         kind,

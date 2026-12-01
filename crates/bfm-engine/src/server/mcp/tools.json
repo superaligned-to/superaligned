@@ -5,9 +5,7 @@
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search covers explicit lookups.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "prompt"
-      ],
+      "required": ["prompt"],
       "additionalProperties": false,
       "properties": {
         "prompt": {
@@ -25,12 +23,6 @@
         "limit": {
           "type": "integer",
           "minimum": 0
-        },
-        "semanticBudgetMs": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 30000,
-          "description": "optional soft millisecond budget for recall setup and one query embedding attempt; exhausted budgets use degraded lexical and graph recall, not an overall response deadline"
         },
         "workspace": {
           "type": "string",
@@ -71,9 +63,7 @@
     "description": "Create a new named graph, optionally binding it to a default, none, metamodel, or pinned ontology.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -92,9 +82,7 @@
     "description": "Read metadata, ontology binding, and current revision of one graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -110,9 +98,7 @@
     "description": "Delete a named graph and all of its stored schema state.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -128,9 +114,7 @@
     "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -151,9 +135,7 @@
     "description": "Import node and edge type definitions into an ontology graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -181,9 +163,7 @@
     "description": "List nodes in a graph, optionally filtered by type, revision, or validity instant.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -217,10 +197,7 @@
     "description": "Read a single node by id in a graph, optionally at a specific revision or validity instant.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "id"
-      ],
+      "required": ["graph", "id"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -246,13 +223,10 @@
   {
     "name": "graph_node_erase",
     "scope": "erase",
-    "description": "Permanently erase a node and its incident edges and vectors from a graph.",
+    "description": "Permanently erase a node and its edges across all revisions, leaving a tombstone.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "id"
-      ],
+      "required": ["graph", "id"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -272,9 +246,7 @@
     "description": "List edges in a graph, optionally filtered by type, endpoints, revision, or validity instant.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -316,10 +288,7 @@
     "description": "Read a single edge by id in a graph, optionally at a specific revision or validity instant.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "id"
-      ],
+      "required": ["graph", "id"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -348,10 +317,7 @@
     "description": "Apply an atomic batch of operations (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "operations"
-      ],
+      "required": ["graph", "operations"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -377,123 +343,12 @@
     }
   },
   {
-    "name": "graph_node_vector_put",
-    "scope": "write",
-    "description": "Store an embedding vector for a node in the named vector space.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "graph",
-        "id",
-        "space",
-        "vector"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "id": {
-          "type": "string",
-          "description": "node id"
-        },
-        "space": {
-          "type": "object",
-          "required": [
-            "id"
-          ],
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "model": {
-              "type": "string"
-            },
-            "dimensions": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "revision": {
-              "type": "string"
-            }
-          },
-          "description": "embedding space descriptor"
-        },
-        "vector": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "description": "embedding vector values"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_vectors_search",
-    "scope": "read",
-    "description": "Search a graph by vector similarity using either query text (server-embedded) or a caller-supplied vector and space.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "graph"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "text": {
-          "type": "string",
-          "description": "query text to embed (mutually exclusive with vector/space)"
-        },
-        "vector": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "description": "precomputed query vector (requires space)"
-        },
-        "space": {
-          "type": "string",
-          "description": "embedding space id matching vector"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "description": "maximum results (default 10)"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
-          "type": "string",
-          "description": "optional ISO-8601 validity instant"
-        },
-        "timeout_ms": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 30000,
-          "description": "query timeout in milliseconds"
-        }
-      }
-    }
-  },
-  {
     "name": "graph_search_lexical",
     "scope": "read",
     "description": "Run a lexical BM25 search over nodes in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "text"
-      ],
+      "required": ["graph", "text"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -503,76 +358,6 @@
         "text": {
           "type": "string",
           "description": "query text"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "description": "maximum results (default 10)"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
-          "type": "string",
-          "description": "optional ISO-8601 validity instant"
-        },
-        "timeout_ms": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 30000,
-          "description": "query timeout in milliseconds"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_search_hybrid",
-    "scope": "read",
-    "description": "Run a hybrid lexical + vector search over nodes in a graph.",
-    "inputSchema": {
-      "type": "object",
-      "required": [
-        "graph",
-        "text"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "text": {
-          "type": "string",
-          "description": "query text"
-        },
-        "vector": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "description": "optional precomputed query vector (requires space)"
-        },
-        "space": {
-          "type": "string",
-          "description": "embedding space id matching vector"
-        },
-        "weights": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "lexical": {
-              "type": "number",
-              "minimum": 0
-            },
-            "vector": {
-              "type": "number",
-              "minimum": 0
-            }
-          },
-          "description": "optional lexical and vector ranking weights"
         },
         "limit": {
           "type": "integer",
@@ -604,9 +389,7 @@
     "description": "Run a structured property query over nodes in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph"
-      ],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -627,10 +410,7 @@
         },
         "order": {
           "type": "string",
-          "enum": [
-            "asc",
-            "desc"
-          ],
+          "enum": ["asc", "desc"],
           "description": "sort direction when order_by is set"
         },
         "limit": {
@@ -663,10 +443,7 @@
     "description": "Traverse a bounded k-hop neighborhood from seed nodes in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "graph",
-        "seeds"
-      ],
+      "required": ["graph", "seeds"],
       "additionalProperties": false,
       "properties": {
         "graph": {
@@ -693,11 +470,7 @@
         },
         "direction": {
           "type": "string",
-          "enum": [
-            "outgoing",
-            "incoming",
-            "both"
-          ],
+          "enum": ["outgoing", "incoming", "both"],
           "description": "edge walk direction (default outgoing)"
         },
         "max_hops": {

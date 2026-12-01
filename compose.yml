@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:pg18@sha256:c29f30688a9ad961691bdf0ec1650717cc132a5814619d80f80463d6e4c42e47
+    image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
     environment:
       POSTGRES_USER: bfm
       POSTGRES_DB: bfm
@@ -28,7 +28,6 @@ services:
       BFM_PUBLIC_URL: ${BFM_PUBLIC_URL:-}
       BFM_AUTH_MODE: tokens
       BFM_ADMIN_TOKEN: ${BFM_ADMIN_TOKEN:?set BFM_ADMIN_TOKEN}
-      BFM_EMBEDDING_DRIVER: ${BFM_EMBEDDING_DRIVER:-none}
     ports:
       - 127.0.0.1:${BFM_PORT:-8787}:8787
 

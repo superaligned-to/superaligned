@@ -17,9 +17,8 @@ pub use links::{Link, LinkKind, Source};
 pub use types::{
     CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord, GraphInfo, GraphList,
     GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
-    GraphView, HybridSearch, HybridWeights, LexicalSearch, NodeErased, NodeList, NodeListQuery,
-    NodeQuery, OntologyDocument, OntologyImportOutcome, PutVector, PutVectorResponse, QueryOrder,
-    VectorSearch, VectorSearchResponse, VectorSpace,
+    GraphView, LexicalSearch, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
+    OntologyImportOutcome, QueryOrder,
 };
 
 use crate::client::Client;
@@ -141,7 +140,7 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Erase a node across all versions, vectors, and derived rows
+    /// Erase a node across all versions and derived rows
     /// (`DELETE /v1/graphs/{graph}/nodes/{id}`).
     ///
     /// # Errors
@@ -219,47 +218,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Store a caller-supplied vector for a node (`PUT /v1/graphs/{graph}/nodes/{id}/vectors`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn put_vector(
-        &self,
-        graph: &str,
-        id: &str,
-        req: &PutVector,
-    ) -> Result<PutVectorResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_NODES_PUT_VECTOR)
-                    .param(graph)
-                    .param(id)
-                    .json(req)?,
-            )
-            .await
-    }
-
-    /// Search nearest visible nodes by text or caller-supplied vector
-    /// (`POST /v1/graphs/{graph}/vectors/search`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn search_vectors(
-        &self,
-        graph: &str,
-        req: &VectorSearch,
-    ) -> Result<VectorSearchResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_VECTORS_SEARCH)
-                    .param(graph)
-                    .json(req)?,
-            )
-            .await
-    }
-
     /// BM25 lexical search over visible nodes (`POST /v1/graphs/{graph}/search/lexical`).
     ///
     /// # Errors
@@ -273,26 +231,6 @@ impl Graphs<'_> {
         self.client
             .send(
                 Call::new(ops::GRAPHS_SEARCH_LEXICAL)
-                    .param(graph)
-                    .json(req)?,
-            )
-            .await
-    }
-
-    /// Hybrid BM25 and vector search merged by reciprocal-rank fusion
-    /// (`POST /v1/graphs/{graph}/search/hybrid`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
-    pub async fn search_hybrid(
-        &self,
-        graph: &str,
-        req: &HybridSearch,
-    ) -> Result<GraphSearchResponse, Error> {
-        self.client
-            .send(
-                Call::new(ops::GRAPHS_SEARCH_HYBRID)
                     .param(graph)
                     .json(req)?,
             )

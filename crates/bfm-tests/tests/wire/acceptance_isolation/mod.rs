@@ -27,9 +27,6 @@ const BETA_TOK: &str = "bet-4d3c2b1a0f9e8d7c6b5a4938271605f4e3d2c1b0";
 async fn start_with_env(mut extra: Value, env: Env) -> (Booted, TempDir) {
     let dir = temp_dir("acceptance-");
     extra["database_url"] = Value::String(dir.database_url());
-    if extra.get("embedding_driver").is_none() {
-        extra["embedding_driver"] = json!("none");
-    }
     extra["listen_address"] = json!("127.0.0.1");
     let cfg = parse_config(&extra, &env).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
@@ -389,26 +386,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let beta_e1 = m_beta["results"][2]["id"].as_str().unwrap_or("").to_owned();
     let beta_mem = m_beta["results"][3]["id"].as_str().unwrap_or("").to_owned();
 
-    // Put identical vectors into the same space name on both graphs.
-    for (graph, id, tok) in [
-        ("alpha", &alpha_n1, ALPHA_TOK),
-        ("beta", &beta_n1, BETA_TOK),
-    ] {
-        let (st, v, _) = req(
-            port,
-            "PUT",
-            &format!("/v1/graphs/{graph}/nodes/{id}/vectors"),
-            Some(&json!({
-                "space": {"id": "shared_3d", "model": "test-embed", "dimensions": 3, "revision": "1"},
-                "vector": [1.0, 0.0, 0.0]
-            })),
-            Some(tok),
-        )
-        .await;
-        assert_eq!(st, 200, "{graph} vector put: {v}");
-    }
-
-    // 6. Verify queries: POST /query, POST /search/lexical, POST /vectors/search.
+    // 6. Verify queries: POST /query, POST /search/lexical.
     let (st, qa, _) = req(
         port,
         "POST",
@@ -507,29 +485,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         hit_ids(&lb_cross).is_empty(),
         "beta lexical leaked alpha: {lb_cross}"
     );
-
-    // Vector search in shared_3d.
-    let (st, va, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/vectors/search",
-        Some(&json!({"space": "shared_3d", "vector": [1.0, 0.0, 0.0], "limit": 10})),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{va}");
-    assert_eq!(hit_ids(&va), vec![alpha_n1.clone()]);
-
-    let (st, vb, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/beta/vectors/search",
-        Some(&json!({"space": "shared_3d", "vector": [1.0, 0.0, 0.0], "limit": 10})),
-        Some(BETA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{vb}");
-    assert_eq!(hit_ids(&vb), vec![beta_n1.clone()]);
 
     // 7. ID lookups across graphs (even with admin token) must return 404.
     for path in [
@@ -795,34 +750,7 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     assert_eq!(st, 200, "{m2}");
     assert!(m2["revision"].as_i64().unwrap_or(0) > rev_r);
 
-    // 3. Vector attach + vector search.
-    let (st, pv, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/alpha/nodes/{p1_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "hist_3d", "model": "test-embed", "dimensions": 3, "revision": "1"},
-            "vector": [1.0, 0.0, 0.0]
-        })),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{pv}");
-
-    let (st, vs, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/vectors/search",
-        Some(
-            &json!({"space": "hist_3d", "vector": [1.0, 0.0, 0.0], "revision": rev_r, "limit": 5}),
-        ),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{vs}");
-    assert_eq!(hit_ids(&vs), vec![p1_id.clone()]);
-
-    // 4. Ontology change on `onto_hist` (adds new property and new node type).
+    // 3. Ontology change on `onto_hist` (adds new property and new node type).
     let (st, ov2, _) = req(
         port,
         "POST",

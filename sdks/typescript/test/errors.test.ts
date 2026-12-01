@@ -87,7 +87,6 @@ describe('client failures', () => {
         truncated: false,
         includedMemories: [],
         omitted: [],
-        degraded: false,
         settings: {},
       }),
     )
@@ -101,7 +100,7 @@ describe('client failures', () => {
   })
 
   it('reports a response that does not match its schema as DecodeError', async () => {
-    const m = mockFetch(() => json({ context: 0, degraded: 'a private prompt' }))
+    const m = mockFetch(() => json({ context: 0, truncated: 'a private prompt' }))
     const err = await failureOf((await clientOf(m.fetch)).recalls.run({ prompt: 'x' }))
     expect(err._tag).toBe('DecodeError')
     expect(String(err)).not.toContain('private prompt')

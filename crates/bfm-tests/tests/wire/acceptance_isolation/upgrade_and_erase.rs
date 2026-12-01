@@ -50,20 +50,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         assert_eq!(st, 200, "{m}");
     }
 
-    // Attach a vector to the target node.
-    let (st, pv, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/alpha/nodes/{target_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "erase_3d", "model": "test-embed", "dimensions": 3, "revision": "1"},
-            "vector": [1.0, 0.0, 0.0]
-        })),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{pv}");
-
     // Erase the node.
     let (st, er, _) = req(
         port,
@@ -142,21 +128,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
             "lexical leaked erased content at rev {rev}: {lex}"
         );
     }
-
-    // Vector search must also return 0 hits for the erased node.
-    let (st, vs, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/alpha/vectors/search",
-        Some(&json!({"space": "erase_3d", "vector": [1.0, 0.0, 0.0], "limit": 10})),
-        Some(ALPHA_TOK),
-    )
-    .await;
-    assert_eq!(st, 200, "{vs}");
-    assert!(
-        !hit_ids(&vs).contains(&target_id),
-        "vector search leaked erased node: {vs}"
-    );
 
     // Survivor node is untouched.
     let (st, keep, _) = req(

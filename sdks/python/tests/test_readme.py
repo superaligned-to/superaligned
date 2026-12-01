@@ -18,7 +18,6 @@ RECALL = {
     "truncated": False,
     "includedMemories": [{"id": "mem-1"}],
     "omitted": [],
-    "degraded": False,
     "settings": {},
     "memories": [{"id": "mem-1", "content": "Use PostgreSQL for the project datastore."}],
 }

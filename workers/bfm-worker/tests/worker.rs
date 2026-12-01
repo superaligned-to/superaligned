@@ -56,7 +56,7 @@ async fn engine() -> (String, Calls) {
                 record(&c, "/v1/recalls".to_owned(), b);
                 Json(json!({
                     "context": "", "truncated": false, "includedMemories": [], "omitted": [],
-                    "degraded": false, "settings": {},
+                    "settings": {},
                     "memories": [{"id": "mem-1", "content": "The amber renderer deploys behind the copper gateway."}]
                 }))
             }),
@@ -70,7 +70,7 @@ async fn engine() -> (String, Calls) {
         .route(
             "/v1/graphs/{graph}/search/lexical",
             post(|Path(g): Path<String>| async move {
-                Json(json!({"graph": g, "revision": 1, "hits": [], "degraded": false}))
+                Json(json!({"graph": g, "revision": 1, "hits": []}))
             }),
         )
         .route(

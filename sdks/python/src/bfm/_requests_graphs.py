@@ -10,8 +10,6 @@ from ._base import GraphModel
 from ._models_graphs import (
     GraphOntologyRef,
     GraphSeedWeighted,
-    HybridWeights,
-    VectorSpace,
 )
 
 
@@ -26,34 +24,8 @@ class ApplyBatchRequest(GraphModel):
     operations: list[dict[str, JsonValue]] = Field(min_length=1)
 
 
-class PutVectorRequest(GraphModel):
-    space: VectorSpace
-    vector: list[float] = Field(min_length=1)
-
-
-class VectorSearchRequest(GraphModel):
-    text: str | None = None
-    space: str | None = None
-    vector: list[float] | None = None
-    as_of: str | None = None
-    revision: int | None = Field(default=None, ge=0)
-    limit: int | None = Field(default=None, ge=1, le=1000)
-    timeout_ms: int | None = Field(default=None, ge=1, le=30000)
-
-
 class LexicalSearchRequest(GraphModel):
     text: str
-    as_of: str | None = None
-    revision: int | None = Field(default=None, ge=0)
-    limit: int | None = Field(default=None, ge=1, le=1000)
-    timeout_ms: int | None = Field(default=None, ge=1, le=30000)
-
-
-class HybridSearchRequest(GraphModel):
-    text: str
-    space: str | None = None
-    vector: list[float] | None = None
-    weights: HybridWeights | None = None
     as_of: str | None = None
     revision: int | None = Field(default=None, ge=0)
     limit: int | None = Field(default=None, ge=1, le=1000)

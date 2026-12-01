@@ -48,7 +48,7 @@ This runs `aclp install <harness>` and `aclp server add bfm --url http://127.0.0
 bfm-worker --check
 ```
 
-Prints the provider, checks that `<server_url>/mcp` lists the nine graph tools, then gives the agent one read-only task: call `graph_ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
+Prints the provider, checks that `<server_url>/mcp` lists the eight graph tools, then gives the agent one read-only task: call `graph_ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents
 
@@ -101,17 +101,17 @@ When a session is due, the worker renders its turns as a transcript (`[at role i
 
 The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` as the bearer:
 
-`graph_ontology_get`, `graph_search_lexical`, `graph_search_hybrid`, `graph_query`, `graph_node_get`, `graph_nodes_list`, `graph_edges_list`, `graph_traverse`, `graph_apply`
+`graph_ontology_get`, `graph_search_lexical`, `graph_query`, `graph_node_get`, `graph_nodes_list`, `graph_edges_list`, `graph_traverse`, `graph_apply`
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
-| Provider      | How the tools are wired                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider      | How the tools are wired                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds. |
-| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.        |
-| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`. |
-| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                 |
-| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                        |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.                |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.      |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                        |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                               |
 
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and BFM secrets removed from its environment.
 

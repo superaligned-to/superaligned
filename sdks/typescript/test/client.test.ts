@@ -30,7 +30,6 @@ describe('requests', () => {
         truncated: false,
         includedMemories: [{ id: 'mem-1' }],
         omitted: [],
-        degraded: false,
         settings: { budgetTokens: 4000 },
         memories: [{ id: 'mem-1', content: 'Use PostgreSQL.' }],
       }),

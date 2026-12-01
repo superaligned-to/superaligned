@@ -45,7 +45,6 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     config = root / "bfm.toml"
     config.write_text(
         f'database_url = "{LIVE_DB}{sep}schema=live_py_{os.getpid()}_{port}"\n'
-        'embedding_driver = "none"\n'
         'listen_address = "127.0.0.1"\n'
         f"listen_port = {port}\n"
     )
@@ -222,20 +221,7 @@ def test_graph_api_routes_round_trip(server):
         )
         assert client.graphs.get_edge("data_py", edge_ab).id == edge_ab
 
-        client.graphs.put_vector(
-            "data_py", node_a, bfm.VectorSpace(id="v1", dimensions=3), [1.0, 0.0, 0.0]
-        )
-        assert (
-            client.graphs.search_vectors("data_py", space="v1", vector=[1.0, 0.0, 0.0]).hits[0].id
-            == node_a
-        )
         assert client.graphs.search_lexical("data_py", "Ada").hits[0].id == node_a
-        assert (
-            client.graphs.search_hybrid("data_py", "Ada", space="v1", vector=[1.0, 0.0, 0.0])
-            .hits[0]
-            .id
-            == node_a
-        )
         assert (
             client.graphs.query("data_py", node_type="person", where={"name": "Ada"}).nodes[0].id
             == node_a

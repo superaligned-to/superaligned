@@ -34,9 +34,6 @@ pub struct SearchHit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchOk {
     pub lexical: Vec<SearchHit>,
-    pub vector: Vec<SearchHit>,
-    pub degraded: bool,
-    pub degraded_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

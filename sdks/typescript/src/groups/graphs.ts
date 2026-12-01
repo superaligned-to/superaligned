@@ -15,17 +15,12 @@ import {
   GraphSearchResponse,
   GraphTraverseRequest,
   GraphTraverseResponse,
-  HybridSearchRequest,
   LexicalSearchRequest,
   NodeErased,
   NodeList,
   NodeQueryRequest,
   OntologyDocument,
   OntologyImportOutcome,
-  PutVectorRequest,
-  PutVectorResponse,
-  VectorSearchRequest,
-  VectorSearchResponse,
 } from '../schemas/index.ts'
 import { call, graphPathOf, validated } from '../transport.ts'
 
@@ -242,27 +237,6 @@ export const graphs = (settings: Settings) => {
           },
           opts,
         ),
-
-      putVector: (
-        graph: string,
-        id: string,
-        input: PutVectorRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<PutVectorResponse, BfmError> =>
-        validated(PutVectorRequest, input, 'put vector request').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsNodesPutVector,
-                path: graphPathOf(OPERATIONS.graphsNodesPutVector, graph, id),
-                body,
-                response: PutVectorResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
     },
 
     edges: {
@@ -302,28 +276,6 @@ export const graphs = (settings: Settings) => {
         ),
     },
 
-    vectors: {
-      search: (
-        graph: string,
-        input: VectorSearchRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<VectorSearchResponse, BfmError> =>
-        validated(VectorSearchRequest, input, 'vector search').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsVectorsSearch,
-                path: graphPathOf(OPERATIONS.graphsVectorsSearch, graph),
-                body,
-                response: VectorSearchResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
-    },
-
     search: {
       lexical: (
         graph: string,
@@ -337,26 +289,6 @@ export const graphs = (settings: Settings) => {
               {
                 op: OPERATIONS.graphsSearchLexical,
                 path: graphPathOf(OPERATIONS.graphsSearchLexical, graph),
-                body,
-                response: GraphSearchResponse,
-              },
-              opts,
-            ),
-          ),
-        ),
-
-      hybrid: (
-        graph: string,
-        input: HybridSearchRequest,
-        opts?: RequestOptions,
-      ): Effect.Effect<GraphSearchResponse, BfmError> =>
-        validated(HybridSearchRequest, input, 'hybrid search').pipe(
-          Effect.flatMap((body) =>
-            call(
-              settings,
-              {
-                op: OPERATIONS.graphsSearchHybrid,
-                path: graphPathOf(OPERATIONS.graphsSearchHybrid, graph),
                 body,
                 response: GraphSearchResponse,
               },

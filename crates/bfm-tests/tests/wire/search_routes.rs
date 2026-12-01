@@ -1,9 +1,5 @@
 #![recursion_limit = "256"]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::time::Duration;
-
 use bfm_engine::core::access::token_hash;
 use bfm_engine::core::compat::Env;
 use bfm_engine::server::boot::{BootOpts, Booted, boot};
@@ -11,15 +7,10 @@ use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
 use bfm_tests::{TempDir, temp_dir};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
 
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("search-routes-");
     extra["database_url"] = Value::String(dir.database_url());
-    if extra.get("embedding_driver").is_none() {
-        extra["embedding_driver"] = json!("none");
-    }
     extra["listen_address"] = json!("127.0.0.1");
     let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
@@ -76,32 +67,8 @@ fn node_ids(v: &Value) -> Vec<String> {
         .collect()
 }
 
-async fn read_http_body(sock: &mut TcpStream) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        let n = sock.read(&mut chunk).await.unwrap_or(0);
-        if n == 0 {
-            return buf;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        let Some(split) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
-            continue;
-        };
-        let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
-        let len = head
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:"))
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        if buf.len() >= split + 4 + len {
-            return buf[split + 4..split + 4 + len].to_vec();
-        }
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
+async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
@@ -177,30 +144,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     let archived_id = m1["results"][4]["id"].as_str().unwrap_or("").to_owned();
     let close_id = m1["results"][5]["id"].as_str().unwrap_or("").to_owned();
 
-    // Attach caller-supplied vectors in space "s3"
-    for (id, vec3) in [
-        (&mem_deploy_id, [1.0, 0.0, 0.0]),
-        (&mem_backup_id, [0.8, 0.6, 0.0]),
-        (&ada_id, [0.9, 0.1, 0.0]),
-        (&grace_id, [0.0, 1.0, 0.0]),
-        (&archived_id, [1.0, 0.0, 0.0]),
-        (&close_id, [0.99, 0.01, 0.0]),
-    ] {
-        let (st, pv) = req(
-            port,
-            "PUT",
-            &format!("/v1/graphs/g_none/nodes/{id}/vectors"),
-            Some(&json!({
-                "space": {"id": "s3", "model": "custom", "dimensions": 3},
-                "vector": vec3
-            })),
-            None,
-        )
-        .await;
-        assert_eq!(st, 200, "{pv}");
-    }
-
-    // Revision 2: retract mem_backup_id, close close_id, and update grace's age
     let (st, m2) = req(
         port,
         "POST",
@@ -225,40 +168,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     let rev2 = m2["revision"].as_i64().unwrap_or(0);
     assert!(rev2 > rev1);
 
-    // 2. With embedding_driver = "none", text-only vector search and text-only hybrid search return clear 400 error
-    let (st, err_vec) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_none/vectors/search",
-        Some(&json!({"text": "cobalt"})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 400, "{err_vec}");
-    assert!(
-        err_vec["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("embedding_driver") && m.contains("none")),
-        "{err_vec}"
-    );
-
-    let (st, err_hyb) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_none/search/hybrid",
-        Some(&json!({"text": "cobalt"})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 400, "{err_hyb}");
-    assert!(
-        err_hyb["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("embedding_driver") && m.contains("none")),
-        "{err_hyb}"
-    );
-
-    // 3. Lexical search works at current time: finds active mem_deploy_id; hides retracted, archived, closed, and expired ada
     let (st, lex_now) = req(
         port,
         "POST",
@@ -270,7 +179,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     assert_eq!(st, 200, "{lex_now}");
     assert_eq!(lex_now["graph"], "g_none");
     assert_eq!(lex_now["revision"], rev2);
-    assert_eq!(lex_now["degraded"], false);
     assert_eq!(hit_ids(&lex_now), vec![mem_deploy_id.clone()]);
     assert_eq!(lex_now["hits"][0]["lexical_rank"], 1);
 
@@ -318,65 +226,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     assert_eq!(st, 200, "{lex_capped}");
     assert_eq!(hit_ids(&lex_capped).len(), 1);
 
-    // 4. Vector search with supplied embedding works with embedding_driver = "none" and honors visibility + as_of + revision
-    let (st, vec_now) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_none/vectors/search",
-        Some(&json!({"space": "s3", "vector": [1.0, 0.0, 0.0], "limit": 10})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vec_now}");
-    assert_eq!(vec_now["space"], "s3");
-    assert_eq!(
-        hit_ids(&vec_now),
-        vec![mem_deploy_id.clone(), grace_id.clone()]
-    );
-
-    let (st, vec_rev1) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_none/vectors/search",
-        Some(&json!({
-            "space": "s3",
-            "vector": [1.0, 0.0, 0.0],
-            "revision": rev1,
-            "as_of": "2025-06-01T00:00:00Z",
-            "limit": 3
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vec_rev1}");
-    let v_rev1_ids = hit_ids(&vec_rev1);
-    assert_eq!(v_rev1_ids.len(), 3);
-    assert!(!v_rev1_ids.contains(&archived_id));
-    assert!(v_rev1_ids.contains(&close_id));
-
-    // 5. Hybrid search with supplied embedding fuses lexical and vector rankings
-    let (st, hyb) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_none/search/hybrid",
-        Some(&json!({
-            "text": "kubernetes",
-            "space": "s3",
-            "vector": [0.0, 1.0, 0.0],
-            "weights": {"lexical": 1.0, "vector": 1.0},
-            "limit": 10
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{hyb}");
-    assert_eq!(hyb["space"], "s3");
-    assert_eq!(hyb["degraded"], false);
-    let h_ids = hit_ids(&hyb);
-    assert!(h_ids.contains(&mem_deploy_id), "{hyb}");
-    assert!(h_ids.contains(&grace_id), "{hyb}");
-
-    // 6. Structured query by type, where operators, order_by, as_of, revision, and limit
     let (st, q_now) = req(
         port,
         "POST",
@@ -468,21 +317,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
             400,
         ),
         (
-            "/v1/graphs/g_none/vectors/search",
-            json!({"text": "cobalt", "space": "s3", "vector": [1.0, 0.0, 0.0]}),
-            400,
-        ),
-        (
-            "/v1/graphs/g_none/vectors/search",
-            json!({"space": "missing_space", "vector": [1.0, 0.0, 0.0]}),
-            404,
-        ),
-        (
-            "/v1/graphs/g_none/search/hybrid",
-            json!({"text": "cobalt", "space": "s3", "vector": [1.0, 0.0, 0.0], "weights": {"bogus": 1.0}}),
-            400,
-        ),
-        (
             "/v1/graphs/g_none/query",
             json!({"where": {"age": {"$nope": 1}}}),
             400,
@@ -494,277 +328,6 @@ async fn lexical_vector_hybrid_and_query_with_embedding_driver_none() {
     }
 
     live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn vector_and_hybrid_by_text_with_mock_provider_and_timeout_caps() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let provider_port = listener
-        .local_addr()
-        .unwrap_or_else(|e| panic!("{e}"))
-        .port();
-    let mode_status = Arc::new(AtomicU16::new(200));
-    let delay_ms = Arc::new(AtomicU64::new(0));
-    let provider = {
-        let mode_status = Arc::clone(&mode_status);
-        let delay_ms = Arc::clone(&delay_ms);
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = listener.accept().await {
-                let mode_status = Arc::clone(&mode_status);
-                let delay_ms = Arc::clone(&delay_ms);
-                tokio::spawn(async move {
-                    let body = read_http_body(&mut sock).await;
-                    let delay = delay_ms.load(Ordering::SeqCst);
-                    if delay > 0 {
-                        tokio::time::sleep(Duration::from_millis(delay)).await;
-                    }
-                    let st = mode_status.load(Ordering::SeqCst);
-                    let (status_line, resp_body) = if st != 200 {
-                        (
-                            "HTTP/1.1 503 Service Unavailable",
-                            json!({"error": {"message": "provider unavailable"}}).to_string(),
-                        )
-                    } else {
-                        let req_val: Value =
-                            serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-                        let count = req_val["input"].as_array().map_or(1, Vec::len);
-                        let data: Vec<Value> = (0..count)
-                            .map(|i| json!({"index": i, "embedding": [1.0, 0.0, 0.0]}))
-                            .collect();
-                        (
-                            "HTTP/1.1 200 OK",
-                            json!({"data": data, "usage": {"prompt_tokens": 1, "total_tokens": 1}})
-                                .to_string(),
-                        )
-                    };
-                    let http = format!(
-                        "{status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp_body}",
-                        resp_body.len()
-                    );
-                    let _ = sock.write_all(http.as_bytes()).await;
-                });
-            }
-        })
-    };
-
-    // Deliberately omit embedding_dimensions to test observed space resolution on first embed
-    let (live, dir) = start(json!({
-        "embedding_driver": "openai-compatible",
-        "embedding_base_url": format!("http://127.0.0.1:{provider_port}/v1"),
-        "embedding_api_key": "test-only",
-        "embedding_model": "m-embed",
-        "embedding_timeout_ms": 5000
-    }))
-    .await;
-    let port = live.port();
-
-    let (st, _) = req(
-        port,
-        "POST",
-        "/v1/graphs",
-        Some(&json!({"name": "g_embed", "ontology": "none"})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 201);
-
-    let (st, applied) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/apply",
-        Some(&json!({
-            "operations": [
-                {
-                    "op": "write",
-                    "category": "fact",
-                    "content": "cobalt deployment handbook on staging",
-                    "valid_at": "2025-01-01T00:00:00Z"
-                },
-                {
-                    "op": "write",
-                    "category": "fact",
-                    "content": "unrelated cafeteria lunch menu",
-                    "valid_at": "2025-01-01T00:00:00Z"
-                },
-                {
-                    "op": "write",
-                    "category": "fact",
-                    "content": "retracted cobalt deployment draft",
-                    "valid_at": "2025-01-01T00:00:00Z"
-                }
-            ]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{applied}");
-    let id1 = applied["results"][0]["id"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-    let id2 = applied["results"][1]["id"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-    let id3 = applied["results"][2]["id"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-
-    // Retract id3
-    let (st, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/apply",
-        Some(&json!({
-            "operations": [{"op": "retract", "target_id": id3, "cause": "direct"}]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200);
-
-    // Search before any vectors exist in m-embed@3: text vector returns empty 200; hybrid returns lexical hit
-    let (st, vec_empty) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/vectors/search",
-        Some(&json!({"text": "cobalt deployment", "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vec_empty}");
-    assert_eq!(vec_empty["space"], "m-embed@3");
-    assert!(hit_ids(&vec_empty).is_empty());
-
-    // Client PUT into the configured embedding space is rejected with 409; server/worker vectors
-    // for m-embed@3 are written via VectorStore with content hashes.
-    let (st, pv) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/g_embed/nodes/{id1}/vectors"),
-        Some(&json!({
-            "space": {"id": "m-embed@3", "model": "m-embed", "dimensions": 3},
-            "vector": [0.9, 0.1, 0.0]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 409, "configured embedding space must reject PUT: {pv}");
-
-    let emb_space = bfm_engine::service::embeddings::make_space("m-embed", 3.0, None)
-        .unwrap_or_else(|e| panic!("{e}"));
-    let graph = bfm_engine::store::postgres::Graphs::new(dir.store().clone())
-        .open_graph("g_embed")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("the catalog lists g_embed"));
-    let graph_vectors = bfm_engine::service::embeddings::vector_store::VectorStore::open(
-        bfm_engine::store::port::StorageLike::vectors(&graph.storage()),
-        &emb_space,
-    );
-    graph_vectors
-        .upsert(&[
-            (
-                id1.clone(),
-                "cobalt deployment handbook on staging".to_owned(),
-                vec![0.9, 0.1, 0.0],
-            ),
-            (
-                id2.clone(),
-                "unrelated cafeteria lunch menu".to_owned(),
-                vec![0.8, 0.2, 0.0],
-            ),
-            (
-                id3.clone(),
-                "retracted cobalt deployment draft".to_owned(),
-                vec![1.0, 0.0, 0.0],
-            ),
-        ])
-        .await
-        .unwrap_or_else(|e| panic!("{}", e.message));
-
-    // Vector search by text returns visible nodes only (id3 retracted!)
-    let (st, vec_res) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/vectors/search",
-        Some(&json!({"text": "cobalt deployment", "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vec_res}");
-    assert_eq!(vec_res["space"], "m-embed@3");
-    assert_eq!(hit_ids(&vec_res), vec![id1.clone(), id2.clone()]);
-
-    // Hybrid search by text merges BM25 and vector
-    let (st, hyb_res) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/search/hybrid",
-        Some(&json!({"text": "cobalt deployment", "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{hyb_res}");
-    assert_eq!(hyb_res["space"], "m-embed@3");
-    assert_eq!(hyb_res["degraded"], false);
-    assert_eq!(hyb_res["hits"][0]["id"], id1);
-    assert_eq!(hyb_res["hits"][0]["lexical_rank"], 1);
-    assert_eq!(hyb_res["hits"][0]["vector_rank"], 1);
-
-    // Provider 503 outage: vector search fails 503, hybrid degrades to lexical with 200 + degraded=true
-    mode_status.store(503, Ordering::SeqCst);
-    let (st, vec_down) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/vectors/search",
-        Some(&json!({"text": "cobalt outage check", "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 503, "{vec_down}");
-
-    let (st, hyb_down) = req(
-        port,
-        "POST",
-        "/v1/graphs/g_embed/search/hybrid",
-        Some(&json!({"text": "cobalt outage check", "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{hyb_down}");
-    assert_eq!(hyb_down["degraded"], true);
-    assert!(hyb_down["degraded_reason"].is_string(), "{hyb_down}");
-    assert_eq!(hit_ids(&hyb_down), vec![id1.clone()]);
-
-    // Provider timeout: time cap bounds both vectors/search and search/hybrid promptly with 504
-    mode_status.store(200, Ordering::SeqCst);
-    delay_ms.store(500, Ordering::SeqCst);
-    for (target, query_text) in [
-        ("/v1/graphs/g_embed/vectors/search", "slow vector cap probe"),
-        ("/v1/graphs/g_embed/search/hybrid", "slow hybrid cap probe"),
-    ] {
-        let (st, timed_out) = tokio::time::timeout(
-            Duration::from_millis(300),
-            req(
-                port,
-                "POST",
-                target,
-                Some(&json!({"text": query_text, "timeout_ms": 40})),
-                None,
-            ),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("{target} ignored timeout_ms"));
-        assert_eq!(st, 504, "{target}: {timed_out}");
-        assert_eq!(timed_out["error"]["code"], "unavailable");
-    }
-
-    live.stop().await;
-    provider.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -832,34 +395,8 @@ async fn search_and_query_enforce_per_graph_read_scopes() {
     )
     .await;
     assert_eq!(st, 200, "{mut_res}");
-    let node_id = mut_res["results"][0]["id"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-
-    let (st, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/graph_x/nodes/{node_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "s2", "dimensions": 2},
-            "vector": [1.0, 0.0]
-        })),
-        Some(admin_tok),
-    )
-    .await;
-    assert_eq!(st, 200);
-
     let calls = [
-        (
-            "vectors/search",
-            json!({"space": "s2", "vector": [1.0, 0.0], "limit": 5}),
-        ),
         ("search/lexical", json!({"text": "cobalt", "limit": 5})),
-        (
-            "search/hybrid",
-            json!({"text": "cobalt", "space": "s2", "vector": [1.0, 0.0], "limit": 5}),
-        ),
         ("query", json!({"type": "note", "limit": 5})),
     ];
 

@@ -80,7 +80,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("mcp-graph-");
     let mut raw = json!({
         "database_url": dir.database_url(),
-        "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });
     for (k, v) in extra.as_object().into_iter().flatten() {
@@ -351,34 +350,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     .await;
     assert_eq!(edge_one["id"], dep_edge_id);
 
-    let put_v1 = call_ok(
-        port,
-        ALPHA_RW_TOK,
-        "graph_node_vector_put",
-        json!({
-            "graph": "alpha",
-            "id": api_id,
-            "space": {"id": "custom3", "model": "custom", "dimensions": 3},
-            "vector": [1.0, 0.0, 0.0]
-        }),
-    )
-    .await;
-    assert_eq!(put_v1["dimensions"], 3);
-
-    call_ok(
-        port,
-        ALPHA_RW_TOK,
-        "graph_node_vector_put",
-        json!({
-            "graph": "alpha",
-            "id": db_id,
-            "space": {"id": "custom3", "model": "custom", "dimensions": 3},
-            "vector": [0.0, 1.0, 0.0]
-        }),
-    )
-    .await;
-
-    // 3. Retrieval primitives: lexical, vector, hybrid, query, traverse.
     let lex = call_ok(
         port,
         ALPHA_READ_TOK,
@@ -387,31 +358,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     )
     .await;
     assert_eq!(lex["hits"][0]["id"], api_id, "{lex}");
-
-    let vec_res = call_ok(
-        port,
-        ALPHA_READ_TOK,
-        "graph_vectors_search",
-        json!({"graph": "alpha", "space": "custom3", "vector": [1.0, 0.0, 0.0], "limit": 2}),
-    )
-    .await;
-    assert_eq!(vec_res["hits"][0]["id"], api_id, "{vec_res}");
-
-    let hybrid = call_ok(
-        port,
-        ALPHA_READ_TOK,
-        "graph_search_hybrid",
-        json!({
-            "graph": "alpha",
-            "text": "billing",
-            "space": "custom3",
-            "vector": [1.0, 0.0, 0.0],
-            "weights": {"lexical": 0.4, "vector": 0.6},
-            "limit": 2
-        }),
-    )
-    .await;
-    assert_eq!(hybrid["hits"][0]["id"], api_id, "{hybrid}");
 
     let queried = call_ok(
         port,

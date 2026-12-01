@@ -45,7 +45,7 @@ expect_used = "warn"
 # The workspace's own crates, declared once: a path dependency carries a
 # version so it is not a wildcard requirement (cargo-deny), and
 # the dependency direction stays in one place.
-bfm-engine = { path = "crates/bfm-engine" }
+bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
 bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
 # Async runtime: net, time, signal, process (docker, pg_dump, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
@@ -65,7 +65,7 @@ tokio = { version = "1.53", features = [
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Outbound HTTP (embeddings): rustls, no OpenSSL.
+# Outbound HTTP (CLI): rustls, no OpenSSL.
 # `rustls-no-provider` keeps aws-lc-rs (cmake + C build system) out of the
 # graph; the `ring` provider this workspace pins is installed once at boot.
 reqwest = { version = "0.13", default-features = false, features = [

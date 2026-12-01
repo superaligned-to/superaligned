@@ -35,7 +35,7 @@ fn access_with(scopes: &[Scope]) -> Access {
 async fn memory_service_erase_node_requires_erase_scope_and_leaves_tombstone() {
     let dir = temp_dir("memory-service-erase-node-");
     let t0 = iso_instant(T0_MS).unwrap_or_default();
-    let bench = open_bench(dir.path(), NS, "hash", 8, Clock::fixed(&t0, T0_MS))
+    let bench = open_bench(dir.path(), NS, Clock::fixed(&t0, T0_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let graph = bench.graph();
@@ -116,13 +116,12 @@ async fn memory_service_erase_node_requires_erase_scope_and_leaves_tombstone() {
 }
 
 #[tokio::test]
-async fn erase_node_scrubs_all_versions_and_vectors() {
+async fn erase_node_scrubs_all_versions() {
     use std::sync::Arc;
 
     use bfm_engine::core::compat::Env;
     use bfm_engine::service::config::parse_config;
     use bfm_engine::service::service::{MemoryService, ServiceDeps};
-    use bfm_engine::store::vectors::{SpaceHeader as DbSpace, VectorRow};
 
     let dir = temp_dir("memory-service-erase-complete-");
     let storage = Arc::new(dir.storage());
@@ -134,7 +133,6 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
     let cfg = parse_config(
         &json!({
             "database_url": dir.database_url(),
-            "embedding_driver": "none",
         }),
         &Env::new(),
     )
@@ -142,7 +140,6 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
     deps.clock = Clock::fixed(&t0, T0_MS);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
-    assert!(svc.embeddings().is_none());
 
     let access = access_with(&[Scope::Read, Scope::Write, Scope::Erase, Scope::Lifecycle]);
     let graph = GraphName::parse(NS).unwrap_or_else(|| panic!("valid graph name"));
@@ -177,27 +174,6 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let db = storage.vectors();
-    for space_id in ["space-a", "space-b"] {
-        let sp = DbSpace {
-            id: space_id.to_owned(),
-            model: "m".to_owned(),
-            dimensions: 3,
-            revision: None,
-        };
-        db.upsert(
-            &sp,
-            vec![VectorRow {
-                space_id: space_id.to_owned(),
-                hash: Some(format!("hn-{space_id}")),
-                memory_id: id.clone(),
-                v: vec![1.0, 0.0, 0.0],
-            }],
-        )
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    }
-
     assert!(
         svc.erase_node(access.permit(&graph).unwrap_or_else(|e| panic!("{e}")), &id)
             .await
@@ -211,11 +187,4 @@ async fn erase_node_scrubs_all_versions_and_vectors() {
             .unwrap_or_default()
             .is_empty()
     );
-    for space_id in ["space-a", "space-b"] {
-        assert_eq!(
-            db.count(space_id).await.unwrap_or_else(|e| panic!("{e}")),
-            0,
-            "node vectors remained in {space_id}"
-        );
-    }
 }

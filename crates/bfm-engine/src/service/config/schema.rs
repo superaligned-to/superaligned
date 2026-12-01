@@ -33,11 +33,10 @@ pub(crate) struct Field {
 }
 
 const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
-const OPENAI_COMPATIBLE_NONE: [&str; 2] = ["openai-compatible", "none"];
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 18] = [
+pub(crate) const FIELDS: [Field; 11] = [
     Field {
         key: "listen_address",
         default: Default::Str("127.0.0.1"),
@@ -60,44 +59,6 @@ pub(crate) const FIELDS: [Field; 18] = [
             prefixes: &["postgres:", "postgresql:"],
             message: "must use postgres protocol",
         },
-    },
-    Field {
-        key: "embedding_driver",
-        default: Default::Str("none"),
-        validator: Validator::Enum(&OPENAI_COMPATIBLE_NONE),
-    },
-    Field {
-        key: "embedding_base_url",
-        default: Default::Str("https://api.openai.com/v1"),
-        validator: Validator::Url,
-    },
-    Field {
-        key: "embedding_api_key",
-        default: Default::None,
-        validator: Validator::Str { min1: true },
-    },
-    Field {
-        key: "embedding_model",
-        default: Default::Str("text-embedding-3-small"),
-        validator: Validator::Str { min1: true },
-    },
-    Field {
-        key: "embedding_dimensions",
-        default: Default::None,
-        validator: Validator::Intish { min: 1, max: 32768 },
-    },
-    Field {
-        key: "embedding_timeout_ms",
-        default: Default::Int(30000),
-        validator: Validator::Intish {
-            min: 1000,
-            max: 600000,
-        },
-    },
-    Field {
-        key: "vector_max_dimensions",
-        default: Default::Int(4096),
-        validator: Validator::Intish { min: 1, max: 16000 },
     },
     Field {
         key: "log_level",

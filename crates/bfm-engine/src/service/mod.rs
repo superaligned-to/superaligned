@@ -1,20 +1,8 @@
-//! `bfm-service`: the engine's use cases over `bfm-store` and `bfm-core`.
-//!
-//! - Write and curate: `service`, `entity_alias`, `sources`, `ontology`.
-//! - Recall and read: `service`.
-//! - Embeddings: `embeddings`.
-//! - Operate: `config`.
-//! - Utilities: `fault`, `http`, `tls`,
-//!   `agent_identity`.
-
 pub use crate::core::iso_instant;
+pub mod agent_identity;
 pub mod config;
-pub mod embeddings;
 pub mod entity_alias;
 pub mod fault;
-pub mod http;
-
-pub mod agent_identity;
 pub mod ontology;
 mod provenance;
 #[allow(clippy::module_inception)]

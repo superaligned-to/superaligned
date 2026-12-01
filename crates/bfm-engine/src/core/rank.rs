@@ -129,40 +129,24 @@ pub struct RankDeps<'a> {
     pub aliases: Option<&'a AliasTable>,
 }
 
-/// What one search produced, plus the instant the run is pinned to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedOutcome {
     pub lexical: Vec<SearchHit>,
-    pub vector: Vec<SearchHit>,
-    pub degraded: bool,
-    pub degraded_reason: Option<String>,
-    /// Resolved once, so every later stage reads the same instant.
     pub as_of_ms: f64,
 }
 
-/// What one ranking produced: the candidates and what each stage did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranking {
     pub lexical: Vec<SearchHit>,
-    pub vector: Vec<SearchHit>,
     pub merged: Vec<SearchHit>,
     pub walk: Vec<TraversalHit>,
     pub dropped: Vec<DroppedCandidate>,
-    /// Every candidate that survived filtering, best first.
     pub ranked: Vec<Ranked>,
-    /// The diversified head of `ranked`, at most `depth` long.
     pub picked: Vec<Ranked>,
-    pub degraded: bool,
-    pub degraded_reason: Option<String>,
-    /// Candidates the traversal added on top of the seeds.
     pub expanded_count: usize,
-    /// The instant the run was pinned to.
     pub as_of_ms: f64,
 }
 
-/// The seed stage: one search, one pinned instant. A total search failure is an
-/// error, not an empty ranking: a caller must be able to tell an outage from a
-/// corpus with nothing relevant in it.
 pub fn seed_stage(
     deps: &mut RankDeps<'_>,
     request: &RankRequest,
@@ -176,9 +160,6 @@ pub fn seed_stage(
         SearchOutcome::Err { error } => Err(RankError::new(error)),
         SearchOutcome::Ok(ok) => Ok(SeedOutcome {
             lexical: ok.lexical,
-            vector: ok.vector,
-            degraded: ok.degraded,
-            degraded_reason: ok.degraded_reason,
             as_of_ms: request.as_of_ms.unwrap_or(deps.now_ms),
         }),
     }
@@ -247,31 +228,20 @@ pub fn expand_via_graph(
     out
 }
 
-/// Sums the two halves, lexical scaled to its top hit and cosine as is, then
-/// scales the sum so the best hit is 1.0. A hit both halves found outranks one
-/// only BM25 found, and the score gaps inside each half survive; rank fusion
-/// threw those gaps away and lost recall on the labelled sets.
 #[must_use]
-pub fn merge_hits(lexical: &[SearchHit], vector: &[SearchHit]) -> Vec<SearchHit> {
-    let top_lexical = lexical.iter().map(|hit| hit.score).fold(0.0, f64::max);
-    let mut fused: BTreeMap<String, f64> = BTreeMap::new();
-    for (list, scale) in [(lexical, top_lexical), (vector, 1.0)] {
-        let mut best: BTreeMap<&str, f64> = BTreeMap::new();
-        for hit in list {
-            let score = if scale > 0.0 { hit.score / scale } else { 0.0 };
-            let prior = best.entry(hit.id.as_str()).or_insert(score);
-            *prior = prior.max(score);
-        }
-        for (id, score) in best {
-            *fused.entry(id.to_owned()).or_insert(0.0) += score;
-        }
+pub fn scale_hits(lexical: &[SearchHit]) -> Vec<SearchHit> {
+    let top = lexical.iter().map(|hit| hit.score).fold(0.0, f64::max);
+    let mut best: BTreeMap<&str, f64> = BTreeMap::new();
+    for hit in lexical {
+        let score = if top > 0.0 { hit.score / top } else { 0.0 };
+        let prior = best.entry(hit.id.as_str()).or_insert(score);
+        *prior = prior.max(score);
     }
-    let top = fused.values().copied().fold(0.0, f64::max);
-    let mut out: Vec<SearchHit> = fused
+    let mut out: Vec<SearchHit> = best
         .into_iter()
         .map(|(id, score)| SearchHit {
-            id,
-            score: if top > 0.0 { score / top } else { 0.0 },
+            id: id.to_owned(),
+            score,
         })
         .collect();
     out.sort_by(by_score_then_id);
@@ -497,7 +467,7 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
-    let raw_seeds = merge_hits(&seeded.lexical, &seeded.vector);
+    let raw_seeds = scale_hits(&seeded.lexical);
     let named = deps
         .graph
         .map(|graph| entity_seeds(graph, &request.prompt, deps.aliases))
@@ -571,14 +541,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
     Ranking {
         expanded_count: seeds.len().saturating_sub(raw_seeds.len()),
         lexical: seeded.lexical,
-        vector: seeded.vector,
         merged: raw_seeds,
         walk,
         dropped,
         ranked,
         picked,
-        degraded: seeded.degraded,
-        degraded_reason: seeded.degraded_reason,
         as_of_ms,
     }
 }
@@ -764,39 +731,19 @@ mod tests {
     }
 
     #[test]
-    fn merging_scales_bm25_into_the_cosine_range() {
-        let merged = merge_hits(&[hit("a", 40.0)], &[hit("b", 0.9)]);
-        assert_eq!(merged, [hit("a", 1.0), hit("b", 0.9)]);
+    fn scaling_counts_an_id_once_at_its_best_score() {
+        let scaled = scale_hits(&[hit("a", 10.0), hit("a", 2.0), hit("b", 1.0)]);
+        assert_eq!(scaled, [hit("a", 1.0), hit("b", 0.1)]);
     }
 
     #[test]
-    fn merging_rewards_agreement_and_scales_the_top_hit_to_one() {
-        let merged = merge_hits(
-            &[hit("a", 40.0), hit("b", 30.0)],
-            &[hit("b", 0.9), hit("c", 0.8)],
-        );
-        let order: Vec<&str> = merged.iter().map(|h| h.id.as_str()).collect();
-        assert_eq!(order, ["b", "a", "c"]);
-        let top = 0.75 + 0.9;
-        assert!((merged[0].score - 1.0).abs() < 1e-12);
-        assert!((merged[1].score - 1.0 / top).abs() < 1e-12);
-        assert!((merged[2].score - 0.8 / top).abs() < 1e-12);
-    }
-
-    #[test]
-    fn merging_counts_an_id_once_per_side_at_its_best_score() {
-        let merged = merge_hits(&[hit("a", 10.0), hit("a", 2.0), hit("b", 1.0)], &[]);
-        assert_eq!(merged, [hit("a", 1.0), hit("b", 0.1)]);
-    }
-
-    #[test]
-    fn merge_order_is_deterministic_including_ties() {
-        let a = merge_hits(&[hit("zulu", 1.0), hit("alpha", 1.0)], &[]);
+    fn scale_order_is_deterministic_including_ties() {
+        let a = scale_hits(&[hit("zulu", 1.0), hit("alpha", 1.0)]);
         assert_eq!(
             a.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
             ["alpha", "zulu"]
         );
-        let b = merge_hits(&[hit("alpha", 1.0), hit("zulu", 1.0)], &[]);
+        let b = scale_hits(&[hit("alpha", 1.0), hit("zulu", 1.0)]);
         assert_eq!(a, b);
     }
 

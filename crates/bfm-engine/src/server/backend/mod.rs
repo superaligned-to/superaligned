@@ -11,7 +11,6 @@ use crate::core::compat::Env;
 use crate::server::routes::Route;
 use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
 use crate::service::config::Config;
-use crate::service::embeddings::Embeddings;
 use crate::service::fault::Fault;
 use crate::service::service::{Clock, GraphServices, MemoryService};
 use crate::store::port::StorageLike;
@@ -21,7 +20,6 @@ pub struct ServiceBackend<S: StorageLike + 'static> {
     pub svc: Arc<MemoryService<S>>,
     pub graphs: Arc<GraphServices>,
     pub cfg: Config,
-    pub embeddings: Option<Arc<dyn Embeddings>>,
     pub clock: Clock,
     pub env: Env,
 }
@@ -32,7 +30,6 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
             svc: Arc::clone(&self.svc),
             graphs: Arc::clone(&self.graphs),
             cfg: self.cfg.clone(),
-            embeddings: self.embeddings.clone(),
             clock: self.clock.clone(),
             env: self.env.clone(),
         }

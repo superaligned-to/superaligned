@@ -6,7 +6,6 @@ use crate::core::compat::{Env, process_env};
 use crate::core::json::num;
 use crate::core::scrub::scrub_text;
 use crate::service::config::{AuthMode, Config};
-use crate::service::embeddings::{EmbeddingConfig, Embeddings, create_embeddings};
 use crate::service::service::{Clock, GraphServices, MemoryService, ServiceDeps};
 use crate::store::port::StorageLike;
 use crate::store::postgres::{Accounts, Graphs, PostgresOptions, PostgresStorage};
@@ -48,8 +47,6 @@ pub struct BootOpts {
     pub env: Option<Env>,
     pub port: Option<u16>,
     pub clock: Option<Clock>,
-    /// Host-supplied embeddings used instead of the configured embedding driver.
-    pub embeddings: Option<Arc<dyn Embeddings>>,
 }
 
 #[derive(Debug)]
@@ -229,20 +226,6 @@ where
     ))]
 }
 
-fn embeddings_of(cfg: &Config) -> Result<Option<Arc<dyn Embeddings>>, BootError> {
-    create_embeddings(EmbeddingConfig {
-        driver: cfg.embedding_driver.as_str().to_owned(),
-        base_url: cfg.embedding_base_url.clone(),
-        api_key: cfg.embedding_api_key.clone(),
-        model: cfg.embedding_model.clone(),
-        dimensions: cfg.embedding_dimensions,
-        timeout_ms: u64::from(cfg.embedding_timeout_ms),
-        max_retries: crate::service::embeddings::MAX_RETRIES,
-        client: None,
-    })
-    .map_err(fail)
-}
-
 async fn assemble(
     cfg: Config,
     opts: BootOpts,
@@ -253,13 +236,8 @@ async fn assemble(
 ) -> Result<Booted, BootError> {
     let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
-    let embeddings = match &opts.embeddings {
-        Some(e) => Some(Arc::clone(e)),
-        None => embeddings_of(&cfg)?,
-    };
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
-    deps.embeddings = embeddings.clone();
     deps.clock = clock.clone();
     let graphs = Arc::new(GraphServices::new(catalog, deps));
     graphs.ensure_default_ontology().await.map_err(fail)?;
@@ -277,7 +255,6 @@ async fn assemble(
         svc: Arc::clone(&svc),
         graphs,
         cfg: cfg.clone(),
-        embeddings,
         clock,
         env,
     };

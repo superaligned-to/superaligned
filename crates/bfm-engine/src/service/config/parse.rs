@@ -43,7 +43,6 @@ macro_rules! enum_field {
     };
 }
 
-enum_field!(EmbeddingDriver, OpenAiCompatible => "openai-compatible", None => "none");
 enum_field!(LogLevel, Error => "error", Warn => "warn", Info => "info");
 enum_field!(AuthMode, None => "none", Tokens => "tokens");
 
@@ -54,13 +53,6 @@ pub struct Config {
     pub listen_port: u32,
     pub log_level: LogLevel,
     pub database_url: String,
-    pub embedding_driver: EmbeddingDriver,
-    pub embedding_base_url: String,
-    pub embedding_api_key: Option<String>,
-    pub embedding_model: String,
-    pub embedding_dimensions: Option<u32>,
-    pub embedding_timeout_ms: u32,
-    pub vector_max_dimensions: u32,
     pub auth_mode: AuthMode,
     pub users: Vec<User>,
     pub tokens: Vec<Token>,
@@ -95,13 +87,6 @@ fn number_of(object: &Map<String, Value>, key: &str) -> u32 {
     }
 }
 
-fn optional_number_of(object: &Map<String, Value>, key: &str) -> Option<u32> {
-    match field(object, key) {
-        Value::Number(n) => n.as_f64().filter(|v| *v >= 0.0).map(|v| v as u32),
-        _ => None,
-    }
-}
-
 impl Config {
     fn from_object(object: &Map<String, Value>) -> Self {
         let enum_of = |key: &str| -> &str {
@@ -116,14 +101,6 @@ impl Config {
             listen_port: number_of(object, "listen_port"),
             log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             database_url: string_of(object, "database_url"),
-            embedding_driver: EmbeddingDriver::parse(enum_of("embedding_driver"))
-                .unwrap_or(EmbeddingDriver::None),
-            embedding_base_url: string_of(object, "embedding_base_url"),
-            embedding_api_key: optional_string_of(object, "embedding_api_key"),
-            embedding_model: string_of(object, "embedding_model"),
-            embedding_dimensions: optional_number_of(object, "embedding_dimensions"),
-            embedding_timeout_ms: number_of(object, "embedding_timeout_ms"),
-            vector_max_dimensions: number_of(object, "vector_max_dimensions"),
             auth_mode: AuthMode::parse(enum_of("auth_mode")).unwrap_or(AuthMode::None),
             users: users_of(object),
             tokens: tokens_of(object),
@@ -293,8 +270,7 @@ pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String
     Ok(home_config_path(home))
 }
 
-pub const NO_DATABASE_URL: &str =
-    "database_url is required: a PostgreSQL URL with the pgvector extension available";
+pub const NO_DATABASE_URL: &str = "database_url is required: a PostgreSQL URL";
 
 pub fn require_database_url(cfg: Config) -> Result<Config, ConfigError> {
     if cfg.database_url.is_empty() {
@@ -427,34 +403,6 @@ impl Config {
             put("database_url", Value::String(self.database_url.clone()));
         }
         put(
-            "embedding_driver",
-            Value::String(self.embedding_driver.as_str().to_owned()),
-        );
-        put(
-            "embedding_base_url",
-            Value::String(self.embedding_base_url.clone()),
-        );
-        put_optional(
-            &mut put,
-            "embedding_api_key",
-            self.embedding_api_key.as_deref(),
-        );
-        put(
-            "embedding_model",
-            Value::String(self.embedding_model.clone()),
-        );
-        if let Some(value) = self.embedding_dimensions {
-            put("embedding_dimensions", num(f64::from(value)));
-        }
-        put(
-            "embedding_timeout_ms",
-            num(f64::from(self.embedding_timeout_ms)),
-        );
-        put(
-            "vector_max_dimensions",
-            num(f64::from(self.vector_max_dimensions)),
-        );
-        put(
             "log_level",
             Value::String(self.log_level.as_str().to_owned()),
         );
@@ -523,18 +471,6 @@ mod tests {
             Ok(_) => panic!("{raw} should have been refused"),
             Err(error) => error.to_string(),
         }
-    }
-
-    #[test]
-    fn embeddings_are_off_until_the_driver_is_named() {
-        assert_eq!(
-            parse("{}").map(|c| c.embedding_driver).ok(),
-            Some(EmbeddingDriver::None)
-        );
-        let cfg = parse(r#"{"embedding_driver":"openai-compatible","embedding_model":"m"}"#)
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cfg.embedding_driver, EmbeddingDriver::OpenAiCompatible);
-        assert!(parse(r#"{"embedding_driver":"none","embedding_model":"m"}"#).is_ok());
     }
 
     #[test]
@@ -655,10 +591,10 @@ mod tests {
 
     #[test]
     fn string_numbers_are_coerced() {
-        let config = parse(r#"{"listen_port":"8788","embedding_timeout_ms":"5000"}"#)
+        let config = parse(r#"{"listen_port":"8788","pg_pool_max":"20"}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.listen_port, 8788);
-        assert_eq!(config.embedding_timeout_ms, 5000);
+        assert_eq!(config.pg_pool_max, 20);
     }
 
     #[test]
@@ -686,23 +622,17 @@ mod tests {
     }
 
     #[test]
-    fn embedding_and_public_urls_take_http_or_https_only() {
-        for key in ["embedding_base_url", "public_url"] {
-            for url in ["file:///etc/passwd", "ftp://x.test/v1", "gopher://x.test"] {
-                let msg = error_of(&format!(
-                    r#"{{"embedding_driver":"openai-compatible","{key}":"{url}"}}"#
-                ));
-                assert_eq!(
-                    msg,
-                    format!("invalid config - {key}: must be an http or https url")
-                );
-            }
-            for url in ["http://127.0.0.1:11434/v1", "https://api.x.test/v1"] {
-                let raw = format!(
-                    r#"{{"auth_mode":"tokens","embedding_driver":"openai-compatible","{key}":"{url}"}}"#
-                );
-                assert!(parse(&raw).is_ok(), "{key}");
-            }
+    fn public_url_takes_http_or_https_only() {
+        for url in ["file:///etc/passwd", "ftp://x.test/v1", "gopher://x.test"] {
+            let msg = error_of(&format!(r#"{{"public_url":"{url}"}}"#));
+            assert_eq!(
+                msg,
+                "invalid config - public_url: must be an http or https url"
+            );
+        }
+        for url in ["http://127.0.0.1:11434/v1", "https://api.x.test/v1"] {
+            let raw = format!(r#"{{"auth_mode":"tokens","public_url":"{url}"}}"#);
+            assert!(parse(&raw).is_ok(), "{url}");
         }
     }
 
@@ -714,18 +644,13 @@ mod tests {
     }
 
     #[test]
-    fn the_env_chain_supplies_secrets_and_drivers() {
-        let env = env_of([
-            ("BFM_EMBEDDING_API_KEY", "from-env"),
-            ("BFM_DATABASE_URL", "postgres://user@host/db"),
-        ]);
+    fn the_env_chain_supplies_database_url() {
+        let env = env_of([("BFM_DATABASE_URL", "postgres://user@host/db")]);
         let config = parse_config(
-            &serde_json::from_str::<Value>(r#"{"embedding_driver":"openai-compatible"}"#)
-                .unwrap_or_else(|error| panic!("{error}")),
+            &serde_json::from_str::<Value>("{}").unwrap_or_else(|error| panic!("{error}")),
             &env,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.embedding_api_key.as_deref(), Some("from-env"));
         assert_eq!(config.database_url, "postgres://user@host/db");
     }
 

@@ -11,9 +11,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("graph-routes-");
     extra["database_url"] = Value::String(dir.database_url());
-    if extra.get("embedding_driver").is_none() {
-        extra["embedding_driver"] = json!("none");
-    }
     extra["listen_address"] = json!("127.0.0.1");
     let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(
@@ -360,67 +357,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 404);
 
-    // 6. Caller-supplied vectors
-    let (st, pv, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/team_graph/nodes/{p1_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "custom_3d", "model": "my-embedder", "dimensions": 3, "revision": "1"},
-            "vector": [1.0, 0.0, 0.0]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{pv}");
-    assert_eq!(pv["id"], p1_id);
-    assert_eq!(pv["space"], "custom_3d");
-
-    let (st, _, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/team_graph/nodes/{pr1_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "custom_3d", "model": "my-embedder", "dimensions": 3, "revision": "1"},
-            "vector": [0.0, 1.0, 0.0]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200);
-
-    let (st, vs_now, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/team_graph/vectors/search",
-        Some(&json!({
-            "space": "custom_3d",
-            "vector": [0.95, 0.05, 0.0],
-            "limit": 2
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vs_now}");
-    assert_eq!(vs_now["hits"][0]["id"], pr1_id);
-
-    let (st, vs, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/team_graph/vectors/search",
-        Some(&json!({
-            "space": "custom_3d",
-            "vector": [0.95, 0.05, 0.0],
-            "as_of": "2025-06-01T00:00:00Z",
-            "limit": 2
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vs}");
-    assert_eq!(vs["hits"][0]["id"], p1_id);
-
-    // 7. Erase node removes it from current, historical revision, and vector search
     let (st, er, _) = req(
         port,
         "DELETE",
@@ -442,29 +378,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 404);
 
-    let (st, vs_after, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/team_graph/vectors/search",
-        Some(&json!({
-            "space": "custom_3d",
-            "vector": [1.0, 0.0, 0.0],
-            "as_of": "2025-06-01T00:00:00Z",
-            "limit": 5
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{vs_after}");
-    let hit_ids: Vec<&str> = vs_after["hits"]
-        .as_array()
-        .unwrap_or_else(|| panic!("hits"))
-        .iter()
-        .filter_map(|h| h["id"].as_str())
-        .collect();
-    assert!(!hit_ids.contains(&p1_id.as_str()));
-
-    // 8. Cannot drop default graph; can drop team_graph and onto_app
     let (st, _, _) = req(port, "DELETE", "/v1/graphs/default", None, None).await;
     assert_eq!(st, 400);
 
@@ -612,24 +525,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
         "DELETE",
         "/v1/graphs/graph_y/nodes/any",
         None,
-        Some(graph_x_tok),
-    )
-    .await;
-    assert_eq!(st, 403);
-    let (st, _, _) = req(
-        port,
-        "PUT",
-        "/v1/graphs/graph_y/nodes/any/vectors",
-        Some(&json!({"space": {"id": "s"}, "vector": [1.0, 0.0]})),
-        Some(graph_x_tok),
-    )
-    .await;
-    assert_eq!(st, 403);
-    let (st, _, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/graph_y/vectors/search",
-        Some(&json!({"space": "s", "vector": [1.0, 0.0]})),
         Some(graph_x_tok),
     )
     .await;
@@ -829,75 +724,6 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
             .collect();
         assert_eq!(names, vec!["person"], "{target}: {doc}");
     }
-
-    live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn put_vectors_rejects_configured_embedding_space_and_keeps_client_spaces_searchable() {
-    let (live, _dir) = start(json!({
-        "embedding_driver": "openai-compatible",
-        "embedding_model": "cfg-model",
-        "embedding_dimensions": 3,
-    }))
-    .await;
-    let port = live.port();
-
-    let (st, created, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/default/apply",
-        Some(&json!({
-            "operations": [{"op": "write", "content": "Vector target node", "category": "decision"}]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{created}");
-    let node_id = created["results"][0]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("id missing: {created}"))
-        .to_owned();
-
-    let (st, rejected, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/default/nodes/{node_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "cfg-model@3", "model": "cfg-model", "dimensions": 3},
-            "vector": [1.0, 0.0, 0.0]
-        })),
-        None,
-    )
-    .await;
-    assert!(
-        st == 400 || st == 409,
-        "expected 400 or 409 for configured space, got {st}: {rejected}"
-    );
-
-    let (st, ok_put, _) = req(
-        port,
-        "PUT",
-        &format!("/v1/graphs/default/nodes/{node_id}/vectors"),
-        Some(&json!({
-            "space": {"id": "client-space", "model": "client-model", "dimensions": 3},
-            "vector": [0.0, 1.0, 0.0]
-        })),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{ok_put}");
-
-    let (st, hits, _) = req(
-        port,
-        "POST",
-        "/v1/graphs/default/vectors/search",
-        Some(&json!({"space": "client-space", "vector": [0.0, 1.0, 0.0], "limit": 5})),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{hits}");
-    assert_eq!(hits["hits"].as_array().map(Vec::len), Some(1), "{hits}");
 
     live.stop().await;
 }

@@ -109,35 +109,6 @@ export const ApplyBatchResponse = Schema.Struct({
 })
 export type ApplyBatchResponse = typeof ApplyBatchResponse.Type
 
-export const PutVectorRequest = Schema.Struct({
-  space: Schema.Struct({
-    id: Schema.String,
-    model: Schema.optionalKey(Schema.String),
-    dimensions: Schema.optionalKey(positive),
-    revision: Schema.optionalKey(Schema.String),
-  }),
-  vector: Schema.Array(Schema.Number).check(Schema.isMinLength(1)),
-})
-export type PutVectorRequest = typeof PutVectorRequest.Type
-
-export const PutVectorResponse = Schema.Struct({
-  id: Schema.String,
-  space: Schema.String,
-  dimensions: Schema.Int,
-})
-export type PutVectorResponse = typeof PutVectorResponse.Type
-
-export const VectorSearchRequest = Schema.Struct({
-  text: Schema.optionalKey(Schema.String),
-  space: Schema.optionalKey(Schema.String),
-  vector: Schema.optionalKey(Schema.Array(Schema.Number)),
-  as_of: Schema.optionalKey(Schema.String),
-  revision: Schema.optionalKey(nonNegative),
-  limit: Schema.optionalKey(limitBounded),
-  timeout_ms: Schema.optionalKey(timeoutBounded),
-})
-export type VectorSearchRequest = typeof VectorSearchRequest.Type
-
 export const LexicalSearchRequest = Schema.Struct({
   text: Schema.String,
   as_of: Schema.optionalKey(Schema.String),
@@ -147,50 +118,19 @@ export const LexicalSearchRequest = Schema.Struct({
 })
 export type LexicalSearchRequest = typeof LexicalSearchRequest.Type
 
-export const HybridSearchRequest = Schema.Struct({
-  text: Schema.String,
-  space: Schema.optionalKey(Schema.String),
-  vector: Schema.optionalKey(Schema.Array(Schema.Number)),
-  weights: Schema.optionalKey(
-    Schema.Struct({
-      lexical: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-      vector: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-    }),
-  ),
-  as_of: Schema.optionalKey(Schema.String),
-  revision: Schema.optionalKey(nonNegative),
-  limit: Schema.optionalKey(limitBounded),
-  timeout_ms: Schema.optionalKey(timeoutBounded),
-})
-export type HybridSearchRequest = typeof HybridSearchRequest.Type
-
 export const GraphSearchHit = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   score: Schema.Number,
   lexical_rank: Schema.optionalKey(positive),
-  vector_rank: Schema.optionalKey(positive),
   node: GraphNodeRecord,
 })
 export type GraphSearchHit = typeof GraphSearchHit.Type
 
-export const VectorSearchResponse = Schema.Struct({
-  graph: Schema.String,
-  revision: Schema.Int,
-  space: Schema.String,
-  hits: Schema.Array(GraphSearchHit),
-  degraded: Schema.Boolean,
-  degraded_reason: Schema.optionalKey(Schema.String),
-})
-export type VectorSearchResponse = typeof VectorSearchResponse.Type
-
 export const GraphSearchResponse = Schema.Struct({
   graph: Schema.String,
   revision: Schema.Int,
-  space: Schema.optionalKey(Schema.String),
   hits: Schema.Array(GraphSearchHit),
-  degraded: Schema.Boolean,
-  degraded_reason: Schema.optionalKey(Schema.String),
 })
 export type GraphSearchResponse = typeof GraphSearchResponse.Type
 
@@ -220,14 +160,3 @@ export const OntologyImportOutcome = Schema.Struct({
   edge_types: Schema.Int,
 })
 export type OntologyImportOutcome = typeof OntologyImportOutcome.Type
-
-export const TemporalConstraint = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal('any') }),
-  Schema.Struct({ kind: Schema.Literal('as_of'), at: Schema.String }),
-  Schema.Struct({
-    kind: Schema.Literal('within'),
-    from: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    to: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  }),
-])
-export type TemporalConstraint = typeof TemporalConstraint.Type

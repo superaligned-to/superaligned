@@ -76,7 +76,7 @@ pub(super) async fn open_store(
             .map(|()| opened),
         other => other,
     };
-    let (identity, ext) = match migrated {
+    let identity = match migrated {
         Ok(opened) => opened,
         Err(error) => {
             let _ = migration.client().execute(ROLLBACK, &[]).await;
@@ -94,7 +94,6 @@ pub(super) async fn open_store(
         pool,
         graph: graph.to_owned(),
         identity,
-        ext,
         key_turns: std::sync::Mutex::new(HashMap::new()),
         locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
         changes: crate::store::changes::ChangeLog::default(),

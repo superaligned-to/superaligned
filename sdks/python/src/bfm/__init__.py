@@ -53,14 +53,10 @@ from ._models_graphs import (
     GraphTraversalHit,
     GraphTraversalTelemetry,
     GraphTraverseResponse,
-    HybridWeights,
     NodeErased,
     NodeList,
     OntologyDocument,
     OntologyImportOutcome,
-    PutVectorResponse,
-    VectorSearchResponse,
-    VectorSpace,
 )
 
 __version__ = "0.2.0"
@@ -91,7 +87,6 @@ __all__ = [
     "GraphTraversalTelemetry",
     "GraphTraverseResponse",
     "Health",
-    "HybridWeights",
     "IncludedMemory",
     "InternalError",
     "InvalidRequestError",
@@ -100,7 +95,6 @@ __all__ = [
     "NotFoundError",
     "OntologyDocument",
     "OntologyImportOutcome",
-    "PutVectorResponse",
     "RateLimitedError",
     "RecallResult",
     "RecallSettings",
@@ -111,7 +105,5 @@ __all__ = [
     "TransportError",
     "UnauthenticatedError",
     "UnavailableError",
-    "VectorSearchResponse",
-    "VectorSpace",
     "__version__",
 ]

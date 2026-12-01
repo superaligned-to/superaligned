@@ -148,7 +148,6 @@ async fn start() -> (bfm_engine::server::boot::Booted, bfm_tests::TempDir) {
     let dir = temp_dir("openapi-rec-");
     let cfg = json!({
         "database_url": dir.database_url(),
-        "embedding_driver": "none",
         "listen_address": "127.0.0.1",
     });
     let raw = serde_json::from_str::<Value>(&cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
@@ -338,28 +337,6 @@ async fn real_responses_match_their_documented_schemas() {
         .await,
         &d,
     );
-    run(
-        "PUT /v1/graphs/{graph}/nodes/{id}/vectors",
-        call(
-            port,
-            "PUT",
-            &format!("/v1/graphs/data_oapi/nodes/{node_id}/vectors"),
-            Some(&json!({"space": {"id": "v1", "dimensions": 3}, "vector": [1.0, 0.0, 0.0]})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/vectors/search",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/vectors/search",
-            Some(&json!({"space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
-        )
-        .await,
-        &d,
-    );
     let mem_written = call(
         port,
         "POST",
@@ -384,17 +361,6 @@ async fn real_responses_match_their_documented_schemas() {
             "POST",
             "/v1/graphs/data_oapi/search/lexical",
             Some(&json!({"text": "Ada", "limit": 5})),
-        )
-        .await,
-        &d,
-    );
-    run(
-        "POST /v1/graphs/{graph}/search/hybrid",
-        call(
-            port,
-            "POST",
-            "/v1/graphs/data_oapi/search/hybrid",
-            Some(&json!({"text": "Ada", "space": "v1", "vector": [1.0, 0.0, 0.0], "limit": 5})),
         )
         .await,
         &d,

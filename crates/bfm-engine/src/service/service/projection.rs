@@ -29,7 +29,7 @@ use crate::service::fault::Fault;
 
 use crate::core::temporal::is_indexable;
 
-use super::vectors::{bm25_of, snapshot};
+use super::search::{bm25_of, snapshot};
 
 const HELD_MAX: usize = 8;
 const RECORD_BYTES: usize = 2048;
@@ -545,9 +545,6 @@ mod tests {
     impl StorageLike for Gated {
         async fn ensure_directories(&self) -> Result<(), StoreError> {
             self.inner.ensure_directories().await
-        }
-        fn vectors(&self) -> crate::store::vectors::AnyVectorStore {
-            self.inner.vectors()
         }
         async fn aliases(&self, ns: &str) -> Result<Vec<AliasEntry>, StoreError> {
             self.inner.aliases(ns).await

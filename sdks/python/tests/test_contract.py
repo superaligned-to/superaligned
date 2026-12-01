@@ -23,10 +23,7 @@ OPERATIONS: dict[str, str] = {
     "graphs.list_edges": "graphs.edges.list",
     "graphs.get_edge": "graphs.edges.get",
     "graphs.apply": "graphs.apply",
-    "graphs.put_vector": "graphs.nodes.putVector",
-    "graphs.search_vectors": "graphs.vectors.search",
     "graphs.search_lexical": "graphs.search.lexical",
-    "graphs.search_hybrid": "graphs.search.hybrid",
     "graphs.query": "graphs.query",
     "graphs.export_ontology": "graphs.ontology.export",
     "graphs.import_ontology": "graphs.ontology.import",
@@ -48,14 +45,7 @@ CALLS = {
     "graphs.apply": lambda c: c.graphs.apply(
         "team", [{"op": "upsert_node", "type": "person", "id": "n1"}]
     ),
-    "graphs.put_vector": lambda c: c.graphs.put_vector(
-        "team", "n1", bfm.VectorSpace(id="default"), [1.0, 0.0]
-    ),
-    "graphs.search_vectors": lambda c: c.graphs.search_vectors(
-        "team", space="default", vector=[1.0, 0.0], limit=5
-    ),
     "graphs.search_lexical": lambda c: c.graphs.search_lexical("team", "alice", limit=5),
-    "graphs.search_hybrid": lambda c: c.graphs.search_hybrid("team", "alice", limit=5),
     "graphs.query": lambda c: c.graphs.query("team", node_type="person", limit=5),
     "graphs.export_ontology": lambda c: c.graphs.export_ontology("team"),
     "graphs.import_ontology": lambda c: c.graphs.import_ontology(
@@ -77,10 +67,7 @@ MODELS = {
     "graphs.list_edges": bfm.EdgeList,
     "graphs.get_edge": bfm.GraphEdgeRecord,
     "graphs.apply": bfm.ApplyBatchResponse,
-    "graphs.put_vector": bfm.PutVectorResponse,
-    "graphs.search_vectors": bfm.VectorSearchResponse,
     "graphs.search_lexical": bfm.GraphSearchResponse,
-    "graphs.search_hybrid": bfm.GraphSearchResponse,
     "graphs.query": bfm.NodeList,
     "graphs.export_ontology": bfm.OntologyDocument,
     "graphs.import_ontology": bfm.OntologyImportOutcome,
@@ -141,7 +128,6 @@ REPLIES = {
         "truncated": False,
         "includedMemories": [],
         "omitted": [],
-        "degraded": False,
         "settings": {},
     },
     "graphs.list": {"graphs": [GRAPH_INFO]},
@@ -154,16 +140,7 @@ REPLIES = {
     "graphs.list_edges": {"graph": "team", "revision": 1, "edges": [EDGE_REC]},
     "graphs.get_edge": EDGE_REC,
     "graphs.apply": {"revision": 1, "idempotent_replay": False, "results": []},
-    "graphs.put_vector": {"id": "n1", "space": "default", "dimensions": 2},
-    "graphs.search_vectors": {
-        "graph": "team",
-        "revision": 1,
-        "space": "default",
-        "hits": [],
-        "degraded": False,
-    },
-    "graphs.search_lexical": {"graph": "team", "revision": 1, "hits": [], "degraded": False},
-    "graphs.search_hybrid": {"graph": "team", "revision": 1, "hits": [], "degraded": False},
+    "graphs.search_lexical": {"graph": "team", "revision": 1, "hits": []},
     "graphs.query": {"graph": "team", "revision": 1, "nodes": [NODE_REC]},
     "graphs.export_ontology": {"name": "team", "node_types": [], "edge_types": []},
     "graphs.import_ontology": {"graph": "team", "revision": 1, "node_types": 1, "edge_types": 0},

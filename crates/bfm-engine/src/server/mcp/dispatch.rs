@@ -95,7 +95,7 @@ const fn graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 19] = [
+const ROUTE_TOOLS: [RouteTool; 16] = [
     plain_route(
         "recall_run",
         "POST /v1/recalls",
@@ -104,7 +104,6 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
         &[
             "prompt",
             "sessionKey",
-            "semanticBudgetMs",
             "asOf",
             "limit",
             "withMemories",
@@ -182,49 +181,11 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
         &["operations", "idempotency_key", "session_key"],
     ),
     graph_route(
-        "graph_node_vector_put",
-        "PUT /v1/graphs/{graph}/nodes/{id}/vectors",
-        Some("id"),
-        &[],
-        &["space", "vector"],
-    ),
-    graph_route(
-        "graph_vectors_search",
-        "POST /v1/graphs/{graph}/vectors/search",
-        None,
-        &[],
-        &[
-            "text",
-            "vector",
-            "space",
-            "limit",
-            "revision",
-            "as_of",
-            "timeout_ms",
-        ],
-    ),
-    graph_route(
         "graph_search_lexical",
         "POST /v1/graphs/{graph}/search/lexical",
         None,
         &[],
         &["text", "limit", "revision", "as_of", "timeout_ms"],
-    ),
-    graph_route(
-        "graph_search_hybrid",
-        "POST /v1/graphs/{graph}/search/hybrid",
-        None,
-        &[],
-        &[
-            "text",
-            "vector",
-            "space",
-            "weights",
-            "limit",
-            "revision",
-            "as_of",
-            "timeout_ms",
-        ],
     ),
     graph_route(
         "graph_query",

@@ -333,153 +333,7 @@ pub struct EdgeList {
     pub edges: Vec<GraphEdgeRecord>,
 }
 
-/// Embedding space metadata for [`PutVector`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VectorSpace {
-    id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dimensions: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
-}
-
-impl VectorSpace {
-    /// Identify an embedding space by `id`.
-    pub fn new(id: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            model: None,
-            dimensions: None,
-            revision: None,
-        }
-    }
-
-    /// Embedding model name associated with this space.
-    #[must_use]
-    pub fn model(mut self, model: impl Into<String>) -> Self {
-        self.model = Some(model.into());
-        self
-    }
-
-    /// Vector dimensionality; defaults on the server to `vector.len()`.
-    #[must_use]
-    pub fn dimensions(mut self, dimensions: u32) -> Self {
-        self.dimensions = Some(dimensions);
-        self
-    }
-
-    /// Optional embedding model revision tag.
-    #[must_use]
-    pub fn revision(mut self, revision: impl Into<String>) -> Self {
-        self.revision = Some(revision.into());
-        self
-    }
-}
-
-/// Request to attach a caller-supplied vector to a node via [`super::Graphs::put_vector`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PutVector {
-    space: VectorSpace,
-    vector: Vec<f64>,
-}
-
-impl PutVector {
-    /// Store `vector` in `space`.
-    pub fn new(space: VectorSpace, vector: Vec<f64>) -> Self {
-        Self { space, vector }
-    }
-}
-
-/// Response from [`super::Graphs::put_vector`].
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[non_exhaustive]
-pub struct PutVectorResponse {
-    /// Node id.
-    pub id: String,
-    /// Embedding space id.
-    pub space: String,
-    /// Vector dimensions stored.
-    pub dimensions: u32,
-}
-
-/// Nearest-neighbor vector search request for [`super::Graphs::search_vectors`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct VectorSearch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    space: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vector: Option<Vec<f64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    as_of: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limit: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timeout_ms: Option<u32>,
-}
-
-impl VectorSearch {
-    /// Search by embedding `text` with the server's configured embedding driver.
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            text: Some(text.into()),
-            space: None,
-            vector: None,
-            as_of: None,
-            revision: None,
-            limit: None,
-            timeout_ms: None,
-        }
-    }
-
-    /// Search using a caller-supplied embedding `vector` in `space`.
-    pub fn vector(space: impl Into<String>, vector: Vec<f64>) -> Self {
-        Self {
-            text: None,
-            space: Some(space.into()),
-            vector: Some(vector),
-            as_of: None,
-            revision: None,
-            limit: None,
-            timeout_ms: None,
-        }
-    }
-
-    /// Filter visible nodes as of this ISO 8601 instant.
-    #[must_use]
-    pub fn as_of(mut self, instant: impl Into<String>) -> Self {
-        self.as_of = Some(instant.into());
-        self
-    }
-
-    /// Search as of this non-negative graph revision.
-    #[must_use]
-    pub fn revision(mut self, revision: u64) -> Self {
-        self.revision = Some(revision);
-        self
-    }
-
-    /// Cap the number of returned hits (1..=1000).
-    #[must_use]
-    pub fn limit(mut self, limit: u32) -> Self {
-        self.limit = Some(limit);
-        self
-    }
-
-    /// Server-side timeout in milliseconds (1..=30000).
-    #[must_use]
-    pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
-        self.timeout_ms = Some(timeout_ms);
-        self
-    }
-}
-
-/// One hit returned by vector, lexical, or hybrid search.
+/// One hit returned by lexical search.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphSearchHit {
@@ -488,35 +342,13 @@ pub struct GraphSearchHit {
     /// Node type.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Similarity or fused rank score.
+    /// Lexical rank score.
     pub score: f64,
     /// 1-based lexical rank, when lexical search contributed.
     #[serde(default)]
     pub lexical_rank: Option<u32>,
-    /// 1-based vector rank, when vector search contributed.
-    #[serde(default)]
-    pub vector_rank: Option<u32>,
     /// Full visible node record.
     pub node: GraphNodeRecord,
-}
-
-/// Result of [`super::Graphs::search_vectors`].
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[non_exhaustive]
-pub struct VectorSearchResponse {
-    /// Graph name.
-    pub graph: String,
-    /// Revision searched.
-    pub revision: i64,
-    /// Vector space id used.
-    pub space: String,
-    /// Ranked hits.
-    pub hits: Vec<GraphSearchHit>,
-    /// Whether search degraded (e.g. embedding timeout or unavailability).
-    pub degraded: bool,
-    /// Reason for degradation, when `degraded == true`.
-    #[serde(default)]
-    pub degraded_reason: Option<String>,
 }
 
 /// Lexical BM25 search request for [`super::Graphs::search_lexical`].
@@ -574,118 +406,7 @@ impl LexicalSearch {
     }
 }
 
-/// Relative weights for [`HybridSearch`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
-pub struct HybridWeights {
-    /// Weight for BM25 lexical ranks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lexical: Option<f64>,
-    /// Weight for vector similarity ranks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vector: Option<f64>,
-}
-
-impl HybridWeights {
-    /// Empty weights (server defaults apply).
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Set the lexical branch weight.
-    #[must_use]
-    pub fn lexical(mut self, lexical: f64) -> Self {
-        self.lexical = Some(lexical);
-        self
-    }
-
-    /// Set the vector branch weight.
-    #[must_use]
-    pub fn vector(mut self, vector: f64) -> Self {
-        self.vector = Some(vector);
-        self
-    }
-}
-
-/// Hybrid lexical + vector search request for [`super::Graphs::search_hybrid`].
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HybridSearch {
-    text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    space: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vector: Option<Vec<f64>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    weights: Option<HybridWeights>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    as_of: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limit: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timeout_ms: Option<u32>,
-}
-
-impl HybridSearch {
-    /// Hybrid search using `text` for both BM25 and embedding lookup.
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            space: None,
-            vector: None,
-            weights: None,
-            as_of: None,
-            revision: None,
-            limit: None,
-            timeout_ms: None,
-        }
-    }
-
-    /// Supply a pre-computed query embedding vector in `space` alongside `text`.
-    #[must_use]
-    pub fn vector(mut self, space: impl Into<String>, vector: Vec<f64>) -> Self {
-        self.space = Some(space.into());
-        self.vector = Some(vector);
-        self
-    }
-
-    /// Override reciprocal-rank fusion weights.
-    #[must_use]
-    pub fn weights(mut self, weights: HybridWeights) -> Self {
-        self.weights = Some(weights);
-        self
-    }
-
-    /// Filter visible nodes as of this ISO 8601 instant.
-    #[must_use]
-    pub fn as_of(mut self, instant: impl Into<String>) -> Self {
-        self.as_of = Some(instant.into());
-        self
-    }
-
-    /// Search as of this non-negative graph revision.
-    #[must_use]
-    pub fn revision(mut self, revision: u64) -> Self {
-        self.revision = Some(revision);
-        self
-    }
-
-    /// Cap the number of returned hits (1..=1000).
-    #[must_use]
-    pub fn limit(mut self, limit: u32) -> Self {
-        self.limit = Some(limit);
-        self
-    }
-
-    /// Server-side timeout in milliseconds (1..=30000).
-    #[must_use]
-    pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
-        self.timeout_ms = Some(timeout_ms);
-        self
-    }
-}
-
-/// Result of [`super::Graphs::search_lexical`] or [`super::Graphs::search_hybrid`].
+/// Result of [`super::Graphs::search_lexical`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphSearchResponse {
@@ -693,16 +414,8 @@ pub struct GraphSearchResponse {
     pub graph: String,
     /// Revision searched.
     pub revision: i64,
-    /// Vector space id, when vector search ran.
-    #[serde(default)]
-    pub space: Option<String>,
     /// Ranked hits.
     pub hits: Vec<GraphSearchHit>,
-    /// Whether part of search degraded (for instance embeddings unavailable).
-    pub degraded: bool,
-    /// Reason for degradation, when `degraded == true`.
-    #[serde(default)]
-    pub degraded_reason: Option<String>,
 }
 
 /// Sort direction for [`NodeQuery`].

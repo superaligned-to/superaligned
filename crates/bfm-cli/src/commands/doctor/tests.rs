@@ -40,29 +40,12 @@ fn installed(harness: &str) -> BTreeMap<String, String> {
 }
 
 #[test]
-fn a_default_run_makes_no_calls_and_marks_each_route_not_verified() {
+fn a_default_run_checks_mcp_registration() {
     let r = run_doctor_with(&cfg(""), &probe(installed("claude-code")));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(
-        text.contains("embeddings: disabled — recall falls back to lexical search alone"),
-        "{text}"
-    );
-    assert!(
         text.contains("mcp server (claude-code): bfm in /home/op/.claude.json"),
-        "{text}"
-    );
-}
-
-#[test]
-fn configured_embeddings_are_described_and_left_unverified() {
-    let c = cfg(
-        "embedding_driver = \"openai-compatible\"\nembedding_model = \"e1\"\nembedding_base_url = \"http://127.0.0.1:11434/v1\"\n",
-    );
-    let r = run_doctor_with(&c, &probe(installed("cursor")));
-    let text = r.out.join("\n");
-    assert!(
-        text.contains("embeddings e1: configured, not verified (run bfm doctor --verify)"),
         "{text}"
     );
 }

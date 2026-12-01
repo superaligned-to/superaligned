@@ -16,7 +16,7 @@ use crate::store::port::StoreError;
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
 /// The only schema version this engine opens, and the one a fresh schema gets.
-pub const CURRENT_VERSION: i32 = 12;
+pub const CURRENT_VERSION: i32 = 13;
 
 /// The graph every deployment holds, stored in the deployment's own schema.
 pub const DEFAULT_GRAPH: &str = "default";
@@ -81,12 +81,12 @@ pub fn quote_schema(schema: &str) -> String {
     format!("\"{schema}\"")
 }
 
-pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema_version (singleton boolean primary key default true check (singleton), version integer not null, identity uuid not null, revision bigint not null default 0, projection_revision bigint not null default 0, derived_revision bigint, derived_ontology text, vector_revision bigint not null default 0)";
+pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema_version (singleton boolean primary key default true check (singleton), version integer not null, identity uuid not null, revision bigint not null default 0, projection_revision bigint not null default 0, derived_revision bigint, derived_ontology text)";
 
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 12, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 13, $1::text::uuid)";
 
 /// The catalog of a deployment, kept in the default graph's schema: its
 /// graphs, and the accounts and bearer tokens of token authentication.
@@ -110,7 +110,7 @@ pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextexten
 /// that are not versioned. `graph_nodes`, `graph_edges` and
 /// `entity_relations` are derived rows the engine rewrites with each node.
 /// `idempotency` holds one apply outcome per `sha256(fingerprint)`.
-pub const BASELINE_STATEMENTS: [&str; 29] = [
+pub const BASELINE_STATEMENTS: [&str; 25] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -136,10 +136,6 @@ pub const BASELINE_STATEMENTS: [&str; 29] = [
     "create index graph_edges_target on graph_edges(target)",
     "create table entity_relations (memory_id text not null references graph_nodes(id) on delete cascade, ord integer not null, type text not null, target text not null, primary key (memory_id, ord))",
     "create index entity_relations_target on entity_relations(target)",
-    "create table vector_spaces (space_id text primary key, model text not null, dimensions integer not null, revision text, distance text not null)",
-    "create table vectors (space_id text not null references vector_spaces, hash text, embedding {vector} not null, node_id text not null references node_ids(id) on delete cascade)",
-    "create unique index vectors_node on vectors(space_id, node_id)",
-    "create index vectors_node_id on vectors(node_id)",
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -151,49 +147,12 @@ async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
         .map_err(|error| StoreError::message(error.to_string()))
 }
 
-/// pgvector, created once per database under its own lock so two schemas
-/// opening at once do not race. A server without it is refused. Answers the
-/// schema pgvector lives in.
-async fn ensure_vector(client: &Client) -> Result<String, StoreError> {
-    client
-        .execute(ADVISORY_XACT_LOCK, &[&"memory:vectors:extension"])
-        .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
-    run(client, "savepoint memory_vector").await?;
-    if client
-        .batch_execute("create extension if not exists vector schema public")
-        .await
-        .is_err()
-    {
-        run(client, "rollback to savepoint memory_vector").await?;
-    } else {
-        run(client, "release savepoint memory_vector").await?;
-    }
-    let rows = client
-        .query(
-            "select n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'vector'",
-            &[],
-        )
-        .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
-    let ext: String = rows
-        .first()
-        .map(|r| r.get(0))
-        .ok_or_else(|| StoreError::message(crate::store::postgres_vectors::NO_PGVECTOR))?;
-    Ok(ext)
-}
-
-/// Opens `schema` inside the caller's transaction: the advisory lock, then
-/// either the baseline for a schema that has none, or a check that the one
-/// it has is the current version, one step behind it upgraded. Answers the
-/// installation identity and pgvector's schema.
-pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<(String, String), StoreError> {
+pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
     validate_schema_name(schema)?;
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
         .await
         .map_err(|error| StoreError::message(error.to_string()))?;
-    let ext = ensure_vector(client).await?;
     run(
         client,
         &format!("create schema if not exists {}", quote_schema(schema)),
@@ -209,18 +168,17 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<(String, Stri
         if version != CURRENT_VERSION {
             return Err(StoreError::message(unsupported_version_message(version)));
         }
-        return Ok((row.get(1), ext));
+        return Ok(row.get(1));
     }
     let identity = uuid::Uuid::new_v4().to_string();
-    let vector = format!("{}.vector", quote_schema(&ext));
     for statement in BASELINE_STATEMENTS {
-        run(client, &statement.replace("{vector}", &vector)).await?;
+        run(client, statement).await?;
     }
     client
         .execute(INSERT_SCHEMA_VERSION, &[&identity])
         .await
         .map_err(|error| StoreError::message(error.to_string()))?;
-    Ok((identity, ext))
+    Ok(identity)
 }
 
 /// Creates the graph catalog in the connection's schema and lists graph

@@ -10,7 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export function checkEnvironment(environment, host) {
   const errors = [];
   if (!environment.BFM_TEST_DATABASE_URL?.trim())
-    errors.push("BFM_TEST_DATABASE_URL is required: a disposable PostgreSQL with pgvector (CONTRIBUTING.md)");
+    errors.push("BFM_TEST_DATABASE_URL is required: a disposable PostgreSQL database (CONTRIBUTING.md)");
   if (host.uid === 0) errors.push("Run as a normal user: root skips filesystem permission coverage");
   return errors;
 }

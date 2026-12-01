@@ -11,7 +11,7 @@ const NS: &str = "default";
 
 async fn open(dir: &std::path::Path) -> Bench {
     let iso = bfm_engine::core::temporal::iso_instant(NOW_MS).unwrap_or_default();
-    open_bench(dir, NS, "hash", 8, Clock::fixed(&iso, NOW_MS))
+    open_bench(dir, NS, Clock::fixed(&iso, NOW_MS))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
 }

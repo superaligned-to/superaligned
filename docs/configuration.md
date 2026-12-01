@@ -6,36 +6,19 @@
 # ~/.bfm/bfm.toml
 database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # bfm init writes it
 listen_port = 8787
-embedding_driver = "none"               # or "openai-compatible" with embedding_model
 ```
 
 ```bash
 bfm init                        # starts PostgreSQL in Docker, writes bfm.toml
 bfm serve                       # run the engine
-bfm doctor                      # check config, storage, embeddings (--verify)
+bfm doctor                      # check config, storage, MCP registration
 ```
 
 Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), and `~/.bfm/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
 
 ## Diagnostics (`bfm doctor`)
 
-`bfm doctor` makes no inference or embedding call. It prints the embedding route as `configured, not verified` when embeddings are on. Service readiness is not proof of embedding readiness.
-
-`bfm doctor --verify` is the opt-in check. When embeddings are on, it prints what it is about to call and `synthetic input only; nothing from your memories or files is sent`, then makes one embedding call and checks the vector width. The line names the destination (`local` or `remote (<host>)`) and billing (`none`, `API key`, or `unknown`).
-
-Any failure exits 1. An embedding failure carries one of these kinds:
-
-| Failure kind   | Meaning                                | Fix                                                                  |
-| -------------- | -------------------------------------- | -------------------------------------------------------------------- |
-| `config`       | 404, unknown model, or bad URL         | Check `embedding_base_url` and `embedding_model`.                    |
-| `credentials`  | 401 or 403, bad API key                | Check `embedding_api_key`.                                           |
-| `unavailable`  | connection refused, timeout, 5xx       | Start or reach the service and run `bfm doctor --verify` again.      |
-| `incompatible` | malformed answer or wrong vector width | Pick an embedding model, or set `embedding_dimensions` to its width. |
-| `throttled`    | 429 or a quota message                 | Wait and run `bfm doctor --verify` again.                            |
-
-Errors pass through the log scrubber so keys in provider messages are masked.
-
-`bfm doctor` also reports which harnesses have BFM registered as an MCP server and whether the bridge reaches the server named in `~/.bfm/harness.toml`.
+`bfm doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have BFM registered as an MCP server, and whether the bridge reaches the server named in `~/.bfm/harness.toml`. Any failure exits 1.
 
 ## Ontologies
 
@@ -49,21 +32,13 @@ At startup BFM imports the bundled `default` ontology into the `ontology_default
 
 No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime.
 
-## Embeddings
-
-Embeddings are off by default (`embedding_driver = "none"`): lexical search, structured queries, graph algorithms, and caller-supplied vectors via `PUT /v1/graphs/{graph}/nodes/{id}/vectors` all work without them. Set `embedding_driver = "openai-compatible"` to have the server embed text.
-
-Local embeddings use an OpenAI-compatible endpoint such as Ollama (`http://127.0.0.1:11434/v1`). BFM never runs or downloads an embedding model in-process; pull it first (for example `ollama pull nomic-embed-text`).
-
-Changing `embedding_model` or `embedding_dimensions` creates a new vector space; restart the server (`bfm service restart`) so new writes index into the new space.
-
 ## Logging
 
 `log_level` is `error`, `warn`, or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, and `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back).
 
 ## Storage
 
-BFM stores everything in the PostgreSQL database named by `database_url`, which is required. The server needs the pgvector extension: BFM runs `create extension if not exists vector` on open and refuses to start if it is unavailable. Use a `pgvector/pgvector` image or a managed PostgreSQL that offers pgvector.
+BFM stores everything in the PostgreSQL database named by `database_url`, which is required. Plain PostgreSQL is all it needs; no extra extensions are required.
 
 Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, set `database_url` to your server's URL.
 
@@ -72,7 +47,7 @@ Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume 
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only         |
 | `http_max_connections` | `64`    | Open HTTP connections `bfm serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, and `BFM_EMBEDDING_API_KEY`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
+`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL` and `BFM_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
 | Variable                   | Key                    | Default   |
 | -------------------------- | ---------------------- | --------- |
@@ -81,10 +56,6 @@ Locally, `bfm init` runs PostgreSQL in Docker (container `bfm-postgres`, volume 
 | `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
 | `BFM_AUTH_MODE`            | `auth_mode`            | `none`    |
 | `BFM_PUBLIC_URL`           | `public_url`           | none      |
-| `BFM_EMBEDDING_DRIVER`     | `embedding_driver`     | `none`    |
-| `BFM_EMBEDDING_MODEL`      | `embedding_model`      | none      |
-| `BFM_EMBEDDING_BASE_URL`   | `embedding_base_url`   | none      |
-| `BFM_EMBEDDING_DIMENSIONS` | `embedding_dimensions` | none      |
 | `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
 | `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 | `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
@@ -101,7 +72,7 @@ Recall and graph reads serve the current revision of each graph from an in-memor
 | ---------------------- | ------- | ---------------------------------------------------------------------------------- |
 | `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only |
 
-When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection. (Named, versioned subgraph projections managed via `/v1/graphs/{graph}/projections` are separate API resources; see [api.md](api.md#named-projections).)
+When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
 
 ## Authentication
 

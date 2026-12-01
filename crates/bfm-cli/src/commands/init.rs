@@ -14,14 +14,14 @@ use crate::sys::Sys;
 const USAGE: &str = "usage: bfm init [--path <file>] [--force] [--database-url <url>]";
 
 const CONTAINER: &str = "bfm-postgres";
-const IMAGE: &str = "pgvector/pgvector:pg18@sha256:c29f30688a9ad961691bdf0ec1650717cc132a5814619d80f80463d6e4c42e47";
+const IMAGE: &str =
+    "postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95";
 const VOLUME: &str = "bfm-pg";
 const PORT: u16 = 54329;
 const PASSWORD_FILE: &str = "postgres.password";
 
 const DEFAULT_CONFIG: &str = r#"listen_address = "127.0.0.1"
 listen_port = 8787
-embedding_driver = "none"
 "#;
 
 const NO_URL: &str = "# database_url = \"postgres://user:password@host:5432/db\"\n";
@@ -204,7 +204,7 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
         Err(e) => {
             out.push(format!("no local database: {e}"));
             out.push(format!(
-                "next: set database_url in {target} to a PostgreSQL URL whose server has pgvector"
+                "next: set database_url in {target} to a PostgreSQL URL"
             ));
         }
     }

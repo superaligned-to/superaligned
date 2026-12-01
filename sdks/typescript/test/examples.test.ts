@@ -31,7 +31,6 @@ beforeAll(async () => {
           truncated: false,
           includedMemories: [{ id: 'mem-1' }],
           omitted: [],
-          degraded: false,
           settings: {},
         }),
       )

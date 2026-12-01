@@ -464,9 +464,8 @@ async fn forget_and_purge_leave_no_row_in_any_version() {
 }
 
 #[tokio::test]
-async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
+async fn erase_removes_all_versions_and_derived_rows() {
     use crate::core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
-    use crate::store::vectors::{SpaceHeader, VectorRow};
 
     let Some((url, schema)) = target() else {
         return;
@@ -515,19 +514,6 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
 
     let storage = store.storage();
     ok(storage.materialize(&vocab).await);
-    let vecs = storage.vectors();
-    let space_a = SpaceHeader {
-        id: "space-a".to_owned(),
-        model: "m-a".to_owned(),
-        dimensions: 2,
-        revision: None,
-    };
-    let space_b = SpaceHeader {
-        id: "space-b".to_owned(),
-        model: "m-b".to_owned(),
-        dimensions: 2,
-        revision: None,
-    };
 
     ok(storage
         .write_memory(memory(
@@ -558,45 +544,6 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
         .await);
     ok(storage.record_access("mem-1", AT).await);
 
-    vecs.upsert(
-        &space_a,
-        vec![
-            VectorRow {
-                space_id: "space-a".to_owned(),
-                memory_id: "mem-1".to_owned(),
-                hash: None,
-                v: vec![1.0, 0.0],
-            },
-            VectorRow {
-                space_id: "space-a".to_owned(),
-                memory_id: "mem-2".to_owned(),
-                hash: None,
-                v: vec![0.6, 0.8],
-            },
-        ],
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    vecs.upsert(
-        &space_b,
-        vec![
-            VectorRow {
-                space_id: "space-b".to_owned(),
-                memory_id: "mem-1".to_owned(),
-                hash: None,
-                v: vec![1.0, 0.0],
-            },
-            VectorRow {
-                space_id: "space-b".to_owned(),
-                memory_id: "mem-2".to_owned(),
-                hash: None,
-                v: vec![0.6, 0.8],
-            },
-        ],
-    )
-    .await
-    .unwrap_or_else(|e| panic!("{e}"));
-
     let before_erase = ok(storage.revision().await);
     assert!(ok(storage.erase_node("mem-1").await));
     let erased_rev = ok(storage.revision().await);
@@ -612,18 +559,8 @@ async fn erase_removes_all_versions_vectors_across_spaces_and_derived_rows() {
         "select count(*) from graph_nodes where id = $1",
         "select count(*) from graph_edges where memory_id = $1",
         "select count(*) from entity_relations where memory_id = $1",
-        "select count(*) from vectors where node_id = $1",
     ] {
         assert_eq!(count(&store, table, "mem-1").await, 0, "{table}");
-    }
-
-    for space in ["space-a", "space-b"] {
-        let hits = vecs
-            .search(space, &[1.0, 0.0], 10)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let hit_ids: Vec<&str> = hits.iter().map(|h| h.memory_id.as_str()).collect();
-        assert_eq!(hit_ids, ["mem-2"], "space {space}");
     }
 
     for rev in 0..=erased_rev {

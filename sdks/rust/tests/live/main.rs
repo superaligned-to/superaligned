@@ -10,8 +10,7 @@ use std::time::Duration;
 use bfm::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client,
     CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphTraverse, GraphView,
-    HybridSearch, LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument,
-    PutVector, Recall, Source, VectorSearch, VectorSpace,
+    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, Recall, Source,
 };
 use serde_json::json;
 use tokio::process::{Child, Command};
@@ -50,7 +49,7 @@ async fn start() -> Server {
     std::fs::write(
         &cfg,
         format!(
-            "database_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nembedding_driver = \"none\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\n",
+            "database_url = \"{db}{sep}schema=live_rust_{}_{port}\"\nlisten_address = \"127.0.0.1\"\nlisten_port = {port}\n",
             std::process::id()
         ),
     )
@@ -330,45 +329,9 @@ async fn graph_api_routes_work_against_a_real_server() {
         edge_ab
     );
 
-    // 4. Vectors, lexical, hybrid, structured query.
-    let pv = graphs
-        .put_vector(
-            "data_live",
-            &node_a,
-            &PutVector::new(VectorSpace::new("v1").dimensions(3), vec![1.0, 0.0, 0.0]),
-        )
-        .await
-        .unwrap();
-    assert_eq!(pv.dimensions, 3);
-    assert_eq!(
-        graphs
-            .search_vectors(
-                "data_live",
-                &VectorSearch::vector("v1", vec![1.0, 0.0, 0.0]).limit(5)
-            )
-            .await
-            .unwrap()
-            .hits[0]
-            .id,
-        node_a
-    );
     assert_eq!(
         graphs
             .search_lexical("data_live", &LexicalSearch::new("Ada").limit(5))
-            .await
-            .unwrap()
-            .hits[0]
-            .id,
-        node_a
-    );
-    assert_eq!(
-        graphs
-            .search_hybrid(
-                "data_live",
-                &HybridSearch::new("Ada")
-                    .vector("v1", vec![1.0, 0.0, 0.0])
-                    .limit(5)
-            )
             .await
             .unwrap()
             .hits[0]

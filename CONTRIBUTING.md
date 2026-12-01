@@ -21,11 +21,11 @@ pnpm install --frozen-lockfile
 ## Checks
 
 `pnpm check:all` is the one check command, locally and in CI. It needs one
-disposable PostgreSQL 18 with pgvector; CI pins the image by digest.
+disposable PostgreSQL 18; CI pins the image by digest.
 
 ```bash
 docker run -d --name bfm-test -e POSTGRES_DB=bfm_test -e POSTGRES_PASSWORD=bfm-test-only \
-  -p 127.0.0.1:5432:5432 pgvector/pgvector:pg18
+  -p 127.0.0.1:5432:5432 postgres:18-alpine
 export BFM_TEST_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
 pnpm check:all
 ```

@@ -8,10 +8,8 @@ pub(crate) mod changes;
 pub mod idempotency;
 pub mod port;
 pub mod postgres;
-pub mod postgres_vectors;
 pub mod schema;
 pub mod testing;
-pub mod vectors;
 
 #[cfg(test)]
 pub(crate) mod tests_support {

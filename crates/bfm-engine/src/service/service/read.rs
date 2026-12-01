@@ -156,9 +156,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             Ok(Ok(_)) => {}
             _ => out.push("database_unreachable"),
         }
-        if self.embeddings.is_some() && self.is_warming() {
-            out.push("embeddings_warming");
-        }
         out
     }
 

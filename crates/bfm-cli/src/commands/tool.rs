@@ -508,7 +508,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("--with-memories"), "{text}");
-        assert!(text.contains("--semantic-budget-ms <integer>"), "{text}");
+        assert!(text.contains("--limit <integer>"), "{text}");
         let listed = list().join("\n");
         for t in tools() {
             assert!(

@@ -62,10 +62,10 @@ describe('graphs API', () => {
     expect(m.calls[2]?.url.pathname).toBe('/v1/graphs/team%2Fa')
   })
 
-  it('covers nodes, edges, apply, vectors, search, and query with as_of and revision', async () => {
+  it('covers nodes, edges, apply, search, and query with as_of and revision', async () => {
     const node = { id: 'n1', type: 'person', properties: { name: 'Ada' }, provenance: {} }
     const edge = { id: 'e1', type: 'knows', from: 'n1', to: 'n2', properties: {}, provenance: {} }
-    const hit = { id: 'n1', type: 'person', score: 0.9, lexical_rank: 1, vector_rank: 1, node }
+    const hit = { id: 'n1', type: 'person', score: 0.9, lexical_rank: 1, node }
 
     const m = mockFetch((s) => {
       const p = s.url.pathname
@@ -91,14 +91,8 @@ describe('graphs API', () => {
           results: [{ kind: 'node_added', id: 'n1' }],
         })
       }
-      if (p.endsWith('/vectors')) {
-        return json({ id: 'n1', space: 'v1', dimensions: 3 })
-      }
-      if (p.endsWith('/vectors/search')) {
-        return json({ graph: 'g', revision: 2, space: 'v1', hits: [hit], degraded: false })
-      }
-      if (p.endsWith('/search/lexical') || p.endsWith('/search/hybrid')) {
-        return json({ graph: 'g', revision: 2, hits: [hit], degraded: false })
+      if (p.endsWith('/search/lexical')) {
+        return json({ graph: 'g', revision: 2, hits: [hit] })
       }
       return json({ graph: 'g', revision: 2, nodes: [node] })
     })
@@ -137,31 +131,7 @@ describe('graphs API', () => {
     )
     expect(mut.revision).toBe(2)
 
-    await Effect.runPromise(
-      c.graphs.nodes.putVector('g', 'n1', {
-        space: { id: 'v1', dimensions: 3 },
-        vector: [1, 0, 0],
-      }),
-    )
-    await Effect.runPromise(
-      c.graphs.vectors.search('g', {
-        space: 'v1',
-        vector: [1, 0, 0],
-        revision: 2,
-        as_of: '2026-11-27T10:00:00Z',
-        limit: 5,
-      }),
-    )
     await Effect.runPromise(c.graphs.search.lexical('g', { text: 'Ada', revision: 2, limit: 5 }))
-    await Effect.runPromise(
-      c.graphs.search.hybrid('g', {
-        text: 'Ada',
-        space: 'v1',
-        vector: [1, 0, 0],
-        weights: { lexical: 0.5, vector: 0.5 },
-        limit: 5,
-      }),
-    )
     await Effect.runPromise(
       c.graphs.query('g', {
         type: 'person',
@@ -177,7 +147,7 @@ describe('graphs API', () => {
     expect(m.calls[0]?.url.searchParams.get('as_of')).toBe('2026-11-27T10:00:00Z')
     expect(m.calls[0]?.url.searchParams.get('revision')).toBe('2')
     expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/g/nodes/n%2F1')
-    expect(m.calls[6]?.method).toBe('PUT')
+    expect(m.calls[6]?.url.pathname).toBe('/v1/graphs/g/search/lexical')
   })
 
   it('covers ontology and traverse', async () => {

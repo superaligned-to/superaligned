@@ -47,8 +47,6 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     mmr_lambda: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    semantic_budget_ms: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     trace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_derived: Option<bool>,
@@ -77,7 +75,6 @@ impl Recall {
             min_score: None,
             hop_decay: None,
             mmr_lambda: None,
-            semantic_budget_ms: None,
             trace: None,
             include_derived: None,
             include_source: None,
@@ -157,15 +154,6 @@ impl Recall {
         self
     }
 
-    /// Give recall setup and one query embedding this many milliseconds.
-    ///
-    /// A recall that runs out of budget falls back to text and graph matching.
-    #[must_use]
-    pub fn semantic_budget_ms(mut self, millis: u32) -> Self {
-        self.semantic_budget_ms = Some(millis);
-        self
-    }
-
     /// Also return the candidate trace.
     #[must_use]
     pub fn trace(mut self, on: bool) -> Self {
@@ -222,8 +210,6 @@ pub struct RecallResult {
     pub included_memories: Vec<IncludedMemory>,
     /// Matches left out of the context.
     pub omitted: Vec<Value>,
-    /// Whether the recall fell back to a cheaper path.
-    pub degraded: bool,
     /// How many seed matches the search found.
     #[serde(default)]
     pub seed_count: Option<u32>,
@@ -281,10 +267,7 @@ pub struct Trace {
     /// Matches from text search.
     #[serde(default)]
     pub lexical: Vec<ScoredId>,
-    /// Matches from vector search.
-    #[serde(default)]
-    pub vector: Vec<ScoredId>,
-    /// Text and vector matches merged.
+    /// Text matches merged before walking.
     #[serde(default)]
     pub merged: Vec<ScoredId>,
     /// Memories the graph walk added.

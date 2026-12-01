@@ -338,7 +338,6 @@ fn a_namespace_recall_excludes_records_in_other_namespaces() {
     };
     let mut seeds: Vec<&SearchHit> = Vec::new();
     seeds.extend(trace.lexical.iter());
-    seeds.extend(trace.vector.iter());
     seeds.extend(trace.merged.iter());
     assert!(
         seeds.iter().all(|hit| hit.id == "shared"),
@@ -526,7 +525,7 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
     ]);
     let view = graph_view_for(&source, "team");
     let ask = RecallRequest::new("staging port", "team")
-        .with_limit(1)
+        .with_limit(3)
         .with_budget(6000, 1500);
     let got = run_full(
         &source,
@@ -545,6 +544,16 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
         got.context
             .contains("### Monday 1 June 2026\n\n- (said Monday 2 March 2026) bring the badge")
     );
+    let one = run_full(
+        &source,
+        &ask.with_limit(1),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&one), ["hit"]);
 }
 
 #[test]

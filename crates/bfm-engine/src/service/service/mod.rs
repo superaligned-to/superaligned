@@ -13,8 +13,8 @@ pub mod projection;
 mod rank;
 mod read;
 mod recorder;
+mod search;
 mod settings;
-mod vectors;
 mod warm;
 mod write;
 
@@ -30,12 +30,9 @@ pub use deps::{MemoryService, ServiceDeps};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{assert_safe_id, memory_id_shape, require_text};
-pub(crate) use policy::SEMANTIC_DEDUP_THRESHOLD;
 pub use policy::WritePolicy;
 pub use rank::{Laps, RankIn, RankOut, Stages};
 pub use read::{CountRequest, ListRequest, NodeQuery, NodeView};
+pub use search::{ArmedSearch, Ranked, Ranking, snapshot};
 pub(crate) use settings::Eff;
-pub use vectors::{
-    ArmedSearch, HybridQuery, Probe, Ranked, Ranking, VectorHalf, arm_one, snapshot,
-};
 pub use write::tag_of;

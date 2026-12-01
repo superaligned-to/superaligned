@@ -29,7 +29,6 @@ tokio-postgres-rustls = { workspace = true }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
 uuid = { workspace = true }
-reqwest = { workspace = true }
 url = { workspace = true }
 
 hyper = { workspace = true, optional = true }

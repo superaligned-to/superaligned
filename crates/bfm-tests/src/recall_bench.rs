@@ -4,66 +4,15 @@ use std::sync::Arc;
 use bfm_engine::core::access::{Access, GraphName};
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::graph::store::GraphStore;
-use bfm_engine::memory::recall::{
-    RecallDeps, RecallRequest, RecallResult, cap_of, recall, seed_width,
-};
+use bfm_engine::memory::recall::{RecallDeps, RecallRequest, RecallResult, cap_of, recall};
 use bfm_engine::memory::service::{RecallIn, RecallOverrides, graph_options_of, recall_settings};
 use bfm_engine::service::config::parse_config;
-use bfm_engine::service::embeddings::{
-    EmbedOpts, EmbeddingError, EmbeddingSpace, Embeddings, make_space,
-};
 use bfm_engine::service::entity_alias::read_alias_table;
-use bfm_engine::service::http::TransportFuture;
-use bfm_engine::service::service::{
-    ArmedSearch, Clock, MemoryService, ServiceDeps, arm_one, snapshot,
-};
+use bfm_engine::service::service::{ArmedSearch, Clock, MemoryService, ServiceDeps, snapshot};
 use bfm_engine::store::port::StorageLike;
 use bfm_engine::store::postgres::PostgresStorage;
 use bfm_engine::store::testing::store_at;
 use serde_json::Value;
-
-pub struct HashEmbeddings {
-    space: EmbeddingSpace,
-}
-
-impl HashEmbeddings {
-    pub fn new(model: &str, dims: u32) -> Result<Self, String> {
-        let space = make_space(model, f64::from(dims), None).map_err(|e| e.message)?;
-        Ok(Self { space })
-    }
-}
-
-#[must_use]
-pub fn hash_vector(text: &str, dims: usize) -> Vec<f64> {
-    let mut x: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in text.bytes() {
-        x ^= u64::from(b);
-        x = x.wrapping_mul(0x0100_0000_01b3);
-    }
-    (0..dims)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
-        })
-        .collect()
-}
-
-impl Embeddings for HashEmbeddings {
-    fn space(&self) -> Result<EmbeddingSpace, EmbeddingError> {
-        Ok(self.space.clone())
-    }
-
-    fn embed<'a>(
-        &'a self,
-        texts: &'a [String],
-        _opts: EmbedOpts,
-    ) -> TransportFuture<'a, Result<Vec<Vec<f64>>, EmbeddingError>> {
-        let dims = self.space.dimensions as usize;
-        Box::pin(async move { Ok(texts.iter().map(|t| hash_vector(t, dims)).collect()) })
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct Prompt {
@@ -74,35 +23,23 @@ pub struct Prompt {
 pub struct Bench {
     pub svc: Arc<MemoryService<PostgresStorage>>,
     pub storage: Arc<PostgresStorage>,
-    pub embeddings: Arc<HashEmbeddings>,
     pub token_id: String,
     pub write_namespace: String,
 }
 
-pub async fn open_bench(
-    work: &Path,
-    ns: &str,
-    model: &str,
-    dims: u32,
-    clock: Clock,
-) -> Result<Bench, String> {
+pub async fn open_bench(work: &Path, ns: &str, clock: Clock) -> Result<Bench, String> {
     let storage = Arc::new(store_at(work));
-    let embeddings = Arc::new(HashEmbeddings::new(model, dims)?);
-    let svc = open_service(storage.clone(), embeddings.clone(), clock).await?;
+    let svc = open_service(storage.clone(), clock).await?;
     Ok(Bench {
         svc,
         storage,
-        embeddings,
         token_id: "tok-bench".to_owned(),
         write_namespace: ns.to_owned(),
     })
 }
 
-/// The service over `storage` with no model and deterministic hash
-/// embeddings.
 pub async fn open_service<S: StorageLike + 'static>(
     storage: Arc<S>,
-    embeddings: Arc<dyn Embeddings>,
     clock: Clock,
 ) -> Result<Arc<MemoryService<S>>, String> {
     let cfg = parse_config(&Value::Object(serde_json::Map::new()), &Env::new())
@@ -112,7 +49,6 @@ pub async fn open_service<S: StorageLike + 'static>(
         .await
         .map_err(|e| e.to_string())?;
     let mut deps = ServiceDeps::new(cfg, storage);
-    deps.embeddings = Some(embeddings);
     deps.clock = clock;
     let engine = MemoryService::open(deps).map_err(|e| e.to_string())?;
     Ok(Arc::new(engine))
@@ -157,17 +93,8 @@ impl Bench {
         let aliases = read_alias_table(&*self.storage, &self.write_namespace)
             .await
             .map_err(|e| e.to_string())?;
-        let emb: &dyn Embeddings = self.embeddings.as_ref();
-        let vectors = arm_one(
-            self.storage.vectors(),
-            Some(emb),
-            &p.text,
-            seed_width(limit, settings.budget_tokens as i64),
-            None,
-        )
-        .await;
         let vocab = crate::vocab();
-        let mut search = ArmedSearch::new(&snap, vectors);
+        let mut search = ArmedSearch::new(&snap);
         let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
         let view = store.view(&self.write_namespace);
         let deps = RecallDeps {

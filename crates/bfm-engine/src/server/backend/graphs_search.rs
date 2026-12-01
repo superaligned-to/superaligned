@@ -4,11 +4,11 @@ use std::time::Duration;
 use crate::core::access::Read;
 use crate::core::search::nodes::parse_where;
 use crate::service::fault::Fault;
-use crate::service::service::{HybridQuery, NodeQuery, NodeView, Probe, Ranked, Ranking};
+use crate::service::service::{NodeQuery, NodeView, Ranked, Ranking};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
-use super::graphs::{node_json, opt_str, parse_as_of_param, parse_vector, req_str};
+use super::graphs::{node_json, opt_str, parse_as_of_param, req_str};
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
@@ -85,54 +85,6 @@ fn req_text(obj: &Map<String, Value>) -> Result<&str, Fail> {
     req_str(obj, "text", "search")
 }
 
-/// The vector a caller supplied, with the space it lives in, or `None` when
-/// the body carries neither.
-fn supplied_probe(obj: &Map<String, Value>) -> Result<Option<(&str, Vec<f64>)>, Fail> {
-    let has_vector = obj.get("vector").is_some_and(|v| !v.is_null());
-    let space = match obj.get("space") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim()),
-        Some(_) => return Err(Fail::range("space must be a non-empty string")),
-    };
-    match (has_vector, space) {
-        (false, None) => Ok(None),
-        (true, Some(space)) => {
-            let vector = parse_vector(obj.get("vector"), "vector")?;
-            Ok(Some((space, vector)))
-        }
-        (true, None) => Err(Fail::range(
-            "a supplied vector needs the space it belongs to",
-        )),
-        (false, Some(_)) => Err(Fail::range("space needs a vector")),
-    }
-}
-
-fn parse_weights(obj: &Map<String, Value>) -> Result<(f64, f64), Fail> {
-    let Some(raw) = obj.get("weights").filter(|v| !v.is_null()) else {
-        return Ok((1.0, 1.0));
-    };
-    let map = raw
-        .as_object()
-        .ok_or_else(|| Fail::range("weights must be an object"))?;
-    for key in map.keys() {
-        if key != "lexical" && key != "vector" {
-            return Err(Fail::range(format!("unknown weights field: {key}")));
-        }
-    }
-    let read_weight = |field: &str, default: f64| -> Result<f64, Fail> {
-        match map.get(field) {
-            None | Some(Value::Null) => Ok(default),
-            Some(v) => v
-                .as_f64()
-                .filter(|w| w.is_finite() && *w >= 0.0)
-                .ok_or_else(|| {
-                    Fail::range(format!("weights.{field} must be a non-negative number"))
-                }),
-        }
-    };
-    Ok((read_weight("lexical", 1.0)?, read_weight("vector", 1.0)?))
-}
-
 fn parse_query(obj: &Map<String, Value>, limit: usize) -> Result<NodeQuery, Fail> {
     let kind = match obj.get("type") {
         None | Some(Value::Null) => None,
@@ -185,9 +137,6 @@ fn hit_json(hit: &Ranked) -> Value {
     if let Some(rank) = hit.lexical_rank {
         out.insert("lexical_rank".to_owned(), json!(rank));
     }
-    if let Some(rank) = hit.vector_rank {
-        out.insert("vector_rank".to_owned(), json!(rank));
-    }
     out.insert("node".to_owned(), node_json(&hit.node));
     Value::Object(out)
 }
@@ -196,20 +145,10 @@ fn ranking_json(graph: &str, revision: i64, ranking: &Ranking) -> Value {
     let mut out = Map::new();
     out.insert("graph".to_owned(), json!(graph));
     out.insert("revision".to_owned(), json!(revision));
-    if let Some(space) = &ranking.space {
-        out.insert("space".to_owned(), json!(space));
-    }
     out.insert(
         "hits".to_owned(),
         Value::Array(ranking.hits.iter().map(hit_json).collect()),
     );
-    out.insert(
-        "degraded".to_owned(),
-        json!(ranking.degraded_reason.is_some()),
-    );
-    if let Some(reason) = &ranking.degraded_reason {
-        out.insert("degraded_reason".to_owned(), json!(reason));
-    }
     Value::Object(out)
 }
 
@@ -261,44 +200,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
-        "POST /v1/graphs/{graph}/vectors/search" => {
-            async {
-                let read = c.permit::<Read>()?;
-                let obj = body_object(c)?;
-                let window = parse_window(obj, 10)?;
-                let text = match obj.get("text") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-                    Some(_) => return Err(Fail::range("text must be a non-empty string")),
-                };
-                let supplied = supplied_probe(obj)?;
-                let probe = match (text.as_deref(), supplied.as_ref()) {
-                    (Some(_), Some(_)) => {
-                        return Err(Fail::range(
-                            "send either text or vector with space, not both",
-                        ));
-                    }
-                    (Some(text), None) => Probe::Text(text),
-                    (None, Some((space, vector))) => Probe::Embedding { space, vector },
-                    (None, None) => {
-                        return Err(Fail::range("send text, or a vector with its space"));
-                    }
-                };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let deadline = tokio::time::Instant::now() + window.timeout;
-                let (ranking, revision) = timed(&window, deadline, async {
-                    let ranking = svc
-                        .search_vector(read, window.view, probe, window.limit, deadline)
-                        .await
-                        .map_err(fault)?;
-                    let revision = current_revision(&svc, window.view).await?;
-                    Ok((ranking, revision))
-                })
-                .await?;
-                Ok(Out::Json(ranking_json(graph_name, revision, &ranking)))
-            }
-            .await
-        }
         "POST /v1/graphs/{graph}/search/lexical" => {
             async {
                 let read = c.permit::<Read>()?;
@@ -310,39 +211,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let (ranking, revision) = timed(&window, deadline, async {
                     let ranking = svc
                         .search_lexical(read, window.view, text, window.limit, Some(deadline))
-                        .await
-                        .map_err(fault)?;
-                    let revision = current_revision(&svc, window.view).await?;
-                    Ok((ranking, revision))
-                })
-                .await?;
-                Ok(Out::Json(ranking_json(graph_name, revision, &ranking)))
-            }
-            .await
-        }
-        "POST /v1/graphs/{graph}/search/hybrid" => {
-            async {
-                let read = c.permit::<Read>()?;
-                let obj = body_object(c)?;
-                let window = parse_window(obj, 10)?;
-                let text = req_text(obj)?;
-                let supplied = supplied_probe(obj)?;
-                let probe = match supplied.as_ref() {
-                    Some((space, vector)) => Probe::Embedding { space, vector },
-                    None => Probe::Text(text),
-                };
-                let (lexical_weight, vector_weight) = parse_weights(obj)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let deadline = tokio::time::Instant::now() + window.timeout;
-                let query = HybridQuery {
-                    text,
-                    probe,
-                    lexical_weight,
-                    vector_weight,
-                };
-                let (ranking, revision) = timed(&window, deadline, async {
-                    let ranking = svc
-                        .search_hybrid(read, window.view, query, window.limit, deadline)
                         .await
                         .map_err(fault)?;
                     let revision = current_revision(&svc, window.view).await?;

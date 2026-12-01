@@ -62,7 +62,6 @@ fn dropped(list: &[DroppedCandidate]) -> Value {
 fn trace(t: &RecallTrace) -> Value {
     obj(vec![
         ("lexical", hits(&t.lexical)),
-        ("vector", hits(&t.vector)),
         ("merged", hits(&t.merged)),
         ("walk", walk(&t.walk)),
         ("dropped", dropped(&t.dropped)),
@@ -94,10 +93,6 @@ pub(super) fn recall_json(
             Value::Array(result.omitted.iter().map(|o| s(o.as_str())).collect()),
         ),
     ];
-    out.push(("degraded", Value::Bool(result.degraded)));
-    if let Some(reason) = &result.degraded_reason {
-        out.push(("degradedReason", s(reason)));
-    }
     out.push(("seedCount", n(result.seed_count as f64)));
     out.push(("expandedCount", n(result.expanded_count as f64)));
     if with_trace && let Some(t) = &result.trace {

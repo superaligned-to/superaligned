@@ -36,7 +36,6 @@ RECALL_REPLY = {
     "truncated": False,
     "includedMemories": [{"id": "mem-1"}],
     "omitted": [],
-    "degraded": False,
     "settings": {"budgetTokens": 4000},
     "memories": [{"id": "mem-1", "content": "Use PostgreSQL."}],
     "trace": {"lexical": [{"id": "mem-1", "score": 0.9}]},

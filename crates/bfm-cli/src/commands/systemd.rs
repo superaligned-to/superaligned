@@ -340,10 +340,9 @@ mod tests {
     async fn install_without_linger_says_bfm_starts_at_login() {
         let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
         let home = home.to_string_lossy().into_owned();
-        let raw = bfm_engine::core::toml_json::parse(
-            "database_url = \"postgres://u@127.0.0.1:1/x\"\nembedding_api_key = \"sk\"\n",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        let raw =
+            bfm_engine::core::toml_json::parse("database_url = \"postgres://u@127.0.0.1:1/x\"\n")
+                .unwrap_or_else(|e| panic!("{e}"));
         let cfg =
             bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
                 .unwrap_or_else(|e| panic!("{}", e.text()));

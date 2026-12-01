@@ -15,7 +15,7 @@ For Rust applications that want to embed the graph engine in-process without run
 - **Graph catalog**: `list`, `create` (with ontology binding), `get`, `delete`.
 - **Nodes and edges**: `list_nodes` / `nodes.list`, `get_node` / `nodes.get`, `erase_node` / `nodes.erase` (`DELETE /v1/graphs/{graph}/nodes/{id}`), `list_edges` / `edges.list`, `get_edge` / `edges.get`.
 - **Atomic apply batches**: `apply` (`POST /v1/graphs/{graph}/apply`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
-- **Vectors & search**: `put_vector` / `nodes.putVector`, `search_vectors` / `vectors.search`, `search_lexical` / `search.lexical`, `search_hybrid` / `search.hybrid`, and structured `query`.
+- **Search & queries**: `search_lexical` / `search.lexical` and structured `query`.
 - **Ontologies**: JSON `export` / `import` (`/v1/graphs/{graph}/ontology`, `/v1/graphs/{graph}/ontology/import`).
 - **Traversal**: `traverse`.
 - **Prompt-ready recall**: `recalls` (`run`, `list`) and `health`.
@@ -146,7 +146,7 @@ with Client("http://127.0.0.1:8787") as bfm:
 
 ## Point-in-time views (`revision` and `as_of`)
 
-Graph reads, lexical/vector/hybrid search, structured `query`, and `traverse` calls accept an optional integer `revision` (pinning an exact graph commit) and/or RFC 3339 `as_of` timestamp (valid-time filter).
+Graph reads, lexical search, structured `query`, and `traverse` calls accept an optional integer `revision` (pinning an exact graph commit) and/or RFC 3339 `as_of` timestamp (valid-time filter).
 
 ## Delegation (`BFM-On-Behalf-Of`)
 
@@ -158,8 +158,7 @@ Service tokens with `delegate = true` can pass `BFM-On-Behalf-Of` to act within 
 
 ## What a recall returns
 
-| Field                 | Meaning                                                            |
-| --------------------- | ------------------------------------------------------------------ |
-| `context`             | Markdown packed under a token budget, ready to put in a prompt     |
-| memories (on request) | The records it was built from, with IDs and text                   |
-| `degraded`            | `true` when part of the search was unavailable, such as embeddings |
+| Field                 | Meaning                                                        |
+| --------------------- | -------------------------------------------------------------- |
+| `context`             | Markdown packed under a token budget, ready to put in a prompt |
+| memories (on request) | The records it was built from, with IDs and text               |

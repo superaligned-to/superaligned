@@ -37,4 +37,4 @@ bfm graph apply --help                              # its arguments
 - The server comes from `--url`, then `BFM_URL` or `~/.bfm/harness.toml`, then `bfm.toml`, then `http://127.0.0.1:8787`; the token from `--token`, `BFM_TOKEN`, or `harness.toml`.
 - A failed call prints the tool's error and exits 1.
 
-`--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical and vector seeds, what was dropped and why, and the final ranking.
+`--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical seeds, what was dropped and why, and the final ranking.

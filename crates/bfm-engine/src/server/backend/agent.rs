@@ -11,7 +11,6 @@ pub(super) fn recall_in(body: &Value) -> RecallIn {
         workspace: bstr(body, "workspace"),
         prompt: braw(body, "prompt"),
         session_key: braw(body, "sessionKey"),
-        semantic_budget_ms: braw(body, "semanticBudgetMs"),
         overrides: RecallOverrides {
             limit: bnum(body, "limit"),
             budget_tokens: bnum(body, "budgetTokens"),

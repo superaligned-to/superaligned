@@ -17,16 +17,12 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 12] = [
+pub(super) const ENV_KEYS: [EnvKey; 8] = [
     ek("BFM_LOG_LEVEL", "log_level", true),
     ek("BFM_LISTEN_ADDRESS", "listen_address", false),
     ek("BFM_LISTEN_PORT", "listen_port", false),
     ek("BFM_AUTH_MODE", "auth_mode", false),
     ek("BFM_PUBLIC_URL", "public_url", false),
-    ek("BFM_EMBEDDING_DRIVER", "embedding_driver", false),
-    ek("BFM_EMBEDDING_MODEL", "embedding_model", false),
-    ek("BFM_EMBEDDING_BASE_URL", "embedding_base_url", false),
-    ek("BFM_EMBEDDING_DIMENSIONS", "embedding_dimensions", false),
     ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
     ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
     ek("BFM_PROJECTION_MEMORY_MB", "projection_memory_mb", false),
@@ -158,9 +154,6 @@ mod tests {
             ("BFM_LISTEN_PORT", "18787"),
             ("BFM_AUTH_MODE", "tokens"),
             ("BFM_PUBLIC_URL", "http://bfm.test"),
-            ("BFM_EMBEDDING_DRIVER", "openai-compatible"),
-            ("BFM_EMBEDDING_BASE_URL", "http://emb.test/v1"),
-            ("BFM_EMBEDDING_DIMENSIONS", "768"),
             ("BFM_PG_POOL_MAX", "20"),
             ("BFM_HTTP_MAX_CONNECTIONS", "128"),
             ("BFM_PROJECTION_MEMORY_MB", "512"),
@@ -169,21 +162,9 @@ mod tests {
         assert_eq!(cfg.listen_address, "127.0.0.1");
         assert_eq!(cfg.listen_port, 18787);
         assert_eq!(cfg.public_url.as_deref(), Some("http://bfm.test"));
-        assert_eq!(cfg.embedding_base_url, "http://emb.test/v1");
-        assert_eq!(cfg.embedding_dimensions, Some(768));
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
         assert_eq!(cfg.projection_memory_mb, 512);
-    }
-
-    #[test]
-    fn the_embedding_driver_reaches_its_key() {
-        let cfg = cfg_of(&[("BFM_EMBEDDING_DRIVER", "none")]).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cfg.embedding_driver.as_str(), "none");
-        let e = cfg_of(&[("BFM_EMBEDDING_DRIVER", "bogus")])
-            .err()
-            .unwrap_or_default();
-        assert!(e.contains("embedding_driver"), "{e}");
     }
 
     #[test]
@@ -191,8 +172,6 @@ mod tests {
         for (name, val, key) in [
             ("BFM_LISTEN_PORT", "0", "listen_port"),
             ("BFM_LISTEN_PORT", "http", "listen_port"),
-            ("BFM_EMBEDDING_BASE_URL", "not a url", "embedding_base_url"),
-            ("BFM_EMBEDDING_DIMENSIONS", "many", "embedding_dimensions"),
             ("BFM_PG_POOL_MAX", "3", "pg_pool_max"),
             ("BFM_PG_POOL_MAX", "1001", "pg_pool_max"),
             ("BFM_HTTP_MAX_CONNECTIONS", "0", "http_max_connections"),
@@ -204,9 +183,7 @@ mod tests {
                 "projection_memory_mb",
             ),
         ] {
-            let e = cfg_of(&[("BFM_EMBEDDING_DRIVER", "openai-compatible"), (name, val)])
-                .err()
-                .unwrap_or_default();
+            let e = cfg_of(&[(name, val)]).err().unwrap_or_default();
             assert!(e.contains(key), "{name}={val}: {e}");
         }
     }

@@ -537,12 +537,6 @@ mod tests {
         let (_graphs, name, services) = open(&dir, 64).await;
         let default = service(&services, DEFAULT_GRAPH).await;
         let named = service(&services, &name).await;
-        let space = crate::service::embeddings::make_space("stub", 3.0, None)
-            .unwrap_or_else(|e| panic!("{e}"));
-        let vs = crate::service::embeddings::vector_store::VectorStore::open(
-            named.storage().vectors(),
-            &space,
-        );
 
         assert!(
             services.drop_graph(DEFAULT_GRAPH).await.is_err(),
@@ -561,12 +555,12 @@ mod tests {
         );
 
         assert!(
-            vs.search(&[1.0, 0.0, 0.0], 5).await.is_err(),
-            "held VectorStore for dropped graph must error instead of touching default"
+            named.storage().nodes_at(None).await.is_err(),
+            "held storage for dropped graph must error instead of touching default"
         );
         assert!(
-            default.storage().vectors().layout().await.is_ok(),
-            "default graph vectors stay reachable"
+            default.storage().nodes_at(None).await.is_ok(),
+            "default graph stays reachable"
         );
     }
 }

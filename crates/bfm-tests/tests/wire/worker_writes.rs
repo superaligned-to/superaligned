@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 async fn start(mut extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("worker-writes-");
     extra["database_url"] = Value::String(dir.database_url());
-    extra["embedding_driver"] = json!("none");
     extra["listen_address"] = json!("127.0.0.1");
     let cfg = parse_config(&extra, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
     let live = boot(

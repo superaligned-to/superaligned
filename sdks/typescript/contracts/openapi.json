@@ -93,7 +93,6 @@
                     }
                   ],
                   "omitted": [],
-                  "degraded": false,
                   "seedCount": 1,
                   "expandedCount": 0,
                   "settings": {
@@ -430,6 +429,7 @@
           "graphs"
         ],
         "summary": "Erase a node across all versions, vectors, and derived rows",
+        "description": "Permanently erases a node and its edges across all revisions, leaving a tombstone.",
         "parameters": [
           {
             "name": "graph",
@@ -687,131 +687,6 @@
         "x-coverage": "full"
       }
     },
-    "/v1/graphs/{graph}/nodes/{id}/vectors": {
-      "put": {
-        "operationId": "graphs.nodes.putVector",
-        "tags": [
-          "graphs"
-        ],
-        "summary": "Store a caller-supplied vector for a node in an embedding space",
-        "parameters": [
-          {
-            "name": "graph",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutVectorRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PutVectorResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        },
-        "x-coverage": "full"
-      }
-    },
-    "/v1/graphs/{graph}/vectors/search": {
-      "post": {
-        "operationId": "graphs.vectors.search",
-        "tags": [
-          "graphs"
-        ],
-        "summary": "Search nearest visible nodes by text or caller-supplied vector, optionally as of a revision or instant",
-        "parameters": [
-          {
-            "name": "graph",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VectorSearchRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VectorSearchResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/TimedOut"
-          }
-        },
-        "x-coverage": "full"
-      }
-    },
     "/v1/graphs/{graph}/search/lexical": {
       "post": {
         "operationId": "graphs.search.lexical",
@@ -835,66 +710,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LexicalSearchRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GraphSearchResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/TimedOut"
-          }
-        },
-        "x-coverage": "full"
-      }
-    },
-    "/v1/graphs/{graph}/search/hybrid": {
-      "post": {
-        "operationId": "graphs.search.hybrid",
-        "tags": [
-          "graphs"
-        ],
-        "summary": "Hybrid BM25 and vector search merged by reciprocal-rank fusion, optionally as of a revision or instant",
-        "parameters": [
-          {
-            "name": "graph",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HybridSearchRequest"
               }
             }
           }
@@ -1296,7 +1111,7 @@
         }
       },
       "Unavailable": {
-        "description": "A dependency is not ready, such as the embedding provider. Code unavailable.",
+        "description": "A dependency is not ready, such as the database. Code unavailable.",
         "content": {
           "application/json": {
             "schema": {
@@ -1432,12 +1247,6 @@
           "mmrLambda": {
             "type": "number"
           },
-          "semanticBudgetMs": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30000,
-            "description": "Soft budget for recall setup and one query embedding attempt. An exhausted budget degrades to lexical and graph recall."
-          },
           "trace": {
             "type": "boolean",
             "description": "Also return the candidate trace."
@@ -1489,7 +1298,6 @@
           "truncated",
           "includedMemories",
           "omitted",
-          "degraded",
           "settings"
         ],
         "properties": {
@@ -1522,9 +1330,6 @@
             "type": "array",
             "items": {}
           },
-          "degraded": {
-            "type": "boolean"
-          },
           "seedCount": {
             "type": "integer"
           },
@@ -1536,12 +1341,6 @@
             "description": "Present when the request set trace.",
             "properties": {
               "lexical": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ScoredId"
-                }
-              },
-              "vector": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ScoredId"
@@ -1921,99 +1720,6 @@
         },
         "additionalProperties": false
       },
-      "PutVectorRequest": {
-        "type": "object",
-        "required": [
-          "space",
-          "vector"
-        ],
-        "properties": {
-          "space": {
-            "type": "object",
-            "required": [
-              "id"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "model": {
-                "type": "string"
-              },
-              "dimensions": {
-                "type": "integer"
-              },
-              "revision": {
-                "type": "string"
-              }
-            }
-          },
-          "vector": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          }
-        }
-      },
-      "PutVectorResponse": {
-        "type": "object",
-        "required": [
-          "id",
-          "space",
-          "dimensions"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          },
-          "dimensions": {
-            "type": "integer"
-          }
-        },
-        "additionalProperties": false
-      },
-      "VectorSearchRequest": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "description": "Query text to embed with the configured driver. Mutually exclusive with vector/space."
-          },
-          "space": {
-            "type": "string",
-            "description": "Vector space id when supplying an embedding."
-          },
-          "vector": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "Caller-supplied query embedding."
-          },
-          "as_of": {
-            "type": "string",
-            "description": "ISO-8601 instant; defaults to now."
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 1000
-          },
-          "timeout_ms": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30000
-          }
-        }
-      },
       "GraphSearchHit": {
         "type": "object",
         "required": [
@@ -2036,46 +1742,8 @@
             "type": "integer",
             "minimum": 1
           },
-          "vector_rank": {
-            "type": "integer",
-            "minimum": 1
-          },
           "node": {
             "$ref": "#/components/schemas/GraphNodeRecord"
-          }
-        },
-        "additionalProperties": false
-      },
-      "VectorSearchResponse": {
-        "type": "object",
-        "required": [
-          "graph",
-          "revision",
-          "space",
-          "hits",
-          "degraded"
-        ],
-        "properties": {
-          "graph": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "space": {
-            "type": "string"
-          },
-          "hits": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GraphSearchHit"
-            }
-          },
-          "degraded": {
-            "type": "boolean"
-          },
-          "degraded_reason": {
-            "type": "string"
           }
         },
         "additionalProperties": false
@@ -2108,64 +1776,12 @@
           }
         }
       },
-      "HybridSearchRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          },
-          "vector": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          },
-          "weights": {
-            "type": "object",
-            "properties": {
-              "lexical": {
-                "type": "number",
-                "minimum": 0
-              },
-              "vector": {
-                "type": "number",
-                "minimum": 0
-              }
-            },
-            "additionalProperties": false
-          },
-          "as_of": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 1000
-          },
-          "timeout_ms": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 30000
-          }
-        }
-      },
       "GraphSearchResponse": {
         "type": "object",
         "required": [
           "graph",
           "revision",
-          "hits",
-          "degraded"
+          "hits"
         ],
         "properties": {
           "graph": {
@@ -2174,20 +1790,11 @@
           "revision": {
             "type": "integer"
           },
-          "space": {
-            "type": "string"
-          },
           "hits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/GraphSearchHit"
             }
-          },
-          "degraded": {
-            "type": "boolean"
-          },
-          "degraded_reason": {
-            "type": "string"
           }
         },
         "additionalProperties": false
@@ -2288,71 +1895,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "TemporalConstraint": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "any"
-                ]
-              }
-            },
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "required": [
-              "kind",
-              "at"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "as_of"
-                ]
-              },
-              "at": {
-                "type": "string"
-              }
-            },
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "within"
-                ]
-              },
-              "from": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "to": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "additionalProperties": false
-          }
-        ]
       },
       "GraphSeedInput": {
         "oneOf": [

@@ -17,7 +17,7 @@ Keep: durable facts, decisions and their reasons, preferences, people, projects,
 Skip: chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens and passwords.
 
 1. Call graph_ontology_get first and use only the node and edge types it declares.
-2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_search_hybrid, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse).
+2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse).
 3. Link new knowledge to existing nodes by id. When something changed or was wrong, update the node (set_node), close it, or retract it with a reason instead of adding a duplicate.
 4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"p\",\"type\":\"project\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"uses\",\"from\":\"p\",\"to\":\"<node id>\"}, {\"op\":\"set_node\",\"id\":\"<node id>\",\"type\":\"project\",\"properties\":{}}, {\"op\":\"retract\",\"target_id\":\"<id>\",\"reason\":\"...\"}. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.

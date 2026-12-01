@@ -35,20 +35,20 @@
 
 BFM is deterministic graph storage and retrieval; model-driven extraction is an API client:
 
-1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (PostgreSQL with `pgvector`: `bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic apply batches, and executes retrieval and traversal. Never calls an LLM; embeddings are optional. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
+1. **Engine (`bfm` / `bfm-server`):** A versioned, bitemporal graph database over PostgreSQL (`bfm init` runs one in Docker locally, anything else takes a URL). Serves HTTP and MCP, manages isolated named graphs, runs atomic apply batches, and executes retrieval and traversal. Never calls an LLM or embedding model. Embeddable in-process as a Rust library (`bfm-service` / `bfm-store`).
 2. **Ontology:** Each graph carries its own versioned schema of node types, edge types, properties, and constraints. Start from the bundled `default` ontology, start schema-free with `none`, copy from another graph, or import and export JSON definitions through `/v1/graphs/{graph}/ontology`.
 
 Extraction runs outside the engine. [`bfm-worker`](docs/worker.md) is the reference extractor: a separate program on the public API that reads agent activity and writes through `/v1/graphs/{graph}/apply`.
 
 ## What the engine provides
 
-- **Isolated named graphs.** `default` is created automatically, and `/v1/graphs` creates or drops additional graphs. Each graph has its own PostgreSQL schema, revision counter, ontology, vector spaces, and per-graph token scopes.
-- **Atomic apply batches.** `POST /v1/graphs/{graph}/apply` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node and its vectors across all versions.
+- **Isolated named graphs.** `default` is created automatically, and `/v1/graphs` creates or drops additional graphs. Each graph has its own PostgreSQL schema, revision counter, ontology, and per-graph token scopes.
+- **Atomic apply batches.** `POST /v1/graphs/{graph}/apply` commits conditional writes (`always`, `if_absent_by_hash`, `supersede_by_key`), node/edge creates, updates, and closes, retractions, links, and attribute patches in one revision with idempotency keys. `DELETE /v1/graphs/{graph}/nodes/{id}` hard-erases a node across all versions.
 - **Bitemporal history.** Every mutation advances the graph `revision` (transaction time) and records `valid_at` / `invalid_at` (valid time). Reads, search, queries, and traversal accept `revision` and `as_of`.
-- **Retrieval and graph primitives.** Lexical search, vector search (server-embedded or caller-supplied vectors), weighted hybrid search, structured property queries, best-first traversal, and token-budgeted recall (`POST /v1/recalls`).
-- **Model-free operation.** With embeddings left off (the default), BFM makes zero external model calls while serving every graph, search, query, traversal, and keyword-recall endpoint.
+- **Retrieval and graph primitives.** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall (`POST /v1/recalls`).
+- **Model-free operation.** BFM makes zero external model calls while serving every graph, search, query, traversal, and recall endpoint.
 
-To verify recall-cache behavior on a disposable PostgreSQL database with `pgvector` (set `BFM_TEST_DATABASE_URL`):
+To verify recall-cache behavior on a disposable PostgreSQL database (set `BFM_TEST_DATABASE_URL`):
 
 ```sh
 cargo test --locked -p bfm-tests --test service_recall_cache

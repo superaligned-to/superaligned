@@ -12,16 +12,10 @@ pub struct SecretEnv {
     pub name: &'static str,
 }
 
-pub const SECRET_ENV: [SecretEnv; 2] = [
-    SecretEnv {
-        key: "embedding_api_key",
-        name: "BFM_EMBEDDING_API_KEY",
-    },
-    SecretEnv {
-        key: "database_url",
-        name: "BFM_DATABASE_URL",
-    },
-];
+pub const SECRET_ENV: [SecretEnv; 1] = [SecretEnv {
+    key: "database_url",
+    name: "BFM_DATABASE_URL",
+}];
 
 #[must_use]
 pub fn secret_env_value(env: &Env, key: &str) -> Option<String> {
@@ -103,9 +97,8 @@ pub(crate) mod validate;
 
 pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use parse::{
-    AuthMode, Config, EmbeddingDriver, LogLevel, NO_DATABASE_URL, home_config_path,
-    is_loopback_host, is_private_host, load_config_file, parse_config, read_config_path,
-    require_database_url,
+    AuthMode, Config, LogLevel, NO_DATABASE_URL, home_config_path, is_loopback_host,
+    is_private_host, load_config_file, parse_config, read_config_path, require_database_url,
 };
 pub use schema::{config_key_count, config_keys};
 

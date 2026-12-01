@@ -111,7 +111,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 20] = [
+pub const ROUTES: [Route; 17] = [
     open("GET /v1/health"),
     read("POST /v1/recalls"),
     admin("GET /v1/graphs"),
@@ -124,10 +124,7 @@ pub const ROUTES: [Route; 20] = [
     read("GET /v1/graphs/{graph}/edges"),
     read("GET /v1/graphs/{graph}/edges/{id}"),
     write("POST /v1/graphs/{graph}/apply"),
-    write("PUT /v1/graphs/{graph}/nodes/{id}/vectors"),
-    read("POST /v1/graphs/{graph}/vectors/search"),
     read("POST /v1/graphs/{graph}/search/lexical"),
-    read("POST /v1/graphs/{graph}/search/hybrid"),
     read("POST /v1/graphs/{graph}/query"),
     read("GET /v1/graphs/{graph}/ontology"),
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
@@ -233,12 +230,6 @@ mod tests {
         assert_eq!(p.graph(), Some("alpha"));
         assert_eq!(p.id(), Some("n_42"));
         assert_eq!(p.len(), 2);
-
-        let (k, p) =
-            hit("PUT /v1/graphs/alpha/nodes/n_42/vectors").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "PUT /v1/graphs/{graph}/nodes/{id}/vectors");
-        assert_eq!(p.graph(), Some("alpha"));
-        assert_eq!(p.id(), Some("n_42"));
 
         let (k, p) =
             hit("POST /v1/graphs/onto_team/ontology/import").unwrap_or_else(|| panic!("match"));

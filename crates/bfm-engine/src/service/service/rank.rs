@@ -1,6 +1,3 @@
-//! Ranking: seed, traverse and rank the memories for a prompt in one call.
-
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::core::access::{Permit, Read};
@@ -13,12 +10,11 @@ use crate::service::fault::Fault;
 
 use super::projection::Projection;
 use super::recorder::Served;
-use super::vectors::{ArmedSearch, EXCEEDED, arm_one};
+use super::search::ArmedSearch;
 use super::{MemoryService, MsFn};
 
 pub type Stages = Vec<(&'static str, f64)>;
 
-/// The stages one request ran and the milliseconds each took.
 pub struct Laps {
     mono: MsFn,
     at: f64,
@@ -34,29 +30,18 @@ impl Laps {
         }
     }
 
-    /// Closes the stage that ran since the last lap under `name`.
     pub fn lap(&mut self, name: &'static str) {
         let now = (self.mono)();
         self.stages.push((name, now - self.at));
         self.at = now;
-    }
-
-    fn overlapped(&mut self, parts: &[(&'static str, f64)]) {
-        self.stages.extend_from_slice(parts);
-        self.at = (self.mono)();
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct RankIn {
     pub prompt: String,
-    /// The instant the run is pinned to; the service clock when absent.
     pub as_of_ms: Option<f64>,
-    /// Soft budget for setup and query embedding, in milliseconds.
-    pub semantic_budget_ms: Option<u64>,
-    /// How many candidates the seed search draws.
     pub width: i64,
-    /// How many candidates diversification keeps.
     pub depth: i64,
     pub include_derived: bool,
     pub graph: TraversalOptions,
@@ -65,19 +50,13 @@ pub struct RankIn {
 
 pub struct RankOut {
     pub ranking: Ranking,
-    /// The read projection the ranking ran over.
     pub proj: Arc<Projection>,
     pub laps: Laps,
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    /// The engine's ranking call: seed, merge, traverse, boost and diversify
-    /// the read set's memories for a prompt, under the request's weights.
     pub async fn rank(&self, p: Permit<'_, Read>, req: &RankIn) -> Result<RankOut, Fault> {
         let namespace = p.graph().as_str();
-        let semantic_deadline = req
-            .semantic_budget_ms
-            .map(|ms| tokio::time::Instant::now() + std::time::Duration::from_millis(ms));
         let mut laps = Laps::new(&self.clock.mono_ms);
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
@@ -90,44 +69,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             weights: req.weights.clone(),
         };
         laps.lap("context");
-        let width = req.width;
-        let embed = {
-            let warming = self.embeddings.is_some() && self.is_warming();
-            let (db, emb, mono) = (
-                self.storage.vectors(),
-                self.embeddings.clone(),
-                self.clock.mono_ms.clone(),
-            );
-            let text = req.prompt.clone();
-            tokio::spawn(async move {
-                let at = mono();
-                let vectors = if warming {
-                    HashMap::from([(text, Err(super::warm::WARMING.to_owned()))])
-                } else {
-                    arm_one(db, emb.as_deref(), &text, width, semantic_deadline).await
-                };
-                (vectors, mono() - at)
-            })
-        };
-        let at = (self.clock.mono_ms)();
         let proj = self.projections.get(&*self.storage, namespace).await?;
-        let late = semantic_deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
-        let lexical = proj.bm25.search(&req.prompt, width);
-        let prep_ms = (self.clock.mono_ms)() - at;
-        let (mut vectors, embed_ms) = embed.await.unwrap_or_else(|e| {
-            let failed = format!("query embedding failed: {e}");
-            (HashMap::from([(req.prompt.clone(), Err(failed))]), 0.0)
-        });
-        let warming = matches!(vectors.get(&req.prompt), Some(Err(e)) if e == super::warm::WARMING);
-        if late && self.embeddings.is_some() && !warming {
-            vectors = HashMap::from([(req.prompt.clone(), Err(EXCEEDED.to_owned()))]);
-        }
-        laps.overlapped(&[("projection", prep_ms), ("vectors", embed_ms)]);
+        let lexical = proj.bm25.search(&req.prompt, req.width);
+        laps.lap("projection");
         let now_ms = (self.clock.wall_ms)();
         let ranking = {
-            let mut search = ArmedSearch::new(&proj.snap, vectors)
+            let mut search = ArmedSearch::new(&proj.snap)
                 .primed(proj.ns.clone(), proj.bm25.clone())
-                .with_lexical(&proj.ns, &req.prompt, width, lexical);
+                .with_lexical(&proj.ns, &req.prompt, req.width, lexical);
             let mut deps = RankDeps {
                 source: &proj.snap,
                 search: &mut search,
@@ -146,8 +95,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    /// Queues access for the ids a recall served, at `accessed`. A full queue
-    /// costs the record, never the answer.
     pub fn record_recall(&self, accessed: String, ids: Vec<String>) {
         self.recorder.record(Served { ids, at: accessed });
     }

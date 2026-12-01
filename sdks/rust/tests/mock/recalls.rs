@@ -9,7 +9,6 @@ fn result_body() -> serde_json::Value {
         "truncated": false,
         "includedMemories": [{"id": "mem-c54d", "locator": "memories/a.md"}],
         "omitted": [],
-        "degraded": false,
         "seedCount": 1,
         "expandedCount": 0,
         "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7},
@@ -32,7 +31,6 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
         .unwrap();
     assert!(res.context.contains("PostgreSQL"));
     assert!(!res.truncated);
-    assert!(!res.degraded);
     assert_eq!(res.included_memories[0].id, "mem-c54d");
     assert_eq!(
         res.memories.as_ref().unwrap()[0].content,
@@ -68,7 +66,6 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .min_score(0.1)
                 .hop_decay(0.5)
                 .mmr_lambda(0.6)
-                .semantic_budget_ms(800)
                 .trace(false)
                 .include_derived(true)
                 .include_source(true)
@@ -81,7 +78,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
         json!({
             "prompt": "p", "sessionKey": "s1", "asOf": "2026-11-01T00:00:00.000Z", "limit": 5,
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
-            "hopDecay": 0.5, "mmrLambda": 0.6, "semanticBudgetMs": 800, "trace": false,
+            "hopDecay": 0.5, "mmrLambda": 0.6, "trace": false,
             "includeDerived": true, "includeSource": true, "withMemories": false
         })
     );
@@ -116,7 +113,6 @@ async fn a_trace_decodes_every_stage() {
     let mut body = result_body();
     body["trace"] = json!({
         "lexical": [{"id": "mem-1", "score": 0.9}],
-        "vector": [],
         "merged": [{"id": "mem-1", "score": 0.9}],
         "walk": [{"id": "mem-2", "score": 0.5, "hops": 1}],
         "dropped": [{"id": "mem-3", "why": "floor"}],

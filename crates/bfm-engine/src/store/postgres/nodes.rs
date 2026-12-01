@@ -117,7 +117,6 @@ impl Backend {
             .await
             .map_err(store_error)?;
         let statement = if open.get::<_, i64>(0) < 0 {
-            self.forget_node_vectors(id).await?;
             DROP_UNSEEN_NODE
         } else {
             CLOSE_NODE
@@ -132,7 +131,6 @@ impl Backend {
     }
 
     pub(super) async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
-        self.forget_node_vectors(id).await?;
         let erased = self
             .active_client()?
             .query_opt(ERASE_NODE, &[&id])

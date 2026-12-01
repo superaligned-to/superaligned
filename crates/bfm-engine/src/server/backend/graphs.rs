@@ -3,7 +3,6 @@ use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
 use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
 use crate::core::types::SupersessionCause;
-use crate::service::embeddings::EmbeddingSpace;
 use crate::service::fault::Fault;
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
@@ -396,60 +395,6 @@ fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
     })
 }
 
-pub(super) fn parse_vector(val: Option<&Value>, field: &str) -> Result<Vec<f64>, Fail> {
-    let arr = val
-        .and_then(Value::as_array)
-        .ok_or_else(|| Fail::range(format!("{field} must be an array of numbers")))?;
-    if arr.is_empty() {
-        return Err(Fail::range(format!("{field} must not be empty")));
-    }
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        let v = item
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| Fail::range(format!("{field} must contain finite numbers")))?;
-        out.push(v);
-    }
-    Ok(out)
-}
-
-fn parse_embedding_space(val: Option<&Value>, vec_len: usize) -> Result<EmbeddingSpace, Fail> {
-    let obj = val
-        .and_then(Value::as_object)
-        .ok_or_else(|| Fail::range("space must be an object"))?;
-    let id = req_str(obj, "id", "space")?.to_owned();
-    let model = obj
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| id.clone(), str::to_owned);
-    let dimensions = match obj.get("dimensions") {
-        None | Some(Value::Null) => {
-            u32::try_from(vec_len).map_err(|_| Fail::range("vector dimensions out of range"))?
-        }
-        Some(v) => {
-            let n = v
-                .as_u64()
-                .ok_or_else(|| Fail::range("space.dimensions must be a positive integer"))?;
-            u32::try_from(n).map_err(|_| Fail::range("space.dimensions out of range"))?
-        }
-    };
-    let revision = obj
-        .get("revision")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    Ok(EmbeddingSpace {
-        id,
-        model,
-        dimensions,
-        revision,
-    })
-}
-
 fn parse_ontology_import(c: &Call<'_>) -> Result<OntologyDocument, Fail> {
     let body = c
         .body
@@ -723,24 +668,6 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     "revision": rev,
                     "idempotent_replay": outcome.idempotent_replay,
                     "results": outcome.results,
-                })))
-            }
-            .await
-        }
-        "PUT /v1/graphs/{graph}/nodes/{id}/vectors" => {
-            async {
-                let write = c.permit::<Write>()?;
-                let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
-                let vector = parse_vector(c.body.get("vector"), "vector")?;
-                let space = parse_embedding_space(c.body.get("space"), vector.len())?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                svc.put_vector(write, id, &space, &vector)
-                    .await
-                    .map_err(fault)?;
-                Ok(Out::Json(json!({
-                    "id": id,
-                    "space": space.id,
-                    "dimensions": space.dimensions,
                 })))
             }
             .await

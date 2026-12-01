@@ -14,7 +14,6 @@ fn verb_key(verb: Verb) -> &'static str {
     match verb {
         Verb::Get => "get",
         Verb::Post => "post",
-        Verb::Put => "put",
         Verb::Delete => "delete",
     }
 }

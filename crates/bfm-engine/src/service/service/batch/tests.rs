@@ -410,9 +410,6 @@ impl StorageLike for Counted {
     async fn ensure_directories(&self) -> Result<(), StoreError> {
         self.inner.ensure_directories().await
     }
-    fn vectors(&self) -> crate::store::vectors::AnyVectorStore {
-        self.inner.vectors()
-    }
     async fn aliases(
         &self,
         ns: &str,

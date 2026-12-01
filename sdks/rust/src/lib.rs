@@ -18,10 +18,8 @@ pub use graphs::{
     EdgeList, EdgeListQuery, GraphDeleted, GraphDirection, GraphEdgeRecord, GraphInfo, GraphList,
     GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
     GraphSeed, GraphTraversalHit, GraphTraversalTelemetry, GraphTraverse, GraphTraverseResponse,
-    GraphView, Graphs, HybridSearch, HybridWeights, LexicalSearch, Link, LinkKind, NodeErased,
-    NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, PutVector,
-    PutVectorResponse, QueryOrder, Source, SupersessionCause, VectorSearch, VectorSearchResponse,
-    VectorSpace,
+    GraphView, Graphs, LexicalSearch, Link, LinkKind, NodeErased, NodeList, NodeListQuery,
+    NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder, Source, SupersessionCause,
 };
 pub use health::Health;
 pub use recalls::{

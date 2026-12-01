@@ -35,7 +35,6 @@ class RecallTrace(WireModel):
     """The candidates recall considered, when the request asked for a trace."""
 
     lexical: list[ScoredId] = []
-    vector: list[ScoredId] = []
     merged: list[ScoredId] = []
     walk: list[ScoredId] = []
     dropped: list[JsonValue] = []
@@ -79,7 +78,6 @@ class RecallResult(WireModel):
     truncated: bool
     included_memories: list[IncludedMemory]
     omitted: list[JsonValue]
-    degraded: bool
     settings: RecallSettings
     seed_count: int | None = None
     expanded_count: int | None = None

@@ -24,14 +24,10 @@ __all__ = [
     "GraphTraversalHit",
     "GraphTraversalTelemetry",
     "GraphTraverseResponse",
-    "HybridWeights",
     "NodeErased",
     "NodeList",
     "OntologyDocument",
     "OntologyImportOutcome",
-    "PutVectorResponse",
-    "VectorSearchResponse",
-    "VectorSpace",
 ]
 
 
@@ -130,61 +126,18 @@ class ApplyBatchResponse(GraphModel):
     results: list[dict[str, JsonValue]]
 
 
-class VectorSpace(GraphModel):
-    """Embedding space descriptor for ``graphs.put_vector()``."""
-
-    id: str
-    model: str | None = None
-    dimensions: int | None = Field(default=None, ge=1)
-    revision: str | None = None
-
-
-class PutVectorResponse(GraphModel):
-    """Result of storing a vector on a node."""
-
-    id: str
-    space: str
-    dimensions: int
-
-
 class GraphSearchHit(GraphModel):
-    """One ranked node hit from vector, lexical, or hybrid search."""
-
     id: str
     type: str
     score: float
     lexical_rank: int | None = None
-    vector_rank: int | None = None
     node: GraphNodeRecord
 
 
-class VectorSearchResponse(GraphModel):
-    """Result of ``graphs.search_vectors()``."""
-
-    graph: str
-    revision: int
-    space: str
-    hits: list[GraphSearchHit]
-    degraded: bool
-    degraded_reason: str | None = None
-
-
-class HybridWeights(GraphModel):
-    """Weights for reciprocal-rank fusion in hybrid search."""
-
-    lexical: float | None = Field(default=None, ge=0)
-    vector: float | None = Field(default=None, ge=0)
-
-
 class GraphSearchResponse(GraphModel):
-    """Result of lexical or hybrid graph search."""
-
     graph: str
     revision: int
-    space: str | None = None
     hits: list[GraphSearchHit]
-    degraded: bool
-    degraded_reason: str | None = None
 
 
 def _empty_dict_list() -> list[dict[str, JsonValue]]:

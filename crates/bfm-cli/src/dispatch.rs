@@ -14,7 +14,7 @@ pub fn usage() -> Vec<String> {
         "  serve                run the server in the foreground",
         "  service <action>     manage launchd/systemd agent (install|uninstall|restart|status)",
         "  install <harness>    register the bfm MCP server with an agent harness",
-        "  doctor               check config, storage, embeddings, and MCP registration (--verify)",
+        "  doctor               check config, storage, and MCP registration",
         "  recall <prompt>      packed memory context for a prompt (--with-memories, --trace)",
         "  graph <action>       apply, search, query, traverse, and read a graph",
         "  tools                list every recall and graph command",

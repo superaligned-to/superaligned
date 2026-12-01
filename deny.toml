@@ -37,15 +37,6 @@ allow = [
 # Unused allow entries are policy (a new dependency arriving with one of these
 # licences needs no churn), not an oversight; do not warn about them.
 unused-allowed-license = "allow"
-# One licence the measured graph carries and the allow list does not name. It
-# is allowed per crate, not globally, so the exception cannot silently cover a
-# future dependency.
-[[licenses.exceptions]]
-allow = ["MIT-0"]
-crate = "borrow-or-share"
-# Reason: `jsonschema`'s reference resolver (via aclp); MIT-0 is MIT without
-# the attribution clause, so it is strictly more permissive than MIT.
-#
 # Platform-only packages are outside this check because `[graph] targets` is
 # the shipping set; e.g. the Mozilla root bundle (CDLA-Permissive-2.0 data)
 # reaches only non-shipping targets. The lock-wide control for those is
@@ -64,7 +55,6 @@ skip = [
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },
-  { crate = "getrandom@0.3.4", reason = "ahash 0.8 (jsonschema's hasher, via aclp) pins getrandom 0.3; the workspace pins 0.4" },
 ]
 
 [sources]

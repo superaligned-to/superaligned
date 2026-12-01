@@ -15,9 +15,6 @@ export const RecallRequest = Schema.Struct({
   minScore: Schema.optionalKey(Schema.Number),
   hopDecay: Schema.optionalKey(Schema.Number),
   mmrLambda: Schema.optionalKey(Schema.Number),
-  semanticBudgetMs: Schema.optionalKey(
-    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(30000)),
-  ),
   trace: Schema.optionalKey(Schema.Boolean),
   includeDerived: Schema.optionalKey(Schema.Boolean),
   includeSource: Schema.optionalKey(Schema.Boolean),
@@ -42,13 +39,11 @@ export const RecallResult = Schema.Struct({
     Schema.Struct({ id: Schema.String, locator: Schema.optionalKey(Schema.String) }),
   ),
   omitted: Schema.Array(Schema.Unknown),
-  degraded: Schema.Boolean,
   seedCount: Schema.optionalKey(Schema.Int),
   expandedCount: Schema.optionalKey(Schema.Int),
   trace: Schema.optionalKey(
     Schema.Struct({
       lexical: scored,
-      vector: scored,
       merged: scored,
       walk: scored,
       dropped: Schema.optionalKey(Schema.Array(Schema.Unknown)),

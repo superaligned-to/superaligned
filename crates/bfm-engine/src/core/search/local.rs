@@ -58,19 +58,12 @@ impl SearchBackend for LocalSearchBackend<'_> {
         if query.limit <= 0 {
             return SearchOutcome::Ok(SearchOk {
                 lexical: Vec::new(),
-                vector: Vec::new(),
-                degraded: false,
-                degraded_reason: None,
             });
         }
         let key = &query.namespace;
         if !self.indexes.contains_key(key) {
             self.rebuild(key);
         }
-        // The lexical half is the floor. In Node a throw here is a failed
-        // search rather than a degraded one, because nothing else can answer;
-        // the Rust index holds no fallible step, so the arm has no reachable
-        // error and the outcome is always `Ok`.
         let Some(index) = self.indexes.get(key) else {
             return SearchOutcome::Err {
                 error: "lexical search failed: index missing after a rebuild".to_owned(),
@@ -81,12 +74,7 @@ impl SearchBackend for LocalSearchBackend<'_> {
             .into_iter()
             .map(|(id, score)| SearchHit { id, score })
             .collect();
-        SearchOutcome::Ok(SearchOk {
-            lexical,
-            vector: Vec::new(),
-            degraded: false,
-            degraded_reason: None,
-        })
+        SearchOutcome::Ok(SearchOk { lexical })
     }
 }
 
@@ -132,13 +120,6 @@ mod tests {
         let outcome = backend.search(&SearchQuery::new("staging port", "team", 5));
         assert!(outcome.is_ok());
         assert_eq!(ids(&outcome), ["a"]);
-        match outcome {
-            SearchOutcome::Ok(ok) => {
-                assert!(ok.vector.is_empty());
-                assert!(!ok.degraded);
-            }
-            SearchOutcome::Err { .. } => unreachable!("asserted ok above"),
-        }
     }
 
     #[test]
@@ -218,10 +199,6 @@ mod tests {
         let outcome = backend.search(&SearchQuery::new("anything", "team", 5));
         assert!(outcome.is_ok());
         assert!(ids(&outcome).is_empty());
-        match outcome {
-            SearchOutcome::Ok(ok) => assert!(!ok.degraded),
-            SearchOutcome::Err { .. } => unreachable!("asserted ok above"),
-        }
     }
 
     #[test]

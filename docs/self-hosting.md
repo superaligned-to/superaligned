@@ -4,7 +4,7 @@ BFM self-hosts as the `bfm-server` Docker image (the graph engine) plus a Postgr
 
 ## Quickstart
 
-The repository ships a `compose.yml` with `bfm-server` and a `pgvector/pgvector:pg18` PostgreSQL database. This default path needs no provider keys: embeddings are off (`BFM_EMBEDDING_DRIVER=none`) and the engine serves all graph, lexical search, query, traversal, and keyword-recall endpoints directly.
+The repository ships a `compose.yml` with `bfm-server` and a plain `postgres:18-alpine` PostgreSQL database. It needs no provider keys and serves all graph, lexical search, query, traversal, and recall endpoints directly.
 
 ```bash
 git clone git@github.com:superaligned-to/bfm.git
@@ -45,21 +45,6 @@ See [api.md](api.md) for creating named graphs, importing ontologies, and queryi
 
 Stop the stack with `docker compose down`; add `-v` to delete the database volume.
 
-### Add embeddings
-
-Put additional environment variables in a `compose.override.yml` next to `compose.yml`:
-
-```yaml
-services:
-  bfm:
-    environment:
-      BFM_EMBEDDING_DRIVER: openai-compatible
-      BFM_EMBEDDING_MODEL: text-embedding-3-small
-      BFM_EMBEDDING_API_KEY: ${BFM_EMBEDDING_API_KEY:?set BFM_EMBEDDING_API_KEY}
-```
-
-Point `BFM_EMBEDDING_BASE_URL` at any OpenAI-compatible endpoint. The server takes no model settings.
-
 ## Authentication
 
 The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a valid bearer token return `401` (`unauthenticated`); `/healthz` and `/readyz` need no token.
@@ -70,16 +55,11 @@ The image sets `BFM_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a val
 
 ## Environment reference
 
-`bfm-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `BFM_DATABASE_URL`, `BFM_ADMIN_TOKEN`, and `BFM_EMBEDDING_API_KEY`.
+`bfm-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `BFM_DATABASE_URL` and `BFM_ADMIN_TOKEN`.
 
 | Variable                   | Default   | Rule                                                                                       |
 | -------------------------- | --------- | ------------------------------------------------------------------------------------------ |
 | `BFM_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`   |
-| `BFM_EMBEDDING_API_KEY`    | none      | Optional                                                                                   |
-| `BFM_EMBEDDING_DRIVER`     | `none`    | `none` or `openai-compatible`; `none` makes no server-side embedding calls                 |
-| `BFM_EMBEDDING_MODEL`      | none      | Embedding model name                                                                       |
-| `BFM_EMBEDDING_BASE_URL`   | none      | Must be a URL                                                                              |
-| `BFM_EMBEDDING_DIMENSIONS` | none      | Integer                                                                                    |
 | `BFM_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                      |
 | `BFM_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                      |
 | `BFM_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `BFM_LISTEN_ADDRESS` |
@@ -94,9 +74,8 @@ To change the startup ontology, import a JSON ontology at runtime via `POST /v1/
 
 ## Postgres
 
-- PostgreSQL 13 or later.
-- `pgvector` is required. BFM creates the `vector` extension on boot and refuses to start without it. `compose.yml` uses `pgvector/pgvector:pg18`.
-- The role in `BFM_DATABASE_URL` needs `CREATE` on the database so `bfm-server` can create the extension, the catalog schema (`bfm`) and per-graph schemas.
+- Plain PostgreSQL 13 or later (no extra extensions required). `compose.yml` uses `postgres:18-alpine`.
+- The role in `BFM_DATABASE_URL` needs `CREATE` on the database so `bfm-server` can create the catalog schema (`bfm`) and per-graph schemas.
 - Keep `BFM_PG_POOL_MAX` below your database's connection limit.
 - Catalog tables live in schema `bfm` by default; add `?schema=<name>` to `BFM_DATABASE_URL` to use another schema.
 
@@ -130,7 +109,7 @@ services:
 | `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false}` |
 | `/v1/health` | Detailed health including database state; needs token   |
 
-When `/readyz` returns `503`, the server log line `not ready` lists the reasons (`database_unreachable`, `schema_stale`, or `embeddings_warming`). The Docker `HEALTHCHECK` runs `bfm-server probe`.
+When `/readyz` returns `503`, the server log line `not ready` lists the reasons (`database_unreachable` or `schema_stale`). The Docker `HEALTHCHECK` runs `bfm-server probe`.
 
 ## Updating
 
@@ -165,7 +144,7 @@ Serve public deployments over TLS only.
 
 Create a Docker Compose resource from this repository and select `compose.yml`:
 
-1. Set `POSTGRES_PASSWORD`, `BFM_ADMIN_TOKEN`, and `BFM_PUBLIC_URL` (plus provider keys if used).
+1. Set `POSTGRES_PASSWORD`, `BFM_ADMIN_TOKEN`, and `BFM_PUBLIC_URL`.
 2. Assign your domain to the `bfm` service on port `8787`.
 3. Set the health check path to `/readyz`.
 

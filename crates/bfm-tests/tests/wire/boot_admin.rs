@@ -103,7 +103,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "database_url": dir.database_url(),
-                "embedding_driver": "none",
                 "listen_address": "127.0.0.1",
             })
             .to_string(),

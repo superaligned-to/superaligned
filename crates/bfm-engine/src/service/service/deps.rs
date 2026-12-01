@@ -10,9 +10,8 @@ use crate::store::port::StorageLike;
 use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
-use super::{Eff, SEMANTIC_DEDUP_THRESHOLD, WritePolicy, projection, recorder};
+use super::{Eff, WritePolicy, projection, recorder};
 use crate::service::config::Config;
-use crate::service::embeddings::Embeddings;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::default_ontology;
 
@@ -21,7 +20,6 @@ pub(crate) type SharedOntologyCache = Arc<RwLock<HashMap<(String, i64), Arc<Comp
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
     pub storage: Arc<S>,
-    pub embeddings: Option<Arc<dyn Embeddings>>,
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
@@ -33,7 +31,6 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
         Self {
             cfg,
             storage,
-            embeddings: None,
             clock: Clock::system(),
             ontology: None,
             ontology_cache: None,
@@ -46,7 +43,6 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
         Self {
             cfg: self.cfg.clone(),
             storage: Arc::clone(&self.storage),
-            embeddings: self.embeddings.clone(),
             clock: self.clock.clone(),
             ontology: self
                 .ontology
@@ -61,7 +57,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     graph: GraphName,
     pub(crate) cfg: Config,
     pub(crate) storage: Arc<S>,
-    pub(crate) embeddings: Option<Arc<dyn Embeddings>>,
     pub(crate) settings: Eff,
     pub(crate) clock: Clock,
     pub(crate) vocab: Arc<Vocabulary>,
@@ -99,7 +94,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             graph: name,
             cfg: deps.cfg,
             storage: deps.storage,
-            embeddings: deps.embeddings,
             settings,
             clock: deps.clock,
             projections: projection::Projections::new(Arc::clone(&vocab), budget),
@@ -190,16 +184,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
-    pub fn embeddings(&self) -> Option<&dyn Embeddings> {
-        self.embeddings.as_deref()
-    }
-
-    #[must_use]
-    pub fn embeddings_arc(&self) -> Option<Arc<dyn Embeddings>> {
-        self.embeddings.clone()
-    }
-
-    #[must_use]
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
@@ -214,7 +198,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub fn write_policy(&self) -> WritePolicy {
         WritePolicy {
-            semantic_dedup_threshold: SEMANTIC_DEDUP_THRESHOLD,
             vocab: Arc::clone(&self.vocab),
         }
     }
@@ -244,7 +227,6 @@ mod tests {
         let cfg = parse_config(
             &serde_json::json!({
                 "database_url": dir.database_url(),
-                "embedding_driver": "none",
             }),
             &Env::new(),
         )
@@ -264,7 +246,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_service_methods_refuse_wrong_graph_permit() {
-        use super::super::{GraphTraverseRequest, HybridQuery, NodeQuery, NodeView, Probe};
+        use super::super::{GraphTraverseRequest, NodeQuery, NodeView};
         use crate::core::access::{Access, Read};
 
         let dir = temp_dir("memory-wrong-graph-");
@@ -276,7 +258,6 @@ mod tests {
         let cfg = parse_config(
             &serde_json::json!({
                 "database_url": dir.database_url(),
-                "embedding_driver": "none",
             }),
             &Env::new(),
         )
@@ -303,35 +284,6 @@ mod tests {
             svc.search_lexical(wrong_read(), NodeView::default(), "q", 5, None)
                 .await
                 .map(|_| ()),
-        );
-        assert_forbidden(
-            "search_vector",
-            svc.search_vector(
-                wrong_read(),
-                NodeView::default(),
-                Probe::Text("q"),
-                5,
-                tokio::time::Instant::now(),
-            )
-            .await
-            .map(|_| ()),
-        );
-        assert_forbidden(
-            "search_hybrid",
-            svc.search_hybrid(
-                wrong_read(),
-                NodeView::default(),
-                HybridQuery {
-                    text: "q",
-                    probe: Probe::Text("q"),
-                    lexical_weight: 0.5,
-                    vector_weight: 0.5,
-                },
-                5,
-                tokio::time::Instant::now(),
-            )
-            .await
-            .map(|_| ()),
         );
         assert_forbidden(
             "query_nodes",

@@ -42,7 +42,7 @@ const ERRORS: [(u16, &str, &str); 9] = [
     (
         503,
         "Unavailable",
-        "A dependency is not ready, such as the embedding provider. Code unavailable.",
+        "A dependency is not ready, such as the database. Code unavailable.",
     ),
     (
         504,

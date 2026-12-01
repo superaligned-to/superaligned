@@ -53,9 +53,7 @@ use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
 use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
-use crate::store::postgres_vectors::PgVectors;
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
-use crate::store::vectors::AnyVectorStore;
 
 /// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -465,7 +463,6 @@ struct ActiveTx {
     derived: Option<String>,
     versions: bool,
     rollback: bool,
-    vectors: bool,
     changed: Vec<String>,
 }
 
@@ -499,7 +496,6 @@ pub(crate) struct Backend {
     pool: Arc<Pool>,
     graph: String,
     pub(crate) identity: String,
-    pub(crate) ext: String,
     key_turns: std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     locked: Arc<Semaphore>,
     pub(crate) changes: crate::store::changes::ChangeLog,
@@ -592,14 +588,6 @@ impl Backend {
 
     pub(crate) fn in_transaction(&self) -> bool {
         self.active_client_if_any().is_some()
-    }
-
-    pub(crate) fn mark_vectors(&self) {
-        let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
-                tx.vectors = true;
-            }
-        });
     }
 
     /// Records that this transaction must bump the shared revision row at
@@ -696,15 +684,14 @@ impl Backend {
             derived: None,
             versions: false,
             rollback: false,
-            vectors: false,
             changed: Vec::new(),
         }));
-        let (value, (dirty, projection, derived, versions, rollback, changed, vectors)) = ACTIVE_TX
+        let (value, (dirty, projection, derived, versions, rollback, changed)) = ACTIVE_TX
             .scope(slot, async {
                 let value = work().await;
                 let flags = ACTIVE_TX.with(|slot| {
                     slot.borrow_mut().as_mut().map_or(
-                        (false, false, None, false, false, Vec::new(), false),
+                        (false, false, None, false, false, Vec::new()),
                         |tx| {
                             (
                                 tx.dirty,
@@ -713,7 +700,6 @@ impl Backend {
                                 tx.versions,
                                 tx.rollback,
                                 std::mem::take(&mut tx.changed),
-                                tx.vectors,
                             )
                         },
                     )
@@ -743,9 +729,6 @@ impl Backend {
                         .await
                         .map_err(store_error)?;
                 }
-            }
-            if vectors {
-                crate::store::postgres_vectors::bump_revision(&client).await?;
             }
             client.execute(COMMIT, &[]).await.map_err(store_error)?;
             if let Some(rev) = moved {
@@ -908,10 +891,6 @@ impl StorageLike for PostgresStorage {
             .await
             .map_err(store_error)?;
         Ok(())
-    }
-
-    fn vectors(&self) -> AnyVectorStore {
-        AnyVectorStore::Postgres(PgVectors::of(Arc::clone(&self.backend)))
     }
 
     async fn aliases(&self, namespace: &str) -> Result<Vec<AliasEntry>, StoreError> {

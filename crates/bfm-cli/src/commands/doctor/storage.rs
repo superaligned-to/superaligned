@@ -33,9 +33,7 @@ pub async fn report(cfg: &Config) -> Report {
     let mut r = Report::default();
     let url = redact(&cfg.database_url);
     match probe(&cfg.database_url).await {
-        Ok(()) => r.out.push(format!(
-            "storage: postgres {url} reachable, pgvector present"
-        )),
+        Ok(()) => r.out.push(format!("storage: postgres {url} reachable")),
         Err(e) => r.err.push(format!("storage: postgres {url}: {e}")),
     }
     r

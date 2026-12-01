@@ -21,26 +21,19 @@ from ._models_graphs import (
     GraphSearchResponse,
     GraphSeedWeighted,
     GraphTraverseResponse,
-    HybridWeights,
     NodeErased,
     NodeList,
     OntologyDocument,
     OntologyImportOutcome,
-    PutVectorResponse,
-    VectorSearchResponse,
-    VectorSpace,
 )
 from ._requests import body
 from ._requests_graphs import (
     ApplyBatchRequest,
     CreateGraphRequest,
     GraphTraverseRequest,
-    HybridSearchRequest,
     LexicalSearchRequest,
     NodeQueryRequest,
     OntologyImportBody,
-    PutVectorRequest,
-    VectorSearchRequest,
 )
 
 T = TypeVar("T")
@@ -179,7 +172,6 @@ class AsyncGraphs:
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> NodeErased:
-        """Erase a node across all versions, vectors, and derived rows."""
         call = build_call(
             "DELETE",
             _graph_path(graph, f"/nodes/{quote(node_id, safe='')}"),
@@ -263,64 +255,6 @@ class AsyncGraphs:
         )
         return await self._c.call(call, timeout=timeout)
 
-    async def put_vector(
-        self,
-        graph: str,
-        node_id: str,
-        space: str | VectorSpace | Mapping[str, JsonValue],
-        vector: Sequence[float],
-        *,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> PutVectorResponse:
-        """Store a caller-supplied vector for a node in an embedding space."""
-        resolved_space: VectorSpace | Mapping[str, JsonValue] = (
-            VectorSpace(id=space) if isinstance(space, str) else space
-        )
-        payload = body(PutVectorRequest, space=resolved_space, vector=list(vector))
-        call = build_call(
-            "PUT",
-            _graph_path(graph, f"/nodes/{quote(node_id, safe='')}/vectors"),
-            PutVectorResponse.model_validate_json,
-            body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return await self._c.call(call, timeout=timeout)
-
-    async def search_vectors(
-        self,
-        graph: str,
-        *,
-        text: str | None = None,
-        space: str | None = None,
-        vector: Sequence[float] | None = None,
-        as_of: str | None = None,
-        revision: int | None = None,
-        limit: int | None = None,
-        timeout_ms: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> VectorSearchResponse:
-        """Search nearest visible nodes by text or caller-supplied vector."""
-        payload = body(
-            VectorSearchRequest,
-            text=text,
-            space=space,
-            vector=None if vector is None else list(vector),
-            as_of=as_of,
-            revision=revision,
-            limit=limit,
-            timeout_ms=timeout_ms,
-        )
-        call = build_call(
-            "POST",
-            _graph_path(graph, "/vectors/search"),
-            VectorSearchResponse.model_validate_json,
-            body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return await self._c.call(call, timeout=timeout)
-
     async def search_lexical(
         self,
         graph: str,
@@ -345,42 +279,6 @@ class AsyncGraphs:
         call = build_call(
             "POST",
             _graph_path(graph, "/search/lexical"),
-            GraphSearchResponse.model_validate_json,
-            body=payload,
-            on_behalf_of=on_behalf_of,
-        )
-        return await self._c.call(call, timeout=timeout)
-
-    async def search_hybrid(
-        self,
-        graph: str,
-        text: str,
-        *,
-        space: str | None = None,
-        vector: Sequence[float] | None = None,
-        weights: HybridWeights | Mapping[str, float] | None = None,
-        as_of: str | None = None,
-        revision: int | None = None,
-        limit: int | None = None,
-        timeout_ms: int | None = None,
-        timeout: float | None = None,
-        on_behalf_of: str | None = None,
-    ) -> GraphSearchResponse:
-        """Hybrid BM25 and vector search merged by reciprocal-rank fusion."""
-        payload = body(
-            HybridSearchRequest,
-            text=text,
-            space=space,
-            vector=None if vector is None else list(vector),
-            weights=weights,
-            as_of=as_of,
-            revision=revision,
-            limit=limit,
-            timeout_ms=timeout_ms,
-        )
-        call = build_call(
-            "POST",
-            _graph_path(graph, "/search/hybrid"),
             GraphSearchResponse.model_validate_json,
             body=payload,
             on_behalf_of=on_behalf_of,

@@ -18,10 +18,9 @@ fn empty_prompts_and_task_notifications_are_skipped() {
     assert!(!skipped("deploy staging"));
 }
 
-fn trace_of(vector: &[f64]) -> RecallTrace {
+fn trace_of(lexical: &[f64]) -> RecallTrace {
     RecallTrace {
-        lexical: Vec::new(),
-        vector: vector
+        lexical: lexical
             .iter()
             .enumerate()
             .map(|(i, score)| SearchHit {
@@ -40,16 +39,16 @@ fn trace_of(vector: &[f64]) -> RecallTrace {
 #[test]
 fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
     assert_eq!(
-        abstain_below(&trace_of(&[0.56, 0.49, 0.31]), 0.65),
-        Some(Some(0.56))
+        abstain_below(&trace_of(&[14.2, 11.0, 5.1]), 17.0),
+        Some(Some(14.2))
     );
-    assert_eq!(abstain_below(&trace_of(&[0.31, 0.74]), 0.65), None);
-    assert_eq!(abstain_below(&trace_of(&[0.65]), 0.65), None);
+    assert_eq!(abstain_below(&trace_of(&[8.5, 22.4]), 17.0), None);
+    assert_eq!(abstain_below(&trace_of(&[17.0]), 17.0), None);
 }
 
 #[test]
-fn no_vector_evidence_abstains_without_a_similarity() {
-    assert_eq!(abstain_below(&trace_of(&[]), 0.65), Some(None));
+fn no_lexical_evidence_abstains_without_a_score() {
+    assert_eq!(abstain_below(&trace_of(&[]), 17.0), Some(None));
 }
 
 #[test]
@@ -172,7 +171,6 @@ fn an_all_superseded_corpus_returns_empty_context_and_says_so() {
         Err(error) => panic!("{error}"),
     };
     assert_eq!(result.context, "");
-    assert!(!result.degraded);
     assert!(result.included_memories.is_empty());
     let trace = match result.trace {
         Some(trace) => trace,
@@ -243,25 +241,6 @@ impl SearchBackend for FailingBackend {
     }
 }
 
-struct DegradingBackend;
-
-impl SearchBackend for DegradingBackend {
-    fn search(&mut self, _query: &SearchQuery) -> SearchOutcome {
-        SearchOutcome::Ok(crate::core::search::port::SearchOk {
-            lexical: vec![SearchHit {
-                id: "a".to_owned(),
-                score: 1.0,
-            }],
-            vector: Vec::new(),
-            degraded: true,
-            degraded_reason: Some("unreachable: down".to_owned()),
-        })
-    }
-    fn reindex(&mut self, _namespace: &str) -> usize {
-        1
-    }
-}
-
 #[test]
 fn a_total_search_failure_is_an_error_not_empty_context() {
     let source = source_of(&[]);
@@ -285,45 +264,13 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
 }
 
 #[test]
-fn a_vector_outage_returns_lexical_results_flagged_degraded() {
-    let source = source_of(&[mem("a", "staging runs on port 3000", "team", &[])]);
-    let mut search = DegradingBackend;
-    let deps = RecallDeps {
-        source: &source,
-        search: &mut search,
-        mmr_lambda: 0.7,
-        now_ms: JUL_MS,
-        graph: None,
-        graph_options: None,
-        profile: None,
-        aliases: None,
-        entities: None,
-        vocab: &crate::memory::FIXTURE,
-    };
-    let result = match recall(deps, &request("team"), None) {
-        Ok(result) => result,
-        Err(error) => panic!("{error}"),
-    };
-    assert!(result.degraded);
-    assert!(
-        result
-            .degraded_reason
-            .as_deref()
-            .unwrap_or_default()
-            .contains("unreachable")
-    );
-    assert_eq!(result.included_memories.len(), 1);
-}
-
-#[test]
-fn an_empty_corpus_returns_empty_context_without_the_degraded_flag() {
+fn an_empty_corpus_returns_empty_context() {
     let source = source_of(&[]);
     let result = match run_full(&source, &request("team"), None, None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
     assert_eq!(result.context, "");
-    assert!(!result.degraded);
 }
 
 #[test]

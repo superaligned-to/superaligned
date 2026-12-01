@@ -46,7 +46,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     const cfg = join(dir, 'bfm.toml')
     writeFileSync(
       cfg,
-      `listen_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\nembedding_driver = "none"\n`,
+      `listen_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {
@@ -192,30 +192,9 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     ).toHaveLength(1)
     expect((await run(client.graphs.edges.get('data_ts', edgeAB))).id).toBe(edgeAB)
 
-    await run(
-      client.graphs.nodes.putVector('data_ts', nodeA, {
-        space: { id: 'v1', dimensions: 3 },
-        vector: [1, 0, 0],
-      }),
-    )
-    expect(
-      (await run(client.graphs.vectors.search('data_ts', { space: 'v1', vector: [1, 0, 0] })))
-        .hits[0]?.id,
-    ).toBe(nodeA)
     expect((await run(client.graphs.search.lexical('data_ts', { text: 'Ada' }))).hits[0]?.id).toBe(
       nodeA,
     )
-    expect(
-      (
-        await run(
-          client.graphs.search.hybrid('data_ts', {
-            text: 'Ada',
-            space: 'v1',
-            vector: [1, 0, 0],
-          }),
-        )
-      ).hits[0]?.id,
-    ).toBe(nodeA)
     expect(
       (await run(client.graphs.query('data_ts', { type: 'person', where: { name: 'Ada' } })))
         .nodes[0]?.id,

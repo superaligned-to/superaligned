@@ -24,7 +24,6 @@ class RecallRequest(WireModel):
     min_score: float | None = None
     hop_decay: float | None = None
     mmr_lambda: float | None = None
-    semantic_budget_ms: int | None = Field(default=None, ge=1, le=30000)
     trace: bool | None = None
     include_derived: bool | None = None
     include_source: bool | None = None

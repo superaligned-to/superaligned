@@ -16,7 +16,7 @@
 //!
 //! The pipeline itself is pure over an injected corpus and an injected `now`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_index::EntityIndex;
@@ -44,12 +44,9 @@ pub fn skipped(prompt: &str) -> bool {
     p.is_empty() || p.starts_with("<task-notification")
 }
 
-/// Why a prompt-time recall injects nothing: `Some(None)` when there is no
-/// vector evidence to judge relevance by, `Some(Some(best))` when the closest
-/// memory is under `floor`, `None` when the recall stands.
 #[must_use]
 pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<Option<f64>> {
-    match trace.vector.iter().map(|hit| hit.score).reduce(f64::max) {
+    match trace.lexical.iter().map(|hit| hit.score).reduce(f64::max) {
         None => Some(None),
         Some(best) => (best < floor).then_some(Some(best)),
     }
@@ -172,11 +169,9 @@ impl RecallRequest {
     }
 }
 
-/// The trace: what each stage of a recall did, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallTrace {
     pub lexical: Vec<SearchHit>,
-    pub vector: Vec<SearchHit>,
     pub merged: Vec<SearchHit>,
     pub walk: Vec<TraversalHit>,
     pub dropped: Vec<DroppedCandidate>,
@@ -196,10 +191,7 @@ pub struct RecallResult {
     pub truncated: bool,
     pub included_memories: Vec<crate::memory::recall_budget::IncludedMemory>,
     pub omitted: Vec<SectionId>,
-    pub degraded: bool,
-    pub degraded_reason: Option<String>,
     pub seed_count: usize,
-    /// Candidates the traversal added on top of the seeds.
     pub expanded_count: usize,
     pub trace: Option<RecallTrace>,
 }
@@ -238,28 +230,35 @@ pub struct PackDeps<'a> {
     pub vocab: &'a Vocabulary,
 }
 
-/// Each memory followed by its adjacent turns from the same thread, the group
-/// in time order, so a fact arrives with the detail and date its neighbours
-/// carry.
 fn with_neighbours(
     picked: &[Ranked],
     graph: Option<&GraphView>,
     source: &dyn MemorySource,
     admit: &dyn Fn(&MemoryFile) -> bool,
+    limit: Option<usize>,
 ) -> Vec<Ranked> {
+    let winners = match limit {
+        Some(n) => &picked[..picked.len().min(n)],
+        None => picked,
+    };
     let Some(graph) = graph else {
-        return picked.to_vec();
+        return winners.to_vec();
     };
     let Some(thread_kind) = graph.thread_kind.as_deref() else {
-        return picked.to_vec();
+        return winners.to_vec();
     };
-    let mut seen: HashSet<String> = picked
+    let mut spare = limit.map(|n| n.saturating_sub(winners.len()));
+    let by_id: HashMap<&str, &Ranked> = winners
         .iter()
-        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .filter_map(|r| r.file.frontmatter.id().map(|id| (id, r)))
         .collect();
-    let mut out: Vec<Ranked> = Vec::with_capacity(picked.len());
-    for winner in picked {
+    let mut emitted: HashSet<String> = HashSet::with_capacity(winners.len());
+    let mut out: Vec<Ranked> = Vec::with_capacity(winners.len());
+    for winner in winners {
         let id = winner.file.frontmatter.id().unwrap_or_default();
+        if !emitted.insert(id.to_owned()) {
+            continue;
+        }
         let mut group = vec![winner.clone()];
         for edge in graph.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
             if edge.kind != thread_kind || edge.label.is_some() || edge.confidence < ADJACENT_TURN {
@@ -270,13 +269,24 @@ fn with_neighbours(
             } else {
                 &edge.from
             };
-            if seen.contains(other) {
+            if emitted.contains(other.as_str()) {
+                continue;
+            }
+            if let Some(existing) = by_id.get(other.as_str()) {
+                emitted.insert(other.clone());
+                group.push((*existing).clone());
+                continue;
+            }
+            if spare == Some(0) {
                 continue;
             }
             let Some(file) = source.get_memory_by_id(other).filter(|f| admit(f)) else {
                 continue;
             };
-            seen.insert(other.clone());
+            emitted.insert(other.clone());
+            if let Some(s) = &mut spare {
+                *s -= 1;
+            }
             group.push(Ranked {
                 file,
                 score: winner.score,
@@ -411,14 +421,11 @@ pub fn pack(
 ) -> RecallResult {
     let Ranking {
         lexical,
-        vector,
         merged,
         walk,
         dropped,
         ranked: scored,
         picked: diversified,
-        degraded,
-        degraded_reason,
         expanded_count,
         as_of_ms,
     } = ranking;
@@ -527,7 +534,8 @@ pub fn pack(
     let admit = |file: &MemoryFile| {
         rejection(file, &request.namespace, as_of_ms, request.include_derived).is_none()
     };
-    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit);
+    let cap = request.limit.and_then(|n| usize::try_from(n).ok());
+    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
@@ -570,7 +578,6 @@ pub fn pack(
     let trace = if request.trace {
         Some(RecallTrace {
             lexical,
-            vector,
             merged,
             walk,
             dropped,
@@ -598,8 +605,6 @@ pub fn pack(
         truncated: assembled.truncated,
         included_memories: assembled.included_memories,
         omitted: assembled.omitted,
-        degraded,
-        degraded_reason,
         seed_count,
         expanded_count,
         trace,
@@ -645,13 +650,17 @@ fn neighbours_use_the_graphs_thread_role() {
     )
     .unwrap_or_else(|err| panic!("{err}"));
     let view = build_view(&files, None, &vocab);
-    let grouped = with_neighbours(&picked, Some(&view), &source, &|_| true);
+    let grouped = with_neighbours(&picked, Some(&view), &source, &|_| true, None);
     assert_eq!(grouped.len(), 2);
     assert_eq!(grouped[1].file.frontmatter.id(), Some("b"));
 
+    let capped = with_neighbours(&picked, Some(&view), &source, &|_| true, Some(1));
+    assert_eq!(capped.len(), 1);
+    assert_eq!(capped[0].file.frontmatter.id(), Some("a"));
+
     let open = build_view(&files, None, &Vocabulary::default());
     assert_eq!(
-        with_neighbours(&picked, Some(&open), &source, &|_| true),
+        with_neighbours(&picked, Some(&open), &source, &|_| true, None),
         picked
     );
 }

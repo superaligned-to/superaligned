@@ -11,7 +11,7 @@ Most read, search, query, and traversal endpoints accept two optional point-in-t
 
 ## Graphs
 
-BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, vector spaces, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
+BFM supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
 | Method & Path               | Scope          | Purpose                                       |
 | --------------------------- | -------------- | --------------------------------------------- |
@@ -116,15 +116,15 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
 
 ## Reading and erasing nodes and edges
 
-| Method & Path                          | Scope   | Query params                                       | Purpose                                                        |
-| -------------------------------------- | ------- | -------------------------------------------------- | -------------------------------------------------------------- |
-| `GET /v1/graphs/{graph}/nodes`         | `read`  | `type`, `limit`, `revision`, `as_of`               | List nodes in a graph                                          |
-| `GET /v1/graphs/{graph}/nodes/{id}`    | `read`  | `revision`, `as_of`                                | Read a single node                                             |
-| `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | —                                                  | Hard-erase a node, all its versions, vectors, and derived rows |
-| `GET /v1/graphs/{graph}/edges`         | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of` | List edges in a graph                                          |
-| `GET /v1/graphs/{graph}/edges/{id}`    | `read`  | `revision`, `as_of`                                | Read a single edge                                             |
+| Method & Path                          | Scope   | Query params                                       | Purpose                                               |
+| -------------------------------------- | ------- | -------------------------------------------------- | ----------------------------------------------------- |
+| `GET /v1/graphs/{graph}/nodes`         | `read`  | `type`, `limit`, `revision`, `as_of`               | List nodes in a graph                                 |
+| `GET /v1/graphs/{graph}/nodes/{id}`    | `read`  | `revision`, `as_of`                                | Read a single node                                    |
+| `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | —                                                  | Hard-erase a node, all its versions, and derived rows |
+| `GET /v1/graphs/{graph}/edges`         | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of` | List edges in a graph                                 |
+| `GET /v1/graphs/{graph}/edges/{id}`    | `read`  | `revision`, `as_of`                                | Read a single edge                                    |
 
-`DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node, its versions, and its vectors across all embedding spaces.
+`DELETE /v1/graphs/{graph}/nodes/{id}` is the hard-erase primitive: unlike `close_node` or `retract` (which preserve bitemporal history), `DELETE` permanently removes the node and all of its versions.
 
 ## Retrieval primitives
 
@@ -132,29 +132,12 @@ Every retrieval route is graph-scoped and supports `revision` and `as_of` (and `
 
 ### Lexical search
 
-`POST /v1/graphs/{graph}/search/lexical` searches node text with full-text ranking (no embedding model required).
+`POST /v1/graphs/{graph}/search/lexical` searches node text with BM25 full-text ranking.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/lexical \
   -H 'Content-Type: application/json' \
   -d '{"text": "PostgreSQL job queue", "limit": 10}'
-```
-
-### Vector storage and search
-
-Callers can attach vectors directly to any node in a named vector space (even when `embedding_driver = "none"`), and search either by `text` (using the configured embedding driver) or by caller-supplied `space` + `vector`:
-
-- `PUT /v1/graphs/{graph}/nodes/{id}/vectors` (scope `write`): body `{"space": {"id": "custom-384", "model": "...", "dimensions": 384}, "vector": [...]}`.
-- `POST /v1/graphs/{graph}/vectors/search` (scope `read`): body `{"text": "..."}` or `{"space": "custom-384", "vector": [...], "limit": 10}`.
-
-### Hybrid search
-
-`POST /v1/graphs/{graph}/search/hybrid` combines lexical and vector scores with explicit `weights` (`lexical`, `vector`).
-
-```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/hybrid \
-  -H 'Content-Type: application/json' \
-  -d '{"text": "job queue datastore", "weights": {"lexical": 0.4, "vector": 0.6}, "limit": 10}'
 ```
 
 ### Structured node query

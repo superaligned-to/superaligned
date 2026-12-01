@@ -366,7 +366,7 @@ async fn check_needs_every_graph_tool_even_for_passthrough() {
         .await
         .err()
         .unwrap_or_default();
-    assert!(e.contains("lists 8 of the 9 graph tools"), "{e}");
+    assert!(e.contains("lists 7 of the 8 graph tools"), "{e}");
 }
 
 #[test]

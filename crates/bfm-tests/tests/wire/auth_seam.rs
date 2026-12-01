@@ -125,7 +125,7 @@ struct Cold;
 
 impl Backend<String> for Cold {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
-        Box::pin(async { vec!["database_unreachable", "embeddings_warming"] })
+        Box::pin(async { vec!["database_unreachable", "schema_stale"] })
     }
 
     fn routes(&self) -> &[Route] {

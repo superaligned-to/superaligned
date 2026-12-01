@@ -25,7 +25,6 @@ pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"t
 
 pub const MAX_ITEMS: usize = 8;
 pub const MAX_BYTES: usize = 8192;
-const BUDGET_MS: u32 = 3000;
 
 const MUTATING: [&str; 10] = [
     "Write",
@@ -197,7 +196,6 @@ impl Hooks {
         let mut req = Recall::new(query)
             .limit(MAX_ITEMS as u32)
             .session_key(session)
-            .semantic_budget_ms(BUDGET_MS)
             .with_memories(true)
             .abstain(true);
         if let Some(w) = self.sessions.workspace(session) {

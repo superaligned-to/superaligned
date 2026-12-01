@@ -31,7 +31,7 @@ const program = Effect.gen(function* () {
 await Effect.runPromise(program)
 ```
 
-`recalls.run` returns the packed `context` to put in a prompt, the `includedMemories` it came from, and a `degraded` flag that is `true` when part of the search, such as the embedding provider, was unavailable. Pass `trace: true` to get the ranking, `withMemories: true` to get the memory text, and `limit`, `budgetTokens` or `minScore` to shape the result.
+`recalls.run` returns the packed `context` to put in a prompt and the `includedMemories` it came from. Pass `trace: true` to get the ranking, `withMemories: true` to get the memory text, and `limit`, `budgetTokens` or `minScore` to shape the result.
 
 The same call without Effect:
 
@@ -102,11 +102,11 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 ## What it covers
 
-| Group     | Methods                                                                                       |
-| --------- | --------------------------------------------------------------------------------------------- |
-| `health`  | `health()`                                                                                    |
-| `recalls` | `run`                                                                                         |
-| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `vectors`, `search`, `query`, `ontology`, `traverse` |
+| Group     | Methods                                                                            |
+| --------- | ---------------------------------------------------------------------------------- |
+| `health`  | `health()`                                                                         |
+| `recalls` | `run`                                                                              |
+| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `search`, `query`, `ontology`, `traverse` |
 
 `graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
 

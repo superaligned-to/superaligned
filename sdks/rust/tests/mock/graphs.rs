@@ -3,9 +3,8 @@ use std::collections::BTreeMap;
 use bfm::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
     BatchSetNode, BatchWrite, BatchWriteCondition, Client, CreateGraph, EdgeListQuery,
-    GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, HybridSearch,
-    HybridWeights, LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument,
-    PutVector, QueryOrder, Source, SupersessionCause, VectorSearch, VectorSpace,
+    GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, LexicalSearch, Link,
+    LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Source, SupersessionCause,
 };
 use serde_json::json;
 
@@ -256,29 +255,16 @@ async fn apply_batch_encodes_all_operations_and_decodes_results() {
 }
 
 #[tokio::test]
-async fn vectors_search_and_structured_query_routes() {
+async fn lexical_search_and_structured_query_routes() {
     let hit = json!({
         "id": "n1",
         "type": "person",
         "score": 0.92,
         "lexical_rank": 1,
-        "vector_rank": 2,
         "node": {"id": "n1", "type": "person", "properties": {"name": "Ada"}, "provenance": {}}
     });
     let mock = Mock::start(vec![
-        Reply::json(200, &json!({"id": "n1", "space": "v1", "dimensions": 3})),
-        Reply::json(
-            200,
-            &json!({"graph": "g", "revision": 1, "space": "v1", "hits": [hit], "degraded": false}),
-        ),
-        Reply::json(
-            200,
-            &json!({"graph": "g", "revision": 1, "hits": [hit], "degraded": false}),
-        ),
-        Reply::json(
-            200,
-            &json!({"graph": "g", "revision": 1, "space": "v1", "hits": [hit], "degraded": false}),
-        ),
+        Reply::json(200, &json!({"graph": "g", "revision": 1, "hits": [hit]})),
         Reply::json(
             200,
             &json!({"graph": "g", "revision": 1, "nodes": [hit["node"]]}),
@@ -287,49 +273,12 @@ async fn vectors_search_and_structured_query_routes() {
     .await;
     let c = client(&mock);
 
-    let pv = c
-        .graphs()
-        .put_vector(
-            "g",
-            "n1",
-            &PutVector::new(VectorSpace::new("v1").dimensions(3), vec![1.0, 0.0, 0.0]),
-        )
-        .await
-        .unwrap();
-    assert_eq!(pv.dimensions, 3);
-
-    let vs = c
-        .graphs()
-        .search_vectors(
-            "g",
-            &VectorSearch::vector("v1", vec![1.0, 0.0, 0.0])
-                .revision(1)
-                .as_of("2026-11-27T00:00:00Z")
-                .limit(5),
-        )
-        .await
-        .unwrap();
-    assert_eq!(vs.hits[0].id, "n1");
-
     let lx = c
         .graphs()
         .search_lexical("g", &LexicalSearch::new("Ada").limit(5).revision(1))
         .await
         .unwrap();
     assert_eq!(lx.hits[0].lexical_rank, Some(1));
-
-    let hy = c
-        .graphs()
-        .search_hybrid(
-            "g",
-            &HybridSearch::new("Ada")
-                .vector("v1", vec![1.0, 0.0, 0.0])
-                .weights(HybridWeights::new().lexical(0.7).vector(0.3))
-                .limit(5),
-        )
-        .await
-        .unwrap();
-    assert_eq!(hy.hits[0].vector_rank, Some(2));
 
     let qr = c
         .graphs()
@@ -349,16 +298,10 @@ async fn vectors_search_and_structured_query_routes() {
     assert_eq!(qr.nodes.len(), 1);
 
     let seen = mock.seen();
+    assert_eq!(seen[0].path, "/v1/graphs/g/search/lexical");
+    assert_eq!(seen[1].path, "/v1/graphs/g/query");
     assert_eq!(
-        (seen[0].method.as_str(), seen[0].path.as_str()),
-        ("PUT", "/v1/graphs/g/nodes/n1/vectors")
-    );
-    assert_eq!(seen[1].path, "/v1/graphs/g/vectors/search");
-    assert_eq!(seen[2].path, "/v1/graphs/g/search/lexical");
-    assert_eq!(seen[3].path, "/v1/graphs/g/search/hybrid");
-    assert_eq!(seen[4].path, "/v1/graphs/g/query");
-    assert_eq!(
-        seen[4].json(),
+        seen[1].json(),
         json!({
             "type": "person",
             "where": {"name": "Ada"},

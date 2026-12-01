@@ -17,22 +17,17 @@ use crate::memory::recall::{
 use super::recall_json::recall_json;
 use super::settings::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
 
-const PROMPT_MIN_SIMILARITY: f64 = 0.55;
+const PROMPT_MIN_BM25: f64 = 17.0;
 
 #[derive(Clone, Debug)]
 pub struct RecallIn {
     pub prompt: Option<Value>,
     pub session_key: Option<Value>,
-    /// Soft budget for setup and query embedding, in integer milliseconds.
-    /// Kept raw so explicit nulls and invalid types cannot bypass validation.
-    pub semantic_budget_ms: Option<Value>,
 
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
     pub abstain: bool,
-    /// Return each packed memory's id and content with the result.
     pub with_memories: bool,
-    /// The caller's repository or directory; its memories rank first on a tie.
     pub workspace: Option<String>,
 }
 
@@ -42,7 +37,6 @@ impl RecallIn {
         Self {
             prompt: Some(Value::String(prompt.to_owned())),
             session_key: None,
-            semantic_budget_ms: None,
 
             overrides: RecallOverrides::default(),
             as_of: None,
@@ -59,10 +53,7 @@ pub struct RecallOut {
     pub settings: ResolvedSettings,
     pub trace: bool,
     pub stages: Stages,
-    /// The packed memories as `(id, content)`, in packed order, when asked.
     pub memories: Option<Vec<(String, String)>>,
-    /// The best vector similarity (none when the vector stage gave no
-    /// evidence) and the floor, when a prompt-time recall returned no context.
     pub abstained: Option<(Option<f64>, f64)>,
 }
 
@@ -86,12 +77,12 @@ impl RecallOut {
                 .collect();
             fields.insert("memories".to_owned(), Value::Array(items));
         }
-        if let (Some((similarity, floor)), Value::Object(fields)) = (self.abstained, &mut out) {
+        if let (Some((score, floor)), Value::Object(fields)) = (self.abstained, &mut out) {
             fields.insert(
                 "abstained".to_owned(),
                 Value::Object(
                     vec![
-                        ("similarity".to_owned(), similarity.map_or(Value::Null, num)),
+                        ("score".to_owned(), score.map_or(Value::Null, num)),
                         ("floor".to_owned(), num(floor)),
                     ]
                     .into_iter()
@@ -111,28 +102,12 @@ impl RecallOut {
     }
 }
 
-/// Memory-style recall for a prompt: one engine ranking call, packed into
-/// context, recorded as served.
 pub async fn recall<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
     p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<RecallOut, Fault> {
     let namespace = p.graph().as_str();
-    let semantic_budget_ms = match req.semantic_budget_ms.as_ref() {
-        None => None,
-        Some(Value::Number(n))
-            if n.as_f64()
-                .is_some_and(|ms| ms.fract() == 0.0 && (1.0..=30_000.0).contains(&ms)) =>
-        {
-            Some(n.as_u64().unwrap_or(1))
-        }
-        Some(_) => {
-            return Err(Fault::bad_request(
-                "semanticBudgetMs must be an integer from 1 to 30000",
-            ));
-        }
-    };
     let missing = Value::Null;
     require_text("prompt", req.prompt.as_ref().unwrap_or(&missing))?;
     if let Some(key) = &req.session_key {
@@ -164,7 +139,7 @@ pub async fn recall<S: StorageLike + 'static>(
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
     let RankOut {
-        mut ranking,
+        ranking,
         proj,
         mut laps,
     } = svc
@@ -173,7 +148,6 @@ pub async fn recall<S: StorageLike + 'static>(
             &RankIn {
                 prompt: prompt.clone(),
                 as_of_ms,
-                semantic_budget_ms,
                 width: seed_width(limit, rreq.budget_tokens),
                 depth: mmr_depth(limit, rreq.budget_tokens),
                 include_derived: rreq.include_derived,
@@ -182,18 +156,7 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
-    let floor = (req.abstain && svc.embeddings().is_some()).then_some(PROMPT_MIN_SIMILARITY);
-    if let Some(f) = floor {
-        let near: std::collections::HashSet<String> = ranking
-            .vector
-            .iter()
-            .filter(|h| h.score >= f)
-            .map(|h| h.id.clone())
-            .collect();
-        ranking
-            .picked
-            .retain(|r| r.file.frontmatter.id().is_some_and(|id| near.contains(id)));
-    }
+    let floor = req.abstain.then_some(PROMPT_MIN_BM25);
     let sources = if req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
             .ranked
