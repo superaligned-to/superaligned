@@ -74,8 +74,8 @@ fn the_recorded_tilde_and_host_cases_hold() {
     }
     assert_eq!(
         home_config_path(FIXTURE_HOME),
-        format!("{FIXTURE_HOME}/.bfm/bfm.toml"),
-        "the home config path names bfm.toml under ~/.bfm"
+        format!("{FIXTURE_HOME}/.superaligned/bfm.toml"),
+        "the home config path names bfm.toml under ~/.superaligned"
     );
 }
 

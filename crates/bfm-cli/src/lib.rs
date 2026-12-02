@@ -14,6 +14,7 @@ pub mod platform;
 pub mod private_file;
 pub mod result;
 pub mod sys;
+pub mod tui;
 
 use std::io::Write as _;
 

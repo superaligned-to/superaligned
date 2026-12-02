@@ -738,7 +738,7 @@ mod tests {
         assert!(std::fs::create_dir_all(&dir).is_ok());
         let cwd = dir.to_string_lossy().into_owned();
         let found = |a: &[String]| read_config_path(a, &cwd, "/no-home").unwrap_or_default();
-        assert_eq!(found(&[]), "/no-home/.bfm/bfm.toml");
+        assert_eq!(found(&[]), "/no-home/.superaligned/bfm.toml");
         assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
         assert_eq!(found(&[]), "bfm.toml");
         let _ = std::fs::remove_dir_all(&dir);

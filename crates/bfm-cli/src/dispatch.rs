@@ -10,7 +10,7 @@ pub fn usage() -> Vec<String> {
     [
         "usage: superaligned <command> [options]",
         "",
-        "  init                  provision local PostgreSQL 18 and write ~/.bfm/bfm.toml (--path, --force, --docker, --database-url)",
+        "  init                  interactive setup wizard (PG18, background service, agents; --yes for defaults)",
         "  serve                 run the server in the foreground",
         "  service <action>      manage launchd/systemd agent (install|uninstall|restart|status)",
         "  connect <harness>     register the Superaligned MCP server with an agent harness",
@@ -19,7 +19,7 @@ pub fn usage() -> Vec<String> {
         "  recall <prompt>       recall relevant memories for a prompt (--json, --trace)",
         "  graph <action>        apply, search, query, traverse, and read a graph (`graph --help`)",
         "",
-        "  --config <path>       config file (default ./bfm.toml, ~/.bfm/bfm.toml)",
+        "  --config <path>       config file (default ./bfm.toml, ~/.superaligned/bfm.toml)",
         "  --version             print superaligned version",
     ]
     .iter()

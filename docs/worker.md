@@ -16,7 +16,7 @@ harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm
 bfm-worker
 ```
 
-It reads `~/.bfm/worker.toml`, binds ACLP on `127.0.0.1:<aclp_port>`, replays the spool, and runs until SIGTERM or Ctrl-C. Run it in the foreground or under your own service manager. A systemd user unit:
+It reads `~/.superaligned/worker.toml`, binds ACLP on `127.0.0.1:<aclp_port>`, replays the spool, and runs until SIGTERM or Ctrl-C. Run it in the foreground or under your own service manager. A systemd user unit:
 
 ```ini
 # ~/.config/systemd/user/bfm-worker.service
@@ -62,11 +62,11 @@ Each file is split on paragraphs into chunks of up to 4000 characters. The agent
 ## Configuration
 
 ```toml
-# ~/.bfm/worker.toml
+# ~/.superaligned/worker.toml
 server_url = "http://127.0.0.1:8787"
 token = "..."                    # when the engine runs with auth_mode = "tokens"
 aclp_port = 8788
-state_dir = "~/.bfm/worker"
+state_dir = "~/.superaligned/worker"
 idle_flush_ms = 30000
 
 provider = "claude-code"         # passthrough, openai, claude-code, codex, opencode
@@ -79,19 +79,19 @@ harness_bin = "/opt/bin/claude"              # optional harness CLI path
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
-| Key             | Default                 | Flag / environment                    |
-| --------------- | ----------------------- | ------------------------------------- |
-| `server_url`    | `http://127.0.0.1:8787` | `--server-url`, `BFM_SERVER_URL`      |
-| `token`         | none                    | `--token`, `BFM_WORKER_TOKEN`         |
-| `aclp_port`     | `8788`                  | `--aclp-port`                         |
-| `state_dir`     | `~/.bfm/worker`         | `--state-dir`, `BFM_WORKER_STATE_DIR` |
-| `idle_flush_ms` | `30000`                 | `--idle-flush-ms`                     |
-| `provider`      | `passthrough`           | `--provider`, `BFM_WORKER_PROVIDER`   |
-| `llm_model`     | none                    | `--llm-model`, `BFM_LLM_MODEL`        |
-| `llm_base_url`  | none                    | `--llm-base-url`, `BFM_LLM_BASE_URL`  |
-| `llm_api_key`   | none                    | `--llm-api-key`, `BFM_LLM_API_KEY`    |
-| `harness_bin`   | the CLI on `PATH`       | `--harness-bin`, `BFM_HARNESS_BIN`    |
-| `[graphs.<g>]`  | none                    | `--graph-instructions <g>=<text>`     |
+| Key             | Default                  | Flag / environment                    |
+| --------------- | ------------------------ | ------------------------------------- |
+| `server_url`    | `http://127.0.0.1:8787`  | `--server-url`, `BFM_SERVER_URL`      |
+| `token`         | none                     | `--token`, `BFM_WORKER_TOKEN`         |
+| `aclp_port`     | `8788`                   | `--aclp-port`                         |
+| `state_dir`     | `~/.superaligned/worker` | `--state-dir`, `BFM_WORKER_STATE_DIR` |
+| `idle_flush_ms` | `30000`                  | `--idle-flush-ms`                     |
+| `provider`      | `passthrough`            | `--provider`, `BFM_WORKER_PROVIDER`   |
+| `llm_model`     | none                     | `--llm-model`, `BFM_LLM_MODEL`        |
+| `llm_base_url`  | none                     | `--llm-base-url`, `BFM_LLM_BASE_URL`  |
+| `llm_api_key`   | none                     | `--llm-api-key`, `BFM_LLM_API_KEY`    |
+| `harness_bin`   | the CLI on `PATH`        | `--harness-bin`, `BFM_HARNESS_BIN`    |
+| `[graphs.<g>]`  | none                     | `--graph-instructions <g>=<text>`     |
 
 Flags override the environment, which overrides the file. An unknown key in the file is an error. Session turns go to the `default` graph.
 

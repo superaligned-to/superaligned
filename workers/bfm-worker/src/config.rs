@@ -6,10 +6,10 @@ use serde::Deserialize;
 
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 pub const DEFAULT_ACLP_PORT: u16 = 8788;
-pub const DEFAULT_STATE_DIR: &str = "~/.bfm/worker";
+pub const DEFAULT_STATE_DIR: &str = "~/.superaligned/worker";
 pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 pub const DEFAULT_GRAPH: &str = "default";
-pub const DEFAULT_CONFIG: &str = "~/.bfm/worker.toml";
+pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
 
 /// Agent harness CLIs that can run headless against the bfm MCP server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,12 +405,12 @@ pub fn usage() -> &'static str {
        bfm-worker install <HARNESS> [--dry-run]\n  \
        bfm-worker --check [OPTIONS]\n\n\
      OPTIONS:\n  \
-       --config <PATH>                  Worker TOML config file (env: BFM_WORKER_CONFIG, default: ~/.bfm/worker.toml)\n  \
+       --config <PATH>                  Worker TOML config file (env: BFM_WORKER_CONFIG, default: ~/.superaligned/worker.toml)\n  \
        --check                          Verify the provider reaches the bfm graph tools (read-only) and exit\n  \
        --server-url <URL>               BFM engine HTTP base URL (env: BFM_SERVER_URL, default: http://127.0.0.1:8787)\n  \
        --token <TOKEN>                  Bearer token for the engine (env: BFM_WORKER_TOKEN)\n  \
        --aclp-port <PORT>               ACLP listener on 127.0.0.1 (default: 8788)\n  \
-       --state-dir <DIR>                Session spool directory (env: BFM_WORKER_STATE_DIR, default: ~/.bfm/worker)\n  \
+       --state-dir <DIR>                Session spool directory (env: BFM_WORKER_STATE_DIR, default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --provider <NAME>                passthrough|openai|claude-code|codex|opencode (env: BFM_WORKER_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary (env: BFM_HARNESS_BIN)\n  \
@@ -615,7 +615,7 @@ instructions = "Extract incidents and affected services."
             panic!("expected Run");
         };
         assert_eq!(cfg.aclp_port, DEFAULT_ACLP_PORT);
-        assert_eq!(cfg.state_dir, PathBuf::from("/home/op/.bfm/worker"));
+        assert_eq!(cfg.state_dir, PathBuf::from("/home/op/.superaligned/worker"));
         assert_eq!(cfg.idle_flush, Duration::from_millis(DEFAULT_IDLE_FLUSH_MS));
 
         let args: Vec<String> = ["import", "--graph", "ops", "a.md", "-"]

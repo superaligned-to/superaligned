@@ -3,22 +3,22 @@
 ## Cheatsheet
 
 ```toml
-# ~/.bfm/bfm.toml
+# ~/.superaligned/bfm.toml
 database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # superaligned init writes it
 listen_port = 8787
 ```
 
 ```bash
-superaligned init               # provisions local PostgreSQL 18, writes ~/.bfm/bfm.toml
+superaligned init               # interactive setup -> ~/.superaligned/bfm.toml
 superaligned serve              # run the engine
 superaligned doctor             # check config, storage, MCP registration
 ```
 
-Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.bfm/bfm.toml`), and `~/.bfm/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
+Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.superaligned/bfm.toml`), and `~/.superaligned/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the bridge reaches the server named in `~/.bfm/harness.toml`. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the bridge reaches the server named in `~/.superaligned/harness.toml`. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 
@@ -40,7 +40,7 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 
 Superaligned stores everything in the PostgreSQL database named by `database_url`, which is required. Plain PostgreSQL is all it needs; no extra extensions are required.
 
-Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.bfm/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
+Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superaligned/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
 
 | Key                    | Default | Meaning                                                                   |
 | ---------------------- | ------- | ------------------------------------------------------------------------- |

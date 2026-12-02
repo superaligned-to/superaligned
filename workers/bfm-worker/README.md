@@ -3,7 +3,7 @@
 Turns agent activity into graph writes. It is an ordinary client of the Superaligned HTTP API: the engine knows nothing about it, and nothing in `superaligned` starts, configures or checks it.
 
 - **ACLP server.** Agent harnesses send their lifecycle events to the worker on `127.0.0.1:8788/aclp`. A submitted prompt is answered with recalled context (`POST /v1/recalls` with `abstain`); prompts, model replies, mutating tool summaries and workspace changes go into the session buffer.
-- **Session buffer.** Each session's turns are held in memory and appended to `~/.bfm/worker/spool.jsonl`, so a crash or restart loses nothing. A session is extracted when it ends or after `idle_flush_ms` of quiet, then removed from the spool.
+- **Session buffer.** Each session's turns are held in memory and appended to `~/.superaligned/worker/spool.jsonl`, so a crash or restart loses nothing. A session is extracted when it ends or after `idle_flush_ms` of quiet, then removed from the spool.
 - **Extraction.** An agent reads the session transcript and works the graph through the engine's MCP tools (`<server_url>/mcp`, limited to ontology, search, query, read and `graph_apply`). The agent is an OpenAI-compatible model driven by the worker's own tool loop, or a harness CLI (`claude-code`, `codex`, `opencode`) given the bfm MCP server. `passthrough` uses no model and writes each turn as a memory.
 - **Documents.** `bfm-worker import` chunks files and gives each chunk to the agent.
 
@@ -16,7 +16,7 @@ bfm-worker --check                        # the agent must call graph_ontology_g
 bfm-worker import --graph ops notes.md    # import documents, or - for stdin
 ```
 
-Configuration lives in `~/.bfm/worker.toml` (override with `--config` or `BFM_WORKER_CONFIG`); see [docs/worker.md](../../docs/worker.md).
+Configuration lives in `~/.superaligned/worker.toml` (override with `--config` or `BFM_WORKER_CONFIG`); see [docs/worker.md](../../docs/worker.md).
 
 ## In-process
 

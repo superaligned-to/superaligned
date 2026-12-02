@@ -326,10 +326,13 @@ mod tests {
 
     #[test]
     fn the_socket_falls_back_to_tmp_when_the_home_path_is_too_long() {
-        let short = Path::new("/Users/me/.bfm/postgres/run");
+        let short = Path::new("/Users/me/.superaligned/postgres/run");
         let tmp = Path::new("/var/folders/ab/cdefgh/T");
         assert_eq!(socket_dir(short, tmp, 501), short);
-        let long = PathBuf::from(format!("/Users/{}/.bfm/postgres/run", "x".repeat(70)));
+        let long = PathBuf::from(format!(
+            "/Users/{}/.superaligned/postgres/run",
+            "x".repeat(70)
+        ));
         assert!(socket_len(&long) > SOCKET_MAX);
         let fallback = socket_dir(&long, tmp, 501);
         assert_eq!(fallback.parent(), Some(tmp));
@@ -341,7 +344,10 @@ mod tests {
             name.starts_with("memory-501-") && name.len() == 19,
             "{name}"
         );
-        let other = PathBuf::from(format!("/Users/{}/.bfm/postgres/run", "y".repeat(70)));
+        let other = PathBuf::from(format!(
+            "/Users/{}/.superaligned/postgres/run",
+            "y".repeat(70)
+        ));
         assert_ne!(socket_dir(&other, tmp, 501), fallback);
         let long_tmp = PathBuf::from(format!("/var/{}", "t".repeat(100)));
         assert_eq!(
@@ -360,10 +366,10 @@ mod tests {
     fn the_dsn_names_the_socket_directory_and_no_tcp() {
         assert_eq!(
             dsn(
-                &Addr::Socket(PathBuf::from("/Users/me/.bfm/postgres/run")),
+                &Addr::Socket(PathBuf::from("/Users/me/.superaligned/postgres/run")),
                 &NEW
             ),
-            "postgresql:///bfm?user=bfm&host=%2FUsers%2Fme%2F.bfm%2Fpostgres%2Frun&port=5432&sslmode=disable"
+            "postgresql:///bfm?user=bfm&host=%2FUsers%2Fme%2F.superaligned%2Fpostgres%2Frun&port=5432&sslmode=disable"
         );
         let body = conf_body(&Addr::Socket(PathBuf::from("/tmp/it's")));
         assert!(body.contains("listen_addresses = ''"));

@@ -169,8 +169,8 @@ mod tests {
             &sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        let settings =
-            std::fs::read_to_string(format!("{}/.bfm/harness.toml", sys.home)).unwrap_or_default();
+        let settings = std::fs::read_to_string(format!("{}/.superaligned/harness.toml", sys.home))
+            .unwrap_or_default();
         assert!(
             settings.contains("url = \"http://127.0.0.1:8787\""),
             "{settings}"
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         assert!(!r.out.join("\n").contains(secret));
         assert!(!r.err.join("\n").contains(secret));
-        let settings_path = format!("{}/.bfm/harness.toml", sys.home);
+        let settings_path = format!("{}/.superaligned/harness.toml", sys.home);
         #[cfg(unix)]
         assert_eq!(
             crate::platform::mode(Path::new(&settings_path)),
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
         assert!(text.contains(".claude.json"), "{text}");
-        assert!(!Path::new(&format!("{}/.bfm/harness.toml", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

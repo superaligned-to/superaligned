@@ -81,7 +81,7 @@ git clone git@github.com:superaligned-to/superaligned.git && cd superaligned
 cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"
 
-superaligned init    # local PostgreSQL 18, writes ~/.bfm/bfm.toml
+superaligned init    # interactive setup (PG18, background service, agents) -> ~/.superaligned/bfm.toml
 superaligned serve   # engine on that PostgreSQL, no LLM required
 
 superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'

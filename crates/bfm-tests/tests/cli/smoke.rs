@@ -165,7 +165,7 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
         assert!(!joined(&r.err).contains(secret));
     }
 
-    let harness = ws.home.path().join(".bfm").join("harness.toml");
+    let harness = ws.home.path().join(".superaligned").join("harness.toml");
     let mode = std::fs::metadata(&harness)
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions()
@@ -277,7 +277,7 @@ fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
 async fn help_and_usage_leave_the_home_untouched() {
     let home = temp_dir("cli-help-home-");
     let cwd = temp_dir("cli-help-cwd-");
-    let dir = home.path().join(".bfm");
+    let dir = home.path().join(".superaligned");
     let _ = std::fs::create_dir_all(&dir);
     let cfg = dir.join("bfm.toml");
     let _ = std::fs::write(&cfg, "");
@@ -322,7 +322,7 @@ async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult
 async fn the_bfm_env_name_is_read() {
     let home = temp_dir("cli-names-home-");
     let cwd = temp_dir("cli-names-cwd-");
-    let new = home.path().join(".bfm");
+    let new = home.path().join(".superaligned");
     write_cfg(&new.join("bfm.toml"));
     let out = exports(home.path(), cwd.path(), &[("BFM_LOG_LEVEL", "verbose")]).await;
     assert_eq!(out.exit_code, 1);

@@ -18,26 +18,32 @@ fn mode(p: &Path) -> u32 {
 
 #[test]
 fn binaries_are_shared_and_each_data_dir_gets_its_own_cluster() {
-    let a = Layout::at("/Users/me", "/Users/me/.bfm/data");
+    let a = Layout::at("/Users/me", "/Users/me/.superaligned/data");
     let b = Layout::at("/Users/me", "/srv/bench/store");
     assert_eq!(a, Layout::local("/Users/me"));
-    assert_eq!(a.root, Path::new("/Users/me/.bfm/postgres"));
+    assert_eq!(a.root, Path::new("/Users/me/.superaligned/postgres"));
     assert_eq!(a.root, b.root);
     assert_eq!(
         a.dist("18.6.1", "aarch64-apple-darwin"),
-        Path::new("/Users/me/.bfm/postgres/dist/18.6.1-aarch64-apple-darwin")
+        Path::new("/Users/me/.superaligned/postgres/dist/18.6.1-aarch64-apple-darwin")
     );
     assert_eq!(a.dist("18.6.1", "t"), b.dist("18.6.1", "t"));
     assert_eq!(
         a.install_file(),
-        Path::new("/Users/me/.bfm/postgres/install.json")
+        Path::new("/Users/me/.superaligned/postgres/install.json")
     );
     assert_eq!(a.install_file(), b.install_file());
-    assert_eq!(a.data(), Path::new("/Users/me/.bfm/data/postgres/data"));
-    assert_eq!(a.run(), Path::new("/Users/me/.bfm/data/postgres/run"));
+    assert_eq!(
+        a.data(),
+        Path::new("/Users/me/.superaligned/data/postgres/data")
+    );
+    assert_eq!(
+        a.run(),
+        Path::new("/Users/me/.superaligned/data/postgres/run")
+    );
     assert_eq!(
         a.log(),
-        Path::new("/Users/me/.bfm/data/postgres/postgres.log")
+        Path::new("/Users/me/.superaligned/data/postgres/postgres.log")
     );
     assert_eq!(b.data(), Path::new("/srv/bench/store/postgres/data"));
     assert_eq!(b.run(), Path::new("/srv/bench/store/postgres/run"));

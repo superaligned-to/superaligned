@@ -234,11 +234,11 @@ fn help(tool: &Value) -> Vec<String> {
     ));
     out.push(row(
         "--url <base>",
-        "server address (default: BFM_URL, ~/.bfm/harness.toml, bfm.toml, then http://127.0.0.1:8787)",
+        "server address (default: BFM_URL, ~/.superaligned/harness.toml, bfm.toml, then http://127.0.0.1:8787)",
     ));
     out.push(row(
         "--token <token>",
-        "bearer token (default: BFM_TOKEN, ~/.bfm/harness.toml)",
+        "bearer token (default: BFM_TOKEN, ~/.superaligned/harness.toml)",
     ));
     out.push(String::new());
     out.push(

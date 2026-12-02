@@ -44,7 +44,7 @@ pub fn home_dir(env: &Env) -> Option<String> {
 
 #[must_use]
 pub fn state_dir(home: &str) -> String {
-    format!("{}/.bfm", home.trim_end_matches('/'))
+    format!("{}/.superaligned", home.trim_end_matches('/'))
 }
 
 #[must_use]
@@ -66,9 +66,9 @@ mod tests {
     }
 
     #[test]
-    fn the_state_dir_and_config_live_under_dot_bfm() {
-        assert_eq!(state_dir("/h"), "/h/.bfm");
-        assert_eq!(state_dir("/h/"), "/h/.bfm");
-        assert_eq!(home_config("/h/"), "/h/.bfm/bfm.toml");
+    fn the_state_dir_and_config_live_under_dot_superaligned() {
+        assert_eq!(state_dir("/h"), "/h/.superaligned");
+        assert_eq!(state_dir("/h/"), "/h/.superaligned");
+        assert_eq!(home_config("/h/"), "/h/.superaligned/bfm.toml");
     }
 }

@@ -12,7 +12,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 const USAGE: &str =
-    "usage: superaligned init [--path <file>] [--force] [--docker] [--database-url <url>]";
+    "usage: superaligned init [--yes] [--path <file>] [--force] [--docker] [--database-url <url>]";
 
 const CONTAINER: &str = "bfm-postgres";
 const IMAGE: &str =
@@ -74,7 +74,7 @@ async fn ready() -> bool {
     false
 }
 
-async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
+pub(crate) async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let pw_path = Path::new(&state_dir(home)).join(PASSWORD_FILE);
     let inspect = docker(&["inspect", "--type", "container", CONTAINER], None)
         .await
@@ -148,7 +148,11 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
+pub(crate) fn render_config(url: &str) -> String {
+    format!("{DEFAULT_CONFIG}database_url = {}\n", toml_str(url))
+}
+
+pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let layout = crate::pg::Layout::local(home);
     let msgs = crate::pg::run_install(&layout).await?;
     out.extend(msgs);
@@ -162,14 +166,25 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(vec![USAGE.to_owned()]);
     }
+    let normalized: Vec<String> = argv
+        .iter()
+        .map(|a| {
+            if a == "-y" {
+                "--yes".to_owned()
+            } else {
+                a.clone()
+            }
+        })
+        .collect();
     let parsed = match parse_long(
-        argv,
+        &normalized,
         &["--path", "--database-url"],
-        &["--force", "--docker"],
+        &["--force", "--docker", "--yes"],
     ) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
     };
+    let yes = parsed.iter().any(|(k, _)| k == "--yes");
     let force = parsed.iter().any(|(k, _)| k == "--force");
     let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
     let path = last_of(&parsed, "--path").map(str::to_owned);
@@ -182,11 +197,15 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
     }
     let target = match path {
         Some(p) => p,
-        None => match read_config_path(argv, &sys.cwd, &sys.home) {
+        None => match read_config_path(&normalized, &sys.cwd, &sys.home) {
             Ok(p) => p,
             Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
         },
     };
+    let _ = yes;
+    if normalized.is_empty() && crate::tui::is_interactive(&sys.env) {
+        return crate::commands::init_wizard::run_interactive(&target, sys).await;
+    }
 
     let target_path = Path::new(&target);
     if target_path.exists() && !force {

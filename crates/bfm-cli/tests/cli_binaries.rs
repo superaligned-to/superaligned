@@ -192,7 +192,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_seven_harn
         assert_single_superaligned_entry(h, &raw);
     }
 
-    let settings_path = t.home().join(".bfm").join("harness.toml");
+    let settings_path = t.home().join(".superaligned").join("harness.toml");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

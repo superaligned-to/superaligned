@@ -1,6 +1,6 @@
 # Agents and MCP
 
-`superaligned connect <target>` registers Superaligned as an MCP server (`superaligned`, while also recognizing legacy `bfm` and `memory` entries without creating duplicates) for `claude-code`, `claude-desktop`, `openclaw` (`mcp.servers.superaligned` in `~/.openclaw/openclaw.json`), `codex` (`[mcp_servers.superaligned]` in `~/.codex/config.toml`), `cursor`, `opencode` (`mcp.servers.superaligned` in `~/.config/opencode/opencode.json`), or `gemini-cli`, and writes the server URL (and optional `--token`) to `~/.bfm/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients launch the stdio bridge:
+`superaligned connect <target>` registers Superaligned as an MCP server (`superaligned`, while also recognizing legacy `bfm` and `memory` entries without creating duplicates) for `claude-code`, `claude-desktop`, `openclaw` (`mcp.servers.superaligned` in `~/.openclaw/openclaw.json`), `codex` (`[mcp_servers.superaligned]` in `~/.codex/config.toml`), `cursor`, `opencode` (`mcp.servers.superaligned` in `~/.config/opencode/opencode.json`), or `gemini-cli`, and writes the server URL (and optional `--token`) to `~/.superaligned/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients launch the stdio bridge:
 
 ```json
 {
@@ -35,7 +35,7 @@ superaligned graph apply --help                               # its arguments
 
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `--graph` defaults to `default`.
 - Array and object values take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`. `--input` passes every argument as one JSON object.
-- The server comes from `--url`, then `BFM_URL` or `~/.bfm/harness.toml`, then `bfm.toml`, then `http://127.0.0.1:8787`; the token from `--token`, `BFM_TOKEN`, or `harness.toml`.
+- The server comes from `--url`, then `BFM_URL` or `~/.superaligned/harness.toml`, then `bfm.toml`, then `http://127.0.0.1:8787`; the token from `--token`, `BFM_TOKEN`, or `harness.toml`.
 - A failed call prints the tool's error and exits 1.
 
 `--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical seeds, what was dropped and why, and the final ranking.

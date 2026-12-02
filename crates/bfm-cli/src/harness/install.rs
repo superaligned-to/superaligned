@@ -853,7 +853,7 @@ mod tests {
             assert!(res.written.iter().any(|p| p.ends_with("harness.toml")));
             #[cfg(unix)]
             assert_eq!(
-                crate::platform::mode(Path::new(&format!("{}/.bfm/harness.toml", h.s()))),
+                crate::platform::mode(Path::new(&format!("{}/.superaligned/harness.toml", h.s()))),
                 Some(0o600)
             );
         }

@@ -657,7 +657,7 @@ async fn mcp_bridge_carries_token_and_respects_scopes_end_to_end() {
     .await;
 
     let home = temp_dir("mcp-bridge-home-");
-    let state_dir = home.path().join(".bfm");
+    let state_dir = home.path().join(".superaligned");
     std::fs::create_dir_all(&state_dir).unwrap_or_else(|e| panic!("{e}"));
     let harness_toml =
         format!("version = 2\nurl = \"http://127.0.0.1:{port}\"\ntoken = \"{ALPHA_RW_TOK}\"\n");

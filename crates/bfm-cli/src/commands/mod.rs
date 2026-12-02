@@ -1,5 +1,6 @@
 pub mod doctor;
 pub mod init;
+pub mod init_wizard;
 pub mod install;
 pub mod serve;
 pub mod service;

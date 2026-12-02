@@ -15,7 +15,7 @@ superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. `superaligned init` provisions a local PostgreSQL 18 binary and cluster under `~/.bfm/` (Docker-free) and writes its socket URL into `bfm.toml` as `database_url`; `superaligned serve` starts it and stops it cleanly on exit. To run PostgreSQL in Docker instead, pass `superaligned init --docker` (container `bfm-postgres`, image `postgres:18-alpine`, volume `bfm-pg`, port `127.0.0.1:54329`, password in `~/.bfm/postgres.password`). For an external PostgreSQL 18 server, pass `superaligned init --database-url <url>` or set `database_url` yourself. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Pass `--yes` (or set `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup, `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 
