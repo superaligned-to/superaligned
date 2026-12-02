@@ -1070,9 +1070,9 @@ dependencies = [
 
 [[package]]
 name = "rprompts"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d602f5e3996114952cdac8812f1e62b7f829eff6074c1d7faf7f956ee344c9b4"
+checksum = "420217521cd26596870bd9f2f689f039bcca0622f39ee8db22b28d897161804f"
 
 [[package]]
 name = "rustls"
