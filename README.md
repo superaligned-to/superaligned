@@ -78,7 +78,7 @@ The injected lines are real output from a generated team store. The replies are 
 
 ```bash
 git clone git@github.com:superaligned-to/superaligned.git && cd superaligned
-cargo build --release --locked -p bfm-cli
+cargo build --release --locked -p superaligned-cli
 export PATH="$PWD/target/release:$PATH"
 
 superaligned init    # interactive setup (PG18, background service, agents) -> ~/.superaligned/bfm.toml

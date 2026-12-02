@@ -688,7 +688,7 @@ async fn mcp_bridge_carries_token_and_respects_scopes_end_to_end() {
 
     let out = SharedBuf::default();
     let mut err = Vec::new();
-    let code = bfm_cli::mcp_bridge::run(
+    let code = superaligned_cli::mcp_bridge::run(
         stdin_lines.as_bytes(),
         out.clone(),
         &mut err,
@@ -720,7 +720,7 @@ async fn mcp_bridge_carries_token_and_respects_scopes_end_to_end() {
         json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {}}).to_string() + "\n";
     let bad_out = SharedBuf::default();
     let mut bad_err = Vec::new();
-    let bad_code = bfm_cli::mcp_bridge::run(
+    let bad_code = superaligned_cli::mcp_bridge::run(
         probe.as_bytes(),
         bad_out.clone(),
         &mut bad_err,

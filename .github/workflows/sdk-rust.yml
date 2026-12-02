@@ -100,7 +100,7 @@ jobs:
           key: sdk-bfm-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build the server once
-        run: cargo build --locked -p bfm-cli --bin superaligned
+        run: cargo build --locked -p superaligned-cli --bin superaligned
 
       - name: Run the live lane
         working-directory: sdks/rust

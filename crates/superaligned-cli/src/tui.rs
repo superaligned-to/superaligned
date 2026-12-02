@@ -109,6 +109,17 @@ impl Palette {
     }
 }
 
+#[cfg(unix)]
+fn open_tty() -> io::Result<std::fs::File> {
+    std::fs::File::open("/dev/tty").or_else(|err| {
+        if io::stdin().is_terminal() {
+            std::fs::File::open("/dev/fd/0")
+        } else {
+            Err(err)
+        }
+    })
+}
+
 pub fn is_interactive(env: &bfm_engine::core::compat::Env) -> bool {
     if !io::stdout().is_terminal() {
         return false;
@@ -124,7 +135,7 @@ pub fn is_interactive(env: &bfm_engine::core::compat::Env) -> bool {
     }
     #[cfg(unix)]
     {
-        std::fs::File::open("/dev/tty").is_ok()
+        open_tty().is_ok()
     }
     #[cfg(not(unix))]
     {
@@ -624,7 +635,7 @@ pub struct RawTerminal {
 #[cfg(unix)]
 impl RawTerminal {
     pub fn enter() -> Result<Self, PromptError> {
-        let tty = std::fs::File::open("/dev/tty").map_err(|e| PromptError::Io(e.to_string()))?;
+        let tty = open_tty().map_err(|e| PromptError::Io(e.to_string()))?;
         let tty_save = tty
             .try_clone()
             .map_err(|e| PromptError::Io(e.to_string()))?;

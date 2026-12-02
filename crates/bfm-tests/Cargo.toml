@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 # The lanes exercise the shipped crates.
 bfm-engine = { workspace = true }
-bfm-cli = { workspace = true }
+superaligned-cli = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }

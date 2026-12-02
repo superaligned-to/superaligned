@@ -19,7 +19,7 @@ if [ "$live" = 1 ]; then
   else
     bin="../../target/debug/bfm"
   fi
-  [ -x "$bin" ] || { echo "no superaligned binary at $bin: run cargo build -p bfm-cli --bin superaligned or set BFM_LIVE_BIN" >&2; exit 1; }
+  [ -x "$bin" ] || { echo "no superaligned binary at $bin: run cargo build -p superaligned-cli --bin superaligned or set BFM_LIVE_BIN" >&2; exit 1; }
   export BFM_LIVE_BIN="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
   [ -n "${BFM_LIVE_DATABASE_URL:-}" ] || { echo "set BFM_LIVE_DATABASE_URL to a PostgreSQL database for the live lane" >&2; exit 1; }
 fi

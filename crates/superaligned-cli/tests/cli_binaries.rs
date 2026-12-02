@@ -2,10 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bfm_cli::harness::HARNESS_IDS;
-use bfm_cli::harness::plan::mcp_config_path_in;
 use bfm_engine::core::compat::env_of;
 use serde_json::Value;
+use superaligned_cli::harness::HARNESS_IDS;
+use superaligned_cli::harness::plan::mcp_config_path_in;
 
 struct TempHome {
     root: PathBuf,

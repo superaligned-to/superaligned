@@ -2,8 +2,8 @@
 #
 # One workspace at the repository root, beside `apps/` (pnpm's workspace glob
 # `apps/*` never sees `crates/`). Three unpublished crates: `bfm-engine` (the
-# embeddable runtime: core, store, service, memory, server, pg), `bfm-cli`
-# (the `bfm` and `bfm-server` binaries) and `bfm-tests`. One lockfile, one
+# embeddable runtime: core, store, service, memory, server, pg), `superaligned-cli`
+# (the `superaligned`, `bfm`, and `bfm-server` binaries) and `bfm-tests`. One lockfile, one
 # `target/`, one toolchain pin.
 #
 # The dependency table below is the single place versions live. Each entry
@@ -15,7 +15,7 @@
 resolver = "3"
 members = [
   "crates/bfm-engine",
-  "crates/bfm-cli",
+  "crates/superaligned-cli",
   "crates/bfm-tests",
 ]
 
@@ -46,7 +46,7 @@ expect_used = "warn"
 # version so it is not a wildcard requirement (cargo-deny), and
 # the dependency direction stays in one place.
 bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
-bfm-cli = { path = "crates/bfm-cli", version = "0.2.0" }
+superaligned-cli = { path = "crates/superaligned-cli", version = "0.2.0" }
 # Async runtime: net, time, signal, process (docker, pg_dump, daemon, graceful
 # shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [

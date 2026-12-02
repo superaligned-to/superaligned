@@ -121,7 +121,7 @@ export const MAX_BUILD_SCRIPT_CRATES = 36;
 // Lowered to 15 (2026-11-30) when `aclp` went.
 export const MAX_PROC_MACRO_CRATES = 15;
 
-export const SHIPPED_CRATES = ["bfm-engine", "bfm-cli"];
+export const SHIPPED_CRATES = ["bfm-engine", "superaligned-cli"];
 
 export const PUBLISHABLE_CRATES = [];
 

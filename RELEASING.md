@@ -32,6 +32,6 @@ tag prefix: `sdk-rs-v`, `sdk-ts-v` or `sdk-py-v`.
 
 ## Internal crates
 
-`bfm-engine`, `bfm-cli` and `bfm-tests` set `publish = false` and keep the
+`bfm-engine`, `superaligned-cli` and `bfm-tests` set `publish = false` and keep the
 workspace version.
 They are never published.

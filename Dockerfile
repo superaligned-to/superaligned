@@ -9,7 +9,7 @@ COPY crates crates
 COPY docs/openapi.json docs/openapi.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p bfm-cli --bin bfm-server \
+    cargo build --release --locked -p superaligned-cli --bin bfm-server \
     && install -D target/release/bfm-server /out/bfm-server
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

@@ -1,5 +1,5 @@
 [package]
-name = "bfm-cli"
+name = "superaligned-cli"
 description = "The `superaligned` (`bfm` compat alias) and `bfm-server` binaries: setup, service lifecycle, MCP harness install, doctor, and MCP stdio bridge."
 version.workspace = true
 publish = false

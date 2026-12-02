@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bfm_cli::dispatch::main_fn;
-use bfm_cli::result::CommandResult;
-use bfm_cli::sys::Sys;
 use bfm_engine::core::compat::Env;
 use bfm_tests::{TempDir, temp_dir};
+use superaligned_cli::dispatch::main_fn;
+use superaligned_cli::result::CommandResult;
+use superaligned_cli::sys::Sys;
 #[cfg(unix)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 #[cfg(unix)]
@@ -70,7 +70,7 @@ fn workspace_with_port(port: u16) -> Ws {
     if let Err(e) = std::fs::write(&file, raw) {
         panic!("{e}");
     }
-    if let Err(e) = bfm_cli::platform::set_mode(&file, 0o600) {
+    if let Err(e) = superaligned_cli::platform::set_mode(&file, 0o600) {
         panic!("{e}");
     }
     Ws { dir, home }
@@ -132,7 +132,7 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     let cwd = temp_dir("cli-install-cwd-");
     let secret = "mn_smoke_secret_9876";
 
-    let openclaw_path = PathBuf::from(bfm_cli::harness::mcp_config_path_in(
+    let openclaw_path = PathBuf::from(superaligned_cli::harness::mcp_config_path_in(
         "openclaw",
         ws.home.path().to_string_lossy().as_ref(),
         &Env::new(),
@@ -205,14 +205,14 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     let doc = cli(&["doctor"], ws.home.path(), cwd.path()).await;
     assert_eq!(doc.exit_code, 0, "{:?}", doc.err);
     let doc_out = joined(&doc.out);
-    for h in bfm_cli::harness::HARNESS_IDS {
+    for h in superaligned_cli::harness::HARNESS_IDS {
         assert!(
             doc_out.contains(&format!("mcp server ({h})")),
             "{h}: {doc_out}"
         );
     }
 
-    for h in bfm_cli::harness::HARNESS_IDS {
+    for h in superaligned_cli::harness::HARNESS_IDS {
         let cmd = if h == "cursor" {
             "uninstall"
         } else {
@@ -281,7 +281,7 @@ async fn help_and_usage_leave_the_home_untouched() {
     let _ = std::fs::create_dir_all(&dir);
     let cfg = dir.join("bfm.toml");
     let _ = std::fs::write(&cfg, "");
-    let _ = bfm_cli::platform::set_mode(&cfg, 0o600);
+    let _ = superaligned_cli::platform::set_mode(&cfg, 0o600);
     let before = snapshot(home.path());
     for a in [
         &["connect", "--help"][..],
@@ -307,7 +307,7 @@ fn write_cfg(file: &Path) {
         bfm_engine::store::testing::fresh_url()
     );
     let _ = std::fs::write(file, raw);
-    let _ = bfm_cli::platform::set_mode(file, 0o600);
+    let _ = superaligned_cli::platform::set_mode(file, 0o600);
 }
 
 async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult {
@@ -364,7 +364,7 @@ async fn serve_refuses_duplicate_daemon_and_missing_local_pg() {
     );
 
     let local_ws = workspace();
-    let dsn = bfm_cli::pg::Layout::local(&local_ws.home.path().to_string_lossy())
+    let dsn = superaligned_cli::pg::Layout::local(&local_ws.home.path().to_string_lossy())
         .expected_dsn()
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_default();
@@ -376,7 +376,7 @@ async fn serve_refuses_duplicate_daemon_and_missing_local_pg() {
             unused_port()
         ),
     );
-    let _ = bfm_cli::platform::set_mode(&local_cfg, 0o600);
+    let _ = superaligned_cli::platform::set_mode(&local_cfg, 0o600);
     let miss = local_ws
         .run(&["serve", "--config", &local_cfg.to_string_lossy()])
         .await;

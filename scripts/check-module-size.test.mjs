@@ -19,8 +19,8 @@ test("blank lines do not change either boundary", () => {
 
 test("largest module is reported", () => {
   const result = checkModuleSize([
-    { path: "crates/bfm-cli/src/a.rs", lines: 20 },
+    { path: "crates/superaligned-cli/src/a.rs", lines: 20 },
     { path: "scripts/a.mjs", lines: 4 },
   ]);
-  assert.deepEqual(result.largest, { path: "crates/bfm-cli/src/a.rs", lines: 20 });
+  assert.deepEqual(result.largest, { path: "crates/superaligned-cli/src/a.rs", lines: 20 });
 });

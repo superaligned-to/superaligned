@@ -4,7 +4,7 @@ Run `scripts/check` from `sdks/rust` before you commit. It runs formatting, Clip
 
 ## Live tests
 
-The live lane starts a real server on a schema of its own in a PostgreSQL database. Build the server binary once from the repository root with `cargo build -p bfm-cli --bin superaligned`, then point the lane at it and at a database:
+The live lane starts a real server on a schema of its own in a PostgreSQL database. Build the server binary once from the repository root with `cargo build -p superaligned-cli --bin superaligned`, then point the lane at it and at a database:
 
 ```sh
 BFM_LIVE_BIN="$PWD/../../target/debug/superaligned" BFM_LIVE_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bfm_test cargo test --test live -- --ignored
