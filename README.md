@@ -85,11 +85,12 @@ superaligned init    # local PostgreSQL 18, writes ~/.bfm/bfm.toml
 superaligned serve   # engine on that PostgreSQL, no LLM required
 
 superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
-superaligned recall "How do we ship Orbit?" --trace
-superaligned tools   # every recall and graph command, the same set MCP clients get
+superaligned recall "How do we ship Orbit?"
+superaligned recall "How do we ship Orbit?" --json
+superaligned graph --help   # every graph command, the same set MCP clients get
 ```
 
-Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned install <harness>` configures `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, and `gemini-cli`.
+Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned connect <harness>` configures `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, and `gemini-cli`.
 
 `install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
 

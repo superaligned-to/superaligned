@@ -6,7 +6,7 @@ use crate::sys::Sys;
 
 pub fn uninstall_usage() -> Vec<String> {
     vec![
-        format!("usage: superaligned uninstall <{}> [--dry-run]", HARNESS_IDS.join("|")),
+        format!("usage: superaligned disconnect <{}> [--dry-run]", HARNESS_IDS.join("|")),
         String::new(),
         "  --dry-run             print what would be updated and change nothing".to_owned(),
         String::new(),

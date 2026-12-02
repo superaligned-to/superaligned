@@ -245,7 +245,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_seven_harn
     let doc_after = t.run(sa, &["doctor"]);
     assert!(!doc_after.status.success());
     assert!(
-        stderr_str(&doc_after).contains("Run: superaligned install claude-code"),
+        stderr_str(&doc_after).contains("Run: superaligned connect claude-code"),
         "{}",
         stderr_str(&doc_after)
     );

@@ -48,7 +48,7 @@ For named graphs, ontologies, and traversals, see [api.md](api.md) and [sdks.md]
 ## Connect an agent harness
 
 ```bash
-superaligned install claude-code
+superaligned connect claude-code
 superaligned doctor
 ```
 

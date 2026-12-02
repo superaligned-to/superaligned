@@ -141,7 +141,7 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     let _ = std::fs::write(&openclaw_path, "{\n  \"gateway\": {\"port\": 3000}\n}\n");
 
     let first = cli(
-        &["install", "claude-code", "--url", &url, "--token", secret],
+        &["connect", "claude-code", "--url", &url, "--token", secret],
         ws.home.path(),
         cwd.path(),
     )
@@ -158,7 +158,8 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
         "opencode",
         "gemini-cli",
     ] {
-        let r = cli(&["install", h, "--url", &url], ws.home.path(), cwd.path()).await;
+        let cmd = if h == "cursor" { "install" } else { "connect" };
+        let r = cli(&[cmd, h, "--url", &url], ws.home.path(), cwd.path()).await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
         assert!(!joined(&r.out).contains(secret));
         assert!(!joined(&r.err).contains(secret));
@@ -212,7 +213,12 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     }
 
     for h in bfm_cli::harness::HARNESS_IDS {
-        let off = cli(&["uninstall", h], ws.home.path(), cwd.path()).await;
+        let cmd = if h == "cursor" {
+            "uninstall"
+        } else {
+            "disconnect"
+        };
+        let off = cli(&[cmd, h], ws.home.path(), cwd.path()).await;
         assert_eq!(off.exit_code, 0, "{h}: {:?}", off.err);
     }
 
@@ -278,10 +284,12 @@ async fn help_and_usage_leave_the_home_untouched() {
     let _ = bfm_cli::platform::set_mode(&cfg, 0o600);
     let before = snapshot(home.path());
     for a in [
-        &["install", "--help"][..],
-        &["install", "-h"],
-        &["install"],
-        &["install", "nope"],
+        &["connect", "--help"][..],
+        &["connect", "-h"],
+        &["connect"],
+        &["connect", "nope"],
+        &["install", "--help"],
+        &["graph", "--help"],
         &["init", "--help"],
         &["frobnicate"],
     ] {

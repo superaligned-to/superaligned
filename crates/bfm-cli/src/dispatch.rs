@@ -10,26 +10,32 @@ pub fn usage() -> Vec<String> {
     [
         "usage: superaligned <command> [options]",
         "",
-        "  init                 provision local PostgreSQL 18 and write ~/.bfm/bfm.toml (--path, --force, --docker, --database-url)",
-        "  serve                run the server in the foreground",
-        "  service <action>     manage launchd/systemd agent (install|uninstall|restart|status)",
-        "  install <harness>    register the Superaligned MCP server with an agent harness",
-        "  uninstall <harness>  remove the Superaligned MCP server from an agent harness",
-        "  doctor               check config, storage, and MCP registration (--fix)",
-        "  recall <prompt>      packed memory context for a prompt (--with-memories, --trace)",
-        "  graph <action>       apply, search, query, traverse, and read a graph",
-        "  tools                list every recall and graph command",
-        "  mcp-bridge           MCP over stdio for clients that launch a command",
+        "  init                  provision local PostgreSQL 18 and write ~/.bfm/bfm.toml (--path, --force, --docker, --database-url)",
+        "  serve                 run the server in the foreground",
+        "  service <action>      manage launchd/systemd agent (install|uninstall|restart|status)",
+        "  connect <harness>     register the Superaligned MCP server with an agent harness",
+        "  disconnect <harness>  remove the Superaligned MCP server from an agent harness",
+        "  doctor                check config, storage, and MCP registration (--fix)",
+        "  recall <prompt>       recall relevant memories for a prompt (--json, --trace)",
+        "  graph <action>        apply, search, query, traverse, and read a graph (`graph --help`)",
         "",
-        "  --config <path>      config file (default ./bfm.toml, ~/.bfm/bfm.toml)",
-        "  --version            print superaligned version",
+        "  --config <path>       config file (default ./bfm.toml, ~/.bfm/bfm.toml)",
+        "  --version             print superaligned version",
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect()
 }
 
-const BOUND: [&str; 5] = ["install", "uninstall", "serve", "service", "doctor"];
+const BOUND: [&str; 7] = [
+    "connect",
+    "disconnect",
+    "install",
+    "uninstall",
+    "serve",
+    "service",
+    "doctor",
+];
 
 fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     let p = Path::new(target);
@@ -64,7 +70,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return res;
     }
     let rest: Vec<String> = argv[1..].to_vec();
-    if command == "uninstall" {
+    if command == "disconnect" || command == "uninstall" {
         return uninstall::run_uninstall(&rest, sys);
     }
     let explicit = argv.iter().any(|a| a == "--config");
@@ -73,7 +79,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         Err(err) => return CommandResult::fail(vec![err.text().to_owned()]),
     };
     if !explicit && !resolved(&sys.cwd, &config_path).exists() {
-        if command == "install" {
+        if command == "connect" || command == "install" {
             return install::run_install(None, &rest, sys);
         }
         if command == "doctor" {
@@ -101,8 +107,8 @@ async fn run_bound(
     sys: &Sys,
 ) -> CommandResult {
     match command {
-        "install" => install::run_install(Some(cfg), rest, sys),
-        "uninstall" => uninstall::run_uninstall(rest, sys),
+        "connect" | "install" => install::run_install(Some(cfg), rest, sys),
+        "disconnect" | "uninstall" => uninstall::run_uninstall(rest, sys),
         "serve" => serve::run_serve(cfg, &sys.home).await,
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, sys).await,
@@ -131,5 +137,16 @@ mod tests {
             res.out,
             vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]
         );
+    }
+
+    #[test]
+    fn usage_shows_public_commands_and_hides_internal_plumbing() {
+        let text = usage().join("\n");
+        assert!(text.contains("  connect <harness>"), "{text}");
+        assert!(text.contains("  disconnect <harness>"), "{text}");
+        assert!(text.contains("  recall <prompt>"), "{text}");
+        assert!(text.contains("  graph <action>"), "{text}");
+        assert!(!text.contains("mcp-bridge"), "{text}");
+        assert!(!text.contains("  tools "), "{text}");
     }
 }

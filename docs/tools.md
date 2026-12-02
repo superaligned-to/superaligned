@@ -1,6 +1,6 @@
 # Tools and commands
 
-Every MCP tool is also a `superaligned` command (`bfm` remains available as a compatibility alias) and an HTTP route, with the same arguments and the same JSON result. The command is the tool name with spaces for underscores; `recall` is short for `recall_run`. Arguments are the tool's own as `--kebab-case` flags, and required ones other than `graph` can be given positionally. `--graph` defaults to `default`. `superaligned <command> --help` lists every flag, and `superaligned tools` prints this list.
+Every MCP tool is also a `superaligned` command (`bfm` remains available as a compatibility alias) and an HTTP route, with the same arguments. The command is the tool name with spaces for underscores; `recall` is short for `recall_run` and prints formatted memories by default (pass `--json` for the raw JSON response). Arguments are the tool's own as `--kebab-case` flags, and required ones other than `graph` can be given positionally. `--graph` defaults to `default`. `superaligned <command> --help` lists every flag, and `superaligned graph --help` lists every graph command.
 
 ## MCP tools
 
@@ -23,17 +23,15 @@ Every MCP tool is also a `superaligned` command (`bfm` remains available as a co
 | `graph_query`           | `graph query`                 | `POST /v1/graphs/{graph}/query`                         | read           | Structured property query over nodes                                      |
 | `graph_traverse`        | `graph traverse <seeds>`      | `POST /v1/graphs/{graph}/traverse`                      | read           | Bounded best-first walk from seed nodes                                   |
 
-Every command also takes `--json <object|@file|->` for all arguments at once, `--url` and `--token`. Array and object arguments take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`.
+Every command also takes `--input <object|@file|->` for all arguments at once, `--url`, and `--token`. `recall` also takes `--json` to print the full JSON payload instead of formatted memories. Array and object arguments take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`.
 
 ## Built-in commands
 
-| Command                            | What it does                                                                                                                       |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `superaligned init`                | Provision local PostgreSQL 18 and write `bfm.toml`; or take `--docker` or `--database-url`                                         |
-| `superaligned serve`               | Run the server in the foreground                                                                                                   |
-| `superaligned service <action>`    | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit                                   |
-| `superaligned install <harness>`   | Register the Superaligned MCP server with `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli` |
-| `superaligned uninstall <harness>` | Remove the Superaligned MCP server from a harness                                                                                  |
-| `superaligned doctor`              | Check config, PostgreSQL connectivity and MCP registration (`--fix` installs missing local PG18 binaries)                          |
-| `superaligned mcp-bridge`          | MCP over stdio for clients that launch a command                                                                                   |
-| `superaligned tools`               | List every tool command                                                                                                            |
+| Command                             | What it does                                                                                                                       |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `superaligned init`                 | Provision local PostgreSQL 18 and write `bfm.toml`; or take `--docker` or `--database-url`                                         |
+| `superaligned serve`                | Run the server in the foreground                                                                                                   |
+| `superaligned service <action>`     | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit                                   |
+| `superaligned connect <harness>`    | Register the Superaligned MCP server with `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli` |
+| `superaligned disconnect <harness>` | Remove the Superaligned MCP server from a harness                                                                                  |
+| `superaligned doctor`               | Check config, PostgreSQL connectivity and MCP registration (`--fix` installs missing local PG18 binaries)                          |

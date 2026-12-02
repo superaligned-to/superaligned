@@ -109,7 +109,7 @@ fn no_mcp_registration_names_the_fix() {
     assert_eq!(
         r.err,
         [
-            "mcp server: superaligned is not registered with any harness. Run: superaligned install claude-code"
+            "mcp server: superaligned is not registered with any harness. Run: superaligned connect claude-code"
         ]
     );
 }

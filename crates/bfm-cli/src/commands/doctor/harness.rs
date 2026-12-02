@@ -29,7 +29,7 @@ pub fn check_mcp(
     let found = installed(home, env, read);
     if found.is_empty() {
         err.push(format!(
-            "mcp server: {MCP_NAME} is not registered with any harness. Run: superaligned install claude-code"
+            "mcp server: {MCP_NAME} is not registered with any harness. Run: superaligned connect claude-code"
         ));
         return true;
     }

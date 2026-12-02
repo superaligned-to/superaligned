@@ -14,8 +14,10 @@ use crate::sys::Sys;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_URL: &str = "http://127.0.0.1:8787";
 const DEFAULT_GRAPH: &str = "default";
-const RESERVED: [&str; 4] = ["--url", "--token", "--json", "--config"];
+const VALUED_RESERVED: [&str; 4] = ["--url", "--token", "--input", "--config"];
 const HELP: &str = "--help";
+const JSON_OUT: &str = "--json";
+const BARE_RESERVED: [&str; 2] = [HELP, JSON_OUT];
 const WIDTH: usize = 30;
 
 fn name_of(tool: &Value) -> &str {
@@ -134,11 +136,11 @@ fn args_of(
 ) -> Result<Map<String, Value>, String> {
     let ps = props(tool);
     let schema = |key: &str| ps.iter().find(|(k, _)| *k == key).map(|(_, s)| *s);
-    let mut args = match last_of(parsed, "--json") {
+    let mut args = match last_of(parsed, "--input") {
         None => Map::new(),
         Some(raw) => match serde_json::from_str::<Value>(&text_of(raw)?) {
             Ok(Value::Object(m)) => m,
-            _ => return Err("--json takes a JSON object".to_owned()),
+            _ => return Err("--input takes a JSON object".to_owned()),
         },
     };
     let slots = slots(tool);
@@ -174,6 +176,9 @@ fn args_of(
     }
     if required(tool).contains(&"graph") && !args.contains_key("graph") {
         args.insert("graph".to_owned(), json!(DEFAULT_GRAPH));
+    }
+    if name_of(tool) == "recall_run" && !args.contains_key("withMemories") {
+        args.insert("withMemories".to_owned(), Value::Bool(true));
     }
     let missing: Vec<String> = required(tool)
         .into_iter()
@@ -217,8 +222,14 @@ fn help(tool: &Value) -> Vec<String> {
         }
         out.push(row(&left, &right));
     }
+    if name_of(tool) == "recall_run" {
+        out.push(row(
+            "--json",
+            "print the full JSON response instead of formatted memories",
+        ));
+    }
     out.push(row(
-        "--json <object|@file|->",
+        "--input <object|@file|->",
         "every argument as one JSON object; flags override it",
     ));
     out.push(row(
@@ -237,17 +248,65 @@ fn help(tool: &Value) -> Vec<String> {
     out
 }
 
-fn list() -> Vec<String> {
+fn graph_help() -> Vec<String> {
     let mut out = vec![
-        "usage: superaligned <command> [arguments] [options]".to_owned(),
+        "usage: superaligned graph <action> [arguments] [options]".to_owned(),
         String::new(),
-        "Each command calls one tool on the running server and prints its JSON result, the same tools and results MCP clients get. `superaligned <command> --help` lists its arguments.".to_owned(),
+        "Each command calls one graph tool on the running server and prints its JSON result. `superaligned graph <action> --help` lists its arguments.".to_owned(),
         String::new(),
     ];
     for t in tools() {
+        let cmd = command(t);
+        if !cmd.starts_with("graph ") {
+            continue;
+        }
         let desc = text_at(t, "description");
         let first = desc.split_once(". ").map_or(desc, |(a, _)| a);
-        out.push(row(&command(t), first.trim_end_matches('.')));
+        out.push(row(&cmd, first.trim_end_matches('.')));
+    }
+    out
+}
+
+fn format_recall(body: &str) -> String {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return body.to_owned();
+    };
+    let context = v
+        .get("context")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let mut out = if !context.is_empty() {
+        context.to_owned()
+    } else {
+        let lines: Vec<String> = v
+            .get("memories")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("content").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("- {s}"))
+            .collect();
+        if lines.is_empty() {
+            "No relevant memories.".to_owned()
+        } else {
+            lines.join("\n")
+        }
+    };
+    if let Some(trace) = v.get("trace").filter(|t| !t.is_null()) {
+        let mut summary = Map::new();
+        for k in ["seedCount", "expandedCount", "truncated", "stagesMs"] {
+            if let Some(val) = v.get(k) {
+                summary.insert(k.to_owned(), val.clone());
+            }
+        }
+        summary.insert("trace".to_owned(), trace.clone());
+        let rendered = serde_json::to_string_pretty(&Value::Object(summary))
+            .unwrap_or_else(|_| trace.to_string());
+        out.push_str("\n\n---\n\n## Trace\n");
+        out.push_str(&rendered);
     }
     out
 }
@@ -274,6 +333,7 @@ async fn call(
     token: Option<&str>,
     name: &str,
     args: Map<String, Value>,
+    pretty_json: bool,
 ) -> CommandResult {
     let http = match client() {
         Ok(c) => c,
@@ -314,19 +374,27 @@ async fn call(
     else {
         return CommandResult::fail(vec![format!("HTTP {status}: {text}")]);
     };
-    let shown = serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| serde_json::to_string_pretty(&v).ok())
-        .unwrap_or_else(|| body.to_owned());
+    let pretty = || {
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|v| serde_json::to_string_pretty(&v).ok())
+            .unwrap_or_else(|| body.to_owned())
+    };
     if doc.pointer("/result/isError") == Some(&Value::Bool(true)) {
-        return CommandResult::fail(vec![shown]);
+        return CommandResult::fail(vec![pretty()]);
     }
+    let shown = if pretty_json {
+        pretty()
+    } else {
+        format_recall(body)
+    };
     CommandResult::ok(vec![shown])
 }
 
 async fn run_tool(tool: &Value, pos: &[String], flags: &[String], sys: &Sys) -> CommandResult {
     let ps = props(tool);
-    let (mut valued, mut bare) = (RESERVED.map(str::to_owned).to_vec(), vec![HELP.to_owned()]);
+    let mut valued = VALUED_RESERVED.map(str::to_owned).to_vec();
+    let mut bare = BARE_RESERVED.map(str::to_owned).to_vec();
     for (key, schema) in &ps {
         if kind(schema) == "boolean" {
             bare.push(flag(key));
@@ -341,23 +409,36 @@ async fn run_tool(tool: &Value, pos: &[String], flags: &[String], sys: &Sys) -> 
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    if parsed.iter().any(|(k, _)| k == HELP) {
+    if parsed.iter().any(|(k, _)| k == HELP) || pos == ["-h"] {
         return CommandResult::ok(help(tool));
     }
     let args = match args_of(tool, pos, &parsed) {
         Ok(a) => a,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    let want_json = parsed.iter().any(|(k, _)| k == JSON_OUT);
+    let pretty_json = name_of(tool) != "recall_run" || want_json;
     let base = base_of(flags, last_of(&parsed, "--url"), sys);
     let token = last_of(&parsed, "--token")
         .map(str::to_owned)
         .or_else(|| read_settings(&sys.env, &sys.home).token);
-    call(&base, token.as_deref(), name_of(tool), args).await
+    call(&base, token.as_deref(), name_of(tool), args, pretty_json).await
 }
 
 pub async fn run(argv: &[String], sys: &Sys) -> Option<CommandResult> {
-    if argv.first().map(String::as_str) == Some("tools") {
-        return Some(CommandResult::ok(list()));
+    if argv.first().map(String::as_str) == Some("graph") {
+        match argv.get(1).map(String::as_str) {
+            None => {
+                return Some(CommandResult {
+                    exit_code: 1,
+                    out: graph_help(),
+                    err: Vec::new(),
+                    linger: false,
+                });
+            }
+            Some("--help" | "-h") => return Some(CommandResult::ok(graph_help())),
+            _ => {}
+        }
     }
     let words = argv.iter().take_while(|a| !a.starts_with("--")).count();
     let (tool, used) = resolve(&argv[..words])?;
@@ -417,8 +498,8 @@ mod tests {
                 "{}",
                 name_of(t)
             );
-            let mut seen = RESERVED.map(str::to_owned).to_vec();
-            seen.push(HELP.to_owned());
+            let mut seen = VALUED_RESERVED.map(str::to_owned).to_vec();
+            seen.extend(BARE_RESERVED.map(str::to_owned));
             for (key, _) in props(t) {
                 let f = flag(key);
                 assert!(!seen.contains(&f), "{}: {f}", name_of(t));
@@ -433,11 +514,7 @@ mod tests {
             build(
                 "recall_run",
                 &["how", "do", "we", "ship"],
-                &[
-                    ("--with-memories", ""),
-                    ("--limit", "5"),
-                    ("--as-of", "2026-11-01T00:00:00Z")
-                ]
+                &[("--limit", "5"), ("--as-of", "2026-11-01T00:00:00Z")]
             ),
             Ok(json!({
                 "prompt": "how do we ship",
@@ -454,7 +531,19 @@ mod tests {
             ),
             Ok(json!({
                 "prompt": "how do we ship",
-                "graph": "ops"
+                "graph": "ops",
+                "withMemories": true
+            }))
+        );
+        assert_eq!(
+            build(
+                "recall_run",
+                &["how", "do", "we", "ship"],
+                &[("--input", r#"{"withMemories":false}"#)]
+            ),
+            Ok(json!({
+                "prompt": "how do we ship",
+                "withMemories": false
             }))
         );
         assert_eq!(
@@ -489,7 +578,7 @@ mod tests {
                 "graph_query",
                 &[],
                 &[
-                    ("--json", r#"{"type":"project","limit":1}"#),
+                    ("--input", r#"{"type":"project","limit":1}"#),
                     ("--limit", "9")
                 ]
             ),
@@ -509,28 +598,72 @@ mod tests {
         assert!(err(build("graph_list", &["x"], &[])).contains("takes no positional argument"));
         assert!(err(build("graph_query", &[], &[("--where", "{")])).contains("--where takes JSON"));
         assert!(
-            err(build("graph_query", &[], &[("--json", "[1]")]))
-                .contains("--json takes a JSON object")
+            err(build("graph_query", &[], &[("--input", "[1]")]))
+                .contains("--input takes a JSON object")
         );
     }
 
     #[test]
-    fn help_and_the_listing_come_from_the_tool_table() {
+    fn help_and_graph_listing_come_from_the_tool_table() {
         let text = help(tool("recall_run")).join("\n");
         assert!(
             text.starts_with("usage: superaligned recall <prompt> [options]"),
             "{text}"
         );
-        assert!(text.contains("--with-memories"), "{text}");
+        assert!(text.contains("--json"), "{text}");
+        assert!(text.contains("--input <object|@file|->"), "{text}");
         assert!(text.contains("--limit <integer>"), "{text}");
-        let listed = list().join("\n");
+        let listed = graph_help().join("\n");
         for t in tools() {
-            assert!(
-                listed.contains(&format!("  {}", command(t))),
-                "{}",
-                name_of(t)
-            );
+            let cmd = command(t);
+            if cmd.starts_with("graph ") {
+                assert!(listed.contains(&format!("  {cmd}")), "{}", name_of(t));
+            }
         }
+        assert!(!listed.contains("  recall"));
+    }
+
+    #[test]
+    fn recall_formats_human_output_by_default() {
+        let md = format_recall(
+            &json!({
+                "context": "## Relevant memories\n\n- Orbit ships via Coolify.",
+                "memories": [{"id": "m1", "content": "Orbit ships via Coolify."}]
+            })
+            .to_string(),
+        );
+        assert_eq!(md, "## Relevant memories\n\n- Orbit ships via Coolify.");
+
+        let fallback = format_recall(
+            &json!({
+                "context": "",
+                "memories": [
+                    {"id": "m1", "content": "First"},
+                    {"id": "m2", "content": "Second"}
+                ]
+            })
+            .to_string(),
+        );
+        assert_eq!(fallback, "- First\n- Second");
+
+        assert_eq!(
+            format_recall(&json!({"context": "", "memories": []}).to_string()),
+            "No relevant memories."
+        );
+
+        let traced = format_recall(
+            &json!({
+                "context": "## Relevant memories\n\n- Fact",
+                "seedCount": 1,
+                "trace": {"selected": ["m1"]}
+            })
+            .to_string(),
+        );
+        assert!(
+            traced.contains("- Fact")
+                && traced.contains("## Trace")
+                && traced.contains("\"selected\"")
+        );
     }
 
     #[tokio::test]
@@ -539,21 +672,37 @@ mod tests {
             if req.contains("\"graph_delete\"") {
                 return (
                     200,
-                    r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"forbidden: graph_delete needs admin"}}"#
-                        .to_owned(),
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "error": {"code": -32602, "message": "forbidden: graph_delete needs admin"}
+                    })
+                    .to_string(),
                 );
             }
+            let payload = json!({
+                "context": "## Relevant memories\n\n- Postgres",
+                "truncated": false,
+                "memories": [{"id": "m1", "content": "Postgres"}]
+            })
+            .to_string();
             (
                 200,
-                r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"context\":\"c\",\"truncated\":false}"}],"isError":false}}"#
-                    .to_owned(),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "content": [{"type": "text", "text": payload}],
+                        "isError": false
+                    }
+                })
+                .to_string(),
             )
         })
         .await;
         let argv = strs(&[
             "recall",
             "which datastore",
-            "--with-memories",
             "--url",
             &stub.url,
             "--token",
@@ -561,10 +710,7 @@ mod tests {
         ]);
         let r = run(&argv, &sys()).await.unwrap_or_else(|| panic!("a tool"));
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(
-            r.out,
-            ["{\n  \"context\": \"c\",\n  \"truncated\": false\n}"]
-        );
+        assert_eq!(r.out, ["## Relevant memories\n\n- Postgres"]);
         let req = stub.requests().join("\n");
         assert!(req.starts_with("POST /mcp "), "{req}");
         assert!(
@@ -585,13 +731,34 @@ mod tests {
             }))
         );
 
+        let argv_json = strs(&[
+            "recall",
+            "which datastore",
+            "--json",
+            "--url",
+            &stub.url,
+            "--token",
+            "t0k",
+        ]);
+        let rj = run(&argv_json, &sys())
+            .await
+            .unwrap_or_else(|| panic!("a tool"));
+        assert_eq!(rj.exit_code, 0, "{:?}", rj.err);
+        let parsed: Value = serde_json::from_str(&rj.out[0]).unwrap_or(Value::Null);
+        assert_eq!(parsed["memories"][0]["content"], "Postgres");
+
         let argv = strs(&["graph", "delete", "--graph", "ops", "--url", &stub.url]);
         let r = run(&argv, &sys()).await.unwrap_or_else(|| panic!("a tool"));
         assert_eq!(r.exit_code, 1);
         assert_eq!(r.err, ["forbidden: graph_delete needs admin"]);
 
         assert!(run(&strs(&["serve"]), &sys()).await.is_none());
+        assert!(run(&strs(&["tools"]), &sys()).await.is_none());
+        let ghelp = run(&strs(&["graph", "--help"]), &sys()).await;
+        assert!(ghelp.is_some_and(|h| h.exit_code == 0 && h.out[0].contains("superaligned graph")));
+        let gbare = run(&strs(&["graph"]), &sys()).await;
+        assert!(gbare.is_some_and(|h| h.exit_code == 1 && h.out[0].contains("superaligned graph")));
         let helped = run(&strs(&["recall", "--help"]), &sys()).await;
-        assert!(helped.is_some_and(|h| h.exit_code == 0 && stub.requests().len() == 2));
+        assert!(helped.is_some_and(|h| h.exit_code == 0 && stub.requests().len() == 3));
     }
 }
