@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SPEC = "docs/openapi.json";
-export const SOURCE = "superaligned-to/bfm";
+export const SOURCE = "superaligned-to/superaligned";
 export const SDKS = Object.freeze(["sdks/typescript", "sdks/rust", "sdks/python"]);
 const COMMIT = /^(?:[0-9a-f]{40}|uncommitted)$/;
 

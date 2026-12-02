@@ -5,8 +5,8 @@
 Build `superaligned`, the CLI and graph engine:
 
 ```bash
-git clone git@github.com:superaligned-to/bfm.git
-cd bfm
+git clone git@github.com:superaligned-to/superaligned.git
+cd superaligned
 cargo build --release --locked -p bfm-cli
 export PATH="$PWD/target/release:$PATH"
 

@@ -7,8 +7,8 @@ Superaligned self-hosts as the `bfm-server` Docker image (the graph engine) plus
 The repository ships a `compose.yml` with `bfm-server` and a plain `postgres:18-alpine` PostgreSQL database. It needs no provider keys and serves all graph, lexical search, query, traversal, and recall endpoints directly.
 
 ```bash
-git clone git@github.com:superaligned-to/bfm.git
-cd bfm
+git clone git@github.com:superaligned-to/superaligned.git
+cd superaligned
 export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 export BFM_ADMIN_TOKEN="$(openssl rand -hex 32)"
 docker compose up -d --build --wait
@@ -16,7 +16,7 @@ curl -i http://127.0.0.1:8787/readyz
 curl -s http://127.0.0.1:8787/v1/graphs -H "authorization: Bearer $BFM_ADMIN_TOKEN"
 ```
 
-`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/bfm:local`. To run a released image instead, set `BFM_VERSION=0.2.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/bfm:<version>` for amd64 and arm64.
+`/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `--build` builds the image locally as `ghcr.io/superaligned-to/superaligned:local`. To run a released image instead, set `BFM_VERSION=0.2.0 docker compose up -d --no-build --wait`; releases are tagged `ghcr.io/superaligned-to/superaligned:<version>` for amd64 and arm64.
 
 The port is published on loopback (`127.0.0.1:8787`) by default. The image runs with `BFM_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `BFM_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
 

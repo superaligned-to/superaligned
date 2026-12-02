@@ -19,7 +19,7 @@ services:
       args:
         - CARGO_BUILD_JOBS
         - BFM_VERSION
-    image: ghcr.io/superaligned-to/bfm:${BFM_VERSION:-local}
+    image: ghcr.io/superaligned-to/superaligned:${BFM_VERSION:-local}
     depends_on:
       db:
         condition: service_healthy

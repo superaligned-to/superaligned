@@ -1,6 +1,6 @@
 {
-  "source": "superaligned-to/bfm",
+  "source": "superaligned-to/superaligned",
   "file": "docs/openapi.json",
-  "commit": "072d01963927c544b2f4c305696f81594d306b84",
+  "commit": "0de1be6bce253379d32749b0d5f01aa280dff1ec",
   "sha256": "df0736d12bf92cff405ad406e03a46dded0ea01da02cc6130c6642b0be840ed7"
 }

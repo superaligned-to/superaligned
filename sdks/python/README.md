@@ -1,6 +1,6 @@
 # superaligned
 
-Python client for [Superaligned](https://github.com/superaligned-to/bfm). It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a Superaligned server over HTTP.
+Python client for [Superaligned](https://github.com/superaligned-to/superaligned). It stores what your agents learn and recalls it for a prompt. Use it from a service, a script or an agent that calls a Superaligned server over HTTP.
 
 The client has a synchronous `Client` and an asynchronous `AsyncClient` with the same methods. It depends on `httpx` and `pydantic` and nothing else.
 

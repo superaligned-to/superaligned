@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/superaligned-to/bfm.git",
+    "url": "git+https://github.com/superaligned-to/superaligned.git",
     "directory": "sdks/typescript"
   },
   "type": "module",

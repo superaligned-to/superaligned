@@ -17,7 +17,7 @@ trap 'docker compose down -v' EXIT
 
 docker compose up -d --build --wait
 
-image="ghcr.io/superaligned-to/bfm:${BFM_VERSION}"
+image="ghcr.io/superaligned-to/superaligned:${BFM_VERSION}"
 label="$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
 [ "$label" = "$BFM_VERSION" ] || { echo "image label is $label, want $BFM_VERSION" >&2; exit 1; }
 ver="$(docker run --rm --entrypoint /usr/local/bin/bfm-server "$image" --version)"

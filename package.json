@@ -2,11 +2,11 @@
   "name": "bfm",
   "private": true,
   "type": "module",
-  "description": "BFM by superaligned: ontology-agnostic knowledge graph engine and CLI.",
+  "description": "Superaligned: open-source knowledge graph memory engine and CLI.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/superaligned-to/bfm.git"
+    "url": "git+https://github.com/superaligned-to/superaligned.git"
   },
   "packageManager": "pnpm@10.30.3",
   "engines": {

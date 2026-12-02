@@ -25,7 +25,7 @@ edition = "2024"
 # MSRV = the toolchain pin; rust-toolchain.toml is authoritative.
 rust-version = "1.98.0"
 license = "MIT"
-repository = "https://github.com/superaligned-to/bfm"
+repository = "https://github.com/superaligned-to/superaligned"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

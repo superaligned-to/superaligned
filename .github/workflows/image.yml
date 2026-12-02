@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: ghcr.io/superaligned-to/bfm
+  IMAGE: ghcr.io/superaligned-to/superaligned
 
 jobs:
   smoke:

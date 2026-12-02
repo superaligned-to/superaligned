@@ -26,8 +26,8 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/superaligned-to/bfm"
-Source = "https://github.com/superaligned-to/bfm/tree/main/sdks/python"
+Repository = "https://github.com/superaligned-to/superaligned"
+Source = "https://github.com/superaligned-to/superaligned/tree/main/sdks/python"
 
 [dependency-groups]
 dev = [

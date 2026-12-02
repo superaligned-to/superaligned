@@ -6,7 +6,7 @@ Please do not open a public issue for a suspected vulnerability.
 
 Use GitHub's private vulnerability reporting form:
 
-<https://github.com/superaligned-to/bfm/security/advisories/new>
+<https://github.com/superaligned-to/superaligned/security/advisories/new>
 
 Include the affected version or commit, reproduction steps, impact, and any
 suggested mitigation. Please allow time for investigation before publishing

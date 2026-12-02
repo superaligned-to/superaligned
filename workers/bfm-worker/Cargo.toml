@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "BFM worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
 license = "MIT"
-repository = "https://github.com/superaligned-to/bfm"
+repository = "https://github.com/superaligned-to/superaligned"
 publish = false
 
 [workspace]
