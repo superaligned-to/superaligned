@@ -1,11 +1,3 @@
-//! Content hashing: one content form, used on write, on read, and on the
-//! dedup check. Mixing raw and rendered forms is how dedup silently stops
-//! matching, so every caller goes through here and hashes the raw body.
-//!
-//! `normalize_content` trims trailing whitespace off each line, trims the whole
-//! text and collapses runs of three or more newlines to two, because dedup and
-//! the cache keys depend on the digest this produces.
-
 use sha2::{Digest, Sha256};
 
 #[must_use]
@@ -32,8 +24,6 @@ pub fn sha256_hex(text: &str) -> String {
     hex
 }
 
-/// `text.replace(/\n{3,}/gu, "\n\n")`: a run of three or more newlines becomes
-/// exactly two, a run of one or two is left alone.
 fn collapse_newline_runs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut run = 0;

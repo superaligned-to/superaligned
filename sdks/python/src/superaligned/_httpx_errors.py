@@ -1,5 +1,3 @@
-"""Map httpx failures to the client's exceptions."""
-
 from __future__ import annotations
 
 import httpx

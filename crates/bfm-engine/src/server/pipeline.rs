@@ -21,9 +21,6 @@ pub struct ServerCfg {
     pub policy: GuardPolicy,
 }
 
-/// The HTTP/MCP request pipeline; the auth supplies identity and access, the
-/// route and tool tables say what a call needs, the backend serves admitted
-/// calls.
 pub struct Server<G: Auth> {
     pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
@@ -78,12 +75,6 @@ fn tool_of(rpc: &Value) -> Option<&'static Value> {
     find_tool(name)
 }
 
-/// Inspects `arguments.graph` for tools that accept a `graph` parameter:
-/// - `None` when the tool takes no `graph` argument or `arguments.graph` is omitted/`null`
-///   (caller scope is checked against the request's default `graph`),
-/// - `Some(Some(parsed))` when a valid graph name is provided,
-/// - `Some(None)` when `arguments.graph` is an invalid non-null value (deferred to MCP
-///   validation so JSON-RPC answers `-32602` rather than HTTP 403/400).
 fn requested_tool_graph(tool: &Value, rpc: &Value) -> Option<Option<GraphName>> {
     if !has_graph_arg(tool) {
         return None;
@@ -165,8 +156,6 @@ async fn read_body(
     serde_json::from_str::<Value>(&text).map_err(|_| Fail::range("request body is not valid JSON"))
 }
 
-/// An over-limit body becomes `MAX_BODY + 1` bytes so an auth's endpoint can
-/// still answer 413 itself.
 async fn capped_bytes(body: Incoming) -> Vec<u8> {
     match Limited::new(body, MAX_BODY).collect().await {
         Ok(c) => c.to_bytes().to_vec(),
@@ -270,8 +259,6 @@ impl<G: Auth> Server<G> {
             .await
     }
 
-    /// Identifies the caller of one request. HTTP routes and `/mcp` are both
-    /// admitted here.
     pub(crate) async fn admit(
         &self,
         head: &Head,

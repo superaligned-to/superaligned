@@ -1,15 +1,3 @@
-//! The ranking call: seed search, merge, traverse, filter, boost, diversify.
-//!
-//! One call returns the ranked candidates and what each stage did. The weights
-//! are the request's; what becomes of the candidates is the caller's.
-//!
-//! Filtering precedes capping. Capping first fills the caller's depth with
-//! results that policy would have discarded.
-//!
-//! The alias table is provided by the caller, so this module never reads a
-//! file or a clock: the call is pure over an injected corpus and an injected
-//! `now`.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::Value;
@@ -27,7 +15,6 @@ use crate::core::types::MemoryFile;
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 
-/// A multiplier on every candidate whose frontmatter `field` holds `value`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldBoost {
     pub field: String,
@@ -35,21 +22,13 @@ pub struct FieldBoost {
     pub factor: f64,
 }
 
-/// The weights one ranking runs under. None has a default here: the caller
-/// supplies every one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weights {
-    /// How far a memory's importance score lifts its relevance.
     pub importance: f64,
-    /// The importance of a memory that carries no score.
     pub unscored: f64,
-    /// How far recency lifts relevance.
     pub recency: f64,
-    /// The age in days at which the recency term has halved.
     pub recency_days: f64,
-    /// The recency of a memory with no readable creation instant.
     pub undated: f64,
-    /// MMR's trade between relevance (1.0) and diversity (0.0).
     pub mmr_lambda: f64,
     pub boosts: Vec<FieldBoost>,
 }
@@ -58,23 +37,10 @@ pub struct Weights {
 pub struct RankRequest {
     pub prompt: String,
     pub namespace: String,
-    /// the instant the run is pinned to; the caller's `now` when absent.
     pub as_of_ms: Option<f64>,
-    /// How many candidates the seed search draws.
     pub width: i64,
-    /// How many candidates diversification keeps.
     pub depth: i64,
-    /// Conclusions the store drew are excluded unless a caller asks for them.
-    ///
-    /// The default is out rather than in because of a loop the marking alone
-    /// cannot close: an agent that receives a conclusion and restates it in a
-    /// later turn produces an ordinary observed memory whose content is a
-    /// conclusion, and nothing downstream can tell afterwards. A default that
-    /// has already leaked cannot be tightened; one that is closed can be
-    /// opened.
     pub include_derived: bool,
-    /// Traversal knobs, minus the instant, which every ranking supplies
-    /// itself. Absent, the seeds are ranked without a walk.
     pub graph: Option<TraversalOptions>,
     pub weights: Weights,
 }
@@ -85,7 +51,6 @@ pub struct DroppedCandidate {
     pub reason: String,
 }
 
-/// What each candidate is ranked by: the record and its boosted score.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranked {
     pub file: MemoryFile,
@@ -114,18 +79,11 @@ impl std::fmt::Display for RankError {
 
 impl std::error::Error for RankError {}
 
-/// Everything a ranking reads. The graph is passed as the *view* for the
-/// request's read set: the service resolves and caches it through
-/// `graph::store::GraphStore`, which owns the revision purge, and a ranking
-/// works fully without one (seeds only).
 pub struct RankDeps<'a> {
     pub source: &'a dyn MemorySource,
     pub search: &'a mut dyn SearchBackend,
-    /// The injected clock. Every instant this call needs comes from here or
-    /// from the request; a query about the past is still a read in the present.
     pub now_ms: f64,
     pub graph: Option<&'a GraphView>,
-    /// Where the alias table lives. Absent means every name resolves to itself.
     pub aliases: Option<&'a AliasTable>,
 }
 
@@ -165,12 +123,6 @@ pub fn seed_stage(
     }
 }
 
-/// Widens the seed set by walking the graph. Traversal produces hundreds and
-/// ranking narrows to tens; keeping them apart is what lets hop depth vary at
-/// a fixed depth and be measured.
-///
-/// Seeds keep their own scores. A node the traversal also reached never loses
-/// its seed relevance to a decayed path score.
 #[must_use]
 pub fn expand_via_graph(
     graph: Option<&GraphView>,
@@ -255,9 +207,6 @@ fn by_score_then_id(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
-/// Entity nodes the prompt names, by their own spelling or by an alias that
-/// resolves to them. A name shared by many memories says less about which ones
-/// matter, so the seed score falls with the entity's degree.
 #[must_use]
 pub fn entity_seeds(
     graph: &GraphView,
@@ -302,7 +251,6 @@ fn named_in(query: &[&str], name: &str) -> bool {
     })
 }
 
-/// Why a record may not be ranked for this namespace and instant, or `None`.
 #[must_use]
 pub fn rejection(
     file: &MemoryFile,
@@ -337,9 +285,6 @@ pub fn is_generic_recall_excluded(memory_path: &str) -> bool {
     })
 }
 
-/// The relevance boost: importance and recency. Use is not a term: a caller
-/// counts the access it serves, so ranking on the count would make the next
-/// ranking depend on this one.
 #[must_use]
 pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f64 {
     let importance = match file
@@ -347,8 +292,6 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
         .get("importance")
         .and_then(|value| value.get("score"))
     {
-        // A score that is not a number reads as NaN, not as the unscored
-        // default.
         Some(value) => value.as_f64().unwrap_or(f64::NAN),
         None => weights.unscored,
     };
@@ -374,11 +317,6 @@ fn matched(file: &MemoryFile, boosts: &[FieldBoost]) -> f64 {
         .product()
 }
 
-/// Maximal marginal relevance over token overlap; no embeddings needed here.
-///
-/// The comparator is `value > bestValue` — a strict improvement wins, so equal
-/// values keep the earlier candidate, and the incoming order is the rank order
-/// the caller established.
 #[must_use]
 pub fn diversify(ranked: &[Ranked], lambda: f64, limit: i64) -> Vec<Ranked> {
     if limit <= 0 {
@@ -457,13 +395,11 @@ fn content_tokens(content: &str) -> Vec<String> {
     out
 }
 
-/// Runs the seed search and every stage after it in one call.
 pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, RankError> {
     let seeded = seed_stage(&mut deps, request)?;
     Ok(rank_seeded(&deps, request, seeded))
 }
 
-/// The stages after the seed search: merge, traverse, filter, boost, diversify.
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
@@ -529,8 +465,6 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             })
         })
         .collect();
-    // `sort((a, b) => b.score - a.score)` in Node is a stable sort, so equal
-    // scores keep the seed order.
     ranked.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
@@ -559,8 +493,8 @@ mod tests {
     use crate::core::types::MemoryFrontmatter;
 
     const MAR: &str = "2026-03-01T00:00:00.000Z";
-    const JUL_MS: f64 = 1_783_814_400_000.0; // 2026-07-09
-    const APR_MS: f64 = 1_775_001_600_000.0; // 2026-04-01
+    const JUL_MS: f64 = 1_783_814_400_000.0;
+    const APR_MS: f64 = 1_775_001_600_000.0;
 
     fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, Value)]) -> MemoryFile {
         let mut frontmatter = MemoryFrontmatter::new(id, "fact", MAR, MAR, "test", namespace);
@@ -775,8 +709,6 @@ mod tests {
             ),
             plain
         );
-        // The recency term falls with age: March is closer to April than to
-        // July.
         assert!(boost(&plain_file, 1.0, APR_MS, &w) > boost(&plain_file, 1.0, JUL_MS, &w));
     }
 

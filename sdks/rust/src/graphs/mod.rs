@@ -1,5 +1,3 @@
-//! Graph-scoped API (`/v1/graphs` and `/v1/graphs/{graph}/...`).
-
 mod algo;
 mod apply;
 mod links;
@@ -27,15 +25,12 @@ use crate::ops;
 use crate::recalls::{Recall, RecallResult};
 use crate::transport::Call;
 
-/// Graph-scoped operations of a [`Client`], from [`Client::graphs`].
 #[derive(Debug, Clone, Copy)]
 pub struct Graphs<'a> {
     client: &'a Client,
 }
 
 impl Client {
-    /// Graph-scoped operations: graph catalog, nodes, edges, atomic apply batches,
-    /// search, structured query, ontology import/export, traversal, and recall.
     pub fn graphs(&self) -> Graphs<'_> {
         Graphs { client: self }
     }
@@ -55,54 +50,28 @@ fn push_view_query(
 }
 
 impl Graphs<'_> {
-    /// List graphs registered in the catalog (`GET /v1/graphs`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn list(&self) -> Result<GraphList, Error> {
         self.client.send(Call::new(ops::GRAPHS_LIST)).await
     }
 
-    /// Create a graph (`POST /v1/graphs`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn create(&self, req: &CreateGraph) -> Result<GraphInfo, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_CREATE).accepting(&[201]).json(req)?)
             .await
     }
 
-    /// Inspect a graph and its current revision (`GET /v1/graphs/{graph}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn get(&self, graph: &str) -> Result<GraphInfo, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_GET).param(graph))
             .await
     }
 
-    /// Drop a graph and its schema (`DELETE /v1/graphs/{graph}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn delete(&self, graph: &str) -> Result<GraphDeleted, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_DELETE).param(graph))
             .await
     }
 
-    /// List nodes in `graph`, optionally filtered by type, limit, revision, or `as_of`
-    /// (`GET /v1/graphs/{graph}/nodes`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn list_nodes(&self, graph: &str, filter: &NodeListQuery) -> Result<NodeList, Error> {
         let mut query = Vec::new();
         if let Some(node_type) = &filter.node_type {
@@ -117,12 +86,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Read one node in `graph`, optionally as of a revision or instant
-    /// (`GET /v1/graphs/{graph}/nodes/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn get_node(
         &self,
         graph: &str,
@@ -141,24 +104,12 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Erase a node across all versions and derived rows
-    /// (`DELETE /v1/graphs/{graph}/nodes/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn erase_node(&self, graph: &str, id: &str) -> Result<NodeErased, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_NODES_ERASE).param(graph).param(id))
             .await
     }
 
-    /// List edges in `graph`, optionally filtered by type, endpoints, limit, revision, or `as_of`
-    /// (`GET /v1/graphs/{graph}/edges`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn list_edges(&self, graph: &str, filter: &EdgeListQuery) -> Result<EdgeList, Error> {
         let mut query = Vec::new();
         if let Some(edge_type) = &filter.edge_type {
@@ -179,12 +130,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Read one edge in `graph`, optionally as of a revision or instant
-    /// (`GET /v1/graphs/{graph}/edges/{id}`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn get_edge(
         &self,
         graph: &str,
@@ -203,12 +148,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Execute an atomic batch of graph operations (`POST /v1/graphs/{graph}/apply`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails, exceeds the 1 MB body limit, or
-    /// the server refuses it.
     pub async fn apply(
         &self,
         graph: &str,
@@ -219,11 +158,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// BM25 lexical search over visible nodes (`POST /v1/graphs/{graph}/search/lexical`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn search_lexical(
         &self,
         graph: &str,
@@ -238,23 +172,12 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Structured query over visible nodes by type and property filters
-    /// (`POST /v1/graphs/{graph}/query`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn query(&self, graph: &str, req: &NodeQuery) -> Result<NodeList, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_QUERY).param(graph).json(req)?)
             .await
     }
 
-    /// Export a graph's ontology as JSON (`GET /v1/graphs/{graph}/ontology`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn export_ontology(
         &self,
         graph: &str,
@@ -273,12 +196,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Import a JSON ontology document into an ontology graph
-    /// (`POST /v1/graphs/{graph}/ontology/import`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn import_ontology(
         &self,
         graph: &str,
@@ -293,11 +210,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Best-first traversal from seed nodes (`POST /v1/graphs/{graph}/traverse`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request fails or the server refuses it.
     pub async fn traverse(
         &self,
         graph: &str,
@@ -308,12 +220,6 @@ impl Graphs<'_> {
             .await
     }
 
-    /// Recall packed memory context for a prompt in `graph`
-    /// (`POST /v1/graphs/{graph}/recalls`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`Error`] when the request is over the size limit, fails, or is refused.
     pub async fn recall(&self, graph: &str, recall: &Recall) -> Result<RecallResult, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_RECALL).param(graph).json(recall)?)

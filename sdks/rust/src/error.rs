@@ -2,37 +2,22 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
-/// The category of a failed call, for callers that branch on the cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// The server rejected the request as malformed.
     InvalidRequest,
-    /// The server needs a bearer token and none was accepted.
     Unauthenticated,
-    /// The token is valid but not allowed to do this.
     Forbidden,
-    /// The resource does not exist.
     NotFound,
-    /// The request conflicts with the current state.
     Conflict,
-    /// The request or the stored value is over a size limit.
     TooLarge,
-    /// The server asked the caller to slow down.
     RateLimited,
-    /// The cursor is unknown or expired.
     CursorInvalid,
-    /// The server cannot take the request right now.
     Unavailable,
-    /// The server failed while handling the request.
     Internal,
-    /// The client configuration is invalid; nothing was sent.
     Config,
-    /// No usable response arrived.
     Transport,
-    /// The call ran past its timeout.
     Timeout,
-    /// The response did not match the expected shape.
     Decode,
 }
 
@@ -87,11 +72,6 @@ impl ErrorKind {
     }
 }
 
-/// A failed call.
-///
-/// `Display` and `Debug` name the kind and the status only. They never include a
-/// response body, a token or a prompt. [`Error::message`] returns the server's own
-/// message for callers who choose to show it.
 pub struct Error {
     kind: ErrorKind,
     status: Option<u16>,
@@ -204,35 +184,26 @@ impl Error {
         }
     }
 
-    /// The category of the failure.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The HTTP status, when a response arrived.
     pub fn status(&self) -> Option<u16> {
         self.status
     }
 
-    /// The server's error code, such as `not_found`, when it sent one.
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
     }
 
-    /// The server's own message. It can name request details, so show it with care.
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }
 
-    /// How long the server asked the caller to wait, for a rate-limited call.
     pub fn retry_after(&self) -> Option<Duration> {
         self.retry_after
     }
 
-    /// Whether the request may have reached the server.
-    ///
-    /// It is `false` only when nothing was sent: a configuration error, an
-    /// oversized body or a connection that never opened.
     pub fn request_sent(&self) -> bool {
         self.request_sent
     }

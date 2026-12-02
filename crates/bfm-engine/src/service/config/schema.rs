@@ -1,5 +1,3 @@
-//! The field table: one table owns every key's validator and default.
-
 #[derive(Clone, Copy)]
 pub(crate) enum Default {
     None,

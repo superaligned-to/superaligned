@@ -1,5 +1,3 @@
-"""Graph API request bodies, validated before anything is sent."""
-
 from __future__ import annotations
 
 from typing import Literal

@@ -1,11 +1,3 @@
-//! Okapi BM25 over the corpus.
-//!
-//! Small enough to hold in process at the scale this deployment targets, and
-//! deterministic so repeated identical queries return identical order.
-//!
-//! Determinism rules: terms keep first-occurrence order after dedupe, so the
-//! per-document summation order is fixed; ties break on id ascending.
-
 use std::collections::{HashMap, HashSet};
 
 const K1: f64 = 1.2;
@@ -34,8 +26,6 @@ struct Doc {
     live: bool,
 }
 
-/// Removal leaves a tombstone: statistics count live documents only, so
-/// scores equal a fresh build's until [`Bm25Index::dead`] says to rebuild.
 #[derive(Clone, Debug, Default)]
 pub struct Bm25Index {
     docs: Vec<Doc>,
@@ -73,7 +63,6 @@ impl Bm25Index {
         self.alive
     }
 
-    /// Tombstones awaiting a rebuild.
     #[must_use]
     pub fn dead(&self) -> usize {
         self.docs.len() - self.alive
@@ -90,17 +79,14 @@ impl Bm25Index {
         for (id, content) in entries {
             self.push(id.as_ref(), content.as_ref());
         }
-        self.restat();
+        self.recompute_stats();
     }
 
-    /// Indexes one document whose id the index does not hold; [`Self::remove`]
-    /// the old one first.
     pub fn add(&mut self, id: &str, content: &str) {
         self.push(id, content);
-        self.restat();
+        self.recompute_stats();
     }
 
-    /// Drops a document; `content` must be what it was indexed with.
     pub fn remove(&mut self, id: &str, content: &str) {
         let Some(i) = self.at.get(id).copied() else {
             return;
@@ -114,7 +100,7 @@ impl Bm25Index {
             }
         }
         self.kill(i);
-        self.restat();
+        self.recompute_stats();
     }
 
     fn kill(&mut self, i: usize) {
@@ -144,7 +130,7 @@ impl Bm25Index {
         });
     }
 
-    fn restat(&mut self) {
+    fn recompute_stats(&mut self) {
         self.avg_length = if self.alive == 0 {
             0.0
         } else {
@@ -182,8 +168,6 @@ impl Bm25Index {
                 } else {
                     self.docs[i].length as f64 / self.avg_length
                 };
-                // The expression order is fixed so the f64
-                // rounding matches too.
                 if scores[i] == 0.0 {
                     touched.push(i);
                 }

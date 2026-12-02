@@ -12,7 +12,6 @@ publish = false
 workspace = true
 
 [dependencies]
-# The lanes exercise the shipped crates.
 bfm-engine = { workspace = true }
 superaligned-cli = { workspace = true }
 http-body-util = { workspace = true }
@@ -26,8 +25,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tokio-postgres = { workspace = true }
-# A lane is a file under `tests/<lane>/`; Cargo only autodiscovers top-level
-# `tests/*.rs`, so every lane names its target here.
 [[test]]
 name = "wire_graph_routes"
 path = "tests/wire/graph_routes.rs"

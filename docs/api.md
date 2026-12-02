@@ -120,7 +120,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
 | -------------------------------------- | ------- | -------------------------------------------------- | ----------------------------------------------------- |
 | `GET /v1/graphs/{graph}/nodes`         | `read`  | `type`, `limit`, `revision`, `as_of`               | List nodes in a graph                                 |
 | `GET /v1/graphs/{graph}/nodes/{id}`    | `read`  | `revision`, `as_of`                                | Read a single node                                    |
-| `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | —                                                  | Hard-erase a node, all its versions, and derived rows |
+| `DELETE /v1/graphs/{graph}/nodes/{id}` | `erase` | None                                               | Hard-erase a node, all its versions, and derived rows |
 | `GET /v1/graphs/{graph}/edges`         | `read`  | `type`, `from`, `to`, `limit`, `revision`, `as_of` | List edges in a graph                                 |
 | `GET /v1/graphs/{graph}/edges/{id}`    | `read`  | `revision`, `as_of`                                | Read a single edge                                    |
 
@@ -152,7 +152,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/query \
 
 ### Traversal
 
-- `POST /v1/graphs/{graph}/traverse` — Best-first neighborhood traversal from `seeds` (array of node IDs or `{"id": "...", "score": 1.0}`), with `edge_types`, `edge_weights`, `direction` (`"outgoing"`, `"incoming"`, `"both"`), `max_hops`, `beam_width`, `min_score`, `hop_decay`, `max_nodes`, `max_edges`.
+- `POST /v1/graphs/{graph}/traverse`: Best-first neighborhood traversal from `seeds` (array of node IDs or `{"id": "...", "score": 1.0}`), with `edge_types`, `edge_weights`, `direction` (`"outgoing"`, `"incoming"`, `"both"`), `max_hops`, `beam_width`, `min_score`, `hop_decay`, `max_nodes`, `max_edges`.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \

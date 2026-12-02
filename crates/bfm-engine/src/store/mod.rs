@@ -1,8 +1,3 @@
-//! `bfm-store` — the storage seam and its backends.
-//!
-//! The `StorageLike` port, rename-based atomic writes, and the PostgreSQL
-//! backend.
-
 pub mod atomic;
 pub(crate) mod changes;
 pub mod idempotency;

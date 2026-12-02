@@ -1,14 +1,3 @@
-//! Which entity names mean the same thing, and which deliberately do not
-//!.
-//!
-//! An entity's identity used to be its lowercased name, so `orbit` and
-//! `project:orbit` were unrelated with no way to say otherwise. Merging
-//! resolves on read rather than rewriting records, which is what makes a wrong
-//! merge correctable by editing one line instead of restoring a corpus.
-//!
-//! Decisions are `alias` nodes scoped by namespace; this module owns the
-//! table they build.
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -32,9 +21,7 @@ impl Verdict {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AliasEntry {
-    /// The name that gives way. Compared after normalisation.
     pub from: String,
-    /// The name it resolves to. For a `distinct` verdict, simply the other name.
     pub to: String,
     pub verdict: Verdict,
     #[serde(default)]
@@ -48,37 +35,26 @@ pub fn normalize_entity(entity_ref: &str) -> String {
     entity_ref.trim().to_lowercase()
 }
 
-/// The pair key: the two normalised names in sorted order, NUL-joined. Sorting
-/// is `Array.prototype.sort()` order in Node and `Ord` here; both are
-/// code-unit/code-point order on the ASCII names the store writes.
 fn pair_key(a: &str, b: &str) -> String {
     let mut parts = [normalize_entity(a), normalize_entity(b)];
     parts.sort();
     format!("{}\u{0}{}", parts[0], parts[1])
 }
 
-/// A decision for a pair, or the pair as it was first recorded.
 #[derive(Clone, Debug, PartialEq)]
 struct Decision {
     key: String,
     entry: AliasEntry,
 }
 
-/// The alias table: the read side of the file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AliasTable {
-    /// Decision order preserved: a later entry for a pair supersedes an earlier
-    /// one, so editing the table is appending to it and the file is its own
-    /// history.
     decisions: Vec<Decision>,
     entries: Vec<AliasEntry>,
     canon: HashMap<String, String>,
 }
 
 impl AliasTable {
-    /// The name a reference resolves to, or the reference itself. Chains are
-    /// legal — a merged into b, b into c — but a cycle would spin, so the walk
-    /// carries the names it has seen and stops on a repeat.
     #[must_use]
     pub fn resolve(&self, entity_ref: &str) -> String {
         let mut current = normalize_entity(entity_ref);
@@ -99,7 +75,6 @@ impl AliasTable {
         self.canon.get(from).cloned()
     }
 
-    /// Whether this pair has already been decided, in either direction.
     #[must_use]
     pub fn decided(&self, a: &str, b: &str) -> bool {
         let key = pair_key(a, b);
@@ -112,8 +87,6 @@ impl AliasTable {
     }
 }
 
-/// Builds the table from entries: a later entry for a pair supersedes an
-/// earlier one.
 #[must_use]
 pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
     let mut decisions: Vec<Decision> = Vec::new();
@@ -131,8 +104,6 @@ pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
         .iter()
         .map(|decision| decision.entry.clone())
         .collect();
-    // The last `same` decision whose `from` is this name wins, matching the
-    // Map write order in `buildAliasTable`.
     let canon = entries
         .iter()
         .filter(|entry| entry.verdict == Verdict::Same)

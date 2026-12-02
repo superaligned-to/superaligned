@@ -54,9 +54,6 @@ pub fn fail_of(fault: &Fault) -> Fail {
     }
 }
 
-/// Serves every principal: the engine needs only the permits a call's access
-/// yields, so each call is narrowed to the principal-free shape the handlers
-/// read.
 impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(self.svc.readiness())

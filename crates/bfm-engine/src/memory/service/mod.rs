@@ -1,5 +1,3 @@
-//! Memory recall over a running engine: recall and the recall diagnosis.
-
 mod recall;
 mod recall_json;
 mod settings;

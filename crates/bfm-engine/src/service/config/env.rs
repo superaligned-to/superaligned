@@ -1,5 +1,3 @@
-//! Reading the engine config from environment variables.
-
 use crate::core::access::{CatalogScope, EVERY_GRAPH, Scope, token_hash};
 use crate::core::compat::{Env, env_value};
 use crate::core::json::num;

@@ -1,13 +1,8 @@
-//! Keyset pagination with scope-bound cursors and code-point ordering.
-//! Limits accept numbers or numeric strings (see `json::to_num`).
-
 use crate::core::content_hash::compute_hash;
 use crate::core::json::to_num;
 use serde_json::Map;
 use serde_json::Value;
 
-/// The keyset page a request asked for, as it arrives: the limit and cursor are
-/// raw request values.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageRequest {
     pub limit: Option<Value>,
@@ -25,8 +20,6 @@ pub struct Page<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PagingError {
     pub message: String,
-    /// True when the cursor length check refused before decoding, which is the
-    /// one refusal with its own message.
     pub invalid_length: bool,
 }
 
@@ -70,8 +63,6 @@ fn is_safe_integer(value: f64) -> bool {
     value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0
 }
 
-/// The scope fingerprint: the first 24 hex characters of SHA-256 over the scope
-/// string.
 #[must_use]
 pub fn scope_fingerprint(scope: &str) -> String {
     compute_hash(scope).chars().take(24).collect()
@@ -98,11 +89,6 @@ fn decode_cursor(cursor: &str, fingerprint: &str) -> Result<String, PagingError>
     }
 }
 
-/// `paginate`: the limit is validated, the cursor decoded and checked against
-/// the scope fingerprint, and the sorted remainder paged after the cursor's key.
-///
-/// `descending` is the default; `max_limit` is 100 for most routes and 1000 for
-/// the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageWindow {
     pub limit: usize,

@@ -124,10 +124,6 @@ impl Backend {
         Ok(())
     }
 
-    /// Adds `edges` under the ids they carry, in one statement. An edge whose
-    /// endpoint is not an open node is left out. The endpoints are held by
-    /// their identity rows, which no write of a record locks, so this never
-    /// waits on a writer.
     pub(super) async fn add_edges(&self, edges: &[Edge]) -> Result<(), StoreError> {
         if edges.is_empty() {
             return Ok(());
@@ -227,8 +223,6 @@ impl Backend {
 }
 
 impl PostgresStorage {
-    /// The edges as they were once revision `rev` had committed, or the open
-    /// versions when `rev` is `None`.
     pub async fn edges_at(&self, rev: Option<i64>) -> Result<Vec<Edge>, StoreError> {
         let sql = versions_at(EDGE_COLUMNS, "edges", rev);
         let client = self.backend.work_client().await?;
@@ -256,11 +250,6 @@ impl PostgresStorage {
         rows.iter().map(edge_of).collect()
     }
 
-    /// Adds `edge` under an id minted here and answers it with that id.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an edge whose endpoint is not an open node of this graph.
     pub async fn add_edge(&self, mut edge: Edge) -> Result<Edge, StoreError> {
         edge.id = uuid::Uuid::new_v4().to_string();
         let backend = &self.backend;
@@ -273,12 +262,6 @@ impl PostgresStorage {
         Ok(edge)
     }
 
-    /// Replaces the open version of `edge.id` with `edge`, keeping the one it
-    /// replaces as history. Answers `false` when no such edge is open.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an edge whose endpoint is not an open node of this graph.
     pub async fn set_edge(&self, edge: &Edge) -> Result<bool, StoreError> {
         let backend = &self.backend;
         backend
@@ -298,8 +281,6 @@ impl PostgresStorage {
             .await
     }
 
-    /// Closes edge `id`: later reads no longer see it and reads at an earlier
-    /// revision still do. Answers `false` when no such edge is open.
     pub async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
         backend

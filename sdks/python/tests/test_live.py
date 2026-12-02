@@ -1,4 +1,3 @@
-# pyright: basic
 from __future__ import annotations
 
 import asyncio
@@ -52,7 +51,7 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     home = root / "home"
     home.mkdir()
     log = (root / "serve.log").open("w")
-    proc = subprocess.Popen(  # noqa: S603
+    proc = subprocess.Popen(
         [str(LIVE_BIN), "serve", "--config", str(config)],
         env={"HOME": str(home), "PATH": os.environ.get("PATH", "")},
         stdout=log,

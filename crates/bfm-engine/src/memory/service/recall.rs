@@ -1,5 +1,3 @@
-//! Recall: one engine ranking call for a prompt, packed into context and recorded.
-
 use crate::core::access::{Permit, Read};
 use crate::core::json::num;
 use crate::core::source::MemorySource;

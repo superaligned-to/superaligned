@@ -14,10 +14,8 @@ use super::record::{NODE_COLUMNS, node_of};
 use super::{Backend, PostgresStorage, store_error};
 use crate::store::port::StoreError;
 
-/// The provenance key of a row the assembly derived from the records.
 pub const DERIVED: &str = "derived";
 
-/// Who derived a row: the pass that first filled a store, or a later one.
 const MIGRATION: &str = "migration";
 const ASSEMBLY: &str = "assembly";
 
@@ -33,15 +31,11 @@ const SPELLINGS: &str = "select entity from graph_nodes where entity is not null
 const AROUND: &str = "n.indexable and (n.id = any($1) or n.thread = any($2) or n.superseded_by = $3 or n.entity = any($4) \
 or exists (select 1 from entity_relations x where x.memory_id = n.id and x.target = any($4)))";
 
-/// The vocabulary a store derives its rows under, and the mark that names it
-/// in `derived_ontology`.
 pub(super) struct Ontology {
     vocab: Vocabulary,
     pub(super) mark: String,
 }
 
-/// What a derivation covers: the whole graph, or the rows a change to one
-/// record can move.
 pub(super) enum Scope<'a> {
     All,
     Around {
@@ -150,8 +144,6 @@ impl Backend {
             .clone()
     }
 
-    /// Serializes the derivations of one graph. A record is erased only under
-    /// this lock, so a derivation never waits on an erasure that waits on it.
     pub(super) async fn derive_lock(&self) -> Result<(), StoreError> {
         if self.ontology().is_some() {
             self.lock(DERIVED).await?;
@@ -258,10 +250,6 @@ impl Backend {
         rows.iter().map(edge_of).collect()
     }
 
-    /// Brings the derived rows in `scope` to what the assembly makes of the
-    /// records and the alias decisions as this transaction sees them. Without
-    /// an ontology nothing is derived, and the commit leaves the store marked
-    /// as behind its records.
     pub(super) async fn derive(&self, scope: Scope<'_>) -> Result<(), StoreError> {
         let Some(ontology) = self.ontology() else {
             return Ok(());
@@ -454,13 +442,6 @@ impl Backend {
 }
 
 impl PostgresStorage {
-    /// Makes the graph's derived rows true under `vocab` and keeps them true:
-    /// the entity nodes and the `about`, `supersedes`, relation and thread
-    /// edges the assembly makes of the records and the alias decisions. A
-    /// store whose rows are behind its records, or were derived under another
-    /// vocabulary, is derived whole in one revision; afterwards every record
-    /// and alias write through this handle re-derives what it can move in its
-    /// own transaction. Answers whether the whole graph was derived.
     pub async fn materialize(&self, vocab: &Vocabulary) -> Result<bool, StoreError> {
         self.backend.materialize(vocab).await
     }

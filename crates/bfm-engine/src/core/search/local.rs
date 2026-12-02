@@ -1,6 +1,3 @@
-//! In-process lexical search index scoped per namespace.
-//! Vector search and revision-based invalidation (`invalidate_all`) are driven by the service layer.
-
 use std::collections::BTreeMap;
 
 use crate::core::search::bm25::Bm25Index;
@@ -22,8 +19,6 @@ impl<'a> LocalSearchBackend<'a> {
         }
     }
 
-    /// Drops every cached index; the caller does this when a store revision key
-    /// changes under it (the Postgres path in Node).
     pub fn invalidate_all(&mut self) {
         self.indexes.clear();
     }
@@ -206,8 +201,6 @@ mod tests {
         let source = MapSource::new();
         let mut backend = LocalSearchBackend::new(&source);
         assert!(ids(&backend.search(&SearchQuery::new("x", "team", 1))).is_empty());
-        // The source is a snapshot the caller owns; a new record arrives by
-        // handing the backend a source that has it.
         let mut updated = MapSource::new();
         updated.push(file(
             "later",

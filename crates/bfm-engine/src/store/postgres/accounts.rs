@@ -47,8 +47,6 @@ fn caller_of(row: &Row) -> Result<Caller, StoreError> {
     })
 }
 
-/// The accounts and bearer tokens of one installation, kept beside the graph
-/// catalog in the `default` graph's schema.
 #[derive(Clone)]
 pub struct Accounts {
     default: PostgresStore,
@@ -60,10 +58,6 @@ impl Accounts {
         Self { default }
     }
 
-    /// Makes the stored accounts, tokens and grants equal to the declared
-    /// ones in one transaction: a row no longer declared is deleted, as is a
-    /// token whose hash changed, and any other account or token row keeps the
-    /// time it was first created, disabled or revoked.
     pub async fn load(&self, users: &[User], tokens: &[Token]) -> Result<(), StoreError> {
         let backend = self.default.backend();
         backend
@@ -125,14 +119,10 @@ impl Accounts {
             .await
     }
 
-    /// The caller whose token hashes to `hash`; `None` for an unknown or
-    /// revoked token and for a disabled user. Reads the tables on every call.
     pub async fn find(&self, hash: &str) -> Result<Option<Caller>, StoreError> {
         self.caller("t.hash = $1", hash).await
     }
 
-    /// The caller token `id` belongs to now, under the rules of
-    /// [`Accounts::find`].
     pub async fn resolve(&self, id: &str) -> Result<Option<Caller>, StoreError> {
         self.caller("t.id = $1", id).await
     }

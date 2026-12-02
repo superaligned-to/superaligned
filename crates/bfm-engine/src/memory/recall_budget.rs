@@ -1,10 +1,3 @@
-//! The one place a token budget is enforced.
-//!
-//! Two budgets — characters and estimated tokens — run in the same loop,
-//! because enforcing them in different places is how one silently stops
-//! applying. Memories are never rendered partially: a half-quoted memory reads
-//! as a complete one and the agent has no way to know it was cut.
-
 use std::collections::BTreeMap;
 
 pub use crate::memory::ctxpack::{Budget, SEPARATOR};
@@ -17,7 +10,6 @@ pub struct SectionChunk {
     pub text: String,
     pub id: Option<String>,
     pub locator: Option<String>,
-    /// The day a memory chunk is listed under: a sortable key and the heading text.
     pub day: Option<(String, String)>,
 }
 
@@ -32,7 +24,6 @@ impl SectionChunk {
         }
     }
 
-    /// A memory chunk: carrying the id and locator the result reports back.
     #[must_use]
     pub fn memory(
         text: impl Into<String>,
@@ -296,7 +287,7 @@ mod tests {
                 tokens: 100,
             },
         );
-        assert!(r.context.contains("…(trimmed)"));
+        assert!(r.context.contains("...(trimmed)"));
         assert!(r.truncated);
     }
 

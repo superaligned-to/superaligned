@@ -1,130 +1,16 @@
 #!/usr/bin/env node
-/**
- * The Rust supply-chain ceiling.
- *
- * The counting rule is stated rather than implied, because "a dependency" can
- * be read permissively and the ceiling would stop being enforced:
- *
- *   - `MAX_RUNTIME_CRATES` counts every entry in `[dependencies]` of the seven
- *     shipped workspace crates (bfm-core|store|service|memory|worker|server|cli),
- *     deduplicated across the workspace and restricted to external packages
- *     (workspace members never count).
- *   - `MAX_LOCK_CRATES` counts every external package reachable from a shipped
- *     crate along normal dependency edges of the locked resolve graph. The
- *     lockfile is target-independent, so platform-only shims (windows_*,
- *     wasm, jni) are counted here; cargo-deny checks the three shipping
- *     targets separately (deny.toml, `[graph] targets`).
- *   - dev-dependencies and build-dependencies of shipped crates, and every
- *     dependency of the unpublished tool crate
- *     (bfm-tests), are counted in a separate "tools" bucket that neither
- *     ceiling covers — they are reported so growth is visible, not silent.
- *   - `BUILD_SCRIPT_ALLOWLIST` / `PROC_MACRO_ALLOWLIST` are the
- *     install-time-code analogue of the npm lifecycle-script refusal:
- *     a shipped crate may depend directly on a crate that ships
- *     a `build.rs` or a proc macro only when the name appears here with a
- *     reason. Transitive occurrences are allowed but counted against
- *     `MAX_BUILD_SCRIPT_CRATES` / `MAX_PROC_MACRO_CRATES`. Our own crates ship
- *     no `build.rs`.
- *
- * Every constant below is the first measurement (2026-10-16, toolchain
- * 1.98.0); a raise is made here, in writing, with what
- * forced it and what was rejected. Nothing is raised to match a bigger tree.
- *
- * Boundary tests: scripts/check-crates.test.mjs (GEN-EP-004 through GEN-EP-008).
- */
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// External crates, one per declared dependency across the shipped crates
-// (deduplicated).
-//
-// Lowered from 29 to 25 (2026-11-06): removing client and server
-// authentication orphaned `ring` (Google id_token verification) and `hmac`
-// (refresh-token rotation); `p256` and `subtle` had no remaining caller.
-// Lowered to 23 (2026-11-07): `cron` and `chrono-tz` lost their last caller.
-// The ceiling sits at the measured count, so any new crate is a written raise.
-//
-// Raised to 24 (2026-11-09): `toml_edit` for `bfm.toml` and profiles.
-// Rejected: a hand-written reader, and staying on JSON (no comments).
-// Lowered to 23 (2026-11-11): the Redis cache and its client are gone.
-// Unchanged by `bfm-reldate` (2026-11-15): it is a workspace member, so it never
-// counts, and its only dependency, `chrono`, was already counted.
-// Unchanged by `bfm-beam` (2026-11-15): a workspace member with no dependencies.
-// Unchanged by `bfm-ctxpack` (2026-11-15): a workspace member with no dependencies.
-// Raised to 24 (2026-11-15): `regex` replaces the hand-written operator-pattern
-// matcher (`pattern.rs`, ~1000 lines of ECMAScript-flavoured parsing). It is
-// already in the lock via `jsonschema`, so the lock, build-script and
-// proc-macro ceilings do not move. Rejected: `regex-lite` (a second lock
-// package, ASCII-only `\w`/`\b`/case folding).
-// Lowered to 22 (2026-11-17): `rusqlite` went with the SQLite store.
-// Unchanged by `bfm-memory` (2026-11-26): a workspace member, and each of its
-// dependencies was already counted.
-// Lowered to 18 (2026-11-30): `aclp` and the worker spawn are gone from the core.
-// Raised to 19 (2026-12-02): `rprompts` (zero-dependency, `#![forbid(unsafe_code)]`
-// 1:1 port of `@clack/prompts`) replaces the hand-rolled 760-line `tui.rs` in
-// `superaligned-cli`. Adds +1 lock package, +0 build scripts, +0 proc macros.
-// Rejected: `cliclack` / `dialoguer` / `inquire` (bring `console`/`crossterm`
-// + transitive build-script/proc-macro trees).
 export const MAX_RUNTIME_CRATES = 19;
 
-// First measurement: 262 external packages in the normal-edge closure of the
-// six shipped crates. A ceiling on direct deps alone would let the
-// transitive graph grow unseen, which is the risk this number covers.
-//
-// Raised to 263 (2026-10-16): enabling `redis`'s `aio` + `tokio-comp` +
-// `tokio-rustls-comp` features (the async cache arm and `rediss://` support,
-// pinned in the root `Cargo.toml`) brings `async-lock` and `event-listener*`
-// — and event-listener-strategy/parking with them — into the closure.
-// Dropping redis's default features removed `num-bigint`, `num-integer` and
-// `sha1_smol` in the same lock change, so the net is +1. The node:async_hooks
-// equivalent (in-process async locking) is what the crate buys; a hand-rolled
-// cache client over a raw socket was rejected.
-//
-// Raised to 266 (2026-10-21): the ACLP crate plus `thiserror` 2.x and
-// `thiserror-impl` 2.x, which it uses while the workspace is still on 1.x.
-//
-// Raised to 298 (2026-11-06): `aclp`, the HTTP ACLP SDK the daemon's callback
-// server uses. Its 28 new packages are almost all
-// `jsonschema` (Draft-07 validation of every event against the pinned protocol
-// schema, the same contract aclp-ts enforces with ajv): `fancy-regex`/`regex`
-// for `pattern`, the `num-*` family for exact `multipleOf`, `fluent-uri`,
-// `email_address` and `referencing` for formats and local `$ref`, plus
-// `indexmap` for serde_json's preserved member order. Rejected: hand-written
-// validation (drifts from the pinned schema and the TypeScript SDK) and
-// staying on the retired stdio ACLP 0.1. Ratchet down when the vendored 0.1
-// crate is deleted.
-// Lowered to 286 (2026-11-07): `cron` and `chrono-tz` and their closure are gone.
-// Raised to 291 (2026-11-09): `toml_edit` and its closure.
-// Lowered to 283 (2026-11-11): the Redis client and its closure are gone.
-// Lowered to 279 (2026-11-17): the SQLite driver and its closure are gone.
-// Lowered to 218 (2026-11-30): `aclp` and its closure are gone.
-// Raised to 219 (2026-12-02): `rprompts` (zero transitive dependencies).
 export const MAX_LOCK_CRATES = 219;
 
-// First measurement: 42 packages in the closure ship a `build.rs`. The count
-// includes platform shims the lock resolves but our three shipping targets
-// never build (that is what "target-independent lockfile" means); the budget
-// is the tripwire for the graph growing without a review.
-// Raised to 43 (2026-10-21): `thiserror` 2.x, via the ACLP crate.
-// Raised to 50 (2026-11-06): `ahash`, `getrandom` 0.3, `jsonschema-value`,
-// `ref-cast`, `unicode-general-category` and `zerocopy`, all via `aclp`'s
-// `jsonschema` (see MAX_LOCK_CRATES).
-// Lowered to 49 (2026-11-07) when `cron` and `chrono-tz` went.
-// Lowered to 48 (2026-11-17) when `libsqlite3-sys` went.
-// Lowered to 36 (2026-11-30) when `aclp` went.
 export const MAX_BUILD_SCRIPT_CRATES = 36;
 
-// First measurement: 18 packages in the closure ship proc macros (`syn`,
-// `proc-macro2` and friends are their build-time closure).
-// Raised to 19 (2026-10-21): `thiserror-impl` 2.x, via the ACLP crate.
-// Raised to 24 (2026-11-06): `ref-cast-impl`, `strum_macros` and
-// `zerocopy-derive` via `jsonschema`, `futures-macro` via `tokio-util`'s task
-// tracking and `tracing-attributes` via `tracing`, all through `aclp`.
-// Lowered to 23 (2026-11-07) when `cron` and `chrono-tz` went.
-// Lowered to 15 (2026-11-30) when `aclp` went.
 export const MAX_PROC_MACRO_CRATES = 15;
 
 export const SHIPPED_CRATES = ["bfm-engine", "superaligned-cli"];
@@ -133,8 +19,6 @@ export const PUBLISHABLE_CRATES = [];
 
 export const TOOL_CRATES = ["bfm-tests"];
 
-// Direct dependencies of a shipped crate that ship a `build.rs`, with the
-// reason each one is accepted.
 export const BUILD_SCRIPT_ALLOWLIST = {
   serde:
     "serde's cfg-probe build script; the `derive` feature is enabled deliberately and its proc macro is allowlisted separately.",
@@ -144,9 +28,6 @@ export const BUILD_SCRIPT_ALLOWLIST = {
   ring: "the TLS crypto provider this workspace pins; its C/asm build is the reason aws-lc-rs (cmake toolchain) and native-tls (system OpenSSL) were rejected.",
 };
 
-// Direct dependencies of a shipped crate that are proc macros (or, like
-// serde_derive, arrive through a feature this workspace enables), with the
-// reason each one is accepted. Same shape, same rule.
 export const PROC_MACRO_ALLOWLIST = {
   serde_derive: "arrives via serde's `derive` feature; the wire types would otherwise be hand-written.",
   "tokio-macros": "arrives via tokio's `macros` feature (`#[tokio::main]`, `select!`).",
@@ -163,10 +44,6 @@ const inheritsVersion = (text) => {
   return /^\s*version\.workspace\s*=\s*true\b/m.test(pkg) || /^\s*version\s*=\s*\{\s*workspace\s*=\s*true\b/m.test(pkg);
 };
 
-/**
- * Pure checker: takes parsed `cargo metadata --format-version 1 --locked` and
- * `manifests`, the raw Cargo.toml text of each workspace member by name.
- */
 export function checkCrates({ metadata = {}, manifests = {} } = {}) {
   const errors = [];
   const packages = metadata.packages ?? [];
@@ -176,8 +53,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
   const byId = new Map(packages.map((p) => [p.id, p]));
   const nodes = new Map((metadata.resolve?.nodes ?? []).map((n) => [n.id, n]));
 
-  // Positive half: missing workspace roots or an unresolved graph must never
-  // turn an empty dependency count into a green supply-chain report.
   if (!metadata.resolve || !Array.isArray(metadata.resolve.nodes)) {
     errors.push("cargo metadata must include the locked resolve graph (GEN-EP-005)");
   }
@@ -210,8 +85,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     }
   }
 
-  // Internal crates are never published; publishable crates version on their
-  // own and must not inherit the workspace product version.
   const publishable = new Set(PUBLISHABLE_CRATES);
   for (const pkg of packages) {
     if (!members.has(pkg.id)) continue;
@@ -224,7 +97,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     }
   }
 
-  // 1. Direct runtime dependencies of the shipped crates.
   const runtime = new Set();
   for (const pkg of packages) {
     if (!SHIPPED_CRATES.includes(pkg.name)) continue;
@@ -233,7 +105,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     }
   }
 
-  // 2. The normal-edge closure of the shipped crates (external packages only).
   const closure = new Set();
   const queue = [];
   for (const pkg of packages) {
@@ -256,8 +127,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
   const carriers = external.filter(isBuildScript);
   const macros = external.filter(isProcMacro);
 
-  // 3. A build.rs- or proc-macro-bearing *direct* dependency must be
-  //    allowlisted by name (the install-time-code refusal).
   for (const pkg of packages) {
     if (!SHIPPED_CRATES.includes(pkg.name)) continue;
     for (const dep of pkg.dependencies ?? []) {
@@ -276,7 +145,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     }
   }
 
-  // 4. The ceilings themselves.
   if (runtime.size > MAX_RUNTIME_CRATES) {
     errors.push(
       `${runtime.size} runtime crates exceed the ceiling of ${MAX_RUNTIME_CRATES}: ${[...runtime].sort().join(", ")}`,
@@ -302,8 +170,6 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
     );
   }
 
-  // 5. The separately-counted buckets: dev/build deps of shipped crates and
-  //    everything the unpublished tool crates use.
   const tools = new Set();
   for (const pkg of packages) {
     const shipped = SHIPPED_CRATES.includes(pkg.name);

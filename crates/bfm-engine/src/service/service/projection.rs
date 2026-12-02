@@ -1,11 +1,3 @@
-//! The read projection kept warm per graph: entity index, aliases and graph facts.
-//!
-//! Each graph holds its projections behind its own lock and refresh flag, so a
-//! build in one graph never waits on another, and every graph of a process
-//! draws on one memory [`Budget`]. A projection holds the current revision
-//! only: a valid-time `asOf` filters the facts it holds, and a read as of an
-//! earlier revision is answered from SQL, never from a projection.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, Weak};
@@ -46,8 +38,6 @@ pub struct Projection {
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
-    /// The memory this projection counts for against the [`Budget`]: an
-    /// estimate from its record, content, node and edge counts.
     pub bytes: u64,
     entities: OnceLock<EntityIndex>,
 }
@@ -73,10 +63,6 @@ struct Held {
     sets: HashMap<String, (u64, Arc<Projection>)>,
 }
 
-/// The projection memory every graph of one process shares. When the graphs
-/// together hold more than `max` bytes, the least recently used graphs lose
-/// their projections until the rest fit; the graph being read and a graph in
-/// the middle of a build keep theirs.
 pub struct Budget {
     max: u64,
     tick: AtomicU64,
@@ -133,8 +119,6 @@ impl Budget {
     }
 }
 
-/// One graph's projections: its own lock, its own refresh flag, and its share
-/// of the [`Budget`].
 pub struct Projections {
     held: Mutex<Held>,
     busy: AtomicBool,
@@ -372,8 +356,6 @@ async fn refreshed<S: StorageLike>(
     Ok((snap, Some(now), facts))
 }
 
-/// Applies the ids the store says changed since `prev` was read: only those
-/// records are read, and the index and graph take them as a delta.
 async fn patched<S: StorageLike>(
     storage: &S,
     ns: &str,

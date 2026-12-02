@@ -4,7 +4,7 @@
 
 ```toml
 # ~/.superaligned/bfm.toml
-database_url = "postgres://bfm:…@127.0.0.1:54329/bfm"   # superaligned init writes it
+database_url = "postgres://bfm:...@127.0.0.1:54329/bfm"   # superaligned init writes it
 listen_port = 8787
 ```
 
@@ -18,7 +18,7 @@ Every config file of a local install is TOML: `bfm.toml` (the install, default `
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the bridge reaches the server named in `~/.superaligned/harness.toml`. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the daemon named in `~/.superaligned/harness.toml` is reachable. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 

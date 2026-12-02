@@ -53,7 +53,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
-    // 1. Create an ontology graph (metamodel)
     let (st, v, _) = req(
         port,
         "POST",
@@ -66,7 +65,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(v["name"], "onto_app");
     assert_eq!(v["ontology"]["mode"], "metamodel");
 
-    // Duplicate graph returns 409
     let (st, _, _) = req(
         port,
         "POST",
@@ -77,7 +75,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 409);
 
-    // Invalid graph name returns 400
     let (st, _, _) = req(
         port,
         "POST",
@@ -88,7 +85,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 400);
 
-    // 2. Import ontology as JSON
     let (st, v, _) = req(
         port,
         "POST",
@@ -128,13 +124,11 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(v["node_types"], 2);
     assert_eq!(v["edge_types"], 1);
 
-    // Export ontology as JSON
     let (st, doc_json, _) = req(port, "GET", "/v1/graphs/onto_app/ontology", None, None).await;
     assert_eq!(st, 200, "{doc_json}");
     assert_eq!(doc_json["node_types"].as_array().map(Vec::len), Some(2));
     assert_eq!(doc_json["edge_types"].as_array().map(Vec::len), Some(1));
 
-    // 3. Create a data graph pinned to onto_app revision 1 (which has required properties)
     let (st, v, _) = req(
         port,
         "POST",
@@ -148,7 +142,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(v["ontology"]["graph"], "onto_app");
     assert_eq!(v["ontology"]["revision"], 1);
 
-    // List graphs includes default, onto_app, team_graph
     let (st, list, _) = req(port, "GET", "/v1/graphs", None, None).await;
     assert_eq!(st, 200, "{list}");
     let names: Vec<&str> = list["graphs"]
@@ -161,7 +154,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert!(names.contains(&"onto_app"));
     assert!(names.contains(&"team_graph"));
 
-    // Ontology validation rejects unknown node type
     let (st, _, _) = req(
         port,
         "POST",
@@ -176,7 +168,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 400);
 
-    // Ontology validation rejects missing required property
     let (st, _, _) = req(
         port,
         "POST",
@@ -191,7 +182,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 400);
 
-    // 4. Atomic apply batch with ref_id, valid_at/invalid_at, and idempotency_key
     let batch = json!({
         "idempotency_key": "batch-1",
         "operations": [
@@ -239,7 +229,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert!(!pr1_id.is_empty());
     assert!(!e1_id.is_empty());
 
-    // Idempotent replay returns same results without advancing revision
     let (st, m1_replay, _) = req(
         port,
         "POST",
@@ -252,7 +241,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(m1_replay["idempotent_replay"], true);
     assert_eq!(m1_replay["revision"], rev1);
 
-    // 5. Update node in a second revision so we can test ?revision=<rev1>
     let (st, m2, _) = req(
         port,
         "POST",
@@ -276,7 +264,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     let rev2 = m2["revision"].as_i64().unwrap_or(0);
     assert!(rev2 > rev1, "rev2={rev2} rev1={rev1}");
 
-    // Current read sees updated name
     let (st, n_cur, _) = req(
         port,
         "GET",
@@ -288,7 +275,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(st, 200, "{n_cur}");
     assert_eq!(n_cur["properties"]["name"], "Ada Lovelace");
 
-    // Historical read at rev1 sees original name
     let (st, n_old, _) = req(
         port,
         "GET",
@@ -300,7 +286,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(st, 200, "{n_old}");
     assert_eq!(n_old["properties"]["name"], "Ada");
 
-    // As-of instant reads: p1 is valid in 2025-06-01, invalid at 2026-06-01
     let (st, list_2025, _) = req(
         port,
         "GET",
@@ -324,7 +309,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(list_2026["nodes"].as_array().map(Vec::len), Some(1));
     assert_eq!(list_2026["nodes"][0]["id"], pr1_id);
 
-    // Single node with out-of-window as_of returns 404
     let (st, _, _) = req(
         port,
         "GET",
@@ -335,7 +319,6 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 404);
 
-    // Edge read and as_of filtering
     let (st, e_ok, _) = req(
         port,
         "GET",
@@ -443,7 +426,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     let port = live.port();
 
-    // Admin creates graph_x, graph_y, onto_x, onto_y
     for (name, onto) in [
         ("graph_x", "none"),
         ("graph_y", "none"),
@@ -461,7 +443,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
         assert_eq!(st, 201, "{name}: {v}");
     }
 
-    // Non-admin token gets 403 on catalog routes
     for (method, path, body) in [
         ("GET", "/v1/graphs", None),
         (
@@ -475,7 +456,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
         assert_eq!(st, 403, "{method} {path}");
     }
 
-    // Token for graph_x CAN write & read on graph_x
     let (st, m, _) = req(
         port,
         "POST",
@@ -502,7 +482,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     assert_eq!(st, 200);
 
-    // Token for graph_x gets 403 on EVERY route targeting graph_y
     let (st, _, _) = req(port, "GET", "/v1/graphs/graph_y", None, Some(graph_x_tok)).await;
     assert_eq!(st, 403);
     let (st, _, _) = req(
@@ -542,7 +521,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     assert_eq!(st, 403);
 
-    // Read-only token on graph_x can read & recall, gets 403 on write and erase
     let (st, _, _) = req(
         port,
         "GET",
@@ -595,7 +573,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     assert_eq!(st, 403);
 
-    // Ontology-admin token on onto_x can import into onto_x (without write scope!), gets 403 on onto_y
     let onto_doc = json!({
         "name": "onto_x",
         "node_types": [{"name": "item"}],
@@ -620,7 +597,6 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     .await;
     assert_eq!(st, 403);
 
-    // Cleanup
     for name in ["graph_x", "graph_y", "onto_x", "onto_y"] {
         let _ = req(
             port,
@@ -723,7 +699,6 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     .await;
     assert_eq!(st, 201, "{v}");
 
-    // Caller with Read on pinned_g only (missing Read on onto_g) must get 403.
     let (st, v, _) = req(
         port,
         "GET",
@@ -734,7 +709,6 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     .await;
     assert_eq!(st, 403, "expected 403 without Read on r.graph: {v}");
 
-    // Mismatching ?revision= must be rejected with 400.
     let (st, v, _) = req(
         port,
         "GET",
@@ -745,7 +719,6 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     .await;
     assert_eq!(st, 400, "expected 400 on mismatching ?revision=: {v}");
 
-    // Matching ?revision= or omitted revision uses the pinned revision cleanly.
     for target in [
         "/v1/graphs/pinned_g/ontology".to_owned(),
         format!("/v1/graphs/pinned_g/ontology?revision={rev1_num}"),

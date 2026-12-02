@@ -1,19 +1,3 @@
-//! Three-level ontology metamodel, graph-to-vocabulary compiler, and validator.
-//!
-//! Level 0 (Metamodel, fixed in the engine):
-//! - Meta node types: `node_type`, `edge_type`, `property_def`
-//! - Meta edge types: `extends`, `has-property`, `domain`, `range`
-//!
-//! Level 1 (Ontology graphs):
-//! - Regular BFM graphs whose nodes and edges conform to the fixed metamodel.
-//! - Compiled to a [`CompiledOntology`] (containing [`OntologySchema`] and
-//!   [`Vocabulary`]) cached per `(ontology_graph, revision)`.
-//!
-//! Level 2 (Instance graphs):
-//! - Regular BFM graphs pinned to an `(ontology_graph, revision)`, or explicitly
-//!   schemaless (`none`). Every apply batch is validated against the pinned
-//!   schema and stamps the ontology revision into version provenance.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -25,27 +9,22 @@ use crate::core::vocab::{
     CategoryDef, EdgeDef, EdgeRole, EntityDef, NAME_MAX, Vocabulary, valid_name,
 };
 
-/// Synthetic ontology graph identifier for graphs governed by the fixed metamodel.
 pub const METAMODEL_GRAPH: &str = "__metamodel__";
 
-/// Fixed metamodel node types.
 pub const META_NODE_TYPE: &str = "node_type";
 pub const META_EDGE_TYPE: &str = "edge_type";
 pub const META_PROPERTY_DEF: &str = "property_def";
 
-/// Fixed metamodel edge types.
 pub const META_EXTENDS: &str = "extends";
 pub const META_HAS_PROPERTY: &str = "has-property";
 pub const META_DOMAIN: &str = "domain";
 pub const META_RANGE: &str = "range";
 
-/// Default safety caps for ontology compilation.
 pub const MAX_NODE_TYPES: usize = 256;
 pub const MAX_EDGE_TYPES: usize = 256;
 pub const MAX_PROPERTIES: usize = 1024;
 pub const MAX_INHERITANCE_DEPTH: usize = 16;
 
-/// Caps enforced when compiling an ontology graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OntologyLimits {
     pub max_node_types: usize,
@@ -65,25 +44,19 @@ impl Default for OntologyLimits {
     }
 }
 
-/// A pinned reference to an ontology graph at a specific revision.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OntologyRef {
     pub graph: String,
     pub revision: i64,
 }
 
-/// Tri-state ontology binding recorded on a graph in the catalog.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum GraphOntology {
-    /// No ontology binding has been recorded yet.
     #[default]
     Unset,
-    /// Explicitly schemaless (`none`).
     None,
-    /// This graph is itself an ontology graph governed by the fixed metamodel.
     Metamodel,
-    /// Pinned to an ontology graph at a specific revision.
     Pinned(OntologyRef),
 }
 
@@ -107,26 +80,20 @@ impl GraphOntology {
     }
 }
 
-/// Tri-state ontology selection when creating a new graph.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum CreateGraphOntology {
-    /// Absent: resolve `default_ontology` from config.
     #[default]
     Default,
-    /// Explicit `none`: create a schemaless graph.
     None,
-    /// Pin an existing ontology graph (at `revision`, or its current revision if absent).
     Ref {
         graph: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revision: Option<i64>,
     },
-    /// Create an ontology graph governed by the fixed metamodel.
     Metamodel,
 }
 
-/// Supported property value types in the metamodel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PropertyType {
@@ -185,7 +152,6 @@ impl PropertyType {
     }
 }
 
-/// A compiled property definition attached to a node type or edge type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PropertyDef {
     pub name: String,
@@ -196,7 +162,6 @@ pub struct PropertyDef {
     pub description: Option<String>,
 }
 
-/// A compiled node type definition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeTypeDef {
     pub name: String,
@@ -206,7 +171,6 @@ pub struct NodeTypeDef {
     pub extends: Vec<String>,
     #[serde(default)]
     pub properties: BTreeMap<String, PropertyDef>,
-    /// Optional profile classification (`"category"` or `"entity"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,7 +185,6 @@ pub struct NodeTypeDef {
     pub fallback: bool,
 }
 
-/// A compiled edge type definition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EdgeTypeDef {
     pub name: String,
@@ -243,7 +206,6 @@ pub struct EdgeTypeDef {
     pub role: Option<String>,
 }
 
-/// Compiled graph schema used to validate node and edge mutations.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OntologySchema {
     schemaless: bool,
@@ -258,7 +220,6 @@ pub struct OntologySchema {
 }
 
 impl OntologySchema {
-    /// Open schema that accepts any well-formed node/edge type and properties.
     #[must_use]
     pub fn schemaless() -> Self {
         Self {
@@ -267,7 +228,6 @@ impl OntologySchema {
         }
     }
 
-    /// Fixed metamodel schema that governs ontology graphs.
     #[must_use]
     pub fn metamodel() -> Self {
         let mut node_types = BTreeMap::new();
@@ -467,10 +427,9 @@ impl OntologySchema {
             || self
                 .node_ancestors
                 .get(sub)
-                .is_some_and(|anc| anc.contains(sup))
+                .is_some_and(|set| set.contains(sup))
     }
 
-    /// Validates a node's type and properties against this schema.
     pub fn validate_node(&self, kind: &str, properties: &Map<String, Value>) -> Result<(), String> {
         if self.schemaless {
             if !valid_ontology_name(kind) {
@@ -490,7 +449,6 @@ impl OntologySchema {
         Ok(())
     }
 
-    /// Validates an edge's type, properties, and domain/range against this schema.
     pub fn validate_edge(
         &self,
         kind: &str,
@@ -604,8 +562,6 @@ fn validate_metamodel_node(kind: &str, properties: &Map<String, Value>) -> Resul
     Ok(())
 }
 
-/// Valid identifier for ontology type/property names: lowercase letter followed
-/// by lowercase letters, digits, underscores, or hyphens, up to `NAME_MAX`.
 #[must_use]
 pub fn valid_ontology_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -615,8 +571,6 @@ pub fn valid_ontology_name(name: &str) -> bool {
         && name.len() <= NAME_MAX
 }
 
-/// Compiled ontology: both the rich [`OntologySchema`] for node/edge/property
-/// validation and the [`Vocabulary`] used by memory scoring and graph derivation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledOntology {
     pub ontology_graph: Option<String>,
@@ -626,7 +580,6 @@ pub struct CompiledOntology {
 }
 
 impl CompiledOntology {
-    /// Open schemaless ontology.
     #[must_use]
     pub fn schemaless() -> Self {
         Self {
@@ -637,7 +590,6 @@ impl CompiledOntology {
         }
     }
 
-    /// Fixed metamodel ontology for ontology graphs themselves.
     #[must_use]
     pub fn metamodel() -> Self {
         Self {
@@ -648,8 +600,6 @@ impl CompiledOntology {
         }
     }
 
-    /// A profile-compiled [`Vocabulary`] with a schemaless node/edge schema, for
-    /// standalone `MemoryService::open` callers.
     #[must_use]
     pub fn from_vocab(vocab: Vocabulary) -> Self {
         Self {
@@ -661,7 +611,6 @@ impl CompiledOntology {
     }
 }
 
-/// Wire/exchange representation of an ontology for JSON import/export.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OntologyDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -722,7 +671,6 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl OntologyDocument {
-    /// Extracts a portable [`OntologyDocument`] from a compiled ontology schema.
     #[must_use]
     pub fn from_schema(name: Option<String>, schema: &OntologySchema) -> Self {
         let node_types = schema
@@ -764,8 +712,6 @@ impl OntologyDocument {
     }
 }
 
-/// Compiles an ontology graph's `(nodes, edges)` snapshot into a [`CompiledOntology`]
-/// using the default safety limits.
 pub fn compile_ontology(
     nodes: &[Node],
     edges: &[Edge],
@@ -781,7 +727,6 @@ pub fn compile_ontology(
     )
 }
 
-/// Compiles an ontology graph's `(nodes, edges)` snapshot with explicit limits.
 pub fn compile_ontology_with_limits(
     nodes: &[Node],
     edges: &[Edge],
@@ -1009,7 +954,6 @@ pub fn compile_ontology_with_limits(
         def.ranges.sort();
     }
 
-    // Resolve inheritance DAGs, rejecting cycles and enforcing max inheritance depth.
     let node_parents: HashMap<String, Vec<String>> = node_types
         .iter()
         .map(|(k, v)| (k.clone(), v.extends.clone()))
@@ -1024,7 +968,6 @@ pub fn compile_ontology_with_limits(
     let (_, edge_topo) =
         resolve_hierarchy(&edge_parents, limits.max_inheritance_depth, "edge_type")?;
 
-    // Compute effective properties in topological order (parents before children).
     let mut effective_node_props: HashMap<String, BTreeMap<String, PropertyDef>> = HashMap::new();
     for name in &node_topo {
         let mut merged = BTreeMap::new();
@@ -1152,8 +1095,6 @@ enum VisitState {
 
 type AncestorMap = HashMap<String, HashSet<String>>;
 
-/// Validates acyclicity and max inheritance depth, returning `(ancestors, topo_order)`
-/// where `topo_order` lists parents before children.
 fn resolve_hierarchy(
     parents: &HashMap<String, Vec<String>>,
     max_depth: usize,
@@ -1198,7 +1139,7 @@ fn dfs_hierarchy(
 ) -> Result<usize, String> {
     state.insert(node.to_owned(), VisitState::Visiting);
     let mut my_depth = 0usize;
-    let mut my_anc = HashSet::new();
+    let mut node_ancestors = HashSet::new();
 
     if let Some(ps) = parents.get(node) {
         for p in ps {
@@ -1221,9 +1162,9 @@ fn dfs_hierarchy(
                     my_depth = my_depth.max(pd + 1);
                 }
             }
-            my_anc.insert(p.clone());
-            if let Some(p_anc) = ancestors.get(p) {
-                my_anc.extend(p_anc.iter().cloned());
+            node_ancestors.insert(p.clone());
+            if let Some(parent_ancestors) = ancestors.get(p) {
+                node_ancestors.extend(parent_ancestors.iter().cloned());
             }
         }
     }
@@ -1236,7 +1177,7 @@ fn dfs_hierarchy(
 
     state.insert(node.to_owned(), VisitState::Visited);
     depth.insert(node.to_owned(), my_depth);
-    ancestors.insert(node.to_owned(), my_anc);
+    ancestors.insert(node.to_owned(), node_ancestors);
     topo.push(node.to_owned());
     Ok(my_depth)
 }
@@ -1416,14 +1357,12 @@ mod tests {
         assert!(compiled.vocab.is_actor("person"));
         assert!(compiled.vocab.is_actor("employee"));
 
-        // Valid employee node (inherits required `name` from `person`)
         let ok_emp = json!({"name": "Ada", "age": 36})
             .as_object()
             .cloned()
             .unwrap_or_default();
         assert!(compiled.schema.validate_node("employee", &ok_emp).is_ok());
 
-        // Missing inherited required property `name`
         let missing_name = json!({"age": 36}).as_object().cloned().unwrap_or_default();
         assert!(
             compiled
@@ -1432,17 +1371,14 @@ mod tests {
                 .is_err()
         );
 
-        // Wrong property type
         let bad_age = json!({"name": "Ada", "age": "thirty"})
             .as_object()
             .cloned()
             .unwrap_or_default();
         assert!(compiled.schema.validate_node("employee", &bad_age).is_err());
 
-        // Unknown node type
         assert!(compiled.schema.validate_node("alien", &Map::new()).is_err());
 
-        // Domain/range with subtype: employee -> company is valid for works_at(person -> company)
         let ok_edge = json!({"since": "2024-01-01T00:00:00Z"})
             .as_object()
             .cloned()
@@ -1454,7 +1390,6 @@ mod tests {
                 .is_ok()
         );
 
-        // Reversed direction rejected
         assert!(
             compiled
                 .schema
@@ -1462,7 +1397,6 @@ mod tests {
                 .is_err()
         );
 
-        // Bad timestamp property rejected
         let bad_edge = json!({"since": "not-a-timestamp"})
             .as_object()
             .cloned()
@@ -1502,7 +1436,6 @@ mod tests {
             max_inheritance_depth: 1,
         };
 
-        // Depth cap: a -> b -> c has depth 2 > 1
         let nodes = vec![
             meta_node("a", META_NODE_TYPE, json!({"name": "a"})),
             meta_node("b", META_NODE_TYPE, json!({"name": "b"})),
@@ -1526,13 +1459,11 @@ mod tests {
         };
         assert!(err.contains("inheritance depth"), "{err}");
 
-        // Node type cap: 3 > 2
         let Err(err) = compile_ontology_with_limits(&nodes, &[], None, None, limits) else {
             panic!("expected node type cap error");
         };
         assert!(err.contains("max node types"), "{err}");
 
-        // Property cap: 3 > 2
         let pnodes = vec![
             meta_node(
                 "p1",

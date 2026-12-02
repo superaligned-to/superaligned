@@ -1,10 +1,3 @@
-//! Four sections, fixed in code.
-//!
-//! Earlier designs declared thirty-one and populated three or four on a stock
-//! request; the rest were dark code carrying config keys. The set is a frozen constant so
-//! the derived union stays narrow and an unlisted section name is a compile
-//! error rather than a silent no-op.
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SectionId {
     Profile,
@@ -25,8 +18,6 @@ impl SectionId {
     }
 }
 
-/// One entry of the frozen section table: its id, the heading it renders under
-/// and its own character cap (`None` is uncapped).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section {
     pub id: SectionId,
@@ -50,8 +41,6 @@ pub const SECTIONS: [Section; 4] = [
         title: "Source turns",
         max_chars: None,
     },
-    // Uncapped per section: bounded only by the running global budget, and
-    // always last so the anti-starvation reserve has somewhere to spend.
     Section {
         id: SectionId::Memories,
         title: "Relevant memories",

@@ -1,5 +1,3 @@
-//! The injectable clock: system time in production, fixed time in tests.
-
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

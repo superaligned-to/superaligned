@@ -1,8 +1,5 @@
 use crate::store::port::StoreError;
 
-/// `encodeURIComponent`: the unreserved set is `A-Za-z0-9 - _ . ! ~ * ' ( )`,
-/// everything else is UTF-8 bytes percent-escaped with uppercase hex. The
-/// locator embeds an id through it, so the bytes are stored data.
 #[must_use]
 pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -29,8 +26,6 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// `decodeURIComponent`: percent escapes and literal UTF-8, refusing a stray
-/// `%`, bad hex or a byte sequence that is not UTF-8 (the `URIError` cases).
 pub fn decode_uri_component(value: &str) -> Result<String, StoreError> {
     let invalid = || StoreError::message("Invalid PostgreSQL memory locator");
     let mut out: Vec<u8> = Vec::with_capacity(value.len());

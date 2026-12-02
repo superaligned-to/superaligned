@@ -1,8 +1,3 @@
-//! Which memories each of this process's commits changed, keyed by the
-//! projection revision the commit moved to. A reader that knows every
-//! revision in a range knows exactly what changed in it; a gap means another
-//! process wrote, and the reader must scan.
-
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Mutex;
 
@@ -22,8 +17,6 @@ impl ChangeLog {
         }
     }
 
-    /// The ids changed by revisions `from` (exclusive) to `to` (inclusive), when
-    /// this process made every one of them.
     pub(crate) fn since(&self, from: &str, to: &str) -> Option<Vec<String>> {
         let (fp, from) = split(from)?;
         let (tp, to) = split(to)?;

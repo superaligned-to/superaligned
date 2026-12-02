@@ -28,7 +28,6 @@ use crate::server::seam::Auth;
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
-// Leave bounded time for in-flight requests before boot closes database/cache resources.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);

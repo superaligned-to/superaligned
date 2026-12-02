@@ -1,10 +1,3 @@
-//! Test fixtures shared by the recall unit lanes: an in-memory corpus, the
-//! request builder and the two entry points (graph-less and full) the Node
-//! suite's `fixture()` helper provided.
-//!
-//! Items are `pub(super)` so both lane files can `use super::fixtures::*;`
-//! without the helper duplication a narrower split would force.
-
 use super::*;
 use crate::core::graph::store::{build_view, live_corpus};
 use crate::core::graph::traverse::GraphView;
@@ -14,8 +7,8 @@ use crate::core::types::MemoryFrontmatter;
 
 pub(super) const MAR: &str = "2026-03-01T00:00:00.000Z";
 pub(super) const JUN: &str = "2026-06-01T00:00:00.000Z";
-pub(super) const JUL_MS: f64 = 1_783_814_400_000.0; // 2026-07-09
-pub(super) const APR_MS: f64 = 1_775_001_600_000.0; // 2026-04-01
+pub(super) const JUL_MS: f64 = 1_783_814_400_000.0;
+pub(super) const APR_MS: f64 = 1_775_001_600_000.0;
 
 pub(super) fn mem(id: &str, content: &str, namespace: &str, over: &[(&str, Value)]) -> MemoryFile {
     let mut frontmatter = MemoryFrontmatter::new(id, "fact", MAR, MAR, "test", namespace);

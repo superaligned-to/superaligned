@@ -1,12 +1,3 @@
-//! `bfm-memory`: memory-style recall, layered on the engine's ranking call.
-//!
-//! The engine ranks; this crate decides what a memory recall makes of the
-//! ranking.
-//!
-//! - Pure over an injected corpus: `recall`, with `recall_sections`,
-//!   `recall_budget` and `entity_recall`.
-//! - Over a running engine: `service`.
-
 pub(crate) mod ctxpack;
 pub mod entity_recall;
 pub mod recall;

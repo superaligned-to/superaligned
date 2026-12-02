@@ -1,6 +1,3 @@
-//! Atomic conditional apply batch with validation,
-//! idempotency, deterministic dedup/supersession and retraction.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
@@ -32,19 +29,16 @@ use super::write::tag_of;
 use super::{MemoryService, WritePolicy};
 use corpus::Corpus;
 
-/// Precondition controlling how a write operation behaves inside a batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WriteCondition {
-    /// Always attempt to write (still subject to deterministic dedup & supersession).
     #[default]
     Always,
-    /// Write only if no current memory in the namespace has the same content hash.
     IfAbsentByHash,
-    /// Supersede current memories matching the candidate's supersession key.
-    SupersedeByKey { cause: Option<SupersessionCause> },
+    SupersedeByKey {
+        cause: Option<SupersessionCause>,
+    },
 }
 
-/// A single memory write inside a [`ApplyRequest`].
 #[derive(Clone, Debug)]
 pub struct BatchWriteOp {
     pub ref_id: Option<String>,
@@ -95,7 +89,6 @@ impl BatchWriteOp {
     }
 }
 
-/// First-class retraction operation: closes a current memory without a successor.
 #[derive(Clone, Debug)]
 pub struct BatchRetractOp {
     pub target_id: String,
@@ -114,14 +107,12 @@ impl BatchRetractOp {
     }
 }
 
-/// Appends links to an existing memory inside a batch.
 #[derive(Clone, Debug)]
 pub struct BatchAddLinksOp {
     pub target_id: String,
     pub links: Value,
 }
 
-/// Patches structured attributes on an existing memory inside a batch.
 #[derive(Clone, Debug)]
 pub struct BatchUpdateAttributesOp {
     pub target_id: String,
@@ -129,8 +120,6 @@ pub struct BatchUpdateAttributesOp {
     pub agent: Option<AgentIdentity>,
 }
 
-/// Adds a graph node inside a batch. If `ref_id` is provided, later edge
-/// operations in the same batch may reference it as `from` or `to`.
 #[derive(Clone, Debug, Default)]
 pub struct BatchAddNodeOp {
     pub ref_id: Option<String>,
@@ -141,7 +130,6 @@ pub struct BatchAddNodeOp {
     pub provenance: Map<String, Value>,
 }
 
-/// Replaces an open graph node inside a batch, keeping the prior version as history.
 #[derive(Clone, Debug, Default)]
 pub struct BatchSetNodeOp {
     pub id: String,
@@ -152,13 +140,11 @@ pub struct BatchSetNodeOp {
     pub provenance: Map<String, Value>,
 }
 
-/// Closes an open graph node (and its incident edges) inside a batch.
 #[derive(Clone, Debug)]
 pub struct BatchCloseNodeOp {
     pub id: String,
 }
 
-/// Adds a graph edge between two open nodes (or `ref_id` aliases from earlier in the batch).
 #[derive(Clone, Debug, Default)]
 pub struct BatchAddEdgeOp {
     pub kind: String,
@@ -170,7 +156,6 @@ pub struct BatchAddEdgeOp {
     pub provenance: Map<String, Value>,
 }
 
-/// Replaces an open graph edge inside a batch, keeping the prior version as history.
 #[derive(Clone, Debug, Default)]
 pub struct BatchSetEdgeOp {
     pub id: String,
@@ -183,13 +168,11 @@ pub struct BatchSetEdgeOp {
     pub provenance: Map<String, Value>,
 }
 
-/// Closes an open graph edge inside a batch.
 #[derive(Clone, Debug)]
 pub struct BatchCloseEdgeOp {
     pub id: String,
 }
 
-/// One operation inside an [`ApplyRequest`].
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum BatchOp {
@@ -205,7 +188,6 @@ pub enum BatchOp {
     CloseEdge(BatchCloseEdgeOp),
 }
 
-/// An atomic batch of conditional operations against one graph/namespace.
 #[derive(Clone, Debug, Default)]
 pub struct ApplyRequest {
     pub idempotency_key: Option<String>,
@@ -213,7 +195,6 @@ pub struct ApplyRequest {
     pub operations: Vec<BatchOp>,
 }
 
-/// Per-operation outcome inside [`ApplyOutcome`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BatchOpResult {
@@ -262,7 +243,6 @@ pub enum BatchOpResult {
     },
 }
 
-/// Result of executing a [`ApplyRequest`] atomically.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyOutcome {
     pub revision: Option<String>,
@@ -271,8 +251,6 @@ pub struct ApplyOutcome {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    /// Executes an atomic conditional apply batch in a single transaction
-    /// under the namespace advisory lock, returning the new store revision.
     pub async fn apply_batch(
         &self,
         write: Option<Permit<'_, Write>>,
@@ -351,7 +329,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(outcome)
     }
 
-    /// Convenience primitive for retracting a single memory with `Lifecycle` scope.
     pub async fn retract(
         &self,
         p: Permit<'_, Lifecycle>,

@@ -1,5 +1,3 @@
-//! Unit vectors for keyset pagination.
-
 use super::*;
 use crate::core::base64url::base64_url_decode;
 use crate::core::json::num;
@@ -250,7 +248,6 @@ fn a_cursor_longer_than_the_bound_refuses_before_decoding() {
         "the length refusal has its own message"
     );
 
-    // Exactly at the bound it is attempted as a cursor, not refused for length.
     let at_bound = "x".repeat(4096);
     assert_eq!(
         paginate(

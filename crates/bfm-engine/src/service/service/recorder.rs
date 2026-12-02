@@ -1,5 +1,3 @@
-//! The background recorder that counts access for served recalls off the request path.
-
 use crate::core::log;
 use serde_json::Value;
 use std::sync::Arc;
@@ -20,9 +18,6 @@ enum Job {
     Flush(oneshot::Sender<()>),
 }
 
-/// Records access for what a recall served after the caller has its answer,
-/// one job at a time in arrival order. A failure or a full queue costs the
-/// record, never the answer.
 pub(crate) struct Recorder {
     tx: mpsc::Sender<Job>,
 }
@@ -55,8 +50,6 @@ impl Recorder {
         let _ = self.tx.try_send(Job::Served(served));
     }
 
-    /// Waits until everything queued before the call is recorded, or the
-    /// deadline passes. True when the queue drained in time.
     pub(crate) async fn drain(&self, deadline: Duration) -> bool {
         let (done, wait) = oneshot::channel();
         tokio::time::timeout(deadline, async {

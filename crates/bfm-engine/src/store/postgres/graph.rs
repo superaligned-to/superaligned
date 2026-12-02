@@ -86,8 +86,6 @@ impl<'a> Relations<'a> {
 }
 
 impl Backend {
-    /// Rewrites `file`'s graph rows inside the caller's transaction. A delete
-    /// needs no call: the rows cascade with the record.
     pub(super) async fn graph_put(&self, file: &MemoryFile) -> Result<(), StoreError> {
         let Some(f) = graph_facts(file) else {
             return Ok(());
@@ -159,8 +157,6 @@ fn facts_of(row: &Row) -> GraphFacts {
 }
 
 impl Backend {
-    /// The stored facts `filter` selects, edges folded in by the same
-    /// statement so a concurrent write is seen whole or not at all.
     pub(super) async fn facts_where(
         &self,
         filter: &str,
@@ -178,7 +174,6 @@ impl Backend {
 }
 
 impl PostgresStorage {
-    /// The stored facts whose `field` is one of `values`.
     pub(super) async fn stored_graph(
         &self,
         field: &str,

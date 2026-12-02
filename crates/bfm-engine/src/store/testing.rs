@@ -1,7 +1,3 @@
-//! Temp directories paired with a PostgreSQL store, for store-backed tests.
-//!
-//! Each store lives in its own schema of the database `BFM_TEST_DATABASE_URL` names.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -29,11 +25,6 @@ static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 const OPEN_LIMIT: Duration = Duration::from_secs(120);
 const CLOSE_LIMIT: Duration = Duration::from_secs(20);
 
-/// Runs `f` to completion on the helper runtime, from sync or async test code.
-///
-/// # Panics
-///
-/// When `f` takes longer than two minutes: a hang must fail, not wait.
 pub fn wait<T: Send>(f: impl Future<Output = T> + Send) -> T {
     std::thread::scope(|s| {
         s.spawn(|| RT.block_on(async { tokio::time::timeout(OPEN_LIMIT, f).await }))
@@ -45,9 +36,6 @@ pub fn wait<T: Send>(f: impl Future<Output = T> + Send) -> T {
     })
 }
 
-/// # Panics
-///
-/// When `BFM_TEST_DATABASE_URL` is unset: every store-backed test needs PostgreSQL.
 #[must_use]
 pub fn database_url() -> String {
     crate::core::compat::env_var(URL_VAR).unwrap_or_else(|| {
@@ -119,7 +107,6 @@ impl Bound {
     }
 }
 
-/// Drops a test schema over its own connection, after the store that owns it has closed.
 pub async fn drop_schema(url: &str, schema: &str) {
     let Ok(config) = url.parse::<tokio_postgres::Config>() else {
         return;
@@ -137,7 +124,6 @@ pub async fn drop_schema(url: &str, schema: &str) {
     let _ = driver.await;
 }
 
-/// `BFM_TEST_DATABASE_URL` with `schema` as its `schema` parameter.
 #[must_use]
 pub fn url_in(schema: &str) -> String {
     let base = database_url();
@@ -145,7 +131,6 @@ pub fn url_in(schema: &str) -> String {
     format!("{base}{sep}schema={schema}")
 }
 
-/// A database URL naming a schema no store has opened yet.
 #[must_use]
 pub fn fresh_url() -> String {
     url_in(&format!("t_{}", uuid::Uuid::new_v4().simple()))
@@ -184,7 +169,6 @@ impl TempDir {
         &self.bound().schema
     }
 
-    /// The URL that opens this directory's store, for a test that boots a server on it.
     #[must_use]
     pub fn database_url(&self) -> String {
         url_in(self.schema())
@@ -200,13 +184,11 @@ impl Drop for TempDir {
     }
 }
 
-/// A temp directory with its own store.
 #[must_use]
 pub fn temp_dir(prefix: &str) -> TempDir {
     bound_at(fresh_dir(prefix))
 }
 
-/// A store bound at `path`; dropping it removes the directory and the store.
 #[must_use]
 pub fn bound_at(path: PathBuf) -> TempDir {
     let bound = Bound::open(&path);
@@ -216,7 +198,6 @@ pub fn bound_at(path: PathBuf) -> TempDir {
     }
 }
 
-/// The store bound at `dir`; when none is, opens one that stays bound until the process exits.
 #[must_use]
 pub fn store_at(dir: &Path) -> PostgresStorage {
     static HELD: Mutex<Vec<Bound>> = Mutex::new(Vec::new());
@@ -232,11 +213,6 @@ pub fn store_at(dir: &Path) -> PostgresStorage {
     storage
 }
 
-/// Writes one record per id, for a test that hangs vectors on existing nodes.
-///
-/// # Panics
-///
-/// When a write is refused.
 pub async fn seed_nodes(storage: &PostgresStorage, ids: &[&str]) {
     let at = "2026-03-01T00:00:00.000Z";
     for id in ids {
@@ -250,7 +226,6 @@ pub async fn seed_nodes(storage: &PostgresStorage, ids: &[&str]) {
     }
 }
 
-/// A fresh directory with no store bound at it.
 #[must_use]
 pub fn fresh_dir(prefix: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));

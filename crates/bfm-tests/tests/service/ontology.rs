@@ -1,10 +1,6 @@
 #![recursion_limit = "256"]
 #![allow(clippy::unwrap_used)]
 
-//! End-to-end integration tests: storing ontologies as graphs, compiling to
-//! cached vocabularies, validating apply batches, tri-state graph creation,
-//! boot import, JSON import/export and provenance stamping.
-
 use std::sync::Arc;
 
 use bfm_engine::core::access::{Access, Actor, CatalogScopes, Grants, GraphName, Scopes, Write};
@@ -55,14 +51,12 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     let deps = ServiceDeps::new(cfg.clone(), Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
-    // 1. Create an ontology graph governed by the fixed metamodel.
     let onto_row = services
         .create_ontology_graph("onto_team")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(onto_row.ontology_ref, GraphOntology::Metamodel);
 
-    // 2. Import v1 ontology via JSON (goes through apply batch -> nodes/edges, revisions, provenance).
     let v1_doc = doc(json!({
         "name": "team",
         "node_types": [
@@ -128,7 +122,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     assert_eq!(v1.edge_types, 1);
     assert!(v1.revision > 0);
 
-    // Verify ontology is stored as real graph nodes & edges with provenance.
     let onto_svc = services
         .get("onto_team")
         .await
@@ -146,7 +139,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         "metamodel provenance must be stamped"
     );
 
-    // 3. Reject a cycle inside the transaction (leaving ontology state untouched).
     let person_node_id = stored_nodes
         .iter()
         .find(|n| {
@@ -188,7 +180,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         cycle_err.to_string().contains("cycle"),
         "expected cycle rejection, got: {cycle_err}"
     );
-    // Revision must not have advanced on rolled-back cycle transaction.
     assert_eq!(
         onto_svc
             .storage()
@@ -198,7 +189,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         v1.revision
     );
 
-    // 4. Two instance graphs pin the same ontology at v1.
     let g1 = services
         .create_graph(
             "inst_a",
@@ -228,7 +218,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     );
     assert_eq!(g2.ontology_ref, g1.ontology_ref);
 
-    // Compiled ontology is cached per (ontology, revision).
     let c1 = services
         .compiled_ontology("onto_team", v1.revision)
         .await
@@ -239,14 +228,12 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(Arc::ptr_eq(&c1, &c2), "compiled ontology must be cached");
 
-    // 5. Validate instance graph mutations: type, property types, extends inheritance, domain/range, provenance.
     let svc_a = services
         .get("inst_a")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let (acc_a, gn_a) = access_for("inst_a");
 
-    // Valid batch: employee (subtype of person) -> works_at -> company, plus a memory record.
     let ok_out = svc_a
         .apply_batch(
             Some(
@@ -292,7 +279,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         other => panic!("unexpected results: {other:?}"),
     };
 
-    // Every instance node and edge records the ontology_graph and ontology_revision in provenance.
     let inst_nodes = svc_a
         .storage()
         .nodes_at(None)
@@ -330,7 +316,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         Some(v1.revision)
     );
 
-    // Invalid: unknown node type
     let bad_type = svc_a
         .apply_batch(
             Some(
@@ -355,7 +340,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         "{bad_type}"
     );
 
-    // Invalid: wrong property type (level expects integer, got string)
     let bad_prop = svc_a
         .apply_batch(
             Some(
@@ -380,7 +364,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         "{bad_prop}"
     );
 
-    // Invalid: domain/range violation (company -> works_at -> employee)
     let bad_domain = svc_a
         .apply_batch(
             Some(
@@ -406,7 +389,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
         "{bad_domain}"
     );
 
-    // 6. Export the ontology and check historical as-of export after v2 import.
     let parsed_doc = services
         .export_ontology_document("onto_team", Some(v1.revision))
         .await
@@ -414,7 +396,6 @@ async fn ontology_graph_lifecycle_validation_extends_cycles_and_provenance() {
     assert_eq!(parsed_doc.node_types.len(), 4);
     assert_eq!(parsed_doc.edge_types.len(), 1);
 
-    // Clean up sibling graphs
     drop(services);
     for name in ["inst_a", "inst_b", "onto_team"] {
         graphs
@@ -433,7 +414,6 @@ async fn tri_state_graph_creation_and_boot_import() {
     let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
     let services = GraphServices::new(Arc::clone(&graphs), deps);
 
-    // Boot imports the default ontology through the public import path (idempotent on second call).
     let b1 = services
         .ensure_default_ontology()
         .await
@@ -448,14 +428,12 @@ async fn tri_state_graph_creation_and_boot_import() {
         GraphOntology::Pinned(r) if r.graph == DEFAULT_ONTOLOGY_GRAPH && r.revision > 0
     ));
 
-    // Tri-state 1: Absent (Default) pins the built-in default ontology.
     let g_default = services
         .create_graph("uses_default", CreateGraphOntology::Default)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(g_default.ontology_ref, b1);
 
-    // Tri-state 2: Explicit None is schemaless.
     let g_free = services
         .create_graph("freeform", CreateGraphOntology::None)
         .await
@@ -527,7 +505,6 @@ async fn erasing_node_in_ontology_graph_invalidates_ontology_cache() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    // Warm ontology_cache at `outcome.revision`.
     let warmed = services
         .export_ontology_document("onto_cache", Some(outcome.revision))
         .await

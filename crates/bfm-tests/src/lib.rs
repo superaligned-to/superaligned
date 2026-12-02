@@ -1,9 +1,3 @@
-//! `bfm-tests` — shared helpers for the cross-crate lanes (unpublished).
-//!
-//! Integration tests live here as `tests/<lane>/`: Rust-owned storage,
-//! lifecycle, parity, wire/MCP/CLI, and harness behavior. Unit tests stay
-//! colocated in `crates/*/src`.
-
 #![forbid(unsafe_code)]
 #![recursion_limit = "256"]
 pub mod http_bridge;

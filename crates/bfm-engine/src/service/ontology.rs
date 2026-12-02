@@ -1,6 +1,3 @@
-//! Ontology documents: compiling them, the built-in default, and the
-//! apply batch that writes one into an ontology graph.
-
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -107,7 +104,6 @@ pub fn document_to_batch_ops(
         }));
     }
 
-    // Properties for node types
     for nt in &doc.node_types {
         let owner_ref = format!("nt:{}", nt.name);
         for prop in &nt.properties {
@@ -144,7 +140,6 @@ pub fn document_to_batch_ops(
         }
     }
 
-    // Properties for edge types
     for et in &doc.edge_types {
         let owner_ref = format!("et:{}", et.name);
         for prop in &et.properties {
@@ -181,7 +176,6 @@ pub fn document_to_batch_ops(
         }
     }
 
-    // Extends edges
     for nt in &doc.node_types {
         for sup in &nt.extends {
             ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
@@ -234,8 +228,6 @@ pub fn document_to_batch_ops(
     ops
 }
 
-/// Compiles an [`OntologyDocument`] in memory, checking type/property caps,
-/// metamodel schemas, cycles, inheritance depth and dangling type references.
 pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, String> {
     if doc.node_types.len() > MAX_NODE_TYPES {
         return Err(format!(

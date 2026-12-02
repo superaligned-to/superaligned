@@ -1,30 +1,17 @@
-//! The PostgreSQL schema: one baseline, created under the advisory lock
-//! `memory:migrate:<schema>`. A schema at any other version is refused.
-//!
-//! A deployment holds one schema per graph. Graph `default` lives in the
-//! deployment's own schema (`bfm` by default), which also holds the `graphs`
-//! catalog; every other graph lives in `<schema>_g_<name>` with its own
-//! `schema_version` row.
-
 use std::sync::Arc;
 
 use tokio_postgres::Client;
 
 use crate::store::port::StoreError;
 
-/// The default PostgreSQL schema name.
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
-/// The only schema version this engine opens, and the one a fresh schema gets.
 pub const CURRENT_VERSION: i32 = 13;
 
-/// The graph every deployment holds, stored in the deployment's own schema.
 pub const DEFAULT_GRAPH: &str = "default";
 
-/// `PostgreSQL storage metadata is missing` — `revision()` with no row.
 pub const METADATA_MISSING: &str = "PostgreSQL storage metadata is missing";
 
-/// `/^[a-z][a-z0-9_]{0,62}$/`.
 #[must_use]
 pub fn schema_name_is_valid(schema: &str) -> bool {
     let mut chars = schema.chars();
@@ -38,7 +25,6 @@ pub fn schema_name_is_valid(schema: &str) -> bool {
         })
 }
 
-/// Validates the schema name, or refuses with the Node message.
 pub fn validate_schema_name(schema: &str) -> Result<(), StoreError> {
     if schema_name_is_valid(schema) {
         Ok(())
@@ -47,9 +33,6 @@ pub fn validate_schema_name(schema: &str) -> Result<(), StoreError> {
     }
 }
 
-/// The schema of graph `name` in the deployment whose default graph lives in
-/// `base`. A graph name has the schema-name shape and reaches SQL only as
-/// this validated identifier.
 pub fn graph_schema(base: &str, name: &str) -> Result<String, StoreError> {
     if name == DEFAULT_GRAPH {
         return Ok(base.to_owned());
@@ -62,20 +45,16 @@ pub fn graph_schema(base: &str, name: &str) -> Result<String, StoreError> {
     }
 }
 
-/// `memory:migrate:<schema>` — the advisory-lock key every migration takes.
 #[must_use]
 pub fn migrate_lock_key(schema: &str) -> String {
     format!("memory:migrate:{schema}")
 }
 
-/// `Unsupported PostgreSQL storage schema version: <version>`.
 #[must_use]
 pub fn unsupported_version_message(version: i32) -> String {
     format!("Unsupported PostgreSQL storage schema version: {version}")
 }
 
-/// A schema identifier, quoted. The name is validated before it gets here, so
-/// the quoted form is the plain lowercase name.
 #[must_use]
 pub fn quote_schema(schema: &str) -> String {
     format!("\"{schema}\"")
@@ -88,12 +67,6 @@ pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from sch
 pub const INSERT_SCHEMA_VERSION: &str =
     "insert into schema_version(singleton, version, identity) values (true, 13, $1::text::uuid)";
 
-/// The catalog of a deployment, kept in the default graph's schema: its
-/// graphs, and the accounts and bearer tokens of token authentication.
-/// `ontology` is what the graph resolved when it was created; `hash` is the
-/// SHA-256 of a token's secret and `catalog` its bit set of catalog scopes.
-/// A `token_grants` row holds the bit set of graph scopes a token has on one
-/// graph, or on every graph when `graph` is `*`.
 pub const CATALOG_STATEMENTS: [&str; 5] = [
     "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
     "insert into graphs(name) values ('default') on conflict do nothing",
@@ -104,12 +77,6 @@ pub const CATALOG_STATEMENTS: [&str; 5] = [
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-/// The tables of one graph. `nodes` and `edges` hold one row per version,
-/// open while `revision_to` is null; `node_ids` holds each node's identity
-/// for edges and vectors to reference; `node_counters` holds the use counters
-/// that are not versioned. `graph_nodes`, `graph_edges` and
-/// `entity_relations` are derived rows the engine rewrites with each node.
-/// `idempotency` holds one apply outcome per `sha256(fingerprint)`.
 pub const BASELINE_STATEMENTS: [&str; 25] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
@@ -181,8 +148,6 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     Ok(identity)
 }
 
-/// Creates the graph catalog in the connection's schema and lists graph
-/// `default` in it. Idempotent, and run inside the migration transaction.
 pub async fn install_catalog(client: &Client) -> Result<(), StoreError> {
     for statement in CATALOG_STATEMENTS {
         run(client, statement).await?;

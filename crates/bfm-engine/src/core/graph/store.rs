@@ -1,14 +1,3 @@
-//! The derived graph for a namespace.
-//!
-//! A view is assembled from per-record [`GraphFacts`]: database stores keep
-//! them next to each record, and [`GraphStore`] derives them from a corpus
-//! already in memory.
-//!
-//! Superseded records stay in the graph on purpose. They are how an `as_of`
-//! traversal reaches history; filtering them out at build time would put that
-//! decision before the instant is known. Administrative removals do not, since
-//! no instant restores them.
-
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
@@ -20,11 +9,6 @@ use crate::core::temporal::{is_indexable, parse_instant};
 use crate::core::types::MemoryFile;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
-/// The live corpus of one namespace: everything indexable, in read order.
-///
-/// Time-agnostic on purpose: a superseded record stays in so a historical
-/// `as_of` walk can reach it, and administrative removals leave because no
-/// instant restores them.
 #[must_use]
 pub fn live_corpus(source: &dyn MemorySource, ns: &str) -> Vec<MemoryFile> {
     source
@@ -34,13 +18,6 @@ pub fn live_corpus(source: &dyn MemorySource, ns: &str) -> Vec<MemoryFile> {
         .collect()
 }
 
-/// The corpus as the store had learned it by `learned_by_ms`. Filters on
-/// `created` — transaction time, when a fact was learned — not on validity, so
-/// the graph grows in the order it was written.
-///
-/// Archived and forgotten records are kept here where the live view drops them:
-/// at a past instant they had not been archived yet, and a graph of the past
-/// that hides them is not the graph of the past.
 #[must_use]
 pub fn corpus_as_of(source: &dyn MemorySource, ns: &str, learned_by_ms: f64) -> Vec<MemoryFile> {
     source
@@ -56,12 +33,8 @@ pub fn corpus_as_of(source: &dyn MemorySource, ns: &str, learned_by_ms: f64) -> 
         .collect()
 }
 
-/// The alias resolver a view is built with, boxed so it can be handed to
-/// `build_graph` as one borrowed trait object.
 type Resolver = Box<dyn Fn(&str) -> String>;
 
-/// The view a corpus builds: nodes plus adjacency, with the caller's alias
-/// table folded in when it has one.
 #[must_use]
 pub fn build_view<M: Borrow<MemoryFile>>(
     corpus: &[M],
@@ -75,7 +48,6 @@ pub fn build_view<M: Borrow<MemoryFile>>(
     facts_view(&facts, aliases, vocab)
 }
 
-/// The view stored facts build, as [`build_view`] builds it from the records.
 #[must_use]
 pub fn facts_view<F: Borrow<GraphFacts>>(
     facts: &[F],
@@ -94,20 +66,16 @@ pub fn facts_view<F: Borrow<GraphFacts>>(
     }
 }
 
-/// Every record's facts in a namespace, derived from the records.
 #[must_use]
 pub fn source_facts(source: &dyn MemorySource, ns: &str) -> Vec<GraphFacts> {
     source.memories(ns).iter().filter_map(graph_facts).collect()
 }
 
-/// The facts behind the live view of a namespace: indexable records, as
-/// [`live_corpus`] selects them.
 #[must_use]
 pub fn live_facts<'a>(facts: &'a [GraphFacts], ns: &str) -> Vec<&'a GraphFacts> {
     select(facts, ns, |f| f.indexable)
 }
 
-/// The facts behind a past view, as [`corpus_as_of`] selects records.
 #[must_use]
 pub fn facts_as_of<'a>(
     facts: &'a [GraphFacts],
@@ -130,11 +98,6 @@ fn select<'a>(
         .collect()
 }
 
-/// A cached per-namespace view.
-///
-/// The Node store clears its cache when a Postgres projection revision key
-/// changes; the revision check is the service's (it owns the storage), and
-/// `invalidate`/`invalidate_all` are that purge.
 pub struct GraphStore<'a> {
     source: &'a dyn MemorySource,
     aliases: Option<AliasTable>,

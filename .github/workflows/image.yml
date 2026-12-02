@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Build the image and run the compose smoke test
         run: bash scripts/image-smoke.sh
@@ -52,7 +52,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Check the tag matches the workspace version
         run: node scripts/release-prepare.mjs --check-tag "$GITHUB_REF_NAME"
@@ -78,7 +78,7 @@ jobs:
           touch "digests/${digest#sha256:}"
 
       - name: Upload the digest
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: digests-${{ strategy.job-index }}
           path: digests/*
@@ -95,7 +95,7 @@ jobs:
       packages: write
     steps:
       - name: Download the digests
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: digests-*
           path: digests
@@ -111,9 +111,13 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          sources=()
+          for f in digests/*; do
+            sources+=("$IMAGE@sha256:$(basename "$f")")
+          done
           docker buildx imagetools create \
             --tag "$IMAGE:${TAG#v}" \
-            $(for f in digests/*; do echo "$IMAGE@sha256:$(basename "$f")"; done)
+            "${sources[@]}"
 
       - name: Record the digest
         env:
@@ -124,7 +128,7 @@ jobs:
           echo "$IMAGE:${TAG#v}@$digest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the digest record
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: image-digest
           path: image-digest.txt

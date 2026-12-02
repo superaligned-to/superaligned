@@ -178,7 +178,6 @@ fn is_local_dsn_survives_home_slash_normalization_and_tmpdir_drift() {
     assert!(l_clean.is_local_dsn(&dsn_a), "dsn_a={dsn_a}");
     assert!(l_slashed.is_local_dsn(&dsn_b), "dsn_b={dsn_b}");
 
-    // Short-path double-slash DSN in host= still normalizes to self.run().
     let short_dir = base.join("short");
     let _ = std::fs::create_dir_all(&short_dir);
     let l_short = Layout::local(&short_dir.to_string_lossy());
@@ -189,7 +188,6 @@ fn is_local_dsn_survives_home_slash_normalization_and_tmpdir_drift() {
     let dsn_unnormalized = cluster::dsn(&cluster::Addr::Socket(unnormalized_run), &cluster::NEW);
     assert!(l_short.is_local_dsn(&dsn_unnormalized));
 
-    // Unrelated external / foreign DSNs must never be misclassified.
     assert!(!l_clean.is_local_dsn("postgres://postgres:postgres@127.0.0.1:55482/bfm_gate"));
     assert!(!l_clean.is_local_dsn(
         "postgresql:///other?user=bfm&host=%2Ftmp%2Fmemory-501-00000000&port=5432&sslmode=disable"

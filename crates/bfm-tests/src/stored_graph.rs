@@ -1,9 +1,3 @@
-//! The stored graph against its oracle. A seeded run of writes, patches,
-//! moves, purges and use-counter bumps goes through a store; after every step
-//! the graph rows it keeps must equal the facts derived from its records, and
-//! the live and past views assembled from them must equal `build_view` over
-//! the records.
-
 use std::sync::Arc;
 
 use bfm_engine::core::graph::build::GraphFacts;
@@ -179,9 +173,6 @@ fn projections() -> Arc<Projections> {
     Projections::new(Arc::new(crate::vocab()), budget)
 }
 
-/// A projection held across steps and refreshed from what changed must equal
-/// one built from scratch: the same records, the same BM25 ranking, the same
-/// graph.
 async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, step: &str) {
     let fresh = projections();
     for ns in NAMESPACES {
@@ -228,11 +219,6 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, step:
     }
 }
 
-/// Runs `steps` seeded operations through `storage`, checking after each.
-///
-/// # Panics
-///
-/// When a store's graph rows or a view drift from the oracle.
 pub async fn run<S: StorageLike>(storage: &S, seed: u64, steps: usize) {
     let mut rng = Rng(seed | 1);
     let held = projections();

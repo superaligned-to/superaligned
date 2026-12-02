@@ -1,5 +1,3 @@
-//! Node queries and health/readiness reads.
-
 use crate::core::access::{Permit, Read};
 use crate::core::graph::types::Node;
 use crate::core::json::num;
@@ -31,20 +29,16 @@ pub struct CountRequest {
     pub until: Option<Value>,
 }
 
-/// The moment a node read looks at: a graph revision, an instant, or both.
-/// With neither it is the open versions as of now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NodeView {
     pub revision: Option<i64>,
     pub as_of_ms: Option<f64>,
 }
 
-/// A structured query over the nodes of a graph.
 #[derive(Clone, Debug)]
 pub struct NodeQuery {
     pub kind: Option<String>,
     pub conditions: Vec<Condition>,
-    /// A property path and whether it sorts descending; ids order the rest.
     pub order_by: Option<(String, bool)>,
     pub limit: usize,
 }
@@ -59,13 +53,6 @@ pub(crate) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<(
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    /// The nodes a result may name at `view`: not retracted, and valid at the
-    /// instant asked about (now, when none was).
-    ///
-    /// # Errors
-    ///
-    /// The store's failure, when it cannot read the revision, or unavailable
-    /// when `deadline` expires.
     pub(crate) async fn visible_nodes(
         &self,
         view: NodeView,
@@ -86,13 +73,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(visible)
     }
 
-    /// Nodes of one type whose properties satisfy a filter, in the order asked
-    /// for, at most `limit` of them.
-    ///
-    /// # Errors
-    ///
-    /// The store's failure, when it cannot read the revision, or unavailable
-    /// when `deadline` expires.
     pub async fn query_nodes(
         &self,
         p: Permit<'_, Read>,

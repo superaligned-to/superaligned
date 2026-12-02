@@ -1,22 +1,9 @@
-//! A supersession key answers "which earlier fact is this one replacing?"
-//!.
-//!
-//! The namespace is its first component, so a candidate in one namespace can
-//! never match a predecessor in another — without that, one agent's correction
-//! retires another agent's memory and the reversal hides the crossing rather
-//! than surfacing it.
-//!
-//! A key needs an entity and at least one structured attribute. A fact with
-//! neither is not addressable, so it supersedes nothing and is stored alongside
-//! whatever came before.
-
 use crate::core::temporal::effective_valid_at;
 use crate::core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use serde_json::Value;
 
 type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
 
-/// The key without its namespace, used to compare claims across namespaces.
 #[must_use]
 pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String> {
     let entity = fm
@@ -45,8 +32,6 @@ pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String>
     Some(format!("{identity}\u{0}{rendered}"))
 }
 
-/// `attrs[k] ?? ""` then `String(v)`: a null attribute renders empty, and
-/// everything else renders the way a JS template literal would.
 fn render_attribute(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
@@ -72,9 +57,6 @@ pub struct SupersessionPlan {
     pub invalid_at: String,
 }
 
-/// Predecessors the candidate replaces: same key, already valid, and not
-/// already closed. Ordering is by effective validity so a late-arriving older
-/// fact does not retire a newer one.
 #[must_use]
 pub fn plan_supersession(
     candidate: &MemoryFrontmatter,
@@ -83,8 +65,6 @@ pub fn plan_supersession(
     plan(candidate, corpus, &supersession_key)
 }
 
-/// Records with the same claim in another namespace are linked rather than
-/// closed, because closing would modify a record outside the candidate's namespace.
 #[must_use]
 pub fn plan_contradictions(
     candidate: &MemoryFrontmatter,
@@ -115,8 +95,6 @@ fn plan(
         if key_of(&existing.frontmatter, None).as_deref() != Some(key.as_str()) {
             continue;
         }
-        // `data.invalid_at !== undefined`: a null value counts as closed here,
-        // which `invalid_at()` (a typed text read) would not see.
         if existing.frontmatter.get("invalid_at").is_some() {
             continue;
         }
@@ -133,7 +111,6 @@ fn plan(
             invalid_at: effective_valid_at(candidate).unwrap_or_default().to_owned(),
         });
     }
-    // Deterministic across runs: same corpus, same order, same result.
     plans.sort_by(|a, b| {
         a.predecessor
             .frontmatter
@@ -143,7 +120,6 @@ fn plan(
     plans
 }
 
-/// The lifecycle patch a supersession writes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SupersessionPatch {
     pub successor_id: String,
@@ -165,7 +141,6 @@ pub fn supersession_patch(
 }
 
 impl SupersessionPatch {
-    /// The five fields, in the order the Node patch object carries them.
     #[must_use]
     pub fn fields(&self) -> [(&'static str, Value); 5] {
         [
@@ -187,8 +162,6 @@ impl SupersessionPatch {
     }
 }
 
-/// The lifecycle patch a retraction writes: `invalid_at` and `supersessionCause`
-/// without a successor, plus an optional human/operator reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetractionPatch {
     pub invalid_at: String,
@@ -420,7 +393,6 @@ mod tests {
             Vec::new(),
             "a later valid_at must not be closed by an earlier one"
         );
-        // The other direction closes exactly the older one.
         assert_eq!(
             plan_supersession(
                 &file(frontmatter(
@@ -476,8 +448,6 @@ mod tests {
         let candidate = frontmatter(
             "mem-new",
             &[
-                // The recorded candidate stamp: 2026-03-02, between `older`
-                // and `newer`, so both ordering rules are exercised.
                 ("created", "2026-03-02T00:00:00.000Z".into()),
                 ("namespace", "alpha".into()),
                 ("entityRef", "e".into()),

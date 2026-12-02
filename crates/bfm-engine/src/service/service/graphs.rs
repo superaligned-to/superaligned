@@ -1,5 +1,3 @@
-//! One memory service per graph of an installation, opened on first use.
-
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -25,7 +23,6 @@ use crate::service::ontology::{
     DEFAULT_ONTOLOGY_GRAPH, compile_document, default_document, document_to_batch_ops,
 };
 
-/// Result of importing an ontology document into an ontology graph.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OntologyImportOutcome {
     pub graph: String,
@@ -34,10 +31,6 @@ pub struct OntologyImportOutcome {
     pub edge_types: usize,
 }
 
-/// The services of one installation, one per graph, sharing one projection
-/// memory budget and a compiled ontology cache keyed by `(ontology_graph, revision)`.
-/// `default` runs on the dependencies given at construction; every other graph
-/// runs on a copy of them with its own storage.
 pub struct GraphServices {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
@@ -48,7 +41,6 @@ pub struct GraphServices {
 }
 
 impl GraphServices {
-    /// `deps` are the `default` graph's.
     #[must_use]
     pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
         let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
@@ -67,7 +59,6 @@ impl GraphServices {
         &self.graphs
     }
 
-    /// Compiles and caches the ontology stored in `ontology_graph` at `revision`.
     pub async fn compiled_ontology(
         &self,
         ontology_graph: &str,
@@ -109,11 +100,6 @@ impl GraphServices {
         Ok(compiled)
     }
 
-    /// Creates a new graph with tri-state ontology selection:
-    /// - `Ref { graph, revision }` pins that ontology graph and revision (or its current revision).
-    /// - `None` creates a schemaless graph.
-    /// - `Default` pins the built-in default ontology graph.
-    /// - `Metamodel` creates an ontology graph governed by the fixed metamodel.
     pub async fn create_graph(
         &self,
         name: &str,
@@ -139,15 +125,11 @@ impl GraphServices {
             .ok_or_else(|| Fault::internal(format!("created graph {name} missing from catalog")))
     }
 
-    /// Creates a new ontology graph governed by the fixed metamodel.
     pub async fn create_ontology_graph(&self, name: &str) -> Result<Graph, Fault> {
         self.create_graph(name, CreateGraphOntology::Metamodel)
             .await
     }
 
-    /// Drops `name` from the catalog, evicting any open service and cached
-    /// compiled ontologies for it. Returns `false` when the catalog did not
-    /// list `name`.
     pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
         if name == crate::store::schema::DEFAULT_GRAPH {
             return Err(Fault::bad_request("default graph cannot be dropped"));
@@ -223,8 +205,6 @@ impl GraphServices {
         }))
     }
 
-    /// Imports an ontology document into `ontology_graph` through the atomic
-    /// apply batch, validating against the metamodel.
     pub async fn import_ontology(
         &self,
         ontology_graph: &str,
@@ -275,8 +255,6 @@ impl GraphServices {
         })
     }
 
-    /// Imports an ontology document into `ontology_graph` under an
-    /// `ontology-admin` permit for that graph, preserving the caller's actor.
     pub async fn import_ontology_as_admin(
         &self,
         ontology_graph: &str,
@@ -304,8 +282,6 @@ impl GraphServices {
         self.import_ontology(ontology_graph, doc, write).await
     }
 
-    /// Exports an ontology graph at `revision` (or its current revision when `None`)
-    /// as a portable [`OntologyDocument`].
     pub async fn export_ontology_document(
         &self,
         ontology_graph: &str,
@@ -329,8 +305,6 @@ impl GraphServices {
         ))
     }
 
-    /// Seeds the built-in default ontology into its ontology graph when absent
-    /// and records the binding on the `default` graph.
     pub async fn ensure_default_ontology(&self) -> Result<GraphOntology, Fault> {
         let target = DEFAULT_ONTOLOGY_GRAPH;
         if self.graphs.get(target).await?.is_none() {
@@ -361,11 +335,6 @@ impl GraphServices {
         Ok(binding)
     }
 
-    /// The service bound to graph `name`, the same one on every call.
-    ///
-    /// # Errors
-    ///
-    /// Answers not found when the catalog does not list `name`.
     pub async fn get(&self, name: &str) -> Result<Arc<MemoryService<PostgresStorage>>, Fault> {
         if let Some(svc) = self.held(name) {
             return Ok(svc);

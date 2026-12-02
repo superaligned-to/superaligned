@@ -66,9 +66,6 @@ impl GraphArg {
     }
 }
 
-/// A tool that is a plain view of one HTTP route: `graph` names the argument
-/// filling `{graph}`, `id` the argument filling `{id}`, `query` the arguments
-/// forwarded as query parameters, `body` the ones forwarded in the request body.
 struct RouteTool {
     name: &'static str,
     key: &'static str,
@@ -147,7 +144,6 @@ const ROUTE_TOOLS: [RouteTool; 16] = [
             "abstain",
         ],
     ),
-    // Generic graph-scoped API tools.
     plain_route("graph_list", "GET /v1/graphs", None, &[], &[]),
     plain_route(
         "graph_create",

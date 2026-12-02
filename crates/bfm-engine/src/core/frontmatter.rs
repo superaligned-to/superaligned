@@ -1,6 +1,3 @@
-//! Record frontmatter: `key: <compact JSON>` inside `---` fences.
-//! Keys are sorted so content hashes stay deterministic across constructions.
-
 use crate::core::types::{MemoryFrontmatter, REQUIRED_FIELDS};
 use serde_json::Value;
 
@@ -48,12 +45,6 @@ pub struct ParsedMemory {
     pub content: String,
 }
 
-/// The block itself: fence, sorted `key: <JSON>` lines, fence.
-///
-/// Key order is the field map's own order, which is byte order; the Node
-/// writer sorts with `<` (UTF-16 code units). The two agree on every key
-/// either writer emits — they differ only for astral-plane characters in a
-/// key, which no frontmatter key has.
 #[must_use]
 pub fn serialize_frontmatter(frontmatter: &MemoryFrontmatter) -> String {
     let mut lines = vec![FENCE.to_owned()];
@@ -74,7 +65,6 @@ pub fn serialize_memory(frontmatter: &MemoryFrontmatter, content: &str) -> Strin
 }
 
 pub fn parse_memory(raw: &str) -> Result<ParsedMemory, FrontmatterParseError> {
-    // A byte-order mark before the fence is tolerated; only the leading one.
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let lines: Vec<&str> = text.split('\n').collect();
 
@@ -317,8 +307,6 @@ mod tests {
 
     #[test]
     fn a_fence_ahead_of_the_first_line_still_opens_the_block() {
-        // `lines[0].trim() === "---"` is the whole opening rule: leading
-        // whitespace on the fence is fine.
         let raw = "  ---  \nid: \"mem-1\"\ncategory: \"fact\"\ncreated: \"t\"\nupdated: \"t\"\nsource: \"s\"\nnamespace: \"n\"\n---\nbody";
         assert_eq!(parsed(raw).frontmatter.id(), Some("mem-1"));
     }
@@ -382,8 +370,6 @@ mod tests {
 
     #[test]
     fn a_whitespace_only_required_field_still_passes_as_the_node_parser_has_it() {
-        // The Node check is `length > 0`, so blanks pass; the port keeps that
-        // rather than tightening a rule the corpus relies on.
         let raw = "---\nid: \" \"\ncategory: \"fact\"\ncreated: \"t\"\nupdated: \"t\"\nsource: \"s\"\nnamespace: \"n\"\n---\nbody";
         assert_eq!(parsed(raw).frontmatter.id(), Some(" "));
     }
@@ -429,9 +415,6 @@ mod tests {
 
     #[test]
     fn the_retired_heat_and_decay_fields_parse_and_survive_a_re_serialise_round_trip() {
-        // A file the previous writer left: the keys are gone from the type,
-        // but an older record still carries them and must not lose its body or
-        // its values.
         let raw = "---\ncategory: \"fact\"\ncreated: \"2026-03-01T00:00:00.000Z\"\ndecayScore: 0.17\nheatScore: 0.42\nid: \"mem-1\"\nnamespace: \"default\"\nsource: \"test\"\nupdated: \"2026-03-01T00:00:00.000Z\"\n---\n\nbody\n";
         let first = parsed(raw);
         assert_eq!(

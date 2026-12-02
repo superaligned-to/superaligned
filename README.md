@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/quickstart.md">Quickstart</a> ·
-  <a href="docs/agents.md">Agents</a> ·
-  <a href="docs/api.md">API</a> ·
-  <a href="docs/sdks.md">SDKs</a> ·
-  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/quickstart.md">Quickstart</a> |
+  <a href="docs/agents.md">Agents</a> |
+  <a href="docs/api.md">API</a> |
+  <a href="docs/sdks.md">SDKs</a> |
+  <a href="docs/configuration.md">Configuration</a> |
   <a href="docs/self-hosting.md">Self-hosting</a>
   <br>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
@@ -25,7 +25,7 @@
   <sub>Works with</sub><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/works-with-dark.svg">
-    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, OMP, Cursor, Gemini CLI, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
+    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Cursor, Gemini CLI, Plasma, and Antigravity" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
   <br>
   <sub>and any MCP client, SDK, or HTTP caller.</sub>

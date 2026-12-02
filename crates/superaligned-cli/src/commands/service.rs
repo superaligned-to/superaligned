@@ -171,8 +171,6 @@ fn user_domain(uid: &str) -> String {
     format!("user/{uid}")
 }
 
-/// The first launchd domain holding a Superaligned job: the desktop session's agent, or
-/// the agent in the per-user background domain.
 pub fn locate(
     uid: &str,
     run: &(dyn Fn(&[String]) -> Exec + Sync),
@@ -441,8 +439,6 @@ fn print_plist_path(stdout: &str) -> Option<String> {
     })
 }
 
-/// What `superaligned doctor` says about the background service: loaded or not, in
-/// which launchd domain, and whether the agent port answers.
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<String>, Vec<String>) {
     let plist = plist_path(&c.home);
     if !Path::new(&plist).exists() {

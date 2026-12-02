@@ -1,11 +1,3 @@
-//! `bfm-core` — the pure domain layer.
-//!
-//! Types, frontmatter, content hashing, chunking, candidate ranking,
-//! BM25/local search, graph operations, and quality math.
-//! Namespace identifiers and their encodings are data utilities; configured
-//! namespace selection stays in the service layer. Authorization context is
-//! represented by `access::AccessContext`.
-
 pub mod access;
 pub mod base64url;
 pub mod compat;

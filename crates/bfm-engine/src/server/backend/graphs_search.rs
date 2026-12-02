@@ -12,11 +12,8 @@ use super::graphs::{node_json, opt_str, parse_as_of_param, req_str};
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
-/// Largest page any search or query call returns.
 const MAX_RESULTS: usize = 1000;
-/// The time one search or query call may take unless it asks for less.
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
-/// The time one search or query call may ask for.
 const MAX_TIMEOUT_MS: u64 = 30_000;
 
 struct Window {

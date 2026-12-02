@@ -1,6 +1,3 @@
-//! The parsed configuration and everything that produces one: the reader over
-//! an already-merged object, the loader over a file, the home discovery, the config-path rungs and the host predicates.
-
 use std::path::Path;
 
 use crate::core::json::num;
@@ -153,13 +150,9 @@ pub fn is_loopback_host(hostname: &str) -> bool {
     if host == "::1" || host == "0:0:0:0:0:0:0:1" {
         return true;
     }
-    // The whole 127.0.0.0/8 block is loopback, not just 127.0.0.1.
     matches!(dotted_quad(&host), Some(parts) if parts[0] == 127)
 }
 
-/// Anywhere an endpoint can sit without being on the public internet: loopback,
-/// the RFC 1918 ranges, link-local, the CGNAT block, a bare hostname only a
-/// local resolver can answer, and the suffixes an internal resolver serves.
 #[must_use]
 pub fn is_private_host(hostname: &str) -> bool {
     let host = bare(hostname);
@@ -199,11 +192,9 @@ pub fn is_private_host(hostname: &str) -> bool {
     if a == 169 && b == 254 {
         return true;
     }
-    // 100.64.0.0/10, the carrier-grade NAT range.
     a == 100 && (64..=127).contains(&b)
 }
 
-/// Unique local addresses, fc00::/7, and IPv6 link-local, fe80::/10.
 fn is_ipv6_private(host: &str) -> bool {
     let bytes = host.as_bytes();
     if bytes.len() >= 5 && bytes[0] == b'f' && (bytes[1] == b'c' || bytes[1] == b'd') {

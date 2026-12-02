@@ -27,7 +27,6 @@ pub fn unit_path(home: &str) -> String {
         .into_owned()
 }
 
-// systemd expands `%` specifiers everywhere and C escapes inside quotes.
 fn quoted(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")
@@ -90,7 +89,6 @@ fn failed(what: &str, e: &Exec) -> String {
     format!("systemctl --user {what} failed: {}", e.stderr.trim())
 }
 
-/// Whether the user's services start at boot without a login session.
 pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
     let shown = (c.run)(
         "loginctl",

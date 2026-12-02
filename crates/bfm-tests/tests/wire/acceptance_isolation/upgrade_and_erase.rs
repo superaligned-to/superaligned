@@ -15,7 +15,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     .await;
     assert_eq!(st, 201, "{v}");
 
-    // Revision 1: create target node + survivor node.
     let (st, m1, _) = req(
         port,
         "POST",
@@ -33,7 +32,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     let target_id = m1["results"][0]["id"].as_str().unwrap_or("").to_owned();
     let keep_id = m1["results"][1]["id"].as_str().unwrap_or("").to_owned();
 
-    // Revision 2 & 3: update target node twice so multiple historical versions exist.
     for ver in ["ERASE_TARGET_V2", "ERASE_TARGET_V3"] {
         let (st, m, _) = req(
             port,
@@ -50,7 +48,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         assert_eq!(st, 200, "{m}");
     }
 
-    // Erase the node.
     let (st, er, _) = req(
         port,
         "DELETE",
@@ -70,7 +67,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         "expected erased_rev >= 4, got {erased_rev}"
     );
 
-    // Check every revision 0..=erased_rev: erased node and content must be absent everywhere.
     for rev in 0..=erased_rev {
         let (st, _, _) = req(
             port,
@@ -129,7 +125,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         );
     }
 
-    // Survivor node is untouched.
     let (st, keep, _) = req(
         port,
         "GET",
@@ -141,7 +136,6 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
     assert_eq!(st, 200, "{keep}");
     assert_eq!(keep["properties"]["body"], "SURVIVOR_KEEP");
 
-    // Tombstone is recorded in `node_tombstones`.
     let graphs = Graphs::new(dir.store().clone());
     let alpha_store = graphs
         .open_graph("alpha")

@@ -1,10 +1,8 @@
-//! Packs titled sections of text into a character and token budget, never cutting an atomic item in half.
-
 use std::collections::BTreeMap;
 
 pub const SEPARATOR: &str = "\n\n---\n\n";
 
-const MARKER: &str = "\n\n…(trimmed)";
+const MARKER: &str = "\n\n...(trimmed)";
 
 pub trait Estimator {
     fn estimate(&self, text: &str) -> usize;

@@ -1,8 +1,3 @@
-//! Best-first traversal over a memory graph, as of an instant.
-//!
-//! The walk itself lives in `bfm-beam`; this adapter supplies edge validity,
-//! weights and the entity-node filter.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -20,7 +15,6 @@ pub type Seed = crate::core::graph::beam::Seed<String>;
 pub type TraversalTelemetry = crate::core::graph::beam::Telemetry;
 pub use crate::core::graph::beam::{Cancelled, WalkSummary};
 
-/// Which direction stored edges are walked in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
     #[default]
@@ -29,16 +23,9 @@ pub enum Direction {
     Both,
 }
 
-/// Which edge types a walk may follow and what each is worth.
-///
-/// A type is matched by an edge's relation label when it has one, and by its
-/// kind otherwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeRules {
-    /// Only these types are followed. `None` follows every type.
     pub types: Option<BTreeSet<String>>,
-    /// Weight per type, replacing the edge's own weight. A type left out keeps
-    /// the edge's own. A weight of 0 takes the type out of the walk.
     pub weights: BTreeMap<String, f64>,
 }
 
@@ -70,18 +57,10 @@ impl EdgeRules {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraversalOptions {
-    /// Worst-case depth ceiling. Not the selector.
     pub max_hops: i64,
-    /// How many frontier entries survive each expansion. This is the selector.
     pub beam_width: usize,
-    /// Paths decaying below this are abandoned.
     pub min_score: f64,
-    /// Hard ceiling on candidates returned, and on nodes expanded along the
-    /// way. A beam bounds how far discovery spreads, not how wide a single hop
-    /// reaches: one node in a dense graph touches every neighbour it has.
-    /// Without this, traversal hands the ranking stage an entire namespace.
     pub max_nodes: usize,
-    /// Multiplied in once per hop, on top of edge weight and confidence.
     pub hop_decay: f64,
     pub as_of_ms: f64,
 }
@@ -91,9 +70,7 @@ pub struct TraversalHit {
     pub id: String,
     pub score: f64,
     pub hops: i64,
-    /// The edge kind that reached this node on its best path.
     pub via: Option<String>,
-    /// The node it was reached from, so a path can be replayed.
     pub from: Option<String>,
 }
 
@@ -101,7 +78,6 @@ pub struct TraversalHit {
 pub struct GraphView {
     pub nodes: BTreeMap<String, GraphNode>,
     pub adjacency: BTreeMap<String, Vec<GraphEdge>>,
-    /// The configured edge kind used to group adjacent turns in recall.
     pub thread_kind: Option<String>,
 }
 
@@ -192,12 +168,6 @@ pub fn traverse(
     .unwrap_or_default()
 }
 
-/// [`traverse`] over the edge types `rules` allow, weighted as `rules` say,
-/// polling `cancel` before each node is expanded.
-///
-/// # Errors
-///
-/// [`Cancelled`] when `cancel` answered true.
 pub fn traverse_with(
     view: &GraphView,
     seeds: &[Seed],
@@ -209,12 +179,6 @@ pub fn traverse_with(
     traverse_bounded(view, seeds, opts, rules, None, telemetry, cancel).map(|(hits, _)| hits)
 }
 
-/// [`traverse_with`] with an optional `max_edges` cap on edges examined across
-/// the entire walk.
-///
-/// # Errors
-///
-/// [`Cancelled`] when `cancel` answered true.
 pub fn traverse_bounded(
     view: &GraphView,
     seeds: &[Seed],
@@ -251,8 +215,6 @@ pub fn traverse_bounded(
     Ok((hits, summary))
 }
 
-/// Options controlling how a stored `(nodes, edges)` snapshot is projected into
-/// a [`GraphView`] at `as_of_ms`.
 #[derive(Clone, Debug)]
 pub struct ViewOptions<'a> {
     pub as_of_ms: f64,
@@ -262,11 +224,6 @@ pub struct ViewOptions<'a> {
     pub timeless_kinds: Option<&'a BTreeSet<String>>,
 }
 
-/// The view a stored graph presents as of an instant: nodes outside their
-/// validity window are gone, and so is every edge that is not valid then, that
-/// is not an allowed type, or that lost an end. Stored edges are directed.
-///
-/// Every node is walkable and returnable; a stored node has no entity role.
 #[must_use]
 pub fn view_as_of(nodes: &[Node], edges: &[Edge], as_of_ms: f64, rules: &EdgeRules) -> GraphView {
     let opts = ViewOptions {
@@ -309,11 +266,6 @@ fn node_valid_and_interval(node: &Node, as_of_ms: f64) -> Option<NodeInterval> {
     })
 }
 
-/// [`view_as_of`] with direction, ontology defaults, and cooperative cancellation.
-///
-/// # Errors
-///
-/// [`Cancelled`] when `cancel` answered true while building the view.
 pub fn view_as_of_with(
     nodes: &[Node],
     edges: &[Edge],
@@ -431,7 +383,7 @@ mod tests {
     use crate::core::graph::types::{GraphNode, NodeKind, entity_node_id};
     use crate::core::vocab::{defaults, extended};
 
-    const NOW: f64 = 1_780_272_000_000.0; // 2026-06-01T00:00:00Z
+    const NOW: f64 = 1_780_272_000_000.0;
 
     fn opts() -> TraversalOptions {
         TraversalOptions {
@@ -633,7 +585,7 @@ mod tests {
             &v,
             &[seed("a", 1.0)],
             &TraversalOptions {
-                as_of_ms: 1_622_505_600_000.0, // 2021-06-01
+                as_of_ms: 1_622_505_600_000.0,
                 ..opts()
             },
             None,
@@ -739,8 +691,6 @@ mod tests {
             Some(&mut telemetry),
         );
 
-        // co_occurs weighs 0.35, below the 0.5 floor; corrects weighs 0.9,
-        // above it.
         assert_eq!(
             telemetry.culled_by_score[0], 6,
             "weak edges were not recorded as floor culls"

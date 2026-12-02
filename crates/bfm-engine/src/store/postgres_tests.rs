@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn uri_encoding_matches_the_node_vectors() {
-    // Recorded from Node's `encodeURIComponent` (the locator format).
     for (id, encoded) in [
         ("mem-1", "mem-1"),
         ("a b", "a%20b"),
@@ -40,7 +39,6 @@ fn uri_decoding_refuses_the_urierror_cases() {
 
 #[test]
 fn sslmode_follows_the_node_default_and_rejects_unknown_values() {
-    // postgres.js configures `ssl: false` unless the URL declares sslmode.
     assert_eq!(ssl_mode_for(None).ok(), Some((SslMode::Disable, false)));
     assert_eq!(
         ssl_mode_for(Some("disable")).ok(),

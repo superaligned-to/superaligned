@@ -1,6 +1,3 @@
-//! Graph traversal over a graph snapshot as of an instant and revision, with
-//! cooperative cancellation when a caller drops the future.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -240,9 +237,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         (weights, timeless)
     }
 
-    /// Best-first bounded traversal from `req.seeds` over nodes and edges valid
-    /// at `req.as_of_ms` (or current service time) and `req.revision` (or
-    /// current revision).
     pub async fn traverse_graph(
         &self,
         p: Permit<'_, Read>,

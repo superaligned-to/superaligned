@@ -141,7 +141,7 @@ async fn a_worker_writes_turns_sources_and_aliases_through_apply() {
 #[tokio::test]
 async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     let worker_secret = "bfm-worker-secret-0123456789abcdef";
-    let no_del_secret = "bfm-nodel-secret-0123456789abcdef0";
+    let no_del_secret = "bfm-no-del-secret-0123456789abcdef0";
     let reader_secret = "bfm-reader-secret-0123456789abcdef";
     let writer_secret = "bfm-writer-secret-0123456789abcdef";
     let alice_secret = "bfm-alice-secret-0123456789abcdef0";
@@ -173,7 +173,7 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
                 "grants": {"*": ["read", "write", "lifecycle"]}
             },
             {
-                "id": "tok-nodel",
+                "id": "tok-no-del",
                 "user": "svc-worker",
                 "hash": token_hash(no_del_secret),
                 "delegate": false,
@@ -229,7 +229,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
         assert_eq!(st, 201, "{body:?}");
     }
 
-    // Read-only vs write-only scope enforcement.
     let (st, _) = req(
         port,
         "GET",
@@ -276,7 +275,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     .await;
     assert_eq!(st, 403);
 
-    // Valid BFM-On-Behalf-Of stamps provenance.actor with worker + onBehalfOf origin.
     let (st, written, _) = req_with_headers(
         port,
         "POST",
@@ -318,7 +316,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
         })
     );
 
-    // Origin lacks grant on `beta_s` -> 403 even though worker holds `*`.
     let (st, denied_graph, _) = req_with_headers(
         port,
         "GET",
@@ -330,7 +327,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     .await;
     assert_eq!(st, 403, "{denied_graph:?}");
 
-    // Worker lacks `erase` even though `tok-alice` holds `erase` on `alpha_s` -> 403.
     let (st, denied_scope, _) = req_with_headers(
         port,
         "DELETE",
@@ -342,7 +338,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     .await;
     assert_eq!(st, 403, "{denied_scope:?}");
 
-    // Worker token without `delegate: true` cannot act on behalf of anyone -> 403.
     let (st, denied_delegate, _) = req_with_headers(
         port,
         "GET",
@@ -354,7 +349,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
     .await;
     assert_eq!(st, 403, "{denied_delegate:?}");
 
-    // Revoked, disabled-user, or unknown origin token -> 403.
     for bad_origin in ["tok-revoked", "tok-disabled", "tok-nonexistent"] {
         let (st, body, _) = req_with_headers(
             port,
@@ -369,7 +363,6 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
         assert_eq!(body["error"]["code"], "forbidden");
     }
 
-    // Empty or duplicated BFM-On-Behalf-Of header -> 400.
     let (st, _, _) = req_with_headers(
         port,
         "GET",

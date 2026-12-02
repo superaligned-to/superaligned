@@ -1,35 +1,14 @@
-//! The read port every pure module consumes: what a corpus source is asked for.
-//!
-//! `bfm-core` performs no I/O and no async. The Node modules this crate
-//! ports reach storage through `StorageLike`; the Rust equivalent declares the
-//! read half here and the storage crate implements it (U4). Keeping the read
-//! side of the seam in `core` is what lets the ranking, graph and recall math be
-//! tested against an in-memory corpus with no filesystem, and it is the same
-//! seam `storage-port.ts` created on the Node side.
-//!
-//! Async is a Node artifact of `fs`: the operations are synchronous in
-//! substance, so the port is synchronous here and the service layer owns the
-//! scheduling (a blocking read behind `spawn_blocking` where the store is
-//! filesystem-backed).
-
 use crate::core::types::{MemoryFile, MemoryWrite};
 
-/// The corpus reads ported modules need. A source is a snapshot: every module
-/// treats two calls with the same arguments as the same answer.
 pub trait MemorySource {
-    /// One record by its id, or `None`.
     fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile>;
 
-    /// Every record in a namespace, in the backend's own stable order.
     fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile>;
 
-    /// The same records as `read_all_memories`, borrowed when the source holds them.
     fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
         std::borrow::Cow::Owned(self.read_all_memories(namespace))
     }
 
-    /// Every write in a namespace as `MemoryWrite`s, for the modules that
-    /// rebuild an index from the corpus without needing locators.
     fn read_all_writes(&self, namespace: &str) -> Vec<MemoryWrite> {
         self.read_all_memories(namespace)
             .into_iter()
@@ -41,9 +20,6 @@ pub trait MemorySource {
     }
 }
 
-/// An in-memory source: the test and fixture implementation of the port. It is
-/// deliberately simple (a hash map per namespace plus an id index) because it
-/// exists to feed the pure modules, not to be a store.
 #[derive(Clone, Debug, Default)]
 pub struct MapSource {
     by_namespace: std::collections::BTreeMap<String, Vec<MemoryFile>>,
@@ -56,8 +32,6 @@ impl MapSource {
         Self::default()
     }
 
-    /// Adds a record to its namespace, in insertion order, as a directory read
-    /// would return it.
     pub fn push(&mut self, file: MemoryFile) {
         let namespace = file
             .frontmatter
@@ -82,9 +56,6 @@ impl MapSource {
         self.by_namespace.into_values().flatten().collect()
     }
 
-    /// Replaces a record in place by id, the mutation `updateMemory` performs.
-    /// Drops the records `ids` name and adds `fresh`, for a source whose
-    /// namespaces hold records in id order, as database stores read them.
     pub fn patch(&mut self, ids: &std::collections::HashSet<String>, fresh: Vec<MemoryFile>) {
         for bucket in self.by_namespace.values_mut() {
             bucket.retain(|f| f.frontmatter.id().is_none_or(|id| !ids.contains(id)));

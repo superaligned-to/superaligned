@@ -53,7 +53,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
-    // Create a schemaless graph so we can mix edge types, weights, and intervals freely.
     let (st, _, _) = req(
         port,
         "POST",
@@ -64,12 +63,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     .await;
     assert_eq!(st, 201);
 
-    // Revision 1: build graph
-    // a -> b (knows, w=0.5) -> d (knows, w=0.5)
-    // a -> c (works_on, w=0.9) -> d (works_on, w=0.9)
-    // a -> e (links, w=1.0) -> f (links, w=1.0) -> g (links, w=1.0) -> d (links, w=1.0)
-    // a -> expired_node (knows) [expired_node invalid at 2026-01-01]
-    // a -> d (stale_direct, invalid at 2026-01-01)
     let (st, m1, _) = req(
         port,
         "POST",
@@ -126,7 +119,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
         id_of(7),
     );
 
-    // 1. Traversal with edge_types filter, per-type weights, zero weight, direction, caps, and as_of
     let (st, tr_knows, _) = req(
         port,
         "POST",
@@ -155,7 +147,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
         "expired node must not appear at 2026-06-01"
     );
 
-    // At as_of=2025-06-01, `expired` IS valid and reached!
     let (st, tr_past, _) = req(
         port,
         "POST",
@@ -177,7 +168,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
         .collect();
     assert!(past_ids.contains(&expired.as_str()));
 
-    // Per-type weights + 0.0 disables a type even with min_score=0.0
     let (st, tr_zero, _) = req(
         port,
         "POST",
@@ -201,7 +191,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     assert!(zero_ids.contains(&b.as_str()));
     assert!(!zero_ids.contains(&c.as_str()));
 
-    // Direction: incoming from d reaches b, c, g (with default current time)
     let (st, tr_in, _) = req(
         port,
         "POST",
@@ -225,7 +214,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     assert!(in_ids.contains(&b.as_str()));
     assert!(!in_ids.contains(&a.as_str()));
 
-    // Edge cap stops walk early and reports telemetry.stopped_by_max_edges
     let (st, tr_capped, _) = req(
         port,
         "POST",
@@ -242,7 +230,6 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
     assert_eq!(tr_capped["telemetry"]["stopped_by_max_edges"], true);
     assert_eq!(tr_capped["telemetry"]["edges_walked"], 1);
 
-    // Expired seed returns empty hits (honoring validity)
     let (st, tr_exp_seed, _) = req(
         port,
         "POST",

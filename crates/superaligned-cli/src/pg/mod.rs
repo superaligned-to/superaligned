@@ -334,7 +334,6 @@ impl Running {
         cluster::stop(&self.dist, &self.data).await
     }
 
-    /// `pg_dump -Fc` of the memory database, streamed into `out`.
     pub async fn dump(&self, out: &Path) -> Result<(), String> {
         let addr = cluster::pid_addr(&self.data, || {
             self.password
@@ -356,8 +355,6 @@ impl Running {
     }
 }
 
-/// Runs a `pg_dump` with stdout in a fresh owner-only file: the dump never
-/// exists with a wider mode, not even for a moment.
 pub async fn dump_into(cmd: &mut tokio::process::Command, out: &Path) -> Result<(), String> {
     let f = crate::platform::private_opts()
         .write(true)

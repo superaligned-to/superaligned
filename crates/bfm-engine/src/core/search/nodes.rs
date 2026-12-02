@@ -1,10 +1,3 @@
-//! Node visibility, text extraction, and structured filters for the query routes.
-//!
-//! A node is a search result only while it is current: not retracted
-//! (archived or forgotten, which no instant restores) and inside its validity
-//! interval at the instant asked about. Both rules are the memory predicates,
-//! applied to the node's properties, so a record and a memory never disagree.
-
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -38,13 +31,11 @@ fn frontmatter_of(node: &Node) -> MemoryFrontmatter {
     fm
 }
 
-/// Whether `node` may appear in a result computed as of `as_of_ms`.
 #[must_use]
 pub fn is_visible(node: &Node, as_of_ms: f64) -> bool {
     is_current(&frontmatter_of(node), as_of_ms)
 }
 
-/// Whether `node` belongs in a search index at all, at any instant.
 #[must_use]
 pub fn is_searchable(node: &Node) -> bool {
     is_indexable(&frontmatter_of(node))
@@ -76,9 +67,6 @@ fn collect_strings(val: &Value, parts: &mut Vec<String>) {
     }
 }
 
-/// Text indexed by BM25 for `node`: memory records use `content`; entity/graph
-/// nodes without `content` index the deterministic concatenation of string
-/// values in `properties` (excluding lifecycle stamps).
 #[must_use]
 pub fn text_of(node: &Node) -> Option<Cow<'_, str>> {
     if let Some(content) = node.content.as_deref() {
@@ -104,7 +92,6 @@ pub fn text_of(node: &Node) -> Option<Cow<'_, str>> {
     }
 }
 
-/// One comparison against a property.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmp {
     Eq(Value),
@@ -118,7 +105,6 @@ pub enum Cmp {
     Prefix(String),
 }
 
-/// All comparisons on one property path; every one must hold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Condition {
     pub path: String,
@@ -154,12 +140,6 @@ fn parse_op(op: &str, value: &Value) -> Result<Cmp, String> {
     })
 }
 
-/// Parses a `where` object: `{"name": "Ada"}` is equality, and
-/// `{"age": {"$gte": 30, "$lt": 40}}` combines operators.
-///
-/// # Errors
-///
-/// Names the property and operator that is not understood.
 pub fn parse_where(filter: &Map<String, Value>) -> Result<Vec<Condition>, String> {
     let mut out = Vec::with_capacity(filter.len());
     for (path, spec) in filter {
@@ -183,7 +163,6 @@ pub fn parse_where(filter: &Map<String, Value>) -> Result<Vec<Condition>, String
     Ok(out)
 }
 
-/// The value at `path`: an exact key first, then dotted descent.
 #[must_use]
 pub fn lookup<'a>(properties: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
     if let Some(value) = properties.get(path) {
@@ -207,8 +186,6 @@ fn compare_numbers(x: &serde_json::Number, y: &serde_json::Number) -> Option<Ord
     x.as_f64()?.partial_cmp(&y.as_f64()?)
 }
 
-/// Numbers compare with numbers and strings with strings; anything else has no
-/// order, so a range comparison across types never matches.
 #[must_use]
 pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
@@ -256,7 +233,6 @@ fn holds(found: Option<&Value>, cmp: &Cmp) -> bool {
     }
 }
 
-/// Whether `properties` satisfies every condition.
 #[must_use]
 pub fn matches(properties: &Map<String, Value>, conditions: &[Condition]) -> bool {
     conditions.iter().all(|c| {
@@ -274,8 +250,6 @@ fn sort_rank(value: Option<&Value>) -> u8 {
     }
 }
 
-/// Orders by a property, a missing or incomparable value last in either
-/// direction, then by id so a page never reshuffles.
 #[must_use]
 pub fn order(a: &Node, b: &Node, by: &str, descending: bool) -> Ordering {
     let (x, y) = (lookup(&a.properties, by), lookup(&b.properties, by));

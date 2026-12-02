@@ -4,12 +4,9 @@ pub const MAX_BODY: usize = 1_000_000;
 
 pub const HEALTHZ_PRODUCT: &str = "bfm";
 
-/// What a caller must hold for a route or an MCP tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
-    /// A valid credential and no scope.
     Open,
-    /// A scope on the graph the request names.
     Graph(Scope),
     Catalog(CatalogScope),
 }
@@ -34,9 +31,6 @@ impl Need {
             .or_else(|| CatalogScope::parse(name).map(Self::Catalog))
     }
 
-    /// # Errors
-    ///
-    /// Names the scope `access` lacks, whether or not `graph` exists.
     pub fn check(self, access: &Access, graph: &GraphName) -> Result<(), Denied> {
         match self {
             Self::Open => Ok(()),
@@ -55,7 +49,6 @@ impl Need {
     }
 }
 
-/// One served `METHOD /path` pattern and what a caller must hold to use it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Route {
     pub key: &'static str,
@@ -132,7 +125,6 @@ pub const ROUTES: [Route; 18] = [
     read("POST /v1/graphs/{graph}/recalls"),
 ];
 
-/// Bound path parameters extracted from a matched route pattern.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathParams<'k> {
     pairs: Vec<(&'static str, &'k str)>,
@@ -193,8 +185,6 @@ fn bind<'k>(pattern: &'static str, key: &'k str) -> Option<PathParams<'k>> {
     }
 }
 
-/// The route `key` (`METHOD /path`) hits and the path parameters it carries.
-/// Literal segments always win over parameter segments.
 #[must_use]
 pub fn match_route<'r, 'k>(
     routes: &'r [Route],

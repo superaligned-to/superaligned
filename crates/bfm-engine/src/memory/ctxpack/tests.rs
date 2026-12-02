@@ -220,7 +220,7 @@ fn truncate_cuts_with_a_marker_and_honours_the_cap() {
         },
         &Heuristic,
     );
-    assert!(r.text.contains("…(trimmed)"));
+    assert!(r.text.contains("...(trimmed)"));
     assert!(r.truncated);
 
     let r = pack(

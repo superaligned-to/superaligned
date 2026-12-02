@@ -1,9 +1,3 @@
-//! The configuration surface: schema, env chains, discovery and the loader.
-//!
-//! The config file is TOML (`bfm.toml`). `schema` is the one field table,
-//! `validate` is the validator the file and the settings patch path share, and
-//! `parse` is the reader, the loader and the discovery chains.
-
 use crate::core::compat::{Env, env_value, home_dir, process_env};
 use serde_json::{Map, Value};
 

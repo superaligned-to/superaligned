@@ -3,22 +3,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
-/// How a graph's ontology is initialized when creating a graph with [`CreateGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum GraphOntologyInit {
-    /// Use the server's configured default ontology.
     #[default]
     Default,
-    /// Create an explicitly schemaless graph (`"none"`).
     None,
-    /// Create an ontology graph governed by the fixed metamodel (`"metamodel"`).
     Metamodel,
-    /// Pin the new graph to an existing ontology graph (optionally at a specific revision).
     Pinned {
-        /// Name of the ontology graph to pin.
         graph: String,
-        /// Optional ontology graph revision; defaults to its current revision when `None`.
         revision: Option<u64>,
     },
 }
@@ -44,7 +37,6 @@ impl Serialize for GraphOntologyInit {
     }
 }
 
-/// Request to create a named graph via [`super::Graphs::create`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreateGraph {
     name: String,
@@ -53,7 +45,6 @@ pub struct CreateGraph {
 }
 
 impl CreateGraph {
-    /// Create a graph named `name` with the server's default ontology binding.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -61,7 +52,6 @@ impl CreateGraph {
         }
     }
 
-    /// Choose the ontology binding mode for the new graph.
     #[must_use]
     pub fn ontology(mut self, ontology: GraphOntologyInit) -> Self {
         self.ontology = Some(ontology);
@@ -69,52 +59,38 @@ impl CreateGraph {
     }
 }
 
-/// The ontology binding recorded on a graph in the catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphOntologyBinding {
-    /// Binding mode: `"unset"`, `"none"`, `"metamodel"`, or `"pinned"`.
     pub mode: String,
-    /// Name of the pinned ontology graph, when `mode == "pinned"`.
     #[serde(default)]
     pub graph: Option<String>,
-    /// Pinned ontology revision, when `mode == "pinned"`.
     #[serde(default)]
     pub revision: Option<i64>,
 }
 
-/// Metadata and current revision for one graph.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphInfo {
-    /// Graph name.
     pub name: String,
-    /// Ontology binding recorded on this graph.
     pub ontology: GraphOntologyBinding,
-    /// Current revision, when returned by the endpoint.
     #[serde(default)]
     pub revision: Option<i64>,
 }
 
-/// Catalog listing returned by [`super::Graphs::list`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphList {
-    /// Graphs registered in the catalog.
     pub graphs: Vec<GraphInfo>,
 }
 
-/// Confirmation returned by [`super::Graphs::delete`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphDeleted {
-    /// Name of the deleted graph.
     pub name: String,
-    /// Whether the graph was dropped.
     pub deleted: bool,
 }
 
-/// Point-in-time selector shared by node and edge reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphView {
     pub(crate) revision: Option<u64>,
@@ -122,19 +98,16 @@ pub struct GraphView {
 }
 
 impl GraphView {
-    /// Read the latest graph state.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Read as of a specific non-negative graph revision.
     #[must_use]
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = Some(revision);
         self
     }
 
-    /// Filter validity windows as of this ISO 8601 instant.
     #[must_use]
     pub fn as_of(mut self, instant: impl Into<String>) -> Self {
         self.as_of = Some(instant.into());
@@ -142,7 +115,6 @@ impl GraphView {
     }
 }
 
-/// Filters for [`super::Graphs::list_nodes`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeListQuery {
     pub(crate) node_type: Option<String>,
@@ -152,33 +124,28 @@ pub struct NodeListQuery {
 }
 
 impl NodeListQuery {
-    /// Unfiltered node query.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Restrict to nodes of this type.
     #[must_use]
     pub fn node_type(mut self, node_type: impl Into<String>) -> Self {
         self.node_type = Some(node_type.into());
         self
     }
 
-    /// Read as of this non-negative revision.
     #[must_use]
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = Some(revision);
         self
     }
 
-    /// Filter validity windows as of this ISO 8601 instant.
     #[must_use]
     pub fn as_of(mut self, instant: impl Into<String>) -> Self {
         self.as_of = Some(instant.into());
         self
     }
 
-    /// Cap the number of returned nodes.
     #[must_use]
     pub fn limit(mut self, limit: u64) -> Self {
         self.limit = Some(limit);
@@ -186,55 +153,39 @@ impl NodeListQuery {
     }
 }
 
-/// A versioned graph node record.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphNodeRecord {
-    /// Node identifier.
     pub id: String,
-    /// Node type name.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Structured node properties.
     #[serde(default)]
     pub properties: BTreeMap<String, Value>,
-    /// Text content for memory nodes, when present.
     #[serde(default)]
     pub content: Option<String>,
-    /// Start of validity interval (ISO 8601), when bounded.
     #[serde(default)]
     pub valid_at: Option<String>,
-    /// End of validity interval (ISO 8601), when closed.
     #[serde(default)]
     pub invalid_at: Option<String>,
-    /// Provenance metadata recorded on this node version.
     #[serde(default)]
     pub provenance: BTreeMap<String, Value>,
 }
 
-/// Result of listing or querying nodes.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct NodeList {
-    /// Graph name.
     pub graph: String,
-    /// Revision the nodes were read at.
     pub revision: i64,
-    /// Matching nodes.
     pub nodes: Vec<GraphNodeRecord>,
 }
 
-/// Result of erasing a node via [`super::Graphs::erase_node`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct NodeErased {
-    /// Id of the erased node.
     pub id: String,
-    /// Whether the node was erased.
     pub erased: bool,
 }
 
-/// Filters for [`super::Graphs::list_edges`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EdgeListQuery {
     pub(crate) edge_type: Option<String>,
@@ -246,47 +197,40 @@ pub struct EdgeListQuery {
 }
 
 impl EdgeListQuery {
-    /// Unfiltered edge query.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Restrict to edges of this type.
     #[must_use]
     pub fn edge_type(mut self, edge_type: impl Into<String>) -> Self {
         self.edge_type = Some(edge_type.into());
         self
     }
 
-    /// Restrict to edges starting at this node id.
     #[must_use]
     pub fn from(mut self, from: impl Into<String>) -> Self {
         self.from = Some(from.into());
         self
     }
 
-    /// Restrict to edges ending at this node id.
     #[must_use]
     pub fn to(mut self, to: impl Into<String>) -> Self {
         self.to = Some(to.into());
         self
     }
 
-    /// Read as of this non-negative revision.
     #[must_use]
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = Some(revision);
         self
     }
 
-    /// Filter validity windows as of this ISO 8601 instant.
     #[must_use]
     pub fn as_of(mut self, instant: impl Into<String>) -> Self {
         self.as_of = Some(instant.into());
         self
     }
 
-    /// Cap the number of returned edges.
     #[must_use]
     pub fn limit(mut self, limit: u64) -> Self {
         self.limit = Some(limit);
@@ -294,64 +238,44 @@ impl EdgeListQuery {
     }
 }
 
-/// A versioned graph edge record.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphEdgeRecord {
-    /// Edge identifier.
     pub id: String,
-    /// Edge type name.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Source node id.
     pub from: String,
-    /// Target node id.
     pub to: String,
-    /// Structured edge properties.
     #[serde(default)]
     pub properties: BTreeMap<String, Value>,
-    /// Start of validity interval (ISO 8601), when bounded.
     #[serde(default)]
     pub valid_at: Option<String>,
-    /// End of validity interval (ISO 8601), when closed.
     #[serde(default)]
     pub invalid_at: Option<String>,
-    /// Provenance metadata recorded on this edge version.
     #[serde(default)]
     pub provenance: BTreeMap<String, Value>,
 }
 
-/// Result of listing edges via [`super::Graphs::list_edges`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct EdgeList {
-    /// Graph name.
     pub graph: String,
-    /// Revision the edges were read at.
     pub revision: i64,
-    /// Matching edges.
     pub edges: Vec<GraphEdgeRecord>,
 }
 
-/// One hit returned by lexical search.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphSearchHit {
-    /// Node id.
     pub id: String,
-    /// Node type.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Lexical rank score.
     pub score: f64,
-    /// 1-based lexical rank, when lexical search contributed.
     #[serde(default)]
     pub lexical_rank: Option<u32>,
-    /// Full visible node record.
     pub node: GraphNodeRecord,
 }
 
-/// Lexical BM25 search request for [`super::Graphs::search_lexical`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LexicalSearch {
     text: String,
@@ -366,7 +290,6 @@ pub struct LexicalSearch {
 }
 
 impl LexicalSearch {
-    /// Search visible nodes matching `text`.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -377,28 +300,24 @@ impl LexicalSearch {
         }
     }
 
-    /// Filter visible nodes as of this ISO 8601 instant.
     #[must_use]
     pub fn as_of(mut self, instant: impl Into<String>) -> Self {
         self.as_of = Some(instant.into());
         self
     }
 
-    /// Search as of this non-negative graph revision.
     #[must_use]
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = Some(revision);
         self
     }
 
-    /// Cap the number of returned hits (1..=1000).
     #[must_use]
     pub fn limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
         self
     }
 
-    /// Server-side timeout in milliseconds (1..=30000).
     #[must_use]
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = Some(timeout_ms);
@@ -406,30 +325,22 @@ impl LexicalSearch {
     }
 }
 
-/// Result of [`super::Graphs::search_lexical`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphSearchResponse {
-    /// Graph name.
     pub graph: String,
-    /// Revision searched.
     pub revision: i64,
-    /// Ranked hits.
     pub hits: Vec<GraphSearchHit>,
 }
 
-/// Sort direction for [`NodeQuery`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum QueryOrder {
-    /// Ascending order.
     Asc,
-    /// Descending order.
     Desc,
 }
 
-/// Structured query over visible nodes for [`super::Graphs::query`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct NodeQuery {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
@@ -451,19 +362,16 @@ pub struct NodeQuery {
 }
 
 impl NodeQuery {
-    /// An empty structured query returning visible nodes up to the server default limit.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Filter by node type.
     #[must_use]
     pub fn node_type(mut self, node_type: impl Into<String>) -> Self {
         self.node_type = Some(node_type.into());
         self
     }
 
-    /// Add one property filter entry (e.g. `("name", json!("Ada"))` or `("age", json!({"$gte": 30}))`).
     #[must_use]
     pub fn filter(mut self, property: impl Into<String>, condition: Value) -> Self {
         self.where_filter
@@ -472,49 +380,42 @@ impl NodeQuery {
         self
     }
 
-    /// Replace the entire `where` filter map.
     #[must_use]
     pub fn where_map(mut self, filters: BTreeMap<String, Value>) -> Self {
         self.where_filter = Some(filters);
         self
     }
 
-    /// Order results by this property path.
     #[must_use]
     pub fn order_by(mut self, property: impl Into<String>) -> Self {
         self.order_by = Some(property.into());
         self
     }
 
-    /// Sort direction when `order_by` is set.
     #[must_use]
     pub fn order(mut self, order: QueryOrder) -> Self {
         self.order = Some(order);
         self
     }
 
-    /// Filter visible nodes as of this ISO 8601 instant.
     #[must_use]
     pub fn as_of(mut self, instant: impl Into<String>) -> Self {
         self.as_of = Some(instant.into());
         self
     }
 
-    /// Query as of this non-negative graph revision.
     #[must_use]
     pub fn revision(mut self, revision: u64) -> Self {
         self.revision = Some(revision);
         self
     }
 
-    /// Cap the number of returned nodes (1..=1000).
     #[must_use]
     pub fn limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
         self
     }
 
-    /// Server-side timeout in milliseconds (1..=30000).
     #[must_use]
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = Some(timeout_ms);
@@ -522,33 +423,23 @@ impl NodeQuery {
     }
 }
 
-/// JSON representation of an ontology exported or imported via [`super::Graphs::export_ontology`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OntologyDocument {
-    /// Optional ontology name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Declared node types.
     #[serde(default)]
     pub node_types: Vec<Value>,
-    /// Declared edge types.
     #[serde(default)]
     pub edge_types: Vec<Value>,
-    /// Any additional ontology metadata fields preserved across round-trips.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
 
-/// Result of [`super::Graphs::import_ontology`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct OntologyImportOutcome {
-    /// Target ontology graph name.
     pub graph: String,
-    /// Graph revision after the import.
     pub revision: i64,
-    /// Number of node types compiled from the ontology.
     pub node_types: u64,
-    /// Number of edge types compiled from the ontology.
     pub edge_types: u64,
 }

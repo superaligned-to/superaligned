@@ -51,9 +51,6 @@ fn graph_of(row: &tokio_postgres::Row) -> Graph {
     }
 }
 
-/// Opens the store bound to `graph`, whose tables live in `schema`: the ladder
-/// runs in one transaction under that schema's migration lock, and the
-/// `default` graph's schema also gets the catalog.
 pub(super) async fn open_store(
     url: String,
     schema: String,
@@ -62,8 +59,6 @@ pub(super) async fn open_store(
 ) -> Result<PostgresStore, StoreError> {
     schema::validate_schema_name(&schema)?;
     let pool = Arc::new(Pool::new(url, schema.clone(), max));
-    // The migration runs on the first pooled connection inside its own
-    // transaction; the same connection becomes the pool's first reusable one.
     let mut migration = pool.acquire().await?;
     migration
         .client()
@@ -104,16 +99,12 @@ pub(super) async fn open_store(
     })
 }
 
-/// A catalog row. `ontology_ref` holds the tri-state graph ontology binding
-/// (pinned ontology graph+revision, schemaless, metamodel, or unset).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graph {
     pub name: String,
     pub ontology_ref: GraphOntology,
 }
 
-/// The graphs of one installation: the catalog kept in the `default` graph's
-/// schema, and the one open handle per graph that every caller shares.
 pub struct Graphs {
     default: PostgresStore,
     open: tokio::sync::Mutex<HashMap<String, PostgresStore>>,
@@ -141,7 +132,6 @@ impl Graphs {
         Ok(rows.iter().map(graph_of).collect())
     }
 
-    /// Reads one graph's catalog row, or `None` when not listed.
     pub async fn get(&self, name: &str) -> Result<Option<Graph>, StoreError> {
         let row = self
             .default
@@ -155,18 +145,10 @@ impl Graphs {
         Ok(row.as_ref().map(graph_of))
     }
 
-    /// Creates graph `name` with its own schema and answers its handle.
-    ///
-    /// # Errors
-    ///
-    /// Refuses an invalid name before any statement runs, and a name the
-    /// catalog already lists.
     pub async fn create_graph(&self, name: &str) -> Result<PostgresStore, StoreError> {
         self.create_graph_with(name, &GraphOntology::Unset).await
     }
 
-    /// Creates graph `name` with an explicit tri-state ontology binding recorded
-    /// on the catalog row.
     pub async fn create_graph_with(
         &self,
         name: &str,
@@ -199,8 +181,6 @@ impl Graphs {
         Ok(store)
     }
 
-    /// The handle bound to graph `name`, opened and migrated on first use;
-    /// `None` when the catalog does not list it.
     pub async fn open_graph(&self, name: &str) -> Result<Option<PostgresStore>, StoreError> {
         if name == DEFAULT_GRAPH {
             return Ok(Some(self.default.clone()));
@@ -227,13 +207,6 @@ impl Graphs {
         Ok(Some(store))
     }
 
-    /// Closes graph `name`, then removes its schema, its catalog row and the
-    /// token grants that name it in one transaction, so a later graph of the
-    /// same name inherits none. Answers whether the catalog listed it.
-    ///
-    /// # Errors
-    ///
-    /// Refuses `default`: its schema holds the catalog.
     pub async fn drop_graph(&self, name: &str) -> Result<bool, StoreError> {
         if name == DEFAULT_GRAPH {
             return Err(StoreError::message("the default graph cannot be dropped"));
@@ -270,7 +243,6 @@ impl Graphs {
             .await
     }
 
-    /// Records the ontology binding on `default` when none is recorded yet.
     pub async fn record_default_ontology_binding(
         &self,
         binding: &GraphOntology,

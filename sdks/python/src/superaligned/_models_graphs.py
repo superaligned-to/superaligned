@@ -1,5 +1,3 @@
-"""Graph API response and shared models."""
-
 from __future__ import annotations
 
 from typing import Literal
@@ -32,44 +30,32 @@ __all__ = [
 
 
 class GraphOntologyRef(GraphModel):
-    """Pinned reference to an ontology graph and optional revision."""
-
     graph: str
     revision: int | None = Field(default=None, ge=0)
 
 
 class GraphOntologyBinding(GraphModel):
-    """The ontology binding recorded on a graph."""
-
     mode: Literal["unset", "none", "metamodel", "pinned"]
     graph: str | None = None
     revision: int | None = None
 
 
 class GraphInfo(GraphModel):
-    """Metadata and current revision for one graph."""
-
     name: str
     ontology: GraphOntologyBinding
     revision: int | None = None
 
 
 class GraphList(GraphModel):
-    """Catalog of graphs returned by ``graphs.list()``."""
-
     graphs: list[GraphInfo]
 
 
 class GraphDeleted(GraphModel):
-    """Confirmation of a dropped graph."""
-
     name: str
     deleted: bool
 
 
 class GraphNodeRecord(GraphModel):
-    """A versioned node record."""
-
     id: str
     type: str
     properties: dict[str, JsonValue] = Field(default_factory=dict)
@@ -80,23 +66,17 @@ class GraphNodeRecord(GraphModel):
 
 
 class NodeList(GraphModel):
-    """Nodes returned by ``graphs.list_nodes()`` or ``graphs.query()``."""
-
     graph: str
     revision: int
     nodes: list[GraphNodeRecord]
 
 
 class NodeErased(GraphModel):
-    """Result of erasing a node."""
-
     id: str
     erased: bool
 
 
 class GraphEdgeRecord(GraphModel):
-    """A versioned edge record."""
-
     id: str
     type: str
     from_id: str = Field(
@@ -111,16 +91,12 @@ class GraphEdgeRecord(GraphModel):
 
 
 class EdgeList(GraphModel):
-    """Edges returned by ``graphs.list_edges()``."""
-
     graph: str
     revision: int
     edges: list[GraphEdgeRecord]
 
 
 class ApplyBatchResponse(GraphModel):
-    """Result of executing an atomic batch of operations."""
-
     revision: int
     idempotent_replay: bool
     results: list[dict[str, JsonValue]]
@@ -145,16 +121,12 @@ def _empty_dict_list() -> list[dict[str, JsonValue]]:
 
 
 class OntologyDocument(GraphModel):
-    """JSON representation of an ontology graph."""
-
     name: str | None = None
     node_types: list[dict[str, JsonValue]] = Field(default_factory=_empty_dict_list)
     edge_types: list[dict[str, JsonValue]] = Field(default_factory=_empty_dict_list)
 
 
 class OntologyImportOutcome(GraphModel):
-    """Summary of an ontology import."""
-
     graph: str
     revision: int
     node_types: int
@@ -167,8 +139,6 @@ class GraphSeedWeighted(GraphModel):
 
 
 class GraphTraversalHit(GraphModel):
-    """One node reached during best-first graph traversal."""
-
     id: str
     score: float
     hops: int
@@ -181,8 +151,6 @@ class GraphTraversalHit(GraphModel):
 
 
 class GraphTraversalTelemetry(GraphModel):
-    """Counters describing how far traversal ran."""
-
     deepest_hop: int
     exhausted: bool
     nodes_visited: int
@@ -195,8 +163,6 @@ class GraphTraversalTelemetry(GraphModel):
 
 
 class GraphTraverseResponse(GraphModel):
-    """Result of ``graphs.traverse()``."""
-
     graph: str
     revision: int
     as_of: str

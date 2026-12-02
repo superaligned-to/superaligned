@@ -1,5 +1,3 @@
-//! The stored graph matches its oracle on PostgreSQL.
-
 use bfm_engine::store::postgres::{PostgresOptions, open_postgres_storage};
 use bfm_tests::stored_graph::run;
 

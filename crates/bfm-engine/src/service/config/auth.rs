@@ -1,6 +1,3 @@
-//! The accounts and bearer tokens a config declares for `auth_mode = "tokens"`:
-//! their validators, their reader and their writer.
-
 use std::collections::HashSet;
 
 use crate::core::access::{

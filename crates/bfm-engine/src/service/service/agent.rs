@@ -1,6 +1,3 @@
-//! The clamp for numeric request settings.
-
-/// `val` held inside `lo..=hi`, or `fallback` when it is absent or not finite.
 #[must_use]
 pub fn clamp(val: Option<f64>, lo: f64, hi: f64, fallback: f64) -> f64 {
     match val {

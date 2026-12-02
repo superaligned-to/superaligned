@@ -1,8 +1,3 @@
-//! The live view of a namespace, kept patchable: every edge has one owner
-//! (the fact that declares it, or the thread that chains it), so a change set
-//! recomputes only the owners it touches and the nodes at their ends. The
-//! result is exactly what [`super::store::facts_view`] builds from scratch.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::core::entity_alias::AliasTable;
@@ -105,9 +100,6 @@ impl LiveGraph {
         &self.view
     }
 
-    /// Applies a change set: `changed` ids whose live facts are now `fresh`
-    /// (an id absent from `fresh` left the live set). `false` means the change
-    /// breaks the one-owner-per-edge rule and the caller must build afresh.
     pub fn patch(&mut self, changed: &[String], fresh: Vec<GraphFacts>) -> bool {
         let mut owners: HashSet<Owner> = HashSet::new();
         let mut entities: HashSet<String> = HashSet::new();

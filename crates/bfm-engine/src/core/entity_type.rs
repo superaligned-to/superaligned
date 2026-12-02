@@ -1,22 +1,6 @@
-//! The kinds an entity node can be.
-//!
-//! A node's subtype is derived, never stored: it comes from the `entityRef`
-//! spellings the memories already carry, so the graph cannot disagree with the
-//! records it describes. The kinds and their conventions come from the
-//! vocabulary; only an explicit `prefix:` qualifier names a kind outside the
-//! dashed ones.
-
 use crate::core::entity_alias::normalize_entity;
 use crate::core::vocab::Vocabulary;
 
-/// The kind a single `entityRef` spelling declares, if any.
-///
-/// Three conventions, most explicit first: a colon qualifier
-/// (`project:orbit`), a dash prefix (`project-atlas`), and a dash suffix
-/// (`superaligned-company`). A qualifier outside the vocabulary (`system:codex`,
-/// `repo:…`) declares nothing but does not block the other forms, so
-/// `repo:acme-company` still reads as a company. Everything else is untyped.
-/// The dash forms apply to the vocabulary's dashed kinds only.
 #[must_use]
 pub fn classify_entity_subtype_in(vocab: &Vocabulary, entity_ref: &str) -> Option<String> {
     let normalized = normalize_entity(entity_ref);
@@ -55,10 +39,6 @@ pub fn bare_entity_name_in<'a>(vocab: &Vocabulary, name: &'a str) -> &'a str {
     }
 }
 
-/// The subtype a node's contributing refs agree on: the most frequent
-/// declaration, with vocabulary order breaking ties. Refs that declare nothing
-/// abstain rather than voting untyped, so one declaration is enough to type a
-/// node.
 #[must_use]
 pub fn majority_subtype(vocab: &Vocabulary, declared: &[String]) -> Option<String> {
     let mut best: Option<&str> = None;

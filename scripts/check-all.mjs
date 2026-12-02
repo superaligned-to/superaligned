@@ -5,8 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// GEN-EP-009/010: tests that return early without infrastructure must not make
-// a local run greener than CI.
 export function checkEnvironment(environment, host) {
   const errors = [];
   if (!environment.BFM_TEST_DATABASE_URL?.trim())

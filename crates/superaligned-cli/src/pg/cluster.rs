@@ -99,7 +99,6 @@ pub fn bin(dist: &Path, name: &str) -> PathBuf {
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Pins the locale: without `LANG`, as when an app opens from Finder, the macOS postmaster refuses to start.
 pub fn tool(dist: &Path, name: &str) -> Command {
     let mut c = Command::new(bin(dist, name));
     c.env("LC_ALL", "C");

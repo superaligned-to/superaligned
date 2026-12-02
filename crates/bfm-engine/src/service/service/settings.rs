@@ -1,5 +1,3 @@
-//! Effective settings as seen by the service.
-
 use serde_json::Value;
 
 use crate::service::config::Entries;

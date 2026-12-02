@@ -1,5 +1,3 @@
-//! Write a memory and recall it for a prompt against a local Superaligned server.
-
 #![expect(clippy::print_stdout, reason = "an example prints its result")]
 
 use superaligned::{ApplyBatch, BatchOp, BatchWrite, Client, Recall};

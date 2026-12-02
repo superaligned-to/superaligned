@@ -1,5 +1,3 @@
-//! The JSON shape of a recall result and its trace.
-
 use crate::core::graph::traverse::TraversalHit;
 use crate::core::json::{num, obj, s};
 use crate::core::rank::DroppedCandidate;

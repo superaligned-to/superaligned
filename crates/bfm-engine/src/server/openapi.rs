@@ -217,12 +217,6 @@ fn refs(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// The OpenAPI document for the route table, or what is wrong with the
-/// descriptions next to it.
-///
-/// # Errors
-/// A route without a description, a description without a route, or a
-/// reference that names no schema.
 pub fn document() -> Result<Value, String> {
     let ops: Map<String, Value> =
         serde_json::from_str(OPERATIONS).map_err(|e| format!("operations.json: {e}"))?;
@@ -303,10 +297,6 @@ pub fn document() -> Result<Value, String> {
     Ok(doc)
 }
 
-/// The committed form: two-space JSON and a trailing newline.
-///
-/// # Errors
-/// As [`document`].
 pub fn render() -> Result<String, String> {
     let doc = document()?;
     let mut text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;

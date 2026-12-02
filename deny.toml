@@ -1,14 +1,4 @@
-# cargo-deny — advisories, licences, duplicate-version bans, source pinning.
-# Run by scripts/check-all.mjs. Every `ignore`/`skip`/`allow` entry below is a
-# decision with its reason recorded next to it; an empty list is a statement,
-# not an oversight.
-
 [graph]
-# Only the three targets this repository ships: darwin-arm64 and the two
-# static musl builds. Platform-only shims the lockfile resolves (windows_*,
-# wasm, jni) are never built on a shipping target, so they stay out of the
-# advisory/licence/ban checks; the lockfile itself keeps them, because a
-# lockfile is target-independent (scripts/check-crates.mjs counts it whole).
 targets = [
   "aarch64-apple-darwin",
   "x86_64-unknown-linux-musl",
@@ -16,13 +6,11 @@ targets = [
 ]
 
 [advisories]
-# A finding is never silenced without a reason.
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; bfm-reldate's public API takes chrono::NaiveDate, so a replacement is a breaking release. Review by 2027-02-01." },
 ]
 
 [licenses]
-# Permissive licences accepted without an exception: MIT/Apache-2.0/BSD/ISC/Unicode.
 confidence-threshold = 0.9
 allow = [
   "MIT",
@@ -34,23 +22,12 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
-# Unused allow entries are policy (a new dependency arriving with one of these
-# licences needs no churn), not an oversight; do not warn about them.
 unused-allowed-license = "allow"
-# Platform-only packages are outside this check because `[graph] targets` is
-# the shipping set; e.g. the Mozilla root bundle (CDLA-Permissive-2.0 data)
-# reaches only non-shipping targets. The lock-wide control for those is
-# `MAX_LOCK_CRATES` in scripts/check-crates.mjs.
 
 [bans]
-# Duplicate versions are refused; every skip below is a measured duplicate the
-# upstream crates pin apart, recorded with why it cannot be unified yet. The
-# newest of each family stays checked, so the skip list cannot grow silently.
 multiple-versions = "deny"
-# `*` version requirements are refused; the workspace table pins real versions.
 wildcards = "deny"
 skip = [
-  # The PostgreSQL client family pins its own older generations.
   { crate = "base64@0.22.1", reason = "postgres-protocol's internal encoding; the workspace's own use is base64 0.23" },
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
@@ -58,8 +35,6 @@ skip = [
 ]
 
 [sources]
-# No registries other than crates.io, no git sources: a git dependency is a
-# supply-chain decision, not an accident.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

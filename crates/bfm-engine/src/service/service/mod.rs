@@ -1,5 +1,3 @@
-//! The memory service: its dependencies, clock and the id checks, split by use case.
-
 mod agent;
 mod batch;
 mod clock;

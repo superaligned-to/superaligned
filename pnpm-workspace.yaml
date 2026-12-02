@@ -1,4 +1,3 @@
-# GEN-EP-008: mature releases only, except packages we publish ourselves.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - "@superaligned/aclp"

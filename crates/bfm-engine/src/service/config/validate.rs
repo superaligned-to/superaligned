@@ -1,6 +1,3 @@
-//! The shared validators: the checks the field table names, for both the
-//! config file and the settings patch path.
-
 use crate::core::json::num;
 use serde_json::Value;
 
@@ -30,10 +27,6 @@ pub(crate) fn issue(issues: &mut Vec<String>, path: &[String], message: impl AsR
     issues.push(format!("{}: {}", path_label(path), message.as_ref()));
 }
 
-/// JavaScript's `Number(text)`, the one coercion `intish`/`ratio` run on a
-/// string: empty is zero, `0x`/`0b`/`0o` literals are accepted, `Infinity` is
-/// spelled out, and everything Rust's parser accepts but JavaScript does not
-/// (`inf`, `nan`, `1_000`) is a NaN here too.
 fn js_number(text: &str) -> f64 {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -163,9 +156,6 @@ pub(crate) fn validate(
             Value::String(text) if values.contains(&text.as_str()) => {
                 Some(Value::String(text.clone()))
             }
-            // A string outside the set is zod's `invalid_enum_value`, which
-            // single-quotes the received text; anything else is its
-            // `invalid_type`, which names the type instead.
             Value::String(text) => {
                 issue(
                     issues,

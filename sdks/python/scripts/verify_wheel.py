@@ -1,5 +1,3 @@
-"""Check an installed wheel from a clean environment: every public name imports and types ship."""
-
 from __future__ import annotations
 
 import importlib.resources

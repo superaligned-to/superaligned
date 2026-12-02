@@ -1,20 +1,9 @@
-//! The memory domain types.
-//!
-//! `MemoryFrontmatter` is backed by the parsed field map rather than typed
-//! fields, because that is what the Node parser is: it checks the six required
-//! strings and accepts any JSON value for every other key. A record's unknown
-//! keys must survive a read/write round trip (`heatScore`/`decayScore` are the
-//! recorded case), and a wrongly-shaped known key must not fail a parse that
-//! Node accepted. Typed accessors read the keys the domain logic asks about
-//! and answer `None` for anything else; `get`/`entries` reach the rest.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use serde_json::Value;
 
-/// The keys `parse_memory` requires to be non-empty strings.
 pub const REQUIRED_FIELDS: [&str; 6] = [
     "id",
     "category",
@@ -117,8 +106,6 @@ impl ImportanceLevel {
     }
 }
 
-/// How a closure happened. `dependency` closures are import revisions (or a
-/// contradiction an earlier engine resolved), never retractions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupersessionCause {
@@ -162,21 +149,16 @@ pub struct ProvenanceSource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub observed_at: String,
-    /// Empty when a direct write cites a source without quoting it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub quote: String,
-    /// Half-open span into the source turn: [charStart, charEnd).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_start: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_end: Option<u64>,
-    /// What a direct write said about where the claim came from. Extraction
-    /// leaves these absent.
     #[serde(flatten)]
     pub origin: SourceOrigin,
 }
 
-/// The caller-described origin of a source: what it is and where to find it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceOrigin {
@@ -199,10 +181,8 @@ pub struct SourceOrigin {
 pub struct MemoryLink {
     pub kind: String,
     pub target_id: String,
-    /// The relation's name; required on a `relation` link, absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// How much the edge is worth, in [0, 1]; the kind's weight when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
 }
@@ -219,8 +199,6 @@ impl MemoryLink {
     }
 }
 
-/// Internal memory-profile frontmatter map: the six required strings plus
-/// any other key the writer carried, in key order.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFrontmatter {
@@ -247,8 +225,6 @@ impl MemoryFrontmatter {
         Self { fields }
     }
 
-    /// Builds the record from parsed entries; a later duplicate key wins, as
-    /// `JSON.parse` would have it.
     pub fn from_entries(entries: impl IntoIterator<Item = (String, Value)>) -> Self {
         let mut fields = BTreeMap::new();
         for (key, value) in entries {
@@ -262,8 +238,6 @@ impl MemoryFrontmatter {
         self.fields.get(key)
     }
 
-    /// Sets a key. A field is absent by not setting it; `remove` clears one —
-    /// there is no `undefined` value to write.
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<Value>) {
         self.fields.insert(key.into(), value.into());
     }
@@ -272,7 +246,6 @@ impl MemoryFrontmatter {
         self.fields.remove(key)
     }
 
-    /// Equal apart from the use counters a recall bumps after answering.
     #[must_use]
     pub fn same_ignoring_use(&self, other: &Self) -> bool {
         let used = |k: &str| k == "accessCount" || k == "lastAccessed";
@@ -301,8 +274,6 @@ impl MemoryFrontmatter {
         self.text("created")
     }
 
-    /// The parsed status; an absent or unknown status reads as `None`, which
-    /// the predicates treat as active.
     #[must_use]
     pub fn status(&self) -> Option<MemoryStatus> {
         self.text("status").and_then(MemoryStatus::parse)
@@ -349,13 +320,9 @@ impl MemoryFrontmatter {
     }
 }
 
-/// Internal memory-profile / migration record: the opaque handle, the
-/// frontmatter and the body. Not part of the engine's public wire API.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFile {
-    /// Backend-defined handle, stable across reads; nothing outside storage
-    /// may parse it for structure.
     pub locator: String,
     pub frontmatter: MemoryFrontmatter,
     pub content: String,

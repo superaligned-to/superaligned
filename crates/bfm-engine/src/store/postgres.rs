@@ -1,7 +1,3 @@
-//! PostgreSQL storage backend (schema v7): per-graph schema isolation via
-//! `search_path`, advisory-locked migrations, revision-stamped node/edge
-//! versions, and nested task-local transactions.
-
 mod accounts;
 #[cfg(test)]
 mod accounts_tests;
@@ -55,16 +51,12 @@ use crate::core::entity_alias::AliasEntry;
 use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
-/// The epoch the Node implementation dates an absent patch `updated` to.
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
 
-/// `max: 10` in the Node client options.
 const MAX_CONNECTIONS: usize = 10;
 
-/// `connect_timeout: 10`.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `end({ timeout: 5 })`'s budget.
 const POOL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 const POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
@@ -91,23 +83,16 @@ const SELECT_SCHEMA_REVISION: &str =
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
 
-/// A database-class failure the way `PersistenceError` reads: the store's own
-/// "the database is gone" answer after close (`sql.end()` in Node).
 fn closed_error() -> StoreError {
     StoreError::Persistence(Box::new(StoreError::message(
         "PostgreSQL storage is closed",
     )))
 }
 
-/// Driver errors surface with the driver's text; the idempotency, alias and
-/// lock calls wrap them into `PersistenceError`, as the Node `access()`
-/// boundary does. A raw call sees the driver's own message.
 pub(crate) fn store_error(error: tokio_postgres::Error) -> StoreError {
     StoreError::message(error.to_string())
 }
 
-/// Splits one parameter (`sslmode`, `sslrootcert`) out of a DSN (URL query or
-/// libpq keyword form); answers the DSN without it and the declared value.
 #[must_use]
 pub fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
     if let Some((base, query)) = dsn.split_once('?') {
@@ -139,19 +124,6 @@ pub fn take_param(dsn: &str, key: &str) -> (String, Option<String>) {
     }
 }
 
-/// Translates the declared `sslmode` to a `tokio-postgres` mode and whether the
-/// certificate chain is verified:
-///
-/// - absent / `disable` — no TLS. postgres.js configures `ssl: false` unless
-///   the URL asks for TLS, and this keeps that behavior.
-/// - `allow` / `prefer` / `require` / `no-verify` — TLS, certificate *not*
-///   verified beyond the handshake signatures. That is what libpq and the Node
-///   client do (`rejectUnauthorized: false`), and `sslmode` behavior must
-///   match the Node engine.
-/// - `verify-ca` / `verify-full` — TLS with the chain verified against the
-///   platform trust store; verification of the hostname (what `verify-full`
-///   adds over `verify-ca` in libpq) is always on, because rustls has one
-///   verified mode and it is the stricter of the two.
 pub fn ssl_mode_for(declared: Option<&str>) -> Result<(SslMode, bool), StoreError> {
     match declared {
         None | Some("disable") => Ok((SslMode::Disable, false)),
@@ -162,10 +134,6 @@ pub fn ssl_mode_for(declared: Option<&str>) -> Result<(SslMode, bool), StoreErro
     }
 }
 
-/// The `rejectUnauthorized: false` shape: the chain and the hostname are not
-/// verified (the handshake signatures still are). The Node client applies this
-/// to every sslmode that is not `verify-full`, so a DSN against a server with
-/// a self-signed certificate keeps working as it does on the Node engine.
 #[derive(Debug)]
 struct UnverifiedCertificates;
 
@@ -216,9 +184,6 @@ impl rustls::client::danger::ServerCertVerifier for UnverifiedCertificates {
     }
 }
 
-/// The rustls client configuration for a DSN that asks for TLS: the ring
-/// provider this workspace pins, and, for `verify-ca`/`verify-full`, the
-/// certificates of `sslrootcert` when declared, else the platform trust store.
 fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientConfig, StoreError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
@@ -250,11 +215,6 @@ fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientC
         }
         builder.with_root_certificates(roots).with_no_client_auth()
     } else {
-        // The dangerous builder is deliberate and exact: the Node client
-        // applies `rejectUnauthorized: false` to every sslmode that is not
-        // `verify-full`, so a DSN against a server with a self-signed
-        // certificate keeps working as it does on the Node engine. Handshake signatures are
-        // still checked (see `UnverifiedCertificates`).
         builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(UnverifiedCertificates))
@@ -263,7 +223,6 @@ fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientC
     Ok(config)
 }
 
-/// A connection the pool can hand out.
 pub(crate) struct PooledConn {
     pool: Arc<Pool>,
     client: Option<Arc<Client>>,
@@ -286,7 +245,6 @@ impl PooledConn {
         }
     }
 
-    /// Marks the connection reusable; call only after a clean COMMIT.
     fn keep(&mut self) {
         self.reusable = true;
     }
@@ -300,17 +258,10 @@ impl Drop for PooledConn {
         {
             self.pool.idle().push(client);
         }
-        // A connection that was not kept is dropped: it is the only handle, so
-        // the socket closes and the server rolls any open transaction back.
         drop(self.permit.take());
     }
 }
 
-/// A small checked-out-connection pool: at most `MAX_CONNECTIONS` connections,
-/// reused while healthy, discarded when closed. A pool over `tokio-postgres` is
-/// a semaphore, a vector, and the connection tasks' join handles: every spawned
-/// task has an owner and `close` waits for it, as `sql.end({ timeout: 5 })`
-/// does.
 struct Pool {
     url: String,
     schema: String,
@@ -341,8 +292,6 @@ impl Pool {
         }
     }
 
-    /// A connection task: owns the socket future, ends when every `Client`
-    /// handle is gone. The handle is kept so `close` can wait for it.
     fn spawn_connection<C>(&self, connection: C)
     where
         C: Future<Output = Result<(), tokio_postgres::Error>> + Send + 'static,
@@ -369,9 +318,6 @@ impl Pool {
         self.permits.close();
         let idle = std::mem::take(&mut *self.idle());
         drop(idle);
-        // `sql.end({ timeout: 5 })`: wait for the connection tasks the idle
-        // drop and any in-flight operation will finish. A task that outlives
-        // the budget is left to the runtime; the sockets are closing anyway.
         let tasks = std::mem::take(&mut *self.tasks());
         let deadline = tokio::time::Instant::now() + POOL_SHUTDOWN_TIMEOUT;
         for task in tasks {
@@ -429,8 +375,6 @@ impl Pool {
         let (ssl_mode, verified) = ssl_mode_for(declared.as_deref())?;
         config.ssl_mode(ssl_mode);
         config.connect_timeout(CONNECT_TIMEOUT);
-        // The Node client sets `search_path` at connection time; this is the
-        // same startup parameter. The schema name is validated first.
         config.options(format!("-c search_path={}", self.schema));
         Ok((config, verified, rootcert))
     }
@@ -453,9 +397,6 @@ impl Pool {
     }
 }
 
-/// The transaction state for the current task: a clone of the connection's
-/// `Client` (clones share the session, so nested work joins the transaction)
-/// and the commit ledger the top level reads when the work returns.
 struct ActiveTx {
     client: Arc<Client>,
     dirty: bool,
@@ -470,14 +411,10 @@ tokio::task_local! {
     static ACTIVE_TX: RefCell<Option<ActiveTx>>;
 }
 
-/// Runs `f` outside any transaction the current task is in, so its writes
-/// commit on their own connection instead of joining the outer one.
 pub async fn detached<F: Future>(f: F) -> F::Output {
     ACTIVE_TX.scope(RefCell::new(None), f).await
 }
 
-/// One operation's connection: the active transaction's, or one held from the
-/// pool for the call's duration.
 pub(crate) enum WorkClient {
     Active(Arc<Client>),
     Pooled(PooledConn),
@@ -590,10 +527,6 @@ impl Backend {
         self.active_client_if_any().is_some()
     }
 
-    /// Records that this transaction must bump the shared revision row at
-    /// commit; only memory and entity-alias changes are projection moves.
-    /// Names a memory the current transaction changed, for
-    /// [`StorageLike::memory_changes`].
     pub(crate) fn mark_changed(&self, id: &str) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
@@ -611,8 +544,6 @@ impl Backend {
         });
     }
 
-    /// Records that every record and alias change of this transaction came
-    /// with its derived rows, under the ontology `mark` names.
     pub(crate) fn mark_derived(&self, mark: &str) {
         let _ = ACTIVE_TX.try_with(|slot| {
             if let Some(tx) = slot.borrow_mut().as_mut() {
@@ -637,9 +568,6 @@ impl Backend {
         });
     }
 
-    /// The advisory lock Node's `lock()` takes: transaction-scoped, keyed on
-    /// `<identity>:<key>`, and reentrant (a nested acquisition in the same
-    /// transaction is fine).
     async fn lock(&self, key: &str) -> Result<(), StoreError> {
         let client = self.active_client()?;
         let lock_key = format!("{}:{}", self.identity, key);
@@ -660,10 +588,6 @@ impl Backend {
         Ok(WorkClient::Pooled(conn))
     }
 
-    /// Runs `work` in one transaction, committing at the end. A nested call
-    /// joins the outer transaction and no commit happens here. The shared
-    /// revision row is updated *after* the work, so workflow locks are always
-    /// taken first (the Node comment on lock cycles).
     async fn run_transaction<T, F, Fut>(&self, work: F) -> Result<T, StoreError>
     where
         T: Send,
@@ -735,15 +659,10 @@ impl Backend {
                 self.changes.record(rev, changed);
             }
         }
-        // A clean COMMIT *or* ROLLBACK leaves the session reusable; a dropped
-        // future (panic) never reaches here, and its connection is retired.
         pooled.keep();
         Ok(value)
     }
 
-    /// [`Backend::run_transaction`] for work that can fail: an `Err` marks the
-    /// transaction for rollback, and is returned after it has been rolled
-    /// back. This is the Node promise shape (`throw` inside the callback).
     pub(crate) async fn transaction_result<T, F, Fut>(&self, work: F) -> Result<T, StoreError>
     where
         T: Send,
@@ -794,8 +713,6 @@ fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
         .unwrap_or_default()
 }
 
-/// Options for [`open_postgres_storage`]: the DSN, the schema (the stored
-/// default when absent) and the pool size.
 #[derive(Default)]
 pub struct PostgresOptions {
     pub url: String,
@@ -803,8 +720,6 @@ pub struct PostgresOptions {
     pub pool_max: Option<usize>,
 }
 
-/// One open graph of a PostgreSQL installation and the close that ends it.
-/// Cheap to clone; every clone shares the pool.
 #[derive(Clone)]
 pub struct PostgresStore {
     storage: PostgresStorage,
@@ -825,29 +740,21 @@ impl PostgresStore {
         self.storage.backend.schema()
     }
 
-    /// The graph this handle is bound to.
     #[must_use]
     pub fn graph(&self) -> &str {
         &self.storage.backend.graph
     }
 
-    /// The installation identity a locator embeds.
     #[must_use]
     pub fn identity(&self) -> &str {
         &self.storage.backend.identity
     }
 
-    /// `sql.end({ timeout: 5 })`: the pool stops handing out connections and
-    /// later operations fail as database-class errors. Idempotent.
     pub async fn close(&self) -> Result<(), StoreError> {
         self.storage.backend.close().await
     }
 }
 
-/// Opens (or migrates) an installation and answers its `default` graph.
-/// Mirrors `openPostgresStorage`: the schema name is validated first, the
-/// ladder runs in one transaction under the migration advisory lock, and a
-/// newer stored version refuses startup with the same message shape.
 pub async fn open_postgres_storage(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     open(options).await
 }
@@ -866,8 +773,6 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     graphs::open_store(url, schema, DEFAULT_GRAPH, max).await
 }
 
-/// The `StorageLike` half. Cheap to clone; every clone shares the pool and
-/// the identity.
 #[derive(Clone)]
 pub struct PostgresStorage {
     backend: Arc<Backend>,

@@ -1,15 +1,8 @@
-//! The search port.
-//!
-//! Lexical and vector hits return separately. Merging them here would hide a
-//! vector-side outage inside a plausible-looking lexical result set, and the
-//! caller could not tell a degraded read from a complete one.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchQuery {
     pub text: String,
-    /// Required, not an optional post-filter: an un-namespaced scan leaks.
     pub namespace: String,
     pub limit: i64,
 }
@@ -49,14 +42,7 @@ impl SearchOutcome {
     }
 }
 
-/// The backend seam the recall pipeline searches through.
-///
-/// The Node interface is async because its single implementation reads the
-/// filesystem; the port here is synchronous and the service layer supplies the
-/// corpus. A `SearchBackend` is still allowed to fail: `Err` is the total
-/// failure a caller must be able to tell from an empty corpus.
 pub trait SearchBackend {
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome;
-    /// Rebuilds the lexical index for a namespace from the corpus.
     fn reindex(&mut self, namespace: &str) -> usize;
 }

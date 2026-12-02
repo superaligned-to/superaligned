@@ -1,5 +1,3 @@
-"""The asynchronous HTTP seam: one small interface and its httpx implementation."""
-
 from __future__ import annotations
 
 import asyncio

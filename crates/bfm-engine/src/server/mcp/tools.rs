@@ -25,9 +25,6 @@ pub fn find_tool(name: &str) -> Option<&'static Value> {
         .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
 }
 
-/// What a caller must hold to call `tool`: the `scope` every entry of
-/// `tools.json` declares. `None` means the entry declares none it can parse,
-/// and such a tool is refused.
 #[must_use]
 pub fn need_of(tool: &Value) -> Option<Need> {
     tool.get("scope")
@@ -44,8 +41,6 @@ pub fn known_args(tool: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// Whether `tool` accepts a `graph` argument selecting a target graph rather
-/// than operating solely on the caller's default graph.
 #[must_use]
 pub fn has_graph_arg(tool: &Value) -> bool {
     tool.get("inputSchema")

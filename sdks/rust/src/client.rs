@@ -24,11 +24,6 @@ fn validate_on_behalf_of(token_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A handle to one Superaligned server.
-///
-/// A client is cheap to clone and shares one connection pool between its clones.
-/// Each call makes one HTTP request. There are no retries, redirects or background
-/// tasks.
 #[derive(Clone)]
 pub struct Client {
     pub(crate) http: reqwest::Client,
@@ -36,7 +31,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// Start building a client for the server at `base_url`, such as `http://127.0.0.1:8787`.
     pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
         ClientBuilder {
             base_url: base_url.into(),
@@ -46,9 +40,6 @@ impl Client {
         }
     }
 
-    /// A client for the same server with another timeout for each call.
-    ///
-    /// It shares the connection pool with this client.
     #[must_use]
     pub fn with_timeout(&self, timeout: Duration) -> Self {
         let cfg = Config {
@@ -63,16 +54,6 @@ impl Client {
         }
     }
 
-    /// A client for the same server that sends `BFM-On-Behalf-Of: <token_id>` on every call.
-    ///
-    /// Used by a service token with `delegate` to act within the intersection of its
-    /// own grants and the origin token's grants, attributing writes to the origin token.
-    /// Shares the connection pool with this client.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when `token_id` is empty
-    /// or contains whitespace or non-ASCII characters.
     pub fn with_on_behalf_of(&self, token_id: impl Into<String>) -> Result<Self, Error> {
         let token_id = token_id.into();
         validate_on_behalf_of(&token_id)?;
@@ -88,9 +69,6 @@ impl Client {
         })
     }
 
-    /// A client for the same server without a `BFM-On-Behalf-Of` header.
-    ///
-    /// Shares the connection pool with this client.
     #[must_use]
     pub fn without_on_behalf_of(&self) -> Self {
         let cfg = Config {
@@ -117,7 +95,6 @@ impl fmt::Debug for Client {
     }
 }
 
-/// Settings for a [`Client`].
 #[derive(Clone)]
 pub struct ClientBuilder {
     base_url: String,
@@ -127,34 +104,24 @@ pub struct ClientBuilder {
 }
 
 impl ClientBuilder {
-    /// Send this bearer token with every call. A local server on loopback needs none.
     #[must_use]
     pub fn bearer(mut self, token: impl Into<String>) -> Self {
         self.bearer = Some(token.into());
         self
     }
 
-    /// Send `BFM-On-Behalf-Of: <token_id>` with every call for a delegating token.
     #[must_use]
     pub fn on_behalf_of(mut self, token_id: impl Into<String>) -> Self {
         self.on_behalf_of = Some(token_id.into());
         self
     }
 
-    /// Give each call this long to finish. The default is 30 seconds.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
     }
 
-    /// Check the settings and create the client. Nothing is sent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when the base URL is
-    /// not an `http` or `https` URL without credentials, the token is empty,
-    /// `on_behalf_of` is not a valid token id, or the timeout is zero.
     pub fn build(self) -> Result<Client, Error> {
         let mut base = Url::parse(&self.base_url)
             .map_err(|_| Error::config("the base url is not a valid url"))?;

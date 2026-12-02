@@ -1,5 +1,3 @@
-//! Service error codes and the fault type every service call returns.
-
 use crate::core::pagination::PagingError;
 use crate::store::port::StoreError;
 

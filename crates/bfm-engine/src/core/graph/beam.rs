@@ -1,13 +1,3 @@
-//! Best-first traversal with a bounded frontier.
-//!
-//! `max_hops` is a safety ceiling on worst-case work, not how candidates are
-//! chosen. Selection is the beam and the score floor: a tenth hop along strong
-//! edges is worth more than a second hop along weak ones, and depth alone
-//! cannot express that.
-//!
-//! Deterministic against a fixed graph. Scores decay monotonically along a
-//! path, so ties break on id and the same graph always yields the same result.
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -23,8 +13,6 @@ pub trait Graph {
 
     fn edges(&self, from: &Self::Id, out: &mut Vec<Edge<Self::Id, Self::Label>>);
 
-    /// Whether a reached node may appear in the result. Nodes that do not
-    /// are still walked through.
     fn emits(&self, _id: &Self::Id) -> bool {
         true
     }
@@ -32,17 +20,10 @@ pub trait Graph {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-    /// Worst-case depth ceiling. Not the selector.
     pub max_hops: usize,
-    /// How many frontier entries survive each expansion. This is the selector.
     pub beam_width: usize,
-    /// Paths decaying below this are abandoned.
     pub min_score: f64,
-    /// Hard ceiling on candidates returned, and on nodes expanded along the
-    /// way. A beam bounds how far discovery spreads, not how wide a single hop
-    /// reaches.
     pub max_nodes: usize,
-    /// Multiplied in once per hop, on top of edge weight.
     pub hop_decay: f64,
 }
 
@@ -57,30 +38,17 @@ pub struct Hit<Id, Label> {
     pub id: Id,
     pub score: f64,
     pub hops: usize,
-    /// The label of the edge that reached this node on its best path.
     pub via: Option<Label>,
-    /// The node it was reached from, so a path can be replayed.
     pub from: Option<Id>,
 }
 
-/// What the walk refused, and why.
-///
-/// A walk that ended at hop two looks the same whether the score floor culled
-/// the chain, the beam evicted it, or the graph ran out of edges. The walk
-/// records them as it goes so a caller can tell them apart.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Telemetry {
-    /// Candidates rejected for scoring below `min_score`, per hop.
     pub culled_by_score: Vec<usize>,
-    /// Candidates dropped by the beam when the frontier was cut, per hop.
     pub evicted_by_beam: Vec<usize>,
-    /// Frontier entries never expanded because the visit budget ran out.
     pub skipped_by_max_nodes: usize,
-    /// Entries the returned list lost to the `max_nodes` cap.
     pub capped_by_max_nodes: usize,
-    /// Deepest hop the walk actually reached.
     pub deepest_hop: usize,
-    /// True when a hop ended with an empty frontier rather than on a ceiling.
     pub exhausted: bool,
 }
 
@@ -91,7 +59,6 @@ fn by_score_then_id<Id: Ord, Label>(a: &Hit<Id, Label>, b: &Hit<Id, Label>) -> O
         .then_with(|| a.id.cmp(&b.id))
 }
 
-/// Hit list returned by a walk over `G`.
 pub type Hits<G> = Vec<Hit<<G as Graph>::Id, <G as Graph>::Label>>;
 
 #[cfg(test)]
@@ -105,8 +72,6 @@ pub fn search<G: Graph>(
     search_until(g, seeds, opts, telemetry, &|| false).unwrap_or_default()
 }
 
-/// The walk stopped because `cancel` answered true; nothing it found is
-/// returned, since a partial walk is not a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cancelled;
 
@@ -118,7 +83,6 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
-/// Counters from a bounded walk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WalkSummary {
     pub nodes_visited: usize,
@@ -137,14 +101,6 @@ pub fn search_until<G: Graph>(
     search_bounded(g, seeds, opts, None, telemetry, cancel).map(|(hits, _)| hits)
 }
 
-/// The walk, polling `cancel` before each node is expanded, with an optional
-/// hard ceiling `max_edges` on edges examined across the entire walk. A caller
-/// whose future is dropped (a request timeout) flips a flag the closure reads,
-/// so the thread running the walk stops instead of finishing for nobody.
-///
-/// # Errors
-///
-/// [`Cancelled`] when `cancel` answered true.
 pub fn search_bounded<G: Graph>(
     g: &G,
     seeds: &[Seed<G::Id>],
@@ -209,7 +165,6 @@ pub fn search_bounded<G: Graph>(
                     continue;
                 }
                 let score = cur.score * e.weight * opts.hop_decay;
-                // `!(score >= min_score)` culls a non-finite score; `score < min_score` would let NaN through.
                 #[allow(clippy::neg_cmp_op_on_partial_ord)]
                 let below_floor = !(score >= opts.min_score);
                 if below_floor {
@@ -217,9 +172,6 @@ pub fn search_bounded<G: Graph>(
                     continue;
                 }
 
-                // A node already reached at least this well is not re-expanded;
-                // scores only decay along a path, so a later arrival can never
-                // improve on it.
                 if best.get(&e.to).is_some_and(|prior| prior.score >= score) {
                     continue;
                 }
@@ -255,8 +207,6 @@ pub fn search_bounded<G: Graph>(
             if !frontier.is_empty() {
                 telemetry.deepest_hop = hop + 1;
             }
-            // An empty frontier means the graph ran out, not that a ceiling
-            // cut.
             if !stopped_by_max_edges && frontier.is_empty() && sorted_len == 0 && culled == 0 {
                 telemetry.exhausted = true;
             }
@@ -271,8 +221,6 @@ pub fn search_bounded<G: Graph>(
         .collect();
     hits.sort_by(by_score_then_id);
 
-    // Seeds are never dropped by the ceiling: they outrank anything the walk
-    // found, and losing one would make expansion able to shrink the result.
     let mut capped = 0usize;
     let mut kept = Vec::with_capacity(hits.len());
     for (i, h) in hits.into_iter().enumerate() {

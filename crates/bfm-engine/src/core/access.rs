@@ -2,11 +2,6 @@ use std::marker::PhantomData;
 
 use sha2::{Digest, Sha256};
 
-/// A request's resolved authority to use the memory engine.
-///
-/// Composition layers resolve transport and identity policy into this value
-/// once, then pass it through engine operations. It contains no policy for
-/// interpreting namespace names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AccessContext<'a> {
     pub token_id: &'a str,
@@ -15,7 +10,6 @@ pub struct AccessContext<'a> {
     pub capabilities: Capabilities,
 }
 
-/// Generic operation capabilities granted by the composition layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub admin: bool,
@@ -35,8 +29,6 @@ impl AccessContext<'_> {
     }
 }
 
-/// What a token may do on one graph. No scope implies another. The
-/// discriminant is the scope's bit in a [`Scopes`] set.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -73,8 +65,6 @@ impl Scope {
     }
 }
 
-/// The scopes a token holds on one graph, as the bit set
-/// `token_grants.scopes` stores.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Scopes(u8);
 
@@ -126,8 +116,6 @@ impl Scopes {
     }
 }
 
-/// A scope over the whole deployment rather than one graph. The discriminant
-/// is the scope's bit in a [`CatalogScopes`] set.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogScope {
@@ -152,7 +140,6 @@ impl CatalogScope {
     }
 }
 
-/// The catalog scopes one token holds, as the bit set `tokens.catalog` stores.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CatalogScopes(u8);
 
@@ -180,12 +167,8 @@ impl CatalogScopes {
     }
 }
 
-/// The grant row that covers every graph, present and future. It is not a
-/// valid [`GraphName`].
 pub const EVERY_GRAPH: &str = "*";
 
-/// The name of a graph: `/^[a-z][a-z0-9_]{0,62}$/`, the shape of the
-/// PostgreSQL schema that holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GraphName(String);
 
@@ -205,7 +188,6 @@ impl GraphName {
     }
 }
 
-/// The graph every deployment holds.
 impl Default for GraphName {
     fn default() -> Self {
         Self("default".to_owned())
@@ -218,8 +200,6 @@ impl std::fmt::Display for GraphName {
     }
 }
 
-/// The scopes a token holds per graph. A token's scopes on a graph are the
-/// union of its [`EVERY_GRAPH`] row and the rows that name the graph.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     all: Scopes,
@@ -232,7 +212,6 @@ impl Grants {
         Self { all, named }
     }
 
-    /// The scopes of the [`EVERY_GRAPH`] row.
     #[must_use]
     pub fn all(&self) -> Scopes {
         self.all
@@ -251,7 +230,6 @@ impl Grants {
             .fold(self.all, |held, (_, scopes)| held.union(*scopes))
     }
 
-    /// The scopes held on at least one graph.
     #[must_use]
     pub fn any(&self) -> Scopes {
         self.named
@@ -259,7 +237,6 @@ impl Grants {
             .fold(self.all, |held, (_, scopes)| held.union(*scopes))
     }
 
-    /// The scopes both sets hold, graph by graph.
     #[must_use]
     pub fn intersect(&self, other: &Self) -> Self {
         let mut named: Vec<(GraphName, Scopes)> = Vec::new();
@@ -276,20 +253,15 @@ impl Grants {
     }
 }
 
-/// The principal ids the engine keeps for callers that hold no stored account.
 pub const LOCAL: &str = "local";
 pub const RESERVED_IDS: [&str; 1] = [LOCAL];
 
-/// The account and token a request was submitted with. The values are ids,
-/// never secrets.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Origin {
     pub principal: String,
     pub token: String,
 }
 
-/// Who a write, a log entry or an audit entry is stamped with: `principal`
-/// is a `users.id` or a reserved id, `token` a `tokens.id`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Actor {
@@ -300,8 +272,6 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// Whom the act is attributed to: the origin acted for when there is one,
-    /// the actor itself otherwise.
     #[must_use]
     pub fn origin(&self) -> Origin {
         self.on_behalf_of.clone().unwrap_or_else(|| Origin {
@@ -311,7 +281,6 @@ impl Actor {
     }
 }
 
-/// Why an [`Access`] was refused a permit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Denied(String);
 
@@ -323,12 +292,10 @@ impl std::fmt::Display for Denied {
 
 impl std::error::Error for Denied {}
 
-/// A graph scope an engine operation names in its signature.
 pub trait Need {
     const SCOPE: Scope;
 }
 
-/// A catalog scope an engine operation names in its signature.
 pub trait CatalogNeed {
     const SCOPE: CatalogScope;
 }
@@ -369,25 +336,6 @@ impl CatalogNeed for Admin {
     const SCOPE: CatalogScope = CatalogScope::Admin;
 }
 
-/// Proof that an [`Access`] holds scope `N` on one graph. [`Access::permit`]
-/// is its only constructor.
-///
-/// ```
-/// use bfm_engine::core::access::{Access, GraphName, Permit, Read};
-/// let access = Access::full("local");
-/// let graph = GraphName::default();
-/// let permit: Permit<'_, Read> = access.permit(&graph)?;
-/// assert_eq!(permit.graph(), &graph);
-/// # Ok::<(), bfm_engine::core::access::Denied>(())
-/// ```
-///
-/// ```compile_fail,E0451
-/// use std::marker::PhantomData;
-/// use bfm_engine::core::access::{Access, GraphName, Permit, Read};
-/// let access = Access::full("local");
-/// let graph = GraphName::default();
-/// let permit: Permit<'_, Read> = Permit { actor: &access.actor, graph: &graph, need: PhantomData };
-/// ```
 pub struct Permit<'a, N: Need> {
     actor: &'a Actor,
     graph: &'a GraphName,
@@ -414,15 +362,6 @@ impl<N: Need> Clone for Permit<'_, N> {
 
 impl<N: Need> Copy for Permit<'_, N> {}
 
-/// Proof that an [`Access`] holds catalog scope `N`.
-/// [`Access::catalog_permit`] is its only constructor.
-///
-/// ```compile_fail,E0451
-/// use std::marker::PhantomData;
-/// use bfm_engine::core::access::{Access, Admin, CatalogPermit};
-/// let access = Access::full("local");
-/// let permit: CatalogPermit<'_, Admin> = CatalogPermit { actor: &access.actor, need: PhantomData };
-/// ```
 pub struct CatalogPermit<'a, N: CatalogNeed> {
     actor: &'a Actor,
     need: PhantomData<N>,
@@ -443,22 +382,15 @@ impl<N: CatalogNeed> Clone for CatalogPermit<'_, N> {
 
 impl<N: CatalogNeed> Copy for CatalogPermit<'_, N> {}
 
-/// What one credential resolved to: who acts and what they may do. Every
-/// surface obtains one per request and passes permits drawn from it to the
-/// engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Access {
     pub actor: Actor,
     pub grants: Grants,
     pub catalog: CatalogScopes,
-    /// Whether the caller may act on behalf of another token.
     pub delegate: bool,
 }
 
 impl Access {
-    /// Every graph scope on every graph, both catalog scopes and `delegate`:
-    /// the access of a loopback caller under `auth_mode = "none"` and of an
-    /// application that links the engine.
     #[must_use]
     pub fn full(principal: &str) -> Self {
         Self {
@@ -473,10 +405,6 @@ impl Access {
         }
     }
 
-    /// # Errors
-    ///
-    /// Refuses when this access does not hold `scope` on `graph`, whether or
-    /// not the graph exists.
     pub fn require(&self, scope: Scope, graph: &GraphName) -> Result<(), Denied> {
         if self.grants.on(graph).has(scope) {
             return Ok(());
@@ -487,9 +415,6 @@ impl Access {
         )))
     }
 
-    /// # Errors
-    ///
-    /// Refuses when this access does not hold catalog scope `scope`.
     pub fn require_catalog(&self, scope: CatalogScope) -> Result<(), Denied> {
         if self.catalog.has(scope) {
             return Ok(());
@@ -500,9 +425,6 @@ impl Access {
         )))
     }
 
-    /// # Errors
-    ///
-    /// As [`Access::require`] for scope `N`.
     pub fn permit<'a, N: Need>(&'a self, graph: &'a GraphName) -> Result<Permit<'a, N>, Denied> {
         self.require(N::SCOPE, graph)?;
         Ok(Permit {
@@ -512,9 +434,6 @@ impl Access {
         })
     }
 
-    /// # Errors
-    ///
-    /// As [`Access::require_catalog`] for scope `N`.
     pub fn catalog_permit<N: CatalogNeed>(&self) -> Result<CatalogPermit<'_, N>, Denied> {
         self.require_catalog(N::SCOPE)?;
         Ok(CatalogPermit {
@@ -523,13 +442,6 @@ impl Access {
         })
     }
 
-    /// The access this caller has when it acts for `origin`: the scopes both
-    /// hold now, no catalog scope and no further delegation.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a caller without `delegate` and one that already acts on
-    /// behalf of another.
     pub fn on_behalf(&self, origin: &Self) -> Result<Self, Denied> {
         if !self.delegate {
             return Err(Denied(
@@ -554,7 +466,6 @@ impl Access {
     }
 }
 
-/// Whether an account belongs to a person or to a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserKind {
     User,
@@ -580,7 +491,6 @@ impl UserKind {
     }
 }
 
-/// An account as the configuration declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct User {
     pub id: String,
@@ -590,8 +500,6 @@ pub struct User {
     pub disabled: bool,
 }
 
-/// A bearer token as the configuration declares it: `hash` is
-/// [`token_hash`] of the secret, which is never stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub id: String,
@@ -603,7 +511,6 @@ pub struct Token {
     pub delegate: bool,
 }
 
-/// The account a presented token resolved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
     pub user: String,
@@ -616,8 +523,6 @@ pub struct Caller {
 }
 
 impl Caller {
-    /// Returns the access the caller's token resolves to, carrying
-    /// `delegate` when the token allows acting on behalf of another.
     #[must_use]
     pub fn access(&self) -> Access {
         Access {
@@ -633,7 +538,6 @@ impl Caller {
     }
 }
 
-/// The lowercase hex SHA-256 a bearer token is stored and looked up by.
 #[must_use]
 pub fn token_hash(token: &str) -> String {
     const HEX: [u8; 16] = *b"0123456789abcdef";

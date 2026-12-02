@@ -1,5 +1,3 @@
-"""The asynchronous client."""
-
 from __future__ import annotations
 
 from types import TracebackType
@@ -26,18 +24,6 @@ T = TypeVar("T")
 
 
 class AsyncClient:
-    """Talk to a Superaligned server from asyncio code.
-
-    One client owns one connection pool. Use it as a context manager, or close it
-    when you are done. It is safe to share between tasks. It never retries,
-    follows redirects, logs or reads the environment.
-
-    ``bearer`` is sent only when set and is hidden from ``repr``. ``on_behalf_of``
-    sends ``BFM-On-Behalf-Of`` for delegating service tokens. ``timeout`` is the
-    overall limit of one call in seconds. ``httpx_transport`` is for tests and
-    custom networking.
-    """
-
     def __init__(
         self,
         base_url: str,
@@ -58,7 +44,6 @@ class AsyncClient:
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> Health:
-        """Check that the server is up."""
         call = build_call(
             "GET", "/v1/health", Health.model_validate_json, on_behalf_of=on_behalf_of
         )
@@ -71,7 +56,6 @@ class AsyncClient:
         return decode(call, response)
 
     async def aclose(self) -> None:
-        """Close the connection pool."""
         await self._transport.aclose()
 
     async def __aenter__(self) -> AsyncClient:

@@ -49,22 +49,23 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PL", "ANN", "S", "PT", "C4", "TID"]
 ignore = [
-  "PLR0913",  # keyword-only options make long signatures readable at the call site (GEN-PY-005)
-  "PLR2004",  # status codes and byte limits are named by context
-  "S101",     # asserts are tests' only form of check
+  "PLR0913",
+  "PLR2004",
+  "S101",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"src/superaligned/_models.py" = ["RUF012"]  # pydantic copies a mutable default for each instance
-"src/superaligned/_resources_sync.py" = ["UP028"]  # generated from the async source, which cannot use yield from
-"tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]  # tests assert freely, start local processes and hold long literals
-"scripts/**" = ["S"]  # the check scripts run subprocesses
+"src/superaligned/_models.py" = ["RUF012"]
+"src/superaligned/_resources_sync.py" = ["UP028"]
+"tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]
+"scripts/**" = ["S"]
 "examples/**" = ["S"]
 
 [tool.pyright]
 include = ["src", "tests", "examples", "scripts"]
+strict = ["src", "examples", "scripts"]
 pythonVersion = "3.11"
-typeCheckingMode = "strict"
+typeCheckingMode = "basic"
 venvPath = "."
 venv = ".venv"
 

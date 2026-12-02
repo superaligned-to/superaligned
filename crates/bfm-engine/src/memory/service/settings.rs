@@ -1,5 +1,3 @@
-//! Recall settings: the defaults, the ranges and what a request resolves to.
-
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::json::num;
 use crate::service::service::clamp;

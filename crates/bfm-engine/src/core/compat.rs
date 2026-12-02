@@ -1,6 +1,3 @@
-//! The one resolver for the product's names: environment variables, the state
-//! directory, the config file and request headers.
-
 use std::collections::BTreeMap;
 
 pub type Env = BTreeMap<String, String>;

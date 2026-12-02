@@ -1,8 +1,3 @@
-//! What a caller may say about a memory it writes directly: the sources it
-//! came from, the links it draws to stored memories, and the attribute keys a
-//! later patch changes. Each parser takes the request value as sent and
-//! refuses the whole request on the first invalid entry.
-
 use crate::core::graph::types::RELATION;
 use crate::core::temporal::parse_instant;
 use crate::core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
@@ -200,7 +195,6 @@ pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryL
     Ok(out)
 }
 
-/// The keys an attribute patch sets and the keys it removes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AttributePatch {
     pub set: Vec<(String, String)>,

@@ -1,3 +1,1 @@
-# rustfmt formatting uses the defaults, so this file sets only the edition.
-# Any option added here carries a reason.
 edition = "2024"

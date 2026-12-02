@@ -47,7 +47,6 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
 
     let rev_before = svc.storage.memory_revision().await.unwrap();
 
-    // Batch with op 1 = valid write, op 2 = retract non-existent id -> must roll back op 1.
     let failing = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
@@ -69,7 +68,6 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
         .unwrap_err();
     assert_eq!(fault_code(&err), Some(ServiceCode::NotFound));
 
-    // Op 1 was rolled back and revision did not advance.
     let all = svc
         .storage
         .read_all_memories(Some("default"))
@@ -78,9 +76,6 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     assert!(all.is_empty(), "rolled back write must not persist");
     assert_eq!(svc.storage.memory_revision().await.unwrap(), rev_before);
 
-    // Now run a valid batch with two writes -> commits atomically and advances revision.
-    // Also reuse the same idempotency_key from the rolled-back batch to prove failed tx
-    // did not record the idempotency marker.
     let ok_batch = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
@@ -104,7 +99,6 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
         .await
         .unwrap();
     assert_eq!(all.len(), 2);
-    // Provenance stamped from Permit's Actor.
     assert_eq!(
         all[0]
             .frontmatter
@@ -122,7 +116,6 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     let access = Access::full("tester");
     let graph = GraphName::default();
 
-    // 1. Seed a memory with a supersession key and test idempotency replay.
     let mut w1 = BatchWriteOp::new("Alice prefers tea", "preference");
     w1.entity_ref = Some("user:alice".to_owned());
     w1.structured_attributes = Some(vec![("beverage".to_owned(), "tea".to_owned())]);
@@ -143,7 +136,6 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
         other => panic!("expected Written, got {other:?}"),
     };
 
-    // Replaying with the same idempotency_key returns the cached outcome without writing.
     let replay = svc
         .apply_batch(Some(write_permit(&access, &graph)), None, &batch1)
         .await
@@ -152,7 +144,6 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     assert_eq!(replay.revision, out1.revision);
     assert_eq!(replay.results, out1.results);
 
-    // 2. IfAbsentByHash deduplicates against existing content.
     let mut w_dup = BatchWriteOp::new("Alice prefers tea", "preference");
     w_dup.condition = WriteCondition::IfAbsentByHash;
     let out_dup = svc
@@ -174,7 +165,6 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
         }]
     );
 
-    // 3. SupersedeByKey closes the predecessor inside the batch.
     let mut w2 = BatchWriteOp::new("Alice now prefers coffee", "preference");
     w2.entity_ref = Some("user:alice".to_owned());
     w2.structured_attributes = Some(vec![("beverage".to_owned(), "tea".to_owned())]);
@@ -293,7 +283,6 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
         other => panic!("expected Written, got {other:?}"),
     };
 
-    // Retracting without Lifecycle permit fails with Forbidden.
     let mut retract_op = BatchRetractOp::new(&target_id, SupersessionCause::Correction);
     retract_op.reason = Some("claim was false".to_owned());
     let forbidden = svc
@@ -310,7 +299,6 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
         .unwrap_err();
     assert_eq!(fault_code(&forbidden), Some(ServiceCode::Forbidden));
 
-    // Retracting with Lifecycle permit succeeds and sets Retracted lifecycle.
     let retract_out = svc
         .retract(lifecycle_permit(&access, &graph), &retract_op)
         .await
@@ -343,7 +331,6 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     );
     assert_eq!(stored.frontmatter.superseded_by(), None);
 
-    // Write-only token cannot retract.
     let write_only = Access {
         actor: Actor {
             principal: "w".to_owned(),

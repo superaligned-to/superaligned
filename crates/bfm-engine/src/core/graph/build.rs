@@ -1,13 +1,3 @@
-//! Derives the graph from what memories already carry.
-//!
-//! A record's own contribution is [`GraphFacts`], which database stores keep
-//! next to the record and rewrite in the same transaction. Every edge is then
-//! assembled from those facts, so the graph can never disagree with the
-//! records it describes.
-//!
-//! `supersedes` comes from the record's own `supersededBy`; there is no second
-//! copy on the newer record to keep correct.
-
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,10 +9,6 @@ use crate::core::graph::types::{
 use crate::core::types::MemoryFile;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
-/// How many thread neighbours each memory links to on each side. A thread is a
-/// clique if every pair is joined, which is quadratic and drowns traversal in
-/// the weakest edge kind there is. Chaining to the nearest few keeps the
-/// thread walkable at linear cost.
 pub const THREAD_NEIGHBOUR_SPAN: usize = 2;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +17,6 @@ pub struct BuiltGraph {
     pub edges: Vec<GraphEdge>,
 }
 
-/// The record's `links` array as the builder reads it: the kind and the target.
 #[must_use]
 pub fn memory_links(file: &MemoryFile) -> Vec<(String, String)> {
     let Some(items) = file
@@ -70,8 +55,6 @@ pub fn memory_relations(file: &MemoryFile) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The declared importance of a record, defaulting to 0.4 the way the builder
-/// does. A wrongly-shaped value reads as absent rather than failing a build.
 pub(crate) const ENTITY_IMPORTANCE: f64 = 0.5;
 pub(crate) const ACTOR_IMPORTANCE: f64 = 0.8;
 pub(crate) const MENTION_STEP: f64 = 0.02;
@@ -85,13 +68,6 @@ pub fn importance_of(file: &MemoryFile) -> f64 {
         .unwrap_or(0.4)
 }
 
-/// What one record contributes to the graph, read from its frontmatter alone.
-///
-/// This is the stored form: a database store keeps one of these next to each
-/// record, written in the same transaction, and [`assemble`] turns any set of
-/// them into the graph. Everything that depends on more than one record (link
-/// targets, thread order, entity kind and weight, aliases) is left to assembly,
-/// so a write never has to touch another record's row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphFacts {
     pub id: String,
@@ -192,7 +168,6 @@ pub(crate) fn raw_link(
     Some(edge)
 }
 
-/// The graph a set of records' facts make.
 #[must_use]
 pub fn assemble<F: Borrow<GraphFacts>>(
     facts: &[F],
@@ -201,8 +176,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
 ) -> BuiltGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
     let mut seen: BTreeMap<String, GraphEdge> = BTreeMap::new();
-    // Declared kinds per canonical entity, resolved into a majority after the
-    // walk.
     let mut declared: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     let mut add = |edge: GraphEdge| {
@@ -211,8 +184,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         }
         let key = edge_id(&edge);
         let prior = seen.get(&key);
-        // Higher confidence wins, so a rebuild is idempotent and
-        // order-independent.
         if prior.is_none_or(|prior| prior.confidence < edge.confidence) {
             seen.insert(key, edge);
         }
@@ -245,19 +216,12 @@ pub fn assemble<F: Borrow<GraphFacts>>(
             let (entity, subtype) = entities
                 .entry(entity_ref)
                 .or_insert_with(|| {
-                    // The declared kind reads the raw spelling first — a merge
-                    // resolves the name but never rewrites it, so a declaration
-                    // has to survive a bare canonical — and falls back to the
-                    // resolved spelling.
                     let subtype = classify_entity_subtype_in(vocab, entity_ref).or_else(|| {
                         classify_entity_subtype_in(vocab, &resolved_entity_ref(entity_ref, resolve))
                     });
                     (entity_node_id(entity_ref, resolve), subtype)
                 })
                 .clone();
-            // An entity node has no interval. It is a join point, not a claim,
-            // so it must never narrow the window of an edge that runs through
-            // it.
             if !nodes.contains_key(&entity) {
                 nodes.insert(entity.clone(), entity_node(&entity, &f.namespace));
             }
@@ -299,16 +263,10 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         if let Some(successor) = f.superseded_by.as_deref()
             && known(successor)
         {
-            // Directed from the newer record to the one it replaced, so walking
-            // it from current truth reaches history rather than the other way
-            // round.
             add(GraphEdge::new(successor, id, SUPERSEDES).stamped(vocab));
         }
     }
 
-    // A node's kind is its refs' majority declaration; refs that declare
-    // nothing abstain. Applied after the walk so the first-writer rule for
-    // namespace and importance is untouched.
     for (id, subtypes) in &declared {
         if let Some(subtype) = majority_subtype(vocab, subtypes)
             && let Some(node) = nodes.get_mut(id)
@@ -321,7 +279,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         add(edge);
     }
 
-    // Keyed by `edge_id`, so the edges come out in id order.
     let edges: Vec<GraphEdge> = seen.into_values().collect();
     let mut mentions: BTreeMap<&str, usize> = BTreeMap::new();
     for edge in edges
@@ -345,7 +302,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     BuiltGraph { nodes, edges }
 }
 
-/// The chains produced by the configured thread edge.
 #[must_use]
 pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> Vec<GraphEdge> {
     let Some(thread) = vocab.edge_for(EdgeRole::Thread) else {
@@ -377,8 +333,6 @@ pub(crate) fn chain_thread(
         if at != bt {
             return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
         }
-        // Equal timestamps are common inside one turn; id keeps the order
-        // stable so a rebuild produces the same graph.
         a.id.cmp(&b.id)
     });
     for (index, f) in bucket.iter().enumerate() {
@@ -388,7 +342,6 @@ pub(crate) fn chain_thread(
             };
             add(GraphEdge::new(f.id.clone(), next.id.clone(), kind)
                 .stamped(vocab)
-                // Adjacency further apart in a thread is weaker evidence.
                 .confident(1.0 / (step as f64 + 1.0)));
         }
     }
@@ -522,10 +475,6 @@ mod tests {
 
     #[test]
     fn a_malformed_link_entry_is_skipped_rather_than_failing_the_build() {
-        // A foreign file can carry a links array this reader cannot read: a
-        // wrong-typed member, an unknown kind, a missing target. Each is
-        // skipped, the readable one still becomes an edge, and the build never
-        // fails on a record.
         let links = serde_json::from_str::<serde_json::Value>(
             "[{\"kind\":\"supports\",\"targetId\":\"m2\"},{\"kind\":\"related_to\",\"targetId\":\"m2\"},{\"kind\":\"supports\"},42,{\"kind\":3,\"targetId\":\"m2\"}]",
         )

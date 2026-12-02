@@ -157,8 +157,6 @@ fn record_refused() -> StoreError {
 }
 
 impl PostgresStorage {
-    /// The graph's revision: the number of committed mutations, and the
-    /// `revision_from` of the versions the last one wrote.
     pub async fn revision(&self) -> Result<i64, StoreError> {
         let row = self
             .backend
@@ -172,8 +170,6 @@ impl PostgresStorage {
             .ok_or_else(|| StoreError::message(METADATA_MISSING))
     }
 
-    /// The nodes as they were once revision `rev` had committed, or the open
-    /// versions when `rev` is `None`. Records are among them.
     pub async fn nodes_at(&self, rev: Option<i64>) -> Result<Vec<Node>, StoreError> {
         let sql = versions_at(NODE_COLUMNS, "nodes", rev);
         let client = self.backend.work_client().await?;
@@ -231,11 +227,6 @@ impl PostgresStorage {
             .collect()
     }
 
-    /// Adds `node` under an id minted here and answers it with that id.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a node with content: a record is written as a memory.
     pub async fn add_node(&self, mut node: Node) -> Result<Node, StoreError> {
         if node.content.is_some() {
             return Err(record_refused());
@@ -255,12 +246,6 @@ impl PostgresStorage {
         Ok(node)
     }
 
-    /// Replaces the open version of `node.id` with `node`, keeping the one it
-    /// replaces as history. Answers `false` when no such node is open.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a node with content: a record is written as a memory.
     pub async fn set_node(&self, node: &Node) -> Result<bool, StoreError> {
         if node.content.is_some() {
             return Err(record_refused());
@@ -286,9 +271,6 @@ impl PostgresStorage {
             .await
     }
 
-    /// Closes node `id` and the edges that touch it: later reads no longer
-    /// see them and reads at an earlier revision still do. Answers `false`
-    /// when no such node is open.
     pub async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
         backend
@@ -296,9 +278,6 @@ impl PostgresStorage {
             .await
     }
 
-    /// Erases every version of `id`, its vectors in every space, and its
-    /// derived rows, leaving a content-free tombstone in `node_tombstones`.
-    /// Answers `true` when the node existed and was erased.
     pub async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
         backend
@@ -317,9 +296,6 @@ impl PostgresStorage {
             .await
     }
 
-    /// Returns all stored versions (open and historical/closed) of `id` in
-    /// ascending revision order so erasures can collect every referenced
-    /// turn, session key, and text across all versions.
     pub async fn node_versions(
         &self,
         id: &str,
@@ -343,8 +319,6 @@ impl PostgresStorage {
             .collect()
     }
 
-    /// Returns the revision at which `id` was erased, if a content-free
-    /// tombstone exists.
     pub async fn tombstone(&self, id: &str) -> Result<Option<i64>, StoreError> {
         let row = self
             .backend

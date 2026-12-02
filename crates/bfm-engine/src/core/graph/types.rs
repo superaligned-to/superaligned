@@ -1,11 +1,3 @@
-//! The graph's node and edge types.
-//!
-//! Every edge kind answers a different question during traversal, which is
-//! what makes per-kind weights mean anything; a catch-all "related to" would
-//! connect everything to everything and turn the weights back into noise. The
-//! kinds, their weights and timelessness come from the vocabulary; the engine
-//! names only its lifecycle and generic relation edges.
-
 use serde_json::{Map, Value};
 
 use crate::core::types::MemoryFrontmatter;
@@ -19,14 +11,9 @@ pub struct GraphEdge {
     pub from: String,
     pub to: String,
     pub kind: String,
-    /// Traversable in both directions. Co-occurrence is.
     pub bidirectional: bool,
-    /// How sure we are the edge exists at all, distinct from how much it is
-    /// worth.
     pub confidence: f64,
-    /// Event-time lower bound for the relationship itself. Derived when absent.
     pub valid_at: Option<String>,
-    /// Event-time upper bound, exclusive. Derived when absent.
     pub invalid_at: Option<String>,
     pub label: Option<String>,
     pub origin: Option<String>,
@@ -65,8 +52,6 @@ impl GraphEdge {
         edge
     }
 
-    /// Writes the vocabulary's weight and timelessness onto the edge; a label
-    /// the vocabulary defines overrides its kind's.
     #[must_use]
     pub fn stamped(mut self, vocab: &Vocabulary) -> Self {
         let def = self.label.as_deref().and_then(|l| vocab.labelled(l));
@@ -114,33 +99,25 @@ pub enum NodeKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphNode {
     pub id: String,
-    /// Entity nodes have no memory behind them; they exist to join memories.
     pub kind: NodeKind,
     pub namespace: String,
     pub valid_at: Option<String>,
     pub invalid_at: Option<String>,
     pub importance: f64,
-    /// The declared kind of an entity node, when its refs say so. Appended
-    /// last, matching the `{...node, subtype}` the Node builder writes, and
-    /// absent when untyped.
     pub subtype: Option<String>,
 }
 
-/// A node as a graph stores it. `kind` is its type in the graph's ontology;
-/// the id is minted and says nothing about the kind.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub id: String,
     pub kind: String,
     pub properties: Map<String, Value>,
-    /// The text of a record; entity nodes carry none.
     pub content: Option<String>,
     pub valid_at: Option<String>,
     pub invalid_at: Option<String>,
     pub provenance: Map<String, Value>,
 }
 
-/// An edge as a graph stores it, between two nodes of the same graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edge {
     pub id: String,
@@ -155,10 +132,6 @@ pub struct Edge {
 
 pub const ENTITY_PREFIX: &str = "entity:";
 
-/// `resolve` folds aliased names onto one identity. Without it two spellings of
-/// the same thing are two nodes, which is how `orbit` and
-/// `project:orbit` sat unconnected in a graph that had every fact to link
-/// them.
 #[must_use]
 pub fn entity_node_id(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>) -> String {
     format!(
@@ -167,7 +140,6 @@ pub fn entity_node_id(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>
     )
 }
 
-/// The canonical spelling behind an entity node id, for classification.
 #[must_use]
 pub fn resolved_entity_ref(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> String>) -> String {
     let normalized = entity_ref.trim().to_lowercase();
@@ -177,7 +149,6 @@ pub fn resolved_entity_ref(entity_ref: &str, resolve: Option<&dyn Fn(&str) -> St
     }
 }
 
-/// Stable identity for an edge, so a rebuild does not accumulate duplicates.
 #[must_use]
 pub fn edge_id(edge: &GraphEdge) -> String {
     match (&edge.label, &edge.origin) {

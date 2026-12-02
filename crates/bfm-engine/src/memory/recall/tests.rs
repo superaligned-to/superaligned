@@ -1,10 +1,3 @@
-//! The recall-pipeline unit vectors: the Node suite re-expressed over an
-//! in-memory corpus and an injected clock.
-//!
-//! Each test names the Node test it ports; the ones that read a temp
-//! filesystem there read a `MapSource` here, which is the same corpus through
-//! the storage port.
-
 use super::fixtures::*;
 use super::*;
 use crate::core::json::num;
@@ -135,9 +128,6 @@ fn an_artifact_path_never_appears_in_generic_results() {
 
 #[test]
 fn an_all_superseded_corpus_returns_empty_context_and_says_so() {
-    // Edge case: every record is closed history, so the filter
-    // stage empties the seed set and the answer is empty context — not a
-    // failure, and not a degraded read.
     let source = source_of(&[
         mem(
             "old-1",

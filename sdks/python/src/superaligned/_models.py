@@ -1,5 +1,3 @@
-"""Response models."""
-
 from __future__ import annotations
 
 from pydantic import JsonValue
@@ -18,22 +16,16 @@ __all__ = [
 
 
 class Health(WireModel):
-    """Liveness."""
-
     ok: bool
 
 
 class ScoredId(WireModel):
-    """A memory id and the score recall gave it."""
-
     id: str
     score: float
     hops: int | None = None
 
 
 class RecallTrace(WireModel):
-    """The candidates recall considered, when the request asked for a trace."""
-
     lexical: list[ScoredId] = []
     merged: list[ScoredId] = []
     walk: list[ScoredId] = []
@@ -43,22 +35,16 @@ class RecallTrace(WireModel):
 
 
 class IncludedMemory(WireModel):
-    """A memory packed into the recalled context."""
-
     id: str
     locator: str | None = None
 
 
 class RecalledMemory(WireModel):
-    """A packed memory with its text, returned when ``with_memories`` is set."""
-
     id: str
     content: str
 
 
 class RecallSettings(WireModel):
-    """The settings a recall ran with."""
-
     budget_tokens: int | None = None
     limit: int | None = None
     max_hops: int | None = None
@@ -69,11 +55,6 @@ class RecallSettings(WireModel):
 
 
 class RecallResult(WireModel):
-    """Memory context packed for a prompt.
-
-    ``context`` is Markdown that fits in a prompt as it is.
-    """
-
     context: str
     truncated: bool
     included_memories: list[IncludedMemory]

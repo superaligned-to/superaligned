@@ -1,24 +1,3 @@
-//! The PostgreSQL contract lane. No mocks for the store.
-//!
-//! The scenarios cover the store contract against the Rust backend, plus the
-//! `sslmode` translations, the migration lock, and the lock behavior of a
-//! pending transaction. Every test talks to the real
-//! server named by the environment; nothing here mocks a database.
-//!
-//! The lane depends on the environment exactly as the Node suites are:
-//!
-//! ```text
-//! BFM_TEST_DATABASE_URL   postgres://user:password@host:port/db
-//! ```
-//!
-//! CI sets it (`ci.yml`, PostgreSQL 18); without it each test prints exactly
-//! what did not run and returns.
-//!
-//! Scaffolding connections (creating and dropping test schemas, recreating a
-//! version-1 payload) are plaintext, as the Node tests' `postgres(url)` admin
-//! handle is; the store's own `sslmode` handling is exercised by
-//! `sslmode_modes_are_the_node_ones` through the store surface.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -35,8 +14,6 @@ fn database_url() -> Option<String> {
     bfm_engine::core::compat::env_var("BFM_TEST_DATABASE_URL")
 }
 
-/// A unique schema suffix: time plus a process-local counter, lowercase hex,
-/// so it satisfies the schema-name rule.
 fn unique_suffix() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
@@ -45,7 +22,6 @@ fn unique_suffix() -> String {
     format!("{:x}{:x}", nanos, COUNTER.fetch_add(1, Ordering::SeqCst))
 }
 
-/// The scaffolding connection: plaintext, `postgres(url)` in the Node suite.
 async fn admin_client(url: &str) -> Client {
     let mut config: Config = url
         .parse()
@@ -126,8 +102,6 @@ async fn access_count(store: &PostgresStore, id: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Durability, isolation, concurrency and rollback across two stores on one
-/// schema.
 #[tokio::test]
 async fn durability_isolation_concurrency_and_rollback() {
     let Some(url) = database_url() else {
@@ -159,12 +133,10 @@ async fn durability_isolation_concurrency_and_rollback() {
         "a no-op access must not move the projection revision"
     );
 
-    // The other store reads the trimmed body (the writer trims, as Node does).
     let read = ok(b.storage().get_memory_by_id("one", None).await, "get")
         .unwrap_or_else(|| panic!("one must exist"));
     assert_eq!(read.content, "Example");
 
-    // Twenty concurrent bumps across the two stores, none lost.
     let mut bumps = Vec::new();
     for index in 0..20 {
         let storage = if index % 2 == 0 {
@@ -189,7 +161,6 @@ async fn durability_isolation_concurrency_and_rollback() {
         "access bumps are not projection moves"
     );
 
-    // Namespace-scoped reads, patch and clear.
     assert_eq!(
         ok(
             b.storage().read_all_memories(Some("beta")).await,
@@ -227,7 +198,6 @@ async fn durability_isolation_concurrency_and_rollback() {
         .unwrap_or_else(|| panic!("one must exist"));
     assert_eq!(cleared.frontmatter.superseded_by(), None);
 
-    // An id that belongs to another namespace cannot be re-written.
     let error = a
         .storage()
         .write_memory(write("one", "beta", " Example "))
@@ -239,7 +209,6 @@ async fn durability_isolation_concurrency_and_rollback() {
         "Memory id already belongs to another namespace"
     );
 
-    // Rollback: failed locked work leaves no writes.
     let (sa, sb) = (a.storage(), b.storage());
     ok(sa.idem_put("settings", "base").await, "put");
     let rolled = sa
@@ -254,8 +223,6 @@ async fn durability_isolation_concurrency_and_rollback() {
     assert!(rolled.is_err(), "the work's error must surface");
     assert_eq!(get(&sb, "settings").await.as_deref(), Some("base"));
 
-    // A panic inside locked work rolls back too, and the store stays usable
-    // (the panicked transaction's connection is retired).
     let st = a.storage();
     let panicked = tokio::spawn(async move {
         st.with_lock(
@@ -279,7 +246,6 @@ async fn durability_isolation_concurrency_and_rollback() {
         "a panicked transaction must not commit"
     );
 
-    // The advisory lock serializes a read/modify/write across both stores.
     ok(sa.idem_put("counter", "0").await, "counter");
     let mut increments = Vec::new();
     for index in 0..10 {
@@ -311,7 +277,6 @@ async fn durability_isolation_concurrency_and_rollback() {
     }
     assert_eq!(get(&sb, "counter").await.as_deref(), Some("10"));
 
-    // Close and reopen: durable rows and the counters.
     ok(a.close().await, "close a");
     let reopened = open(&url, &schema).await;
     assert_eq!(
@@ -320,7 +285,6 @@ async fn durability_isolation_concurrency_and_rollback() {
     );
     assert_eq!(access_count(&reopened, "one").await, 20.0);
 
-    // Removal, then the final state.
     assert!(ok(b.storage().erase_node("one").await, "erase"));
     assert_eq!(
         ok(b.storage().get_memory_by_id("one", None).await, "get"),
@@ -332,8 +296,6 @@ async fn durability_isolation_concurrency_and_rollback() {
     drop_schema(&admin, &schema).await;
 }
 
-/// The Node suite's second test: migration serialization, version isolation,
-/// cached installations, reopening, and the newer-version refusal.
 #[tokio::test]
 async fn migrations_serialize_reject_future_versions_and_isolate_installations() {
     let Some(url) = database_url() else {
@@ -343,8 +305,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     let schema = format!("test_{}", unique_suffix());
     let other_schema = format!("{schema}_b");
     let admin = admin_client(&url).await;
-    // Two concurrent starts on one empty schema serialize on the advisory
-    // lock; both succeed.
     let (first, second) = tokio::join!(
         open_postgres_storage(PostgresOptions {
             url: url.clone(),
@@ -361,7 +321,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     let b = second.unwrap_or_else(|error| panic!("second open: {error}"));
     let other = open(&url, &other_schema).await;
 
-    // Identical ids in two installations stay isolated.
     ok(
         a.storage()
             .write_memory(write("same-id", "isolated", "installation A"))
@@ -393,7 +352,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         "each installation has its own identity"
     );
 
-    // Nested with_lock joins the outer transaction instead of deadlocking.
     let sa = a.storage();
     ok(
         sa.with_lock(
@@ -428,7 +386,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         Some("installation A".to_owned())
     );
 
-    // A newer stored version refuses startup with the Node message shape.
     admin
         .execute(
             &format!("update {schema}.schema_version set version = 999"),
@@ -456,8 +413,6 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
     drop_schema(&admin, &other_schema).await;
 }
 
-/// The Node suite's third test: a held workflow lock must not block unrelated
-/// writes (the shared revision row is only touched at commit time).
 #[tokio::test]
 async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     let Some(url) = database_url() else {
@@ -520,16 +475,6 @@ async fn a_pending_transaction_does_not_hold_the_global_revision_lock() {
     drop_schema(&admin, &schema).await;
 }
 
-/// `sslmode` translation through the store surface: the Node default is no
-/// TLS, `prefer` always connects (TLS with a plaintext fallback), `require`
-/// never falls back to plaintext, and unknown values refuse.
-///
-/// The verified modes (`verify-ca`/`verify-full`) are exercised for their code
-/// path (the rustls provider and the platform trust store load) but their
-/// success case cannot be asserted here: neither the CI service nor a local
-/// test server presents a certificate a public CA signed. A `require` against
-/// a TLS-capable server accepts its self-signed certificate, which is exactly
-/// what the Node client's `rejectUnauthorized: false` does.
 #[tokio::test]
 async fn sslmode_modes_are_the_node_ones() {
     let Some(url) = database_url() else {
@@ -545,22 +490,15 @@ async fn sslmode_modes_are_the_node_ones() {
         .map(|row| row.get::<_, String>(0) == "on")
         .unwrap_or(false);
 
-    // No `sslmode` (the environment URL) connects: postgres.js defaults to no
-    // TLS, and so does the port.
     let defaulted = open(&url, &schema).await;
     ok(defaulted.close().await, "close defaulted");
 
     let disabled = open(&format!("{url}{separator}sslmode=disable"), &schema).await;
     ok(disabled.close().await, "close disabled");
 
-    // `prefer` tries TLS and falls back to plaintext, so it connects whether
-    // or not the server speaks TLS.
     let preferred = open(&format!("{url}{separator}sslmode=prefer"), &schema).await;
     ok(preferred.close().await, "close preferred");
 
-    // `require` demands TLS. A TLS-capable server (the CI image generates a
-    // self-signed certificate) accepts it; a plaintext server must be a
-    // failure, never a silent downgrade.
     let required = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=require"),
         schema: Some(schema.clone()),
@@ -579,8 +517,6 @@ async fn sslmode_modes_are_the_node_ones() {
         );
     }
 
-    // The verified path: construction must not panic, and against these test
-    // servers the chain is not publicly trusted, so a failure is expected.
     let _ = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=verify-full"),
         schema: Some(schema.clone()),
@@ -588,7 +524,6 @@ async fn sslmode_modes_are_the_node_ones() {
     })
     .await;
 
-    // An unknown sslmode is a refusal, not a guess.
     let unknown = open_postgres_storage(PostgresOptions {
         url: format!("{url}{separator}sslmode=wobbly"),
         schema: Some(schema.clone()),
@@ -603,7 +538,6 @@ async fn sslmode_modes_are_the_node_ones() {
         "{refusal}"
     );
 
-    // An unreachable database fails as a database-class error.
     let unreachable = open_postgres_storage(PostgresOptions {
         url: "postgres://postgres@127.0.0.1:1/bfm_test".to_owned(),
         schema: Some(schema.clone()),
@@ -612,7 +546,6 @@ async fn sslmode_modes_are_the_node_ones() {
     .await;
     assert!(unreachable.is_err(), "an unreachable database must refuse");
 
-    // An invalid schema name is refused before any connection.
     let error = open_postgres_storage(PostgresOptions {
         url: url.clone(),
         schema: Some("NotValid".to_owned()),

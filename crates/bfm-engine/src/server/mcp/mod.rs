@@ -57,7 +57,6 @@ impl McpError {
         Self::new(ErrKind::Internal, msg)
     }
 
-    /// The stable code clients match on, the same one the HTTP error carries.
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self.kind {
@@ -88,7 +87,6 @@ impl From<Denied> for McpError {
     }
 }
 
-/// Who calls a tool and the graph it acts on.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub access: &'a Access,
@@ -96,16 +94,10 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    /// The permit for scope `N` on the call's graph.
-    ///
-    /// # Errors
-    ///
-    /// A forbidden error that names the scope the caller lacks.
     pub fn permit<N: Need>(&self) -> Result<Permit<'a, N>, McpError> {
         Ok(self.access.permit(self.graph)?)
     }
 
-    /// The catalog `admin` permit, when the caller holds that scope.
     #[must_use]
     pub fn admin(&self) -> Option<CatalogPermit<'a, Admin>> {
         self.access.catalog_permit().ok()
@@ -123,11 +115,8 @@ pub struct RouteCall<'a> {
 }
 
 pub trait McpBackend: Send + Sync {
-    /// Runs one public HTTP route in `ROUTES`.
     fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> impl Future<Output = McpResult> + Send;
 
-    /// Stable per-instance identifier for scoping process-local MCP caches
-    /// across restarted services in the same process.
     fn instance_id(&self) -> u64 {
         0
     }

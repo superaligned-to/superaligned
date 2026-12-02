@@ -1,8 +1,3 @@
-//! Association by entity reference, not by edge store.
-//!
-//! Related entities come from what the memories themselves declare, so this
-//! does not depend on the edge store: it never consulted it to begin with.
-
 use std::collections::BTreeSet;
 
 use crate::core::entity_index::EntityIndex;
@@ -21,8 +16,6 @@ pub struct EntityCard {
     pub supporting: Vec<String>,
 }
 
-/// The resolved name a reference maps to: the caller's alias resolver, or the
-/// trimmed lowercase spelling without one.
 #[must_use]
 pub fn default_resolve(entity_ref: &str) -> String {
     entity_ref.trim().to_lowercase()
@@ -51,11 +44,6 @@ pub fn collect_entity_cards_in(
         .filter_map(|seed| seed.frontmatter.id())
         .collect();
 
-    // Conclusions never appear as supporting text: the entities section is a
-    // read path like any other, and a card is exactly the back door a caller
-    // who asked for observations only would not think to close. `excluded`
-    // carries the inputs a conclusion displaced, so they do not walk back in
-    // here either.
     let mut about: Vec<Vec<&MemoryFile>> = vec![Vec::new(); refs.len()];
     for memory in corpus {
         let Some(reference) = memory
@@ -107,8 +95,6 @@ pub fn collect_entity_cards_in(
         .collect()
 }
 
-/// The rendered `entities` section: `### <entity>` plus up to three supporting
-/// bullets, cards separated by a blank line. Empty when no card has text.
 #[must_use]
 pub fn build_entity_section(
     vocab: &Vocabulary,
@@ -247,7 +233,7 @@ mod tests {
         }
     }
 
-    const JUL: f64 = 1_783_814_400_000.0; // 2026-07-09
+    const JUL: f64 = 1_783_814_400_000.0;
 
     #[test]
     fn a_card_carries_the_canonical_name_and_the_other_memories_about_it() {

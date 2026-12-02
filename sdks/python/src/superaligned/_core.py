@@ -1,5 +1,3 @@
-"""The sans-io core: build a request, decode a response. No network here."""
-
 from __future__ import annotations
 
 from collections.abc import Callable

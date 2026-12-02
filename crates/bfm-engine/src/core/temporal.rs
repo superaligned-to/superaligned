@@ -1,14 +1,3 @@
-//! Half-open validity: a fact is authoritative in `[valid_at, invalid_at)`.
-//! At exactly `invalid_at` it is no longer authoritative, which matches the
-//! supersession model — the instant a successor's `valid_at` fires, the
-//! predecessor stops being true.
-//!
-//! This is the predicate module: nothing outside it compares a status
-//! literal or a `MemoryStatus` variant, and `check:status-literals` fails the
-//! build on any that do, and on any Rust read path that never asks. There is
-//! no `Date.now()` default — `bfm-core` takes the instant as an
-//! argument.
-
 use std::fmt;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
@@ -30,13 +19,6 @@ pub fn effective_invalid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
     if let Some(explicit) = explicit.filter(|explicit| !explicit.is_empty()) {
         return Some(explicit);
     }
-    // A record superseded by a path that set only `supersededAt` would
-    // otherwise have an unterminated interval and read as always-valid at
-    // every historical pin. `supersededAt` is when the supersession write
-    // fired, which can post-date the successor's true `valid_at`, so the
-    // predecessor stays visible slightly too long. That is the deliberate
-    // trade: showing a superseded fact a little past its window beats dropping
-    // it from history entirely.
     if frontmatter.status() == Some(MemoryStatus::Superseded) {
         let fallback = frontmatter.superseded_at().map(str::trim);
         if let Some(fallback) = fallback.filter(|fallback| !fallback.is_empty()) {
@@ -46,27 +28,16 @@ pub fn effective_invalid_at(frontmatter: &MemoryFrontmatter) -> Option<&str> {
     None
 }
 
-/// The half-open interval test itself, over instants rather than over a
-/// record. Edges carry intervals too, and a second implementation of these
-/// rules would drift from this one; there is one set of rules and this is it.
-///
-/// An absent lower bound means "as far back as anything", which is what a
-/// timeless relationship needs. An absent upper bound means still open.
 pub fn is_interval_valid_as_of(
     valid_at: Option<&str>,
     invalid_at: Option<&str>,
     as_of_ms: f64,
 ) -> bool {
-    // A non-finite instant is not a reason to hide data. Guards whose two
-    // outcomes are keep and drop resolve to keep on unparseable input.
     if !as_of_ms.is_finite() {
         return true;
     }
 
     if let Some(valid_at) = valid_at {
-        // A corrupt lower bound is different from a non-finite instant: we
-        // cannot say it was ever true, so it must not leak past a historical
-        // filter.
         let Some(valid_at_ms) = parse_instant(valid_at) else {
             return false;
         };
@@ -92,11 +63,6 @@ pub fn is_valid_as_of(frontmatter: &MemoryFrontmatter, as_of_ms: f64) -> bool {
     )
 }
 
-/// The one way to ask whether a memory is current truth. Consults status and
-/// interval together: `archived` and `forgotten` are administrative removals
-/// that no instant restores, while `superseded` is a temporal fact — a
-/// superseded record is still current *as of* an instant inside its own
-/// validity window, which is what makes historical queries work.
 pub fn is_current(frontmatter: &MemoryFrontmatter, as_of_ms: f64) -> bool {
     match frontmatter.status() {
         Some(MemoryStatus::Archived) | Some(MemoryStatus::Forgotten) => false,
@@ -104,13 +70,6 @@ pub fn is_current(frontmatter: &MemoryFrontmatter, as_of_ms: f64) -> bool {
     }
 }
 
-/// Whether a memory belongs in a search index at all. Deliberately
-/// time-agnostic: a superseded record stays indexed so a historical `as_of`
-/// query can still reach it. Applying `is_current` at index time makes history
-/// unreachable — the interval check belongs on the read path, where the
-/// instant is known.
-///
-/// Administrative removals are excluded, because no instant restores them.
 pub fn is_indexable(frontmatter: &MemoryFrontmatter) -> bool {
     !matches!(
         frontmatter.status(),
@@ -118,19 +77,11 @@ pub fn is_indexable(frontmatter: &MemoryFrontmatter) -> bool {
     )
 }
 
-/// Removed by an operator rather than by time — the exact complement of
-/// `is_indexable`. A superseded record is deliberately not here: its interval
-/// is closed but it remains reachable by an `as_of` query, and purge keys on
-/// this predicate.
 pub fn is_administratively_removed(frontmatter: &MemoryFrontmatter) -> bool {
     !is_indexable(frontmatter)
 }
 
-/// A conclusion the store drew, rather than something anyone observed.
 pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
-    // The Node check is `fm.derivedFrom !== undefined && fm.derivedFrom.length
-    // > 0`, which a non-empty string satisfies too; this keeps that rather
-    // than tightening a rule a recorded file could sit on.
     match frontmatter.get("derivedFrom") {
         Some(Value::Array(items)) => !items.is_empty(),
         Some(Value::String(text)) => !text.is_empty(),
@@ -138,17 +89,6 @@ pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
     }
 }
 
-/// The one lifecycle event a record represents, if any: how it left the
-/// current set and the instant that happened.
-///
-/// Cause decides between a replacement, a withdrawal and a document revision:
-/// `dependency` closures are import revisions (or a contradiction an earlier
-/// engine resolved), never retractions; `direct`/`correction` closures are a
-/// replacement when a successor is named and a retraction when none is.
-///
-/// `is_indexable` carries the precedence: a record that was superseded and
-/// later archived yields exactly one event, and it is the removal. The instant
-/// is the administrative stamp.
 pub fn lifecycle_of(frontmatter: &MemoryFrontmatter) -> Option<LifecycleEvent> {
     if !is_indexable(frontmatter) {
         let at = first_text([frontmatter.archived_at(), frontmatter.forgotten_at()])?;
@@ -195,8 +135,6 @@ pub enum LifecycleKind {
 pub struct LifecycleEvent {
     pub kind: LifecycleKind,
     pub at: String,
-    /// The named successor, present only when a replacement closed this
-    /// record.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub successor_id: Option<String>,
 }
@@ -212,18 +150,15 @@ pub fn parse_as_of_timestamp(raw: Option<&str>) -> Result<f64, AsOfError> {
             got: format!("\"{raw}\""),
         });
     }
-    parse_instant(raw).ok_or_else(|| AsOfError::Unparseable {
+    parse_instant(raw).ok_or_else(|| AsOfError::Unparsable {
         got: raw.to_owned(),
     })
 }
 
-/// The errors for the `RangeError`s `parseAsOfTimestamp` raises. A non-string
-/// request member never reaches here — the wire layer's own conversion
-/// refuses it first — so a missing value is the `undefined` case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AsOfError {
     NotTimestamp { got: String },
-    Unparseable { got: String },
+    Unparsable { got: String },
 }
 
 impl AsOfError {
@@ -233,7 +168,7 @@ impl AsOfError {
             AsOfError::NotTimestamp { got } => {
                 format!("as_of must be a non-empty ISO 8601 timestamp string (got: {got})")
             }
-            AsOfError::Unparseable { got } => {
+            AsOfError::Unparsable { got } => {
                 format!("as_of must be a parseable ISO 8601 timestamp (got: \"{got}\")")
             }
         }
@@ -248,9 +183,6 @@ impl fmt::Display for AsOfError {
 
 impl std::error::Error for AsOfError {}
 
-/// `new Date(ms).toISOString()`: the UTC instant with exactly three fractional
-/// digits and a trailing `Z`. `None` where JavaScript throws
-/// `RangeError: Invalid time value` — an instant the calendar cannot hold.
 #[must_use]
 pub fn iso_instant(ms: f64) -> Option<String> {
     if !ms.is_finite() {
@@ -261,17 +193,6 @@ pub fn iso_instant(ms: f64) -> Option<String> {
         .map(|instant| instant.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
-/// `Date.parse` for the timestamps the store writes: an RFC 3339 instant, or
-/// a date-only ISO value read as UTC midnight. Values JavaScript would
-/// heuristically parse (`"March 1 2026"`) are refused, and a date-time without
-/// an offset — which JS resolves in the local timezone — is refused rather
-/// than resolved against a timezone this crate does not know. Surrounding
-/// whitespace is trimmed, as `Date.parse` does.
-///
-/// Shared with the graph's interval intersection (`graph::validity`) so an
-/// unparseable edge bound means what an unparseable record bound means.
-/// `Date.parse`: epoch milliseconds, `None` for an unparseable stamp. Public
-/// because the queue sweep compares stamps.
 pub fn parse_instant(text: &str) -> Option<f64> {
     let text = text.trim();
     if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
@@ -282,8 +203,6 @@ pub fn parse_instant(text: &str) -> Option<f64> {
     Some(Utc.from_utc_datetime(&midnight).timestamp_millis() as f64)
 }
 
-/// `firstText`: the first value whose trim is non-empty, returned as it was
-/// written.
 fn first_text(values: [Option<&str>; 2]) -> Option<&str> {
     values
         .into_iter()
@@ -405,8 +324,6 @@ mod tests {
 
     #[test]
     fn a_heuristic_date_javascript_would_parse_is_refused_here() {
-        // A recorded divergence: `Date.parse("March 1 2026")` answers an
-        // instant, this implementation has no locale heuristics.
         let mut fm = frontmatter();
         fm.set("valid_at", "March 1 2026");
         assert!(!is_valid_as_of(&fm, apr()));
@@ -477,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_as_of_timestamp_rejects_missing_blanks_and_unparseable_values() {
+    fn parse_as_of_timestamp_rejects_missing_blanks_and_unparsable_values() {
         assert_eq!(
             parse_as_of_timestamp(None),
             Err(AsOfError::NotTimestamp {
@@ -498,7 +415,7 @@ mod tests {
         );
         assert_eq!(
             parse_as_of_timestamp(Some("yesterday")),
-            Err(AsOfError::Unparseable {
+            Err(AsOfError::Unparsable {
                 got: "yesterday".to_owned()
             })
         );

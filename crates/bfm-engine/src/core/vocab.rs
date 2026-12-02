@@ -158,7 +158,6 @@ impl Vocabulary {
         self.categories.iter().any(|def| def.name == name)
     }
 
-    /// An empty category list accepts any well-formed name; a nonempty list is closed.
     #[must_use]
     pub fn accepts_category(&self, name: &str) -> bool {
         if self.categories.is_empty() {

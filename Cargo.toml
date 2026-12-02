@@ -1,16 +1,3 @@
-# Memory — the Rust workspace.
-#
-# One workspace at the repository root, beside `apps/` (pnpm's workspace glob
-# `apps/*` never sees `crates/`). Three unpublished crates: `bfm-engine` (the
-# embeddable runtime: core, store, service, memory, server, pg), `superaligned-cli`
-# (the `superaligned`, `bfm`, and `bfm-server` binaries) and `bfm-tests`. One lockfile, one
-# `target/`, one toolchain pin.
-#
-# The dependency table below is the single place versions live. Each entry
-# names the crate that consumes it, with its reason and rejected alternative
-# next to it. The ceilings and allowlists that bound the set live in
-# scripts/check-crates.mjs.
-
 [workspace]
 resolver = "3"
 members = [
@@ -22,7 +9,6 @@ members = [
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
-# MSRV = the toolchain pin; rust-toolchain.toml is authoritative.
 rust-version = "1.98.0"
 license = "MIT"
 repository = "https://github.com/superaligned-to/superaligned"
@@ -31,24 +17,13 @@ repository = "https://github.com/superaligned-to/superaligned"
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
-# A group carries a lower priority so the two lint levels below can override
-# it (clippy requires explicit priorities when a member lint differs from its
-# group).
 all = { level = "deny", priority = -1 }
-# The checks run clippy with `-D warnings`, so these two are as fatal as `deny`
-# unless a site carries an `#[allow]`; every such site is recorded in the debt
-# list below and reviewed when it is added.
 unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
-# The workspace's own crates, declared once: a path dependency carries a
-# version so it is not a wildcard requirement (cargo-deny), and
-# the dependency direction stays in one place.
 bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
 superaligned-cli = { path = "crates/superaligned-cli", version = "0.2.0" }
-# Async runtime: net, time, signal, process (docker, pg_dump, daemon, graceful
-# shutdown). The feature list is deliberately trimmed, not `full`.
 tokio = { version = "1.53", features = [
   "rt-multi-thread",
   "macros",
@@ -61,13 +36,9 @@ tokio = { version = "1.53", features = [
   "io-util",
   "sync",
 ] }
-# HTTP/1 protocol engine — the `node:http` replacement; routing stays ours.
 hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-# Outbound HTTP (CLI): rustls, no OpenSSL.
-# `rustls-no-provider` keeps aws-lc-rs (cmake + C build system) out of the
-# graph; the `ring` provider this workspace pins is installed once at boot.
 reqwest = { version = "0.13", default-features = false, features = [
   "rustls-no-provider",
   "rustls-native-certs",
@@ -76,32 +47,20 @@ reqwest = { version = "0.13", default-features = false, features = [
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip", "preserve_order"] }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
-# PostgreSQL: DSNs, JSONB, transactions, advisory locks.
 tokio-postgres = "0.7"
 tokio-postgres-rustls = "0.14"
-# TLS for PostgreSQL DSNs that request it. The `ring` provider is chosen over
-# rustls's default `aws-lc-rs` (needs cmake + a C build system, heavier lock
-# graph) and over native-tls (system OpenSSL install surface); `ring` ships a
-# build script and is allowlisted for it in scripts/check-crates.mjs.
 rustls = { version = "0.23", default-features = false, features = [
   "std",
   "tls12",
   "ring",
 ] }
 rustls-native-certs = "0.8"
-# SHA-256 content hashes.
 sha2 = "0.11"
 base64 = "0.23"
-# Installation identity and run ids.
 uuid = { version = "1.28", features = ["v4", "serde"] }
-# Query parse/serialize and percent-encoding — the CLI and OAuth redirects rely
-# on exact URL semantics.
 url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1.13"
-# TTY prompts for `init`/`install` — the `@clack/prompts` replacement; prompt
-# and no-TTY behavior is a tested contract. Zero transitive dependencies, zero
-# build scripts, zero proc macros, `#![forbid(unsafe_code)]`.
 rprompts = "0.1"
 
 [profile.dev]

@@ -1,8 +1,3 @@
-//! The graph, namespace and alias vectors for the recall pipeline.
-//!
-//! Each asserts the same result with and without the graph where the claim is
-//! about traversal, and namespace cases assert other namespaces stay out.
-
 use super::fixtures::*;
 use super::*;
 use crate::core::graph::store::GraphStore;
@@ -275,9 +270,6 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
     };
     assert!(ids(&before).contains(&"doomed".to_owned()));
 
-    // What archiving does to a record, with
-    // the graph deliberately left stale: the read-path filter is the
-    // second line of defence.
     let mut archived = files.clone();
     archived[1].frontmatter.set("status", "archived");
     archived[1].frontmatter.set("archivedAt", JUN);

@@ -114,7 +114,6 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
         fields_only.insert((*k).to_owned(), v.clone());
         entries.insert((*k).to_owned(), v);
     }
-    // Pushed after the scrubbed fields: the scrubber masks 32-hex ids as tokens.
     if let Some(id) = SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone())) {
         fields_only.insert("request_id".to_owned(), Value::String(id.clone()));
         entries.insert("request_id".to_owned(), Value::String(id));

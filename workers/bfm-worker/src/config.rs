@@ -11,7 +11,6 @@ pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
 
-/// Agent harness CLIs that can run headless against the bfm MCP server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessKind {
     ClaudeCode,
@@ -40,19 +39,15 @@ impl HarnessKind {
     }
 }
 
-/// Inference provider configured on the worker (never on the engine).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum InferenceProvider {
-    /// No model: each turn is stored as a memory as written.
     #[default]
     Passthrough,
-    /// OpenAI-compatible HTTP `/v1/chat/completions` provider.
     OpenAi {
         base_url: String,
         model: String,
         api_key: Option<String>,
     },
-    /// Headless agent harness CLI (`claude-code`, `codex`, `opencode`).
     Harness {
         kind: HarnessKind,
         model: Option<String>,
@@ -111,7 +106,6 @@ struct GraphFileConfig {
     instructions: Option<String>,
 }
 
-/// Validates a graph name (`/^[a-z][a-z0-9_]{0,62}$/`).
 #[must_use]
 pub fn graph_name_is_valid(graph: &str) -> bool {
     let mut chars = graph.chars();
@@ -549,7 +543,7 @@ instructions = "Extract incidents and affected services."
     #[test]
     fn an_unknown_config_key_is_refused() {
         for body in [
-            "provder = \"openai\"\n",
+            "unknown_provider = \"openai\"\n",
             "[graphs.ops]\ninstruction = \"x\"\n",
         ] {
             let (dir, args) = write_cfg(body);
@@ -615,7 +609,10 @@ instructions = "Extract incidents and affected services."
             panic!("expected Run");
         };
         assert_eq!(cfg.aclp_port, DEFAULT_ACLP_PORT);
-        assert_eq!(cfg.state_dir, PathBuf::from("/home/op/.superaligned/worker"));
+        assert_eq!(
+            cfg.state_dir,
+            PathBuf::from("/home/op/.superaligned/worker")
+        );
         assert_eq!(cfg.idle_flush, Duration::from_millis(DEFAULT_IDLE_FLUSH_MS));
 
         let args: Vec<String> = ["import", "--graph", "ops", "a.md", "-"]

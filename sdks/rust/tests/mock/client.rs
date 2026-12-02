@@ -88,7 +88,6 @@ async fn on_behalf_of_header_is_sent_only_when_configured() {
     let delegated = base.with_on_behalf_of("tok-alice").unwrap();
     delegated.health().await.unwrap();
 
-    // Base client remains untouched and without_on_behalf_of clears the header.
     base.health().await.unwrap();
     delegated.without_on_behalf_of().health().await.unwrap();
 

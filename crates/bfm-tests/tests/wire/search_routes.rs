@@ -82,7 +82,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     .await;
     assert_eq!(st, 201);
 
-    // 1. Seed a mix of memory records (with content) and entity/graph nodes (with properties)
     let (st, m1) = req(
         port,
         "POST",
@@ -182,7 +181,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     assert_eq!(hit_ids(&lex_now), vec![mem_deploy_id.clone()]);
     assert_eq!(lex_now["hits"][0]["lexical_rank"], 1);
 
-    // Lexical search as_of 2025-06-01 restores valid-window ada & pre-retraction backup, never restores archived or closed
     let (st, lex_2025) = req(
         port,
         "POST",
@@ -199,7 +197,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     assert!(!ids_2025.contains(&archived_id), "{lex_2025}");
     assert!(!ids_2025.contains(&close_id), "{lex_2025}");
 
-    // Lexical search at rev1 + as_of 2025-06-01 also sees close_id before close_node, still never archived
     let (st, lex_rev1) = req(
         port,
         "POST",
@@ -214,7 +211,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     assert!(ids_rev1.contains(&close_id), "{lex_rev1}");
     assert!(!ids_rev1.contains(&archived_id), "{lex_rev1}");
 
-    // Result cap applies to lexical search
     let (st, lex_capped) = req(
         port,
         "POST",
@@ -244,7 +240,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     assert_eq!(node_ids(&q_now), vec![grace_id.clone()]);
     assert_eq!(q_now["nodes"][0]["properties"]["age"], 43);
 
-    // Query at rev1 + as_of 2025-06-01 sees old age (42), New York, Ada (36), and close_id (25) ordered desc; never archived
     let (st, q_rev1) = req(
         port,
         "POST",
@@ -268,7 +263,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     );
     assert_eq!(q_rev1["nodes"][0]["properties"]["age"], 42);
 
-    // Numeric float/int equality and $in
     let (st, q_num) = req(
         port,
         "POST",
@@ -284,7 +278,6 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     assert_eq!(st, 200, "{q_num}");
     assert_eq!(node_ids(&q_num), vec![ada_id]);
 
-    // 7. Validation checks for caps and malformed inputs
     for (target, body, want_status) in [
         (
             "/v1/graphs/g_none/search/lexical",

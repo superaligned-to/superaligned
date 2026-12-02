@@ -1,5 +1,3 @@
-"""Resource groups: the methods of the client, written once for the async client."""
-
 from __future__ import annotations
 
 from typing import Protocol, TypeVar
@@ -21,8 +19,6 @@ class _AsyncCaller(Protocol):
 
 
 class AsyncRecalls:
-    """Recall packed memory context for a prompt."""
-
     def __init__(self, caller: _AsyncCaller) -> None:
         self._c = caller
 
@@ -49,11 +45,6 @@ class AsyncRecalls:
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
-        """Recall the memories that matter for ``prompt``.
-
-        ``RecallResult.context`` is Markdown that fits in a prompt as it is.
-        Set ``with_memories`` to also get each packed memory's id and text.
-        """
         payload = body(
             RecallRequest,
             prompt=prompt,

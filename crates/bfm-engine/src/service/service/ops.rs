@@ -1,5 +1,3 @@
-//! Operator actions: node erasure.
-
 use crate::core::access::{Erase, Permit};
 use crate::store::port::StorageLike;
 use serde_json::Value;
@@ -8,9 +6,6 @@ use super::MemoryService;
 use crate::service::fault::Fault;
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    /// Erases every version of node `id`, its vectors across all
-    /// spaces and its derived entries, and invalidates any cached compiled
-    /// ontology for this graph, leaving a content-free tombstone.
     pub async fn erase_node(&self, p: Permit<'_, Erase>, id: &str) -> Result<bool, Fault> {
         let namespace = p.graph().as_str().to_owned();
         if id.trim().is_empty() {

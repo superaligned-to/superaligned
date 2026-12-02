@@ -1,13 +1,3 @@
-//! END-3866 acceptance suite: plain-Postgres 18 baseline & graph-scoped recalls.
-//!
-//! Exercises a fresh database store on `BFM_TEST_DATABASE_URL` end to end:
-//! 1. Plain Postgres 18 with zero `vector` extension (`pg_extension`).
-//! 2. Write -> read -> lexical search -> graph-scoped recall (`limit` & `abstain=true`).
-//! 3. Retract + correct (`op: "retract"` + `corrects` link).
-//! 4. Hard erase tombstone (`DELETE /v1/graphs/{graph}/nodes/{id}`).
-//! 5. Server restart persistence on the same database schema.
-//! 6. Named-graph isolation (`alpha`, `beta`, `default`, and `403` cross-graph enforcement).
-
 #![recursion_limit = "256"]
 
 use bfm_engine::core::access::token_hash;
@@ -120,7 +110,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     let dir = temp_dir("acceptance-s02-");
     let db_url = dir.database_url();
 
-    // 1. Verify plain PostgreSQL without `vector` extension.
     let base_url = bfm_engine::store::testing::database_url();
     let (pg, conn) = tokio_postgres::connect(&base_url, tokio_postgres::NoTls)
         .await
@@ -140,7 +129,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     drop(pg);
     conn_task.abort();
 
-    // 2. Boot server #1 and create named graphs `alpha` and `beta`.
     let live1 = boot_server(&db_url).await;
     let port1 = live1.port();
     for graph in ["alpha", "beta"] {
@@ -155,8 +143,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
         assert_eq!(st, 201, "create {graph}: {v}");
     }
 
-    // 3. Seed `alpha` with background facts, shared-term limit cluster, strong match,
-    //    correction target, erase target, and shared cross-graph sentinel.
     let mut ops: Vec<Value> = (0..28)
         .map(|i| {
             json!({
@@ -221,7 +207,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     assert!(!erase_id.is_empty());
     assert!(results.len() > cluster_start + 4);
 
-    // 4. Read + lexical search on `alpha`.
     let (st, got_node) = req(
         port1,
         "GET",
@@ -244,7 +229,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     assert_eq!(st, 200, "{lex}");
     assert!(hit_ids(&lex).contains(&strong_id), "{lex}");
 
-    // 5. Graph-scoped recall: `limit` & `abstain=true` behavior.
     let (st, rec_all) = req(
         port1,
         "POST",
@@ -313,7 +297,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     );
     assert!(included_ids(&rec_hit).contains(&strong_id), "{rec_hit}");
 
-    // 6. Retract + correct (`op: "retract"` + `op: "write"` with `corrects` link).
     let (st, corrected) = req(
         port1,
         "POST",
@@ -363,7 +346,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
         "{rec_corr}"
     );
 
-    // 7. Hard erase + tombstone verification.
     let (st, erased) = req(
         port1,
         "DELETE",
@@ -418,7 +400,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(tomb.is_some(), "tombstone must exist for {erase_id}");
 
-    // 8. Seed `beta` before restart so isolation & persistence are both tested across restart.
     let (st, seeded_beta) = req(
         port1,
         "POST",
@@ -434,7 +415,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     .await;
     assert_eq!(st, 200, "{seeded_beta}");
 
-    // Stop server #1 and boot server #2 against the same database.
     live1.stop().await;
     let live2 = boot_server(&db_url).await;
     let port2 = live2.port();
@@ -462,7 +442,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     .await;
     assert_eq!(st, 404);
 
-    // 9. Named-graph isolation & cross-graph 403 enforcement.
     let (st, alpha_iso) = req(
         port2,
         "POST",

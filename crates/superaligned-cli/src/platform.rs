@@ -38,7 +38,6 @@ pub(crate) fn private_opts() -> OpenOptions {
     opts(0o600)
 }
 
-/// Sets the Unix permission bits of `p`; does nothing on other platforms.
 pub fn set_mode(p: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     return std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode));
@@ -78,7 +77,6 @@ pub(crate) fn is_owner_only_dir(m: &Metadata) -> Option<bool> {
     }
 }
 
-/// Returns the Unix permission bits of `p`, or `None` on non-Unix platforms or missing files.
 #[must_use]
 pub fn mode(p: &Path) -> Option<u32> {
     #[cfg(unix)]
@@ -94,7 +92,6 @@ pub fn mode(p: &Path) -> Option<u32> {
     }
 }
 
-/// The owner's user id, or `None` where the platform has no Unix uid.
 #[must_use]
 pub fn uid(m: &Metadata) -> Option<u32> {
     #[cfg(unix)]
@@ -183,28 +180,9 @@ pub fn login_shell_path(_env: &Env) -> Option<std::process::Command> {
     None
 }
 
-#[must_use]
-pub fn claude_desktop_config_in(os: &str, home: &str, env: &Env) -> String {
-    let base = match os {
-        "macos" => crate::harness::plan::path_join(&[home, "Library", "Application Support"]),
-        "windows" => env_value(env, "APPDATA")
-            .unwrap_or_else(|| crate::harness::plan::path_join(&[home, "AppData", "Roaming"])),
-        _ => env_value(env, "XDG_CONFIG_HOME")
-            .filter(|v| crate::harness::plan::is_absolute(v))
-            .unwrap_or_else(|| crate::harness::plan::path_join(&[home, ".config"])),
-    };
-    crate::harness::plan::path_join(&[&base, "Claude", "claude_desktop_config.json"])
-}
-
-#[must_use]
-pub fn claude_desktop_config(home: &str, env: &Env) -> String {
-    claude_desktop_config_in(std::env::consts::OS, home, env)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bfm_engine::core::compat::env_of;
 
     #[cfg(unix)]
     #[test]
@@ -232,34 +210,5 @@ mod tests {
     fn non_unix_reports_no_uid() {
         let m = std::fs::metadata(std::env::temp_dir()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(uid(&m), None);
-    }
-
-    #[test]
-    fn claude_desktop_config_follows_each_os() {
-        let empty = Env::new();
-        let set = env_of([
-            ("APPDATA", "C:\\Users\\u\\AppData\\Roaming"),
-            ("XDG_CONFIG_HOME", "/env/xdg"),
-        ]);
-        assert_eq!(
-            claude_desktop_config_in("macos", "/h", &empty),
-            "/h/Library/Application Support/Claude/claude_desktop_config.json"
-        );
-        assert_eq!(
-            claude_desktop_config_in("windows", "/h", &empty),
-            "/h/AppData/Roaming/Claude/claude_desktop_config.json"
-        );
-        assert_eq!(
-            claude_desktop_config_in("windows", "/h", &set),
-            "C:\\Users\\u\\AppData\\Roaming/Claude/claude_desktop_config.json"
-        );
-        assert_eq!(
-            claude_desktop_config_in("linux", "/h", &empty),
-            "/h/.config/Claude/claude_desktop_config.json"
-        );
-        assert_eq!(
-            claude_desktop_config_in("linux", "/h", &set),
-            "/env/xdg/Claude/claude_desktop_config.json"
-        );
     }
 }

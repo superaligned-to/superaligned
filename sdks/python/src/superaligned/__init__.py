@@ -1,12 +1,3 @@
-"""Python client for the Superaligned HTTP API.
-
-Both clients take the server's address and expose the same resource groups.
-
->>> import superaligned
->>> sorted(name for name in superaligned.__all__ if name.endswith("Client"))
-['AsyncClient', 'Client']
-"""
-
 from __future__ import annotations
 
 from ._client_async import AsyncClient

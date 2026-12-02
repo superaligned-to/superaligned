@@ -1,7 +1,3 @@
-//! Tests against a real Superaligned server started on a schema of its own in a PostgreSQL database.
-//!
-//! Run with `BFM_LIVE_BIN=/path/to/superaligned BFM_LIVE_DATABASE_URL=postgres://... cargo test --test live -- --ignored`.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -195,7 +191,6 @@ async fn graph_api_routes_work_against_a_real_server() {
     let client = Client::builder(&server.url).build().unwrap();
     let graphs = client.graphs();
 
-    // 1. Ontology graph + import/export.
     let onto = graphs
         .create(&CreateGraph::new("onto_live").ontology(GraphOntologyInit::Metamodel))
         .await
@@ -223,7 +218,6 @@ async fn graph_api_routes_work_against_a_real_server() {
     let exported = graphs.export_ontology("onto_live", None).await.unwrap();
     assert!(exported.node_types.iter().any(|t| t["name"] == "person"));
 
-    // 2. Data graph pinned to ontology + catalog inspection.
     let data = graphs
         .create(
             &CreateGraph::new("data_live").ontology(GraphOntologyInit::Pinned {
@@ -245,7 +239,6 @@ async fn graph_api_routes_work_against_a_real_server() {
     );
     assert_eq!(graphs.get("data_live").await.unwrap().name, "data_live");
 
-    // 3. Batch apply + on-behalf-of attribution + revision history.
     let delegated = client.with_on_behalf_of("tok-origin-rs").unwrap();
     let batch1 = delegated
         .graphs()

@@ -1,5 +1,3 @@
-//! Memory ids by the entity they declare, built once per read set.
-
 use std::collections::HashMap;
 
 use crate::core::types::MemoryFile;
@@ -40,7 +38,6 @@ impl EntityIndex {
         Self { members }
     }
 
-    /// The ids of the memories that declare `identity`, sorted.
     #[must_use]
     pub fn of(&self, identity: &str) -> &[String] {
         self.members.get(identity).map_or(&[], Vec::as_slice)

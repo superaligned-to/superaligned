@@ -1,17 +1,3 @@
-//! When an edge is valid.
-//!
-//! A relationship can outlive neither of its ends, and it can end while both
-//! ends carry on. "Alice works at Acme" stops being true when she leaves, but
-//! Alice and Acme both continue, so deriving the edge from its endpoints alone
-//! would keep answering that she works there. An edge that knows its own
-//! interval uses it.
-//!
-//! An edge with no interval of its own is valid exactly while both endpoints
-//! are: the intersection, which is the latest start and the earliest end. That
-//! covers the timeless kinds, where a contradiction observed once does not
-//! expire, and the entity kinds, where an entity node has no interval to
-//! constrain anything with.
-
 use crate::core::graph::types::{GraphEdge, NodeInterval};
 use crate::core::temporal::is_interval_valid_as_of;
 
@@ -28,9 +14,6 @@ fn later_of(a: Option<&str>, b: Option<&str>) -> Option<String> {
         return a.or(b).map(str::to_owned);
     };
     match (parse_instant(a), parse_instant(b)) {
-        // An unparseable bound is not silently discarded. Keeping it makes the
-        // interval test reject, which is the same answer a corrupt lower bound
-        // gets on a record; dropping it would widen the window instead.
         (None, _) => Some(a.to_owned()),
         (_, None) => Some(b.to_owned()),
         (Some(a_ms), Some(b_ms)) => Some(if a_ms >= b_ms { a } else { b }.to_owned()),
@@ -42,27 +25,18 @@ fn earlier_of(a: Option<&str>, b: Option<&str>) -> Option<String> {
         return a.or(b).map(str::to_owned);
     };
     match (parse_instant(a), parse_instant(b)) {
-        // Symmetrically, an unparseable upper bound is kept and the interval
-        // test treats it as open, matching how a record with a corrupt
-        // invalid_at reads.
         (None, _) => Some(b.to_owned()),
         (_, None) => Some(a.to_owned()),
         (Some(a_ms), Some(b_ms)) => Some(if a_ms <= b_ms { a } else { b }.to_owned()),
     }
 }
 
-/// `Date.parse` on the instants the store writes, through `temporal`'s one
-/// reader so a corrupt bound means the same thing here as on a record.
 fn parse_instant(text: &str) -> Option<f64> {
     crate::core::temporal::parse_instant(text)
 }
 
-/// The window an edge is valid in: its own interval when it declares one,
-/// otherwise `{}` for a timeless kind and the endpoint intersection otherwise.
 #[must_use]
 pub fn edge_interval(edge: &GraphEdge, from: &NodeInterval, to: &NodeInterval) -> NodeInterval {
-    // An explicit interval outranks both rules below: whoever wrote it knows
-    // something the endpoints do not say.
     if edge.valid_at.is_some() || edge.invalid_at.is_some() {
         return NodeInterval {
             valid_at: edge.valid_at.clone(),
@@ -186,9 +160,6 @@ mod tests {
 
     #[test]
     fn every_derived_kind_is_timeless_so_supersession_is_not_an_empty_window() {
-        // A predecessor ends exactly where its successor begins. Intersecting
-        // those two intervals is empty, which would make the edge unwalkable at
-        // every instant and cut history off entirely.
         let successor = interval(Some("2026-03-01T00:00:00.000Z"), None);
         let predecessor = interval(None, Some("2026-03-01T00:00:00.000Z"));
         assert_eq!(
@@ -298,7 +269,7 @@ mod tests {
         assert_eq!(
             intersect(&a, &b).valid_at.as_deref(),
             Some("not a date"),
-            "an unparseable lower bound stays and rejects at the test"
+            "an unparsable lower bound stays and rejects at the test"
         );
         let c = interval(None, Some("not a date"));
         let d = interval(None, Some("2026-01-01T00:00:00.000Z"));

@@ -1,6 +1,3 @@
-//! Config consumer contract tests for tilde expansion, host classification,
-//! private file permissions and config round-tripping.
-
 use std::path::Path;
 
 use bfm_engine::core::compat::Env;
@@ -39,16 +36,16 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
 
-#[allow(unused_variables)]
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let permissions = std::fs::Permissions::from_mode(mode);
-        std::fs::set_permissions(path, permissions)
-            .unwrap_or_else(|error| panic!("could not chmod {path:?}: {error}"));
-    }
+    use std::os::unix::fs::PermissionsExt as _;
+    let permissions = std::fs::Permissions::from_mode(mode);
+    std::fs::set_permissions(path, permissions)
+        .unwrap_or_else(|error| panic!("could not chmod {path:?}: {error}"));
 }
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
 
 #[test]
 fn the_recorded_tilde_and_host_cases_hold() {

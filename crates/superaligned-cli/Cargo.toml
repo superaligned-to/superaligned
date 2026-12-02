@@ -1,6 +1,6 @@
 [package]
 name = "superaligned-cli"
-description = "The `superaligned` (`bfm` compat alias) and `bfm-server` binaries: setup, service lifecycle, MCP harness install, doctor, and MCP stdio bridge."
+description = "The `superaligned` (`bfm` compat alias) and `bfm-server` binaries: setup, service lifecycle, MCP harness install, and doctor."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "bfm"
-path = "src/main.rs"
+path = "src/bin/bfm.rs"
 
 [[bin]]
 name = "bfm-server"
@@ -24,7 +24,6 @@ path = "src/bin/bfm-server/main.rs"
 workspace = true
 
 [dependencies]
-# Pinned; the reasons and the ceiling live in scripts/check-crates.mjs.
 bfm-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

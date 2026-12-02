@@ -1,5 +1,3 @@
-//! The token auth: every request carries the bearer token of a stored account.
-
 use crate::core::access::{Access, Caller, token_hash};
 use crate::core::log;
 use crate::store::port::StoreError;
@@ -11,10 +9,6 @@ use crate::server::reply::{Reply, err_reply};
 use crate::server::seam::{Admitted, Auth, Fut};
 use crate::server::transport::ParsedUrl;
 
-/// Admits a request whose bearer token hashes to a stored token that is not
-/// revoked, of a user that is not disabled, with the grants that token holds.
-/// The tables are read on every request, so a revocation or a changed grant
-/// applies to the next one.
 pub struct TokenAuth {
     accounts: Accounts,
 }

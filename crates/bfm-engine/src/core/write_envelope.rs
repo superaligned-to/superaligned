@@ -1,16 +1,3 @@
-//! Every production write composes an envelope first.
-//!
-//! The envelope is a plain struct whose only constructor is
-//! [`compose_memory_envelope_in`], so a caller cannot hand-assemble one and bypass
-//! validation; the frontmatter it carries is built field by field here.
-//!
-//! Two modes. Operator- or system-built input composes strict: an invalid value
-//! is a caller bug and must surface. Machine-generated input (extraction,
-//! replay) composes with salvage: an invalid optional field is
-//! dropped with a note, because losing one attribute beats losing the memory.
-//! Content, category, source, namespace, and both interval bounds are fatal in
-//! both modes — those are identity, not decoration.
-
 use crate::core::content_hash::compute_hash;
 use crate::core::json::num;
 use crate::core::types::{
@@ -19,7 +6,6 @@ use crate::core::types::{
 use crate::core::vocab::{NAME_MAX, Vocabulary};
 use serde_json::Value;
 
-/// The write input, one field per Node property.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryWriteInput {
     pub content: String,
@@ -38,23 +24,18 @@ pub struct MemoryWriteInput {
     pub chunk_hash: Option<String>,
     pub thread_id: Option<String>,
     pub agent: Option<String>,
-    /// The repository or directory the source session worked in.
     pub workspace: Option<String>,
     pub structured_attributes: Option<Vec<(String, String)>>,
     pub importance: Option<ImportanceScore>,
     pub sources: Option<Vec<ProvenanceSource>>,
     pub links: Option<Vec<MemoryLink>>,
     pub supersedes: Option<String>,
-    /// Ids this claim was concluded from. Present only on a derived memory.
     pub derived_from: Option<Vec<String>>,
-    /// The authenticated actor (`principal`, `token`, `on_behalf_of`) that submitted this write.
     pub actor: Option<crate::core::access::Actor>,
 }
 
-/// The envelope context.
 #[derive(Clone, Debug)]
 pub struct EnvelopeContext {
-    /// ISO instant used for created/updated and as the observedAt default.
     pub now: String,
     pub session_key: String,
 }
@@ -64,7 +45,6 @@ pub struct ComposeOptions {
     pub salvage: bool,
 }
 
-/// A sealed write: frontmatter, content and the salvage notes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SealedMemoryEnvelope {
     pub frontmatter: MemoryFrontmatter,
@@ -124,8 +104,6 @@ pub fn compose_memory_envelope_in(
 ) -> Result<SealedMemoryEnvelope, EnvelopeError> {
     let salvage = options.salvage;
     let mut notes: Vec<String> = Vec::new();
-    // The note names the field and the reason, never the value — salvage notes
-    // are logged, and a value that failed validation is still caller content.
     let drop_note = |notes: &mut Vec<String>, field: &str, reason: &str| {
         notes.push(format!("dropped {field}: {reason}"));
     };
@@ -270,9 +248,6 @@ pub fn compose_memory_envelope_in(
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty())
             .collect();
-        // A derived memory with no surviving citation is an unattributed
-        // claim, and an unattributed claim is exactly what the field exists to
-        // prevent.
         if cited.is_empty() {
             return Err(fatal(
                 "derivedFrom, when supplied, must cite at least one memory",
@@ -329,8 +304,6 @@ pub fn compose_memory_envelope_in(
     if let Some(chunk_hash) = &input.chunk_hash {
         frontmatter.set("chunkHash", chunk_hash.clone());
     }
-    // Derived from the session so a later graph backfill has a thread axis;
-    // without it, time edges are unrecoverable for anything written now.
     let thread_id = input
         .thread_id
         .clone()
@@ -423,7 +396,6 @@ pub fn compose_memory_envelope_in(
     })
 }
 
-/// `sealedToMemoryWrite`.
 #[must_use]
 pub fn sealed_to_memory_write(envelope: &SealedMemoryEnvelope) -> MemoryWrite {
     MemoryWrite {
@@ -687,7 +659,6 @@ mod tests {
                 .iter()
                 .all(|note| note.starts_with("dropped ") && !note.contains("robot"))
         );
-        // Strict mode refuses the first one it meets.
         let error =
             compose_memory_envelope_in(&input, &context(), ComposeOptions::default(), &FIXTURE)
                 .err()

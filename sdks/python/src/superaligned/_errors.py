@@ -1,5 +1,3 @@
-"""Exceptions raised by the Superaligned client."""
-
 from __future__ import annotations
 
 from pydantic import JsonValue
@@ -26,19 +24,6 @@ __all__ = [
 
 
 class SuperalignedError(Exception):
-    """Base class of every error the client raises.
-
-    ``str(error)`` names the kind, the HTTP status and the route only. It never
-    holds a request body, a token or a prompt. The server's own text is on
-    ``message`` and its structured detail on ``details``.
-
-    >>> error = NotFoundError("no such memory", status=404, method="GET", path="/v1/memories/m")
-    >>> str(error)
-    'not_found: HTTP 404 on GET /v1/memories/m'
-    >>> error.message
-    'no such memory'
-    """
-
     kind = "error"
 
     def __init__(
@@ -73,86 +58,58 @@ class SuperalignedError(Exception):
 
 
 class InvalidRequestError(SuperalignedError):
-    """The request is malformed or a value is out of range."""
-
     kind = "invalid_request"
 
 
 class UnauthenticatedError(SuperalignedError):
-    """The server needs a bearer token or refused the one sent."""
-
     kind = "unauthenticated"
 
 
 class ForbiddenError(SuperalignedError):
-    """The caller may not do this."""
-
     kind = "forbidden"
 
 
 class NotFoundError(SuperalignedError):
-    """No such record."""
-
     kind = "not_found"
 
 
 class ConflictError(SuperalignedError):
-    """The request conflicts with the current state."""
-
     kind = "conflict"
 
 
 class TooLargeError(SuperalignedError):
-    """The request is over a size limit, on the client or on the server."""
-
     kind = "too_large"
 
 
 class RateLimitedError(SuperalignedError):
-    """The server asked the caller to slow down; see ``retry_after``."""
-
     kind = "rate_limited"
 
 
 class CursorInvalidError(SuperalignedError):
-    """A paging cursor expired or does not belong to this query."""
-
     kind = "cursor_invalid"
 
 
 class UnavailableError(SuperalignedError):
-    """The server cannot serve the request now."""
-
     kind = "unavailable"
 
 
 class InternalError(SuperalignedError):
-    """The server failed."""
-
     kind = "internal"
 
 
 class ConfigError(SuperalignedError):
-    """The client was configured with an invalid value; raised before any request."""
-
     kind = "config"
 
 
 class TransportError(SuperalignedError):
-    """No usable response arrived; ``request_sent`` says whether the request left."""
-
     kind = "transport"
 
 
 class SuperalignedTimeoutError(SuperalignedError):
-    """The call did not finish within its timeout; ``request_sent`` says whether it left."""
-
     kind = "timeout"
 
 
 class DecodeError(SuperalignedError):
-    """A response did not match the expected shape."""
-
     kind = "decode"
 
 

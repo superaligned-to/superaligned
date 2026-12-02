@@ -1,5 +1,3 @@
-//! The service's dependencies and the `MemoryService` they open.
-
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -107,18 +105,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    /// Unique identifier for this service instance across its lifetime.
     #[must_use]
     pub fn instance_id(&self) -> u64 {
         self.instance_id
     }
 
-    /// Waits for recall records queued so far to land, up to `deadline`.
     pub async fn drain_records(&self, deadline: std::time::Duration) -> bool {
         self.recorder.drain(deadline).await
     }
 
-    /// The graph this service is bound to.
     #[must_use]
     pub fn graph(&self) -> &GraphName {
         &self.graph

@@ -1,19 +1,3 @@
-//! The temp-then-rename write the backup sink shares.
-//!
-//! Write a UUID-suffixed sibling, rename it over the target, and remove the
-//! temp file when either step fails — the target is never observed
-//! half-written and a failed write leaves any previous version intact. No
-//! `fsync`: adding one would change the timing contract, not the format.
-//!
-//! **`flush` after `write_all`, and it is not a durability change:** tokio's
-//! `fs::File` buffers writes and flushes them when the buffer fills or the
-//! handle drops, so an `await` on `write_all` alone does not mean the bytes
-//! reached the OS. A reader in another task — or the rename below — could then
-//! observe an empty file, which is exactly the half-written state this module
-//! exists to prevent (found by the settings audit, which appends a line and
-//! reads it back on the next request). `flush` pushes the buffer into the OS
-//! without syncing, so the timing contract is unchanged.
-
 use std::path::{Path, PathBuf};
 
 use tokio::io::AsyncWriteExt as _;
@@ -21,7 +5,6 @@ use uuid::Uuid;
 
 use crate::store::port::StoreError;
 
-/// The sibling temp path Node builds: `${target}.${randomUUID()}.tmp`.
 #[must_use]
 pub fn temporary_sibling(target: &Path) -> PathBuf {
     let mut name = target.as_os_str().to_owned();
@@ -29,12 +12,10 @@ pub fn temporary_sibling(target: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Writes `body` to `target` atomically, creating parent directories.
 pub async fn atomic_write_file(target: &Path, body: &str) -> Result<(), StoreError> {
     atomic_write_bytes(target, body.as_bytes()).await
 }
 
-/// [`atomic_write_file`] for bytes that need not be UTF-8.
 pub async fn atomic_write_bytes(target: &Path, body: &[u8]) -> Result<(), StoreError> {
     let parent = target
         .parent()
@@ -52,9 +33,6 @@ pub async fn atomic_write_bytes(target: &Path, body: &[u8]) -> Result<(), StoreE
     Ok(())
 }
 
-/// Creates the temp file fresh (Node's `writeFile` truncates; `create_new`
-/// additionally makes a colliding UUID impossible by construction, which can
-/// only happen on a UUID collision).
 async fn write_temporary(temporary: &Path, body: &[u8]) -> Result<(), StoreError> {
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -114,7 +92,6 @@ mod tests {
     async fn a_failed_rename_leaves_no_temp_file() {
         let dir = crate::store::tests_support::temp_dir("memory-atomic-fail-");
         let target = dir.path().join("blocked");
-        // A non-empty directory at the target makes the rename fail.
         tokio::fs::create_dir_all(&target)
             .await
             .unwrap_or_else(|e| panic!("{e}"));

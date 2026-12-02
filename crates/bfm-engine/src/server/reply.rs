@@ -68,7 +68,6 @@ pub fn err_reply(status: u16, msg: &str) -> Reply {
     Reply::json(status, &err_body(code_of(status), msg))
 }
 
-/// The one body every unexpected failure answers; the detail stays in the log.
 #[must_use]
 pub fn internal_reply() -> Reply {
     Reply::json(500, &err_body("internal", &internal_msg()))
@@ -115,7 +114,6 @@ pub(crate) fn harden(mut reply: Reply) -> Reply {
     reply
 }
 
-/// The reply for a browser navigation to a path the API does not serve.
 #[must_use]
 pub fn not_found() -> Reply {
     harden(err_reply(404, "not found"))

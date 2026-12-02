@@ -28,7 +28,6 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
 
-/// Logs one boot step's duration and starts the next step's clock.
 fn phase(name: &str, at: &mut std::time::Instant) {
     let ms = at.elapsed().as_secs_f64() * 1000.0;
     log::info(
@@ -122,11 +121,6 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
-/// Boots the service.
-///
-/// # Errors
-///
-/// Fails when exposure, storage, settings or the listener cannot be set up.
 pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
     if cfg.auth_mode == AuthMode::None && !loopback(&cfg.listen_address) {
         return Err(open_network("listen_address", &cfg.listen_address));
@@ -196,7 +190,6 @@ fn open_network(key: &str, addr: &str) -> BootError {
     ))
 }
 
-/// Serves HTTP as `auth` admits.
 fn spawn_listeners<S, G>(
     auth: G,
     backend: ServiceBackend<S>,

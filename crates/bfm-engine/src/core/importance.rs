@@ -1,9 +1,3 @@
-//! Importance: the pure heuristic, no model call.
-//!
-//! Importance is consulted on every candidate and again on every retention
-//! pass, so paying for inference here would put a model call on the hot path
-//! twice over.
-
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
@@ -11,7 +5,6 @@ use regex::{Regex, RegexBuilder};
 use crate::core::types::{ImportanceLevel, ImportanceScore};
 use crate::core::vocab::Vocabulary;
 
-/// The boosts, in order: pattern, delta, reason.
 pub const BOOSTS: [(&str, f64, &str); 5] = [
     (
         "\\b(security|credential|auth|permission|privacy|compliance)\\b",
@@ -34,13 +27,12 @@ pub const BOOSTS: [(&str, f64, &str); 5] = [
         "production-relevant",
     ),
     (
-        "\\b(migrat\\w*|deprecat\\w*|breaking change)\\b",
+        "\\b(migrat\\w*|deprecate[ds]?|deprecating|deprecation|breaking change)\\b",
         0.08,
         "migration-relevant",
     ),
 ];
 
-/// The damps, in order: pattern, delta, reason.
 pub const DAMPS: [(&str, f64, &str); 2] = [
     (
         "\\b(maybe|might|perhaps|not sure|i think|possibly|could be)\\b",
@@ -119,13 +111,11 @@ pub fn score_importance_in(
         score += 0.05;
         reasons.push("richly tagged".to_owned());
     }
-    // Very short content rarely carries a durable fact on its own.
     if content.trim().chars().count() < 25 {
         score -= 0.1;
         reasons.push("very short".to_owned());
     }
 
-    // `Math.min(1, Math.max(0, score))`: clamp to [0, 1].
     let rounded = round_to_4(score);
     let clamped = rounded.clamp(0.0, 1.0);
     ImportanceScore {
@@ -135,7 +125,6 @@ pub fn score_importance_in(
     }
 }
 
-/// `Number(score.toFixed(4))`, without the formatting round trip.
 fn round_to_4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }

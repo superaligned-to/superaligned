@@ -1,14 +1,3 @@
-//! END-3497 acceptance suite: two graphs, two custom ontologies, no leaks.
-//!
-//! Covers the mission exit checks end to end over the HTTP API:
-//! 1. Two graphs (`alpha`, `beta`) on two custom ontologies with token auth and
-//!    per-graph tokens: zero cross-graph leaks across queries, ID lookups,
-//!    caches (projection, row, ontology), vectors, and stats.
-//! 2. Reads at revision `R` (`?revision=R`) remain stable across an in-place
-//!    property update, a vector search, and an ontology change.
-//! 3. Erased content (`DELETE /v1/graphs/{graph}/nodes/{id}`) is absent at
-//!    every revision `0..=erased_rev` and leaves a tombstone.
-
 #![recursion_limit = "256"]
 
 use bfm_engine::core::access::token_hash;
@@ -128,7 +117,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (live, _dir) = start_with_env(token_auth_config(), Env::new()).await;
     let port = live.port();
 
-    // 1. Create two custom ontology graphs (metamodel) and import distinct schemas.
     for onto in ["onto_alpha", "onto_beta"] {
         let (st, v, _) = req(
             port,
@@ -205,7 +193,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 200, "onto_beta import: {v}");
 
-    // 2. Create graphs `alpha` and `beta` pinned to their respective custom ontologies.
     let (st, v, _) = req(
         port,
         "POST",
@@ -226,7 +213,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 201, "create beta: {v}");
 
-    // 3. Per-graph token enforcement: alpha token cannot touch beta or default logs, and vice versa.
     for (method, path) in [
         ("GET", "/v1/graphs/beta"),
         ("GET", "/v1/graphs/beta/nodes"),
@@ -244,7 +230,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 403, "beta token must be denied on {method} {path}");
     }
 
-    // 4. Ontology isolation (including compiled ontology cache): cross-ontology types are refused.
     let (st, _, _) = req(
         port,
         "POST",
@@ -293,7 +278,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(beta_onto.to_string().contains("service"));
     assert!(!beta_onto.to_string().contains("researcher"));
 
-    // 5. Seed distinct nodes, edges, memories, vectors, and projections.
     let (st, m_alpha, _) = req(
         port,
         "POST",
@@ -386,7 +370,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let beta_e1 = m_beta["results"][2]["id"].as_str().unwrap_or("").to_owned();
     let beta_mem = m_beta["results"][3]["id"].as_str().unwrap_or("").to_owned();
 
-    // 6. Verify queries: POST /query, POST /search/lexical.
     let (st, qa, _) = req(
         port,
         "POST",
@@ -419,7 +402,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(!qb_ids.contains(&alpha_n2));
     assert!(!qb.to_string().contains("ALPHAZEBRA"));
 
-    // Lexical search on shared term and cross-canary terms.
     let (st, la, _) = req(
         port,
         "POST",
@@ -486,7 +468,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         "beta lexical leaked alpha: {lb_cross}"
     );
 
-    // 7. ID lookups across graphs (even with admin token) must return 404.
     for path in [
         format!("/v1/graphs/alpha/nodes/{beta_n1}"),
         format!("/v1/graphs/alpha/nodes/{beta_mem}"),
@@ -499,7 +480,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(st, 404, "cross-graph lookup {path} must return 404");
     }
 
-    // 8. Repeated GETs never cross graphs.
     for _ in 0..2 {
         let (st, na, _) = req(
             port,
@@ -524,7 +504,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
         assert_eq!(nb["properties"]["service_name"], "Beta Quartz API");
     }
 
-    // Re-check ontology cache isolation on a subsequent write.
     let (st, _, _) = req(
         port,
         "POST",
@@ -535,8 +514,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     .await;
     assert_eq!(st, 400, "alpha ontology cache must still reject beta types");
 
-    // 9. Recall log, activity, and stats.
-    // A recall on default sees neither graph.
     let (st, rec, _) = req(
         port,
         "POST",
@@ -549,7 +526,6 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(!rec.to_string().contains("ALPHAZEBRA"));
     assert!(!rec.to_string().contains("BETAQUARTZ"));
 
-    // Graph stats / metadata isolation: mutating alpha advances only alpha's revision.
     let (st, beta_before, _) = req(port, "GET", "/v1/graphs/beta", None, Some(BETA_TOK)).await;
     assert_eq!(st, 200, "{beta_before}");
     let beta_rev_before = beta_before["revision"].as_i64().unwrap_or(-1);
@@ -578,7 +554,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     let (live, _dir) = start_with_env(token_auth_config(), Env::new()).await;
     let port = live.port();
 
-    // Create custom ontology graph `onto_hist` and import rev 1.
     let (st, v, _) = req(
         port,
         "POST",
@@ -619,7 +594,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     .await;
     assert_eq!(st, 200, "{v}");
 
-    // Create graph `alpha` pinned to `onto_hist` rev 1.
     let (st, v, _) = req(
         port,
         "POST",
@@ -630,7 +604,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     .await;
     assert_eq!(st, 201, "{v}");
 
-    // Seed revision R.
     let (st, m1, _) = req(
         port,
         "POST",
@@ -671,7 +644,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     let p1_id = m1["results"][0]["id"].as_str().unwrap_or("").to_owned();
     let e1_id = m1["results"][2]["id"].as_str().unwrap_or("").to_owned();
 
-    // Capture baseline reads at revision R.
     let (st, base_node, _) = req(
         port,
         "GET",
@@ -724,7 +696,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     .await;
     assert_eq!(st, 200, "{base_lex}");
 
-    // 1. In-place property update.
     let (st, m2, _) = req(
         port,
         "POST",
@@ -750,7 +721,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     assert_eq!(st, 200, "{m2}");
     assert!(m2["revision"].as_i64().unwrap_or(0) > rev_r);
 
-    // 3. Ontology change on `onto_hist` (adds new property and new node type).
     let (st, ov2, _) = req(
         port,
         "POST",
@@ -788,7 +758,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     .await;
     assert_eq!(st, 200, "{ov2}");
 
-    // Verify all reads at revision R are bit-for-bit identical to baseline.
     let (st, after_node, _) = req(
         port,
         "GET",
@@ -844,7 +813,6 @@ async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_ch
     assert_eq!(st, 200);
     assert_eq!(after_lex, base_lex, "lexical search at revision R drifted");
 
-    // Current read reflects the in-place update.
     let (st, cur_node, _) = req(
         port,
         "GET",

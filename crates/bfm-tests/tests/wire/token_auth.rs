@@ -493,7 +493,7 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
 async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     let other_secret = "oth-3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d";
     let read_only_secret = "rdo-7e9b1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d3f5a";
-    let full_default_secret = "ful-1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d3f5a7c9e";
+    let full_default_secret = "full-1d3f5a7c9e1b3d5f7a9c1e3a5c7e9b1d3f5a7c9e";
     let cfg = json!({
         "auth_mode": "tokens",
         "users": [
@@ -537,7 +537,6 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     let (live, _dir) = start(cfg).await;
     let port = live.port();
 
-    // 1. Token for graph `alpha` gets 403 on `default` across HTTP routes and MCP tools.
     for req in [
         get("/v1/graphs/default/nodes"),
         Req {
@@ -568,7 +567,6 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
     let mcp_body: Value = serde_json::from_str(&mcp_res.body).unwrap_or(Value::Null);
     assert_eq!(mcp_body["error"]["data"]["code"], "forbidden", "{mcp_body}");
 
-    // 2. Read-only token on `default` can read, gets 403 on write/lifecycle/erase/admin.
     assert_eq!(
         send(
             port,
@@ -604,7 +602,6 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         403
     );
 
-    // 3. Write with `bob-full-default`: provenance actor comes from token, not body.
     let write_res = send(
         port,
         &Req {
@@ -652,7 +649,6 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         "provenance actor token must come from token, not body: {got}"
     );
 
-    // 4. The same token can erase what it wrote.
     let erase_res = send(
         port,
         &Req {
