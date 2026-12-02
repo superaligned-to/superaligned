@@ -1,9 +1,7 @@
 #![recursion_limit = "256"]
 
-use std::sync::{Arc, Mutex};
-
 use bfm_engine::core::access::token_hash;
-use bfm_engine::core::compat::{Env, env_of};
+use bfm_engine::core::compat::Env;
 use bfm_engine::server::boot::{BootOpts, Booted, boot};
 use bfm_engine::service::config::parse_config;
 use bfm_tests::http_bridge::{exchange, parse, wire};
@@ -14,23 +12,6 @@ const ADMIN_TOK: &str = "adm-mcp-11111111111111111111111111111111";
 const ALPHA_RW_TOK: &str = "arw-mcp-22222222222222222222222222222222";
 const ALPHA_READ_TOK: &str = "ard-mcp-33333333333333333333333333333333";
 const DEFAULT_READ_TOK: &str = "drd-mcp-44444444444444444444444444444444";
-
-#[derive(Clone, Default)]
-struct SharedBuf(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for SharedBuf {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .map_err(|_| std::io::Error::other("poisoned"))?
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 fn auth_extra() -> Value {
     json!({
@@ -160,7 +141,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let (live, _dir) = start(auth_extra()).await;
     let port = live.port();
 
-    // 1. Graphs: create ontology graph + data graph, list, inspect.
     let created_onto = call_ok(
         port,
         ADMIN_TOK,
@@ -245,7 +225,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let got_alpha = call_ok(port, ALPHA_RW_TOK, "graph_get", json!({"graph": "alpha"})).await;
     assert_eq!(got_alpha["name"], "alpha");
 
-    // 2. Apply batch & node/edge reads & vectors on `alpha`.
     let applied = call_ok(
         port,
         ALPHA_RW_TOK,
@@ -391,7 +370,6 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
         .collect();
     assert!(traversed_ids.contains(&team_id), "{traversed}");
 
-    // 4. Erase node and delete graph.
     let erased = call_ok(
         port,
         ADMIN_TOK,
@@ -436,7 +414,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     )
     .await;
 
-    // An `alpha`-only read token calling tools/list without a graph sees no default-graph or other-graph tools.
     let list_default = mcp_rpc(port, Some(ALPHA_READ_TOK), "tools/list", json!({})).await;
     let names_default: Vec<&str> = list_default["result"]["tools"]
         .as_array()
@@ -446,7 +423,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .collect();
     assert!(names_default.is_empty(), "{list_default}");
 
-    // With params.graph = "alpha", only `read` tools on `alpha` appear (no default-graph memory tools, no write/erase/ontology-admin/admin).
     let list_alpha = mcp_rpc(
         port,
         Some(ALPHA_READ_TOK),
@@ -470,7 +446,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     assert!(!names_alpha.contains(&"graph_node_erase"));
     assert!(!names_alpha.contains(&"graph_list"));
 
-    // With params.graph = "beta", alpha-read has no grant on `beta`.
     let list_beta = mcp_rpc(
         port,
         Some(ALPHA_READ_TOK),
@@ -486,7 +461,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .collect();
     assert!(names_beta.is_empty(), "{list_beta}");
 
-    // Default read token sees default-profile read tools and graph read tools, not write or admin.
     let list_def_read = mcp_rpc(port, Some(DEFAULT_READ_TOK), "tools/list", json!({})).await;
     let names_def_read: Vec<&str> = list_def_read["result"]["tools"]
         .as_array()
@@ -503,7 +477,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         );
     }
 
-    // Cross-graph calls are forbidden.
     call_ok(
         port,
         ALPHA_RW_TOK,
@@ -621,7 +594,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_admin = call_err(port, ALPHA_RW_TOK, "graph_create", json!({"name": "gamma"})).await;
     assert_eq!(err_admin["error"]["data"]["code"], "forbidden");
 
-    // Invalid graph name and dot-segment id yield JSON-RPC invalid_request (-32602).
     let bad_graph = call_err(
         port,
         ALPHA_RW_TOK,
@@ -639,99 +611,6 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     )
     .await;
     assert_eq!(bad_id["error"]["code"], -32602);
-
-    live.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn mcp_bridge_carries_token_and_respects_scopes_end_to_end() {
-    let (live, _dir) = start(auth_extra()).await;
-    let port = live.port();
-
-    call_ok(
-        port,
-        ADMIN_TOK,
-        "graph_create",
-        json!({"name": "alpha", "ontology": "none"}),
-    )
-    .await;
-
-    let home = temp_dir("mcp-bridge-home-");
-    let state_dir = home.path().join(".superaligned");
-    std::fs::create_dir_all(&state_dir).unwrap_or_else(|e| panic!("{e}"));
-    let harness_toml =
-        format!("version = 2\nurl = \"http://127.0.0.1:{port}\"\ntoken = \"{ALPHA_RW_TOK}\"\n");
-    std::fs::write(state_dir.join("harness.toml"), harness_toml).unwrap_or_else(|e| panic!("{e}"));
-
-    let stdin_lines = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "graph_apply",
-            "arguments": {
-                "graph": "alpha",
-                "operations": [{
-                    "op": "add_node",
-                    "type": "note",
-                    "content": "bridge bearer token works",
-                    "properties": {"title": "hello"}
-                }]
-            }
-        }})
-        .to_string(),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": "graph_nodes_list",
-            "arguments": {"graph": "default"}
-        }})
-        .to_string(),
-    ]
-    .join("\n")
-        + "\n";
-
-    let out = SharedBuf::default();
-    let mut err = Vec::new();
-    let code = superaligned_cli::mcp_bridge::run(
-        stdin_lines.as_bytes(),
-        out.clone(),
-        &mut err,
-        &Env::new(),
-        &home.path().to_string_lossy(),
-    )
-    .await;
-    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
-
-    let text =
-        String::from_utf8_lossy(&out.0.lock().unwrap_or_else(|e| panic!("{e}"))).into_owned();
-    let mut replies: Vec<Value> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
-        .collect();
-    replies.sort_by_key(|v| v["id"].as_i64().unwrap_or(0));
-    assert_eq!(replies.len(), 2, "{text}");
-    assert!(replies[0].get("error").is_none(), "{}", replies[0]);
-    assert_eq!(
-        replies[1]["error"]["data"]["code"], "forbidden",
-        "{}",
-        replies[1]
-    );
-
-    // Override token with an unknown token via BFM_TOKEN -> server returns 401.
-    let bad_env = env_of([("BFM_TOKEN", "bad-token")]);
-    let probe =
-        json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {}}).to_string() + "\n";
-    let bad_out = SharedBuf::default();
-    let mut bad_err = Vec::new();
-    let bad_code = superaligned_cli::mcp_bridge::run(
-        probe.as_bytes(),
-        bad_out.clone(),
-        &mut bad_err,
-        &bad_env,
-        &home.path().to_string_lossy(),
-    )
-    .await;
-    assert_eq!(bad_code, 0);
-    let bad_text =
-        String::from_utf8_lossy(&bad_out.0.lock().unwrap_or_else(|e| panic!("{e}"))).into_owned();
-    assert!(bad_text.contains("401"), "{bad_text}");
 
     live.stop().await;
 }

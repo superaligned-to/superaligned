@@ -90,7 +90,7 @@ superaligned recall "How do we ship Orbit?" --json
 superaligned graph --help   # every graph command, the same set MCP clients get
 ```
 
-Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned connect <harness>` configures `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, and `gemini-cli`.
+Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned connect <harness>` configures `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, and `antigravity` directly over HTTP MCP.
 
 `install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
 

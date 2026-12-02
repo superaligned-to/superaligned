@@ -44,10 +44,6 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["claude"],
         },
-        "claude-desktop" => Probe {
-            apps: &["Claude.app"],
-            bins: &[],
-        },
         "openclaw" => Probe {
             apps: &["OpenClaw.app"],
             bins: &["openclaw"],
@@ -68,6 +64,14 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["gemini"],
         },
+        "plasma" => Probe {
+            apps: &[],
+            bins: &["plasma"],
+        },
+        "antigravity" => Probe {
+            apps: &[],
+            bins: &["agy"],
+        },
         _ => return None,
     })
 }
@@ -76,12 +80,13 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
 pub fn display_name(harness: &str) -> Option<&'static str> {
     Some(match harness {
         "claude-code" => "Claude Code",
-        "claude-desktop" => "Claude Desktop",
         "openclaw" => "OpenClaw",
         "codex" => "Codex",
         "cursor" => "Cursor",
         "opencode" => "OpenCode",
         "gemini-cli" => "Gemini CLI",
+        "plasma" => "Plasma",
+        "antigravity" => "Antigravity",
         _ => return None,
     })
 }
@@ -318,7 +323,6 @@ mod tests {
         let t = Tmp::new();
         let bin = t.0.join("bin");
         let apps = t.0.join("apps");
-        let _ = fs::create_dir_all(apps.join("Claude.app"));
         let _ = fs::create_dir_all(apps.join("OpenClaw.app"));
         stub_bin(
             &bin,
@@ -327,20 +331,22 @@ mod tests {
             true,
         );
         stub_bin(&bin, "codex", "#!/bin/sh\nexit 3\n", true);
+        stub_bin(&bin, "agy", "#!/bin/sh\necho 'agy 1.0.0'\n", true);
 
         let all = detect_all(&[apps], &bin.to_string_lossy(), true);
-        assert!(all["claude-desktop"].found);
         assert!(all["openclaw"].found);
         assert!(all["claude-code"].found);
         assert_eq!(all["claude-code"].version.as_deref(), Some("2.1.0"));
         assert!(all["codex"].found);
         assert_eq!(all["codex"].version, None);
+        assert!(all["antigravity"].found);
+        assert_eq!(all["antigravity"].version.as_deref(), Some("1.0.0"));
         assert!(!all["cursor"].found);
     }
 
     #[cfg(unix)]
     #[test]
-    fn status_all_reports_all_seven_harnesses_and_registration() {
+    fn status_all_reports_all_harnesses_and_registration() {
         let t = Tmp::new();
         let home = t.0.join("home");
         let bin = t.0.join("bin");
@@ -348,14 +354,15 @@ mod tests {
         let _ = fs::create_dir_all(&home);
         let _ = fs::create_dir_all(apps.join("OpenClaw.app"));
         stub_bin(&bin, "openclaw", "#!/bin/sh\necho '2026.1.0'\n", true);
+        stub_bin(&bin, "plasma", "#!/bin/sh\necho '0.2.0'\n", true);
 
         let env = Env::default();
         connect(
             &InstallOpts {
                 harness: "openclaw".to_owned(),
-                bin: "/opt/bin/bfm".to_owned(),
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
+                existing_token: None,
                 home: home.to_string_lossy().into_owned(),
                 settings_file: None,
             },
@@ -370,7 +377,15 @@ mod tests {
             &bin.to_string_lossy(),
             true,
         );
-        assert_eq!(statuses.len(), 7);
+        assert_eq!(statuses.len(), 8);
+        let plasma = statuses
+            .iter()
+            .find(|s| s.id == "plasma")
+            .unwrap_or_else(|| panic!("missing plasma"));
+        assert_eq!(plasma.name, "Plasma");
+        assert!(plasma.found);
+        assert_eq!(plasma.version.as_deref(), Some("0.2.0"));
+        assert!(!plasma.registered);
         let claw = statuses
             .iter()
             .find(|s| s.id == "openclaw")

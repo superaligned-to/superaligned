@@ -151,12 +151,13 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     assert!(!joined(&first.err).contains(secret));
 
     for h in [
-        "claude-desktop",
         "openclaw",
         "codex",
         "cursor",
         "opencode",
         "gemini-cli",
+        "plasma",
+        "antigravity",
     ] {
         let cmd = if h == "cursor" { "install" } else { "connect" };
         let r = cli(&[cmd, h, "--url", &url], ws.home.path(), cwd.path()).await;
@@ -183,7 +184,11 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     );
 
     let claw_raw = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
-    assert!(claw_raw.contains("\"gateway\"") && claw_raw.contains("mcp-bridge"));
+    assert!(
+        claw_raw.contains("\"gateway\"") && claw_raw.contains(&format!("{url}/mcp")),
+        "{claw_raw}"
+    );
+    assert!(!claw_raw.contains("mcp-bridge"), "{claw_raw}");
 
     let dry = cli(
         &[
@@ -223,7 +228,7 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     }
 
     let claw_after = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
-    assert!(claw_after.contains("\"gateway\"") && !claw_after.contains("mcp-bridge"));
+    assert!(claw_after.contains("\"gateway\"") && !claw_after.contains("superaligned"));
 
     let doc_after = cli(&["doctor"], ws.home.path(), cwd.path()).await;
     assert_eq!(doc_after.exit_code, 1);

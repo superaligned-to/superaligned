@@ -1,20 +1,19 @@
 # Agents and MCP
 
-`superaligned connect <target>` registers Superaligned as an MCP server (`superaligned`, while also recognizing legacy `bfm` and `memory` entries without creating duplicates) for `claude-code`, `claude-desktop`, `openclaw` (`mcp.servers.superaligned` in `~/.openclaw/openclaw.json`), `codex` (`[mcp_servers.superaligned]` in `~/.codex/config.toml`), `cursor`, `opencode` (`mcp.servers.superaligned` in `~/.config/opencode/opencode.json`), or `gemini-cli`, and writes the server URL (and optional `--token`) to `~/.superaligned/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients launch the stdio bridge:
+`superaligned connect <target>` registers Superaligned directly over Streamable HTTP MCP (`http://127.0.0.1:8787/mcp`, while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates) for `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, or `antigravity`, and writes the server URL (and optional `--token`) to `~/.superaligned/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients connect directly over HTTP:
 
 ```json
 {
   "mcpServers": {
     "superaligned": {
-      "type": "stdio",
-      "command": "/absolute/path/to/superaligned",
-      "args": ["mcp-bridge"]
+      "type": "http",
+      "url": "http://127.0.0.1:8787/mcp"
     }
   }
 }
 ```
 
-MCP is also served at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool. For context injected before each prompt over ACLP, run [bfm-worker](worker.md).
+MCP is served directly at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool. For context injected before each prompt over ACLP, run [bfm-worker](worker.md).
 
 ## From the command line
 

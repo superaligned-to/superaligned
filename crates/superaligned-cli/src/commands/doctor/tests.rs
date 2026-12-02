@@ -29,9 +29,9 @@ fn installed(harness: &str, env: &Env) -> BTreeMap<String, String> {
     let plan = plan_for_env(
         &InstallOpts {
             harness: harness.to_owned(),
-            bin: "/opt/bfm/bin/bfm".to_owned(),
             url: "http://127.0.0.1:8081".to_owned(),
             token: None,
+            existing_token: None,
             home: HOME.to_owned(),
             settings_file: None,
         },
@@ -62,7 +62,7 @@ fn every_harness_registration_is_found() {
         ("CODEX_HOME", "/home/op/custom-codex"),
         ("XDG_CONFIG_HOME", "/home/op/custom-xdg"),
     ]);
-    assert_eq!(crate::harness::plan::HARNESS_IDS.len(), 7);
+    assert_eq!(crate::harness::plan::HARNESS_IDS.len(), 8);
     for h in crate::harness::plan::HARNESS_IDS {
         let r = run_harness_doctor_with(&probe(installed(h, &env), env.clone()));
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);

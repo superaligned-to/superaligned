@@ -129,17 +129,21 @@ fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
 }
 
 fn assert_single_superaligned_entry(harness: &str, raw: &str) {
-    if harness == "codex" {
+    if matches!(harness, "codex" | "plasma") {
         let doc = bfm_engine::core::toml_json::parse(raw)
-            .unwrap_or_else(|e| panic!("codex TOML parse: {e}\n{raw}"));
-        let servers = doc["mcp_servers"]
+            .unwrap_or_else(|e| panic!("{harness} TOML parse: {e}\n{raw}"));
+        let key = if harness == "plasma" {
+            "mcp"
+        } else {
+            "mcp_servers"
+        };
+        let servers = doc[key]
             .as_object()
-            .unwrap_or_else(|| panic!("no mcp_servers in {raw}"));
-        assert_eq!(servers.len(), 1, "codex servers: {servers:?}");
+            .unwrap_or_else(|| panic!("no {key} in {raw}"));
+        assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
         let entry = &servers["superaligned"];
-        assert_eq!(entry["args"], serde_json::json!(["mcp-bridge"]));
-        let cmd = entry["command"].as_str().unwrap_or_default();
-        assert!(!cmd.is_empty(), "{entry}");
+        assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        assert!(entry.get("command").is_none(), "{entry}");
         return;
     }
 
@@ -157,26 +161,41 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
     let entry = servers
         .get("superaligned")
         .unwrap_or_else(|| panic!("{harness} missing superaligned key: {raw}"));
-    if harness == "opencode" {
-        assert_eq!(entry["type"], "local");
-        let cmd = entry["command"]
-            .as_array()
-            .unwrap_or_else(|| panic!("opencode command not array: {entry}"));
-        assert_eq!(cmd.len(), 2);
-        assert_eq!(cmd[1], "mcp-bridge");
-    } else {
-        assert_eq!(entry["args"], serde_json::json!(["mcp-bridge"]));
+    assert!(entry.get("command").is_none(), "{harness}: {entry}");
+    match harness {
+        "claude-code" => {
+            assert_eq!(entry["type"], "http");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
+        "opencode" => {
+            assert_eq!(entry["type"], "remote");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
+        "openclaw" => {
+            assert_eq!(entry["transport"], "streamable-http");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
+        "gemini-cli" => {
+            assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp");
+        }
+        "antigravity" => {
+            assert_eq!(entry["disabled"], false);
+            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp");
+        }
+        _ => {
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
     }
 }
 
 #[test]
-fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_seven_harnesses() {
-    let t = TempHome::new("all7");
+fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses() {
+    let t = TempHome::new("all8");
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let bfm = env!("CARGO_BIN_EXE_bfm");
     let token = "tok_m6_isolated_secret";
 
-    assert_eq!(HARNESS_IDS.len(), 7);
+    assert_eq!(HARNESS_IDS.len(), 8);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
         let mut args = vec!["install", h, "--url", "http://127.0.0.1:8787"];
         if idx == 0 {
@@ -207,7 +226,6 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_seven_harn
     assert!(settings_before.contains("http://127.0.0.1:8787"));
     assert!(settings_before.contains(token));
 
-    // Reinstall via both `superaligned` and `bfm` without `--token`
     for &h in &HARNESS_IDS {
         let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
         assert!(r1.status.success(), "{h}: {}", stderr_str(&r1));
@@ -295,7 +313,6 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
-    // Doctor recognizes legacy entries before migration.
     let doc_before = t.run(sa, &["doctor"]);
     assert!(doc_before.status.success(), "{}", stderr_str(&doc_before));
     let out_before = stdout_str(&doc_before);
@@ -311,7 +328,6 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
         "{out_before}"
     );
 
-    // Reinstall migrates legacy keys cleanly with zero duplicates and preserves foreign collisions.
     for h in ["claude-code", "codex", "cursor"] {
         let res = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
         assert!(res.status.success(), "{h}: {}", stderr_str(&res));
@@ -356,7 +372,6 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
     assert!(cursor_servers.contains_key("superaligned-local"));
     assert!(!cursor_servers.contains_key("bfm"));
 
-    // Uninstall removes only owned entries, leaving unrelated & foreign entries intact.
     for h in ["claude-code", "codex", "cursor"] {
         let off = t.run(bfm, &["uninstall", h]);
         assert!(off.status.success(), "{h}: {}", stderr_str(&off));

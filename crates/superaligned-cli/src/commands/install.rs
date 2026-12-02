@@ -5,8 +5,8 @@ use bfm_engine::service::config::Config;
 use crate::args::{last_of, parse_long};
 use crate::harness::install::apply;
 use crate::harness::plan::{HARNESS_IDS, InstallOpts, is_absolute, is_harness_id, plan_for_env};
-use crate::harness::settings::read_settings;
-use crate::install_paths::{default_url, hook_binary_path, normalize_server_url};
+use crate::harness::settings::{parse_settings_with, read_settings};
+use crate::install_paths::{default_url, normalize_server_url};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
@@ -99,12 +99,17 @@ fn install_inner(
     if token.as_deref().is_some_and(str::is_empty) {
         return Err("--token requires a non-empty value".to_owned());
     }
+    let file_token = std::fs::read_to_string(&settings_file)
+        .ok()
+        .and_then(|raw| {
+            parse_settings_with(&bfm_engine::core::compat::Env::new(), Some(&raw)).token
+        });
     let plan = plan_for_env(
         &InstallOpts {
             harness: harness.to_owned(),
-            bin: hook_binary_path(),
             url: server.clone(),
             token,
+            existing_token: file_token,
             home: sys.home.clone(),
             settings_file: Some(settings_file),
         },
@@ -177,7 +182,8 @@ mod tests {
         );
         let mcp =
             std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
-        assert!(mcp.contains("mcp-bridge"), "{mcp}");
+        assert!(mcp.contains("http://127.0.0.1:8787/mcp"), "{mcp}");
+        assert!(!mcp.contains("mcp-bridge"), "{mcp}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

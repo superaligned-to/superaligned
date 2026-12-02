@@ -6,7 +6,7 @@ use bfm_engine::core::compat::Env;
 use serde_json::{Map, Value};
 
 use super::plan::{
-    InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id,
+    InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
     mcp_config_path_in, mcp_key, path_dirname, plan_for_env,
 };
 use super::settings::parse_settings_with;
@@ -176,8 +176,7 @@ fn write_path(root: &Obj, path: &[&str], val: Value) -> Obj {
     out
 }
 
-#[must_use]
-pub fn is_current_mcp_client(entry: &Value) -> bool {
+fn is_legacy_bridge_entry(entry: &Value) -> bool {
     let Some(f) = entry.as_object() else {
         return false;
     };
@@ -204,8 +203,39 @@ pub fn is_current_mcp_client(entry: &Value) -> bool {
         && (current
             || matches!(
                 stem.to_ascii_lowercase().as_str(),
-                "memory" | "bfm" | "superaligned"
+                "memory" | "bfm" | "superaligned" | "superaligned-desktop"
             ))
+}
+
+fn is_superaligned_key(key: &str) -> bool {
+    matches!(key, "superaligned" | "bfm" | "memory")
+        || key.starts_with("superaligned-local")
+        || key.starts_with("bfm-local")
+}
+
+fn is_http_mcp_entry(entry: &Value) -> bool {
+    let Some(f) = entry.as_object() else {
+        return false;
+    };
+    if f.contains_key("command") {
+        return false;
+    }
+    let Some(raw) = f
+        .get("url")
+        .or_else(|| f.get("httpUrl"))
+        .or_else(|| f.get("serverUrl"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    url::Url::parse(raw).ok().is_some_and(|u| {
+        matches!(u.scheme(), "http" | "https") && u.path().trim_end_matches('/').ends_with("/mcp")
+    })
+}
+
+#[must_use]
+pub fn is_current_mcp_client(key: &str, entry: &Value) -> bool {
+    is_legacy_bridge_entry(entry) || (is_superaligned_key(key) && is_http_mcp_entry(entry))
 }
 
 pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
@@ -218,7 +248,7 @@ pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
 }
 
 pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
-    let doc: Value = if harness == "codex" {
+    let doc: Value = if is_toml_harness(harness) {
         match bfm_engine::core::toml_json::parse(raw) {
             Ok(v) => v,
             Err(_) => return Vec::new(),
@@ -236,7 +266,7 @@ pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
         .map(|servers| {
             servers
                 .iter()
-                .filter(|(_, v)| is_current_mcp_client(v))
+                .filter(|(k, v)| is_current_mcp_client(k, v))
                 .map(|(k, _)| k.clone())
                 .collect()
         })
@@ -248,7 +278,7 @@ pub(crate) fn is_registered_in_raw(harness: &str, raw: &str) -> bool {
 }
 
 fn slot(servers: &Obj, name: &str) -> String {
-    let free = |k: &str| servers.get(k).is_none_or(is_current_mcp_client);
+    let free = |k: &str| servers.get(k).is_none_or(|v| is_current_mcp_client(k, v));
     if free(name) {
         return name.to_owned();
     }
@@ -279,7 +309,7 @@ fn merge_mcp_servers(
         servers.insert(target.clone(), entry.clone());
         kept.push(target);
     }
-    servers.retain(|k, v| kept.contains(k) || !is_current_mcp_client(v));
+    servers.retain(|k, v| kept.contains(k) || !is_current_mcp_client(k, v));
     Ok(write_path(
         existing.unwrap_or(&Map::new()),
         key,
@@ -347,7 +377,7 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
     }
     let doomed: Vec<String> = servers
         .iter()
-        .filter(|(k, v)| !kept.contains(k) && is_current_mcp_client(v))
+        .filter(|(k, v)| !kept.contains(k) && is_current_mcp_client(k, v))
         .map(|(k, _)| k.clone())
         .collect();
     for k in &doomed {
@@ -521,7 +551,7 @@ fn remove_json_at(obj: &mut Obj, key: &[&str]) -> bool {
     let changed = if rest.is_empty() {
         let doomed: Vec<String> = child
             .iter()
-            .filter(|(_, v)| is_current_mcp_client(v))
+            .filter(|(k, v)| is_current_mcp_client(k, v))
             .map(|(k, _)| k.clone())
             .collect();
         if doomed.is_empty() {
@@ -596,7 +626,7 @@ fn remove_toml_at(path: &str, key: &[&str], remove_if_empty: bool) -> Result<boo
         .and_then(|o| servers_at(o, key))
         .map(|s| {
             s.iter()
-                .filter(|(_, v)| is_current_mcp_client(v))
+                .filter(|(k, v)| is_current_mcp_client(k, v))
                 .map(|(k, _)| k.clone())
                 .collect()
         })
@@ -631,7 +661,7 @@ pub fn disconnect(
     }
     let path = mcp_config_path_in(harness, home, env);
     let key = mcp_key(harness);
-    if harness == "codex" {
+    if is_toml_harness(harness) {
         return remove_toml_at(&path, key, remove_if_empty).map(|changed| changed.then_some(path));
     }
     let (Some(mut root), _) = read_json_object(&path)? else {
@@ -792,13 +822,74 @@ mod tests {
     }
 
     #[test]
-    fn opencode_entries_and_superaligned_entries_are_recognised_as_the_bridge() {
-        let entry = serde_json::json!({"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]});
-        assert!(is_current_mcp_client(&entry));
+    fn http_and_legacy_bridge_entries_are_recognised_without_touching_foreign_servers() {
+        let legacy_oc =
+            serde_json::json!({"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]});
+        assert!(is_current_mcp_client("bfm", &legacy_oc));
         let desktop = serde_json::json!({"command": "/Applications/Superaligned.app/Contents/MacOS/superaligned", "args": ["mcp-bridge", "/x/harness.toml"]});
-        assert!(is_current_mcp_client(&desktop));
+        assert!(is_current_mcp_client("superaligned", &desktop));
+        let dev_desktop = serde_json::json!({"command": "/Users/dev/target/debug/superaligned-desktop", "args": ["mcp-bridge", "/x/harness.toml"]});
+        assert!(is_current_mcp_client("superaligned", &dev_desktop));
+        let http_sa = serde_json::json!({"type": "http", "url": "http://127.0.0.1:8787/mcp"});
+        assert!(is_current_mcp_client("superaligned", &http_sa));
+        assert!(is_current_mcp_client("bfm", &http_sa));
+        assert!(!is_current_mcp_client("browser", &http_sa));
+        let gemini_http = serde_json::json!({"httpUrl": "http://127.0.0.1:8787/mcp"});
+        assert!(is_current_mcp_client("superaligned", &gemini_http));
+        let agy_http =
+            serde_json::json!({"disabled": false, "serverUrl": "http://127.0.0.1:8787/mcp"});
+        assert!(is_current_mcp_client("superaligned", &agy_http));
+        assert!(!is_current_mcp_client("tabsmith", &agy_http));
         let other = serde_json::json!({"type": "local", "command": ["npx", "x"]});
-        assert!(!is_current_mcp_client(&other));
+        assert!(!is_current_mcp_client("superaligned", &other));
+    }
+
+    #[test]
+    fn plasma_toml_connect_and_disconnect_preserve_sibling_mcp_servers() {
+        let h = Home::new();
+        let env = Env::default();
+        let path = PathBuf::from(mcp_config_path_in("plasma", &h.s(), &env));
+        let _ = fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+        let initial = "# plasma config\nmodel = \"demo\"\n\n[mcp.browser]\nurl = \"http://127.0.0.1:47390/mcp\"\n\n[mcp.bfm]\nurl = \"http://127.0.0.1:8787/mcp\"\n";
+        let _ = fs::write(&path, initial);
+
+        let plan = super::super::plan::plan_for_env(
+            &super::super::plan::InstallOpts {
+                harness: "plasma".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                existing_token: None,
+                home: h.s(),
+                settings_file: None,
+            },
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        apply(&plan).unwrap_or_else(|e| panic!("{e}"));
+        let connected = fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            connected.starts_with("# plasma config\nmodel = \"demo\"\n"),
+            "{connected}"
+        );
+        assert!(is_registered_in_raw("plasma", &connected), "{connected}");
+        let doc = bfm_engine::core::toml_json::parse(&connected).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["mcp"]["browser"]["url"], "http://127.0.0.1:47390/mcp");
+        assert!(doc["mcp"].get("bfm").is_none(), "{connected}");
+        assert_eq!(
+            doc["mcp"]["superaligned"],
+            serde_json::json!({"url": "http://127.0.0.1:8787/mcp"})
+        );
+
+        let removed = disconnect("plasma", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));
+        assert!(removed.is_some());
+        let after = fs::read_to_string(&path).unwrap_or_default();
+        assert!(!is_registered_in_raw("plasma", &after), "{after}");
+        let doc_after =
+            bfm_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            doc_after["mcp"]["browser"]["url"],
+            "http://127.0.0.1:47390/mcp"
+        );
     }
 
     #[test]
@@ -841,9 +932,9 @@ mod tests {
             let res = connect(
                 &InstallOpts {
                     harness: harness.to_owned(),
-                    bin: "/opt/bin/bfm".to_owned(),
                     url: "http://127.0.0.1:8787".to_owned(),
                     token: Some("tok_1".to_owned()),
+                    existing_token: None,
                     home: h.s(),
                     settings_file: None,
                 },
@@ -864,7 +955,11 @@ mod tests {
         assert_eq!(claw_body["gateway"]["port"], 3000);
         assert_eq!(
             claw_body["mcp"]["servers"]["superaligned"],
-            serde_json::json!({"command": "/opt/bin/bfm", "args": ["mcp-bridge"]})
+            serde_json::json!({
+                "transport": "streamable-http",
+                "url": "http://127.0.0.1:8787/mcp",
+                "headers": {"Authorization": "Bearer tok_1"}
+            })
         );
 
         for harness in super::super::plan::HARNESS_IDS {
@@ -881,7 +976,7 @@ mod tests {
         assert!(codex_after.contains("# comment\nmodel = \"o3\""));
         assert!(!codex_after.contains("mcp_servers"));
         assert!(
-            !Path::new(&mcp_config_path_in("claude-desktop", &h.s(), &env)).exists(),
+            !Path::new(&mcp_config_path_in("antigravity", &h.s(), &env)).exists(),
             "empty newly created config should be removed when remove_if_empty=true"
         );
     }
@@ -907,9 +1002,9 @@ mod tests {
         let res = connect(
             &InstallOpts {
                 harness: "codex".to_owned(),
-                bin: "/opt/bin/bfm".to_owned(),
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
+                existing_token: None,
                 home: h.s(),
                 settings_file: None,
             },
@@ -922,8 +1017,8 @@ mod tests {
         let doc2 = bfm_engine::core::toml_json::parse(&connected).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc2["mcp_servers"]["other"]["command"], "/usr/bin/true");
         assert_eq!(
-            doc2["mcp_servers"]["superaligned"]["command"],
-            "/opt/bin/bfm"
+            doc2["mcp_servers"]["superaligned"]["url"],
+            "http://127.0.0.1:8787/mcp"
         );
 
         let removed2 = disconnect("codex", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));

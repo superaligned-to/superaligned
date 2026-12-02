@@ -27,11 +27,11 @@ Every command also takes `--input <object|@file|->` for all arguments at once, `
 
 ## Built-in commands
 
-| Command                             | What it does                                                                                                                       |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `superaligned init`                 | Provision local PostgreSQL 18 and write `bfm.toml`; or take `--docker` or `--database-url`                                         |
-| `superaligned serve`                | Run the server in the foreground                                                                                                   |
-| `superaligned service <action>`     | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit                                   |
-| `superaligned connect <harness>`    | Register the Superaligned MCP server with `claude-code`, `claude-desktop`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli` |
-| `superaligned disconnect <harness>` | Remove the Superaligned MCP server from a harness                                                                                  |
-| `superaligned doctor`               | Check config, PostgreSQL connectivity and MCP registration (`--fix` installs missing local PG18 binaries)                          |
+| Command                             | What it does                                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `superaligned init`                 | Provision local PostgreSQL 18 and write `bfm.toml`; or take `--docker` or `--database-url`                                                     |
+| `superaligned serve`                | Run the server in the foreground                                                                                                               |
+| `superaligned service <action>`     | `install`, `uninstall`, `restart` or `status` of the per-user launchd agent or systemd user unit                                               |
+| `superaligned connect <harness>`    | Register the Superaligned HTTP MCP server with `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, `antigravity` |
+| `superaligned disconnect <harness>` | Remove the Superaligned MCP server from a harness                                                                                              |
+| `superaligned doctor`               | Check config, PostgreSQL connectivity and MCP registration (`--fix` installs missing local PG18 binaries)                                      |

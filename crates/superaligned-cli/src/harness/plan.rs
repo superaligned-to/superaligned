@@ -3,19 +3,25 @@ use std::fmt;
 use bfm_engine::core::compat::{Env, env_value};
 use serde_json::Value;
 
-pub const HARNESS_IDS: [&str; 7] = [
+pub const HARNESS_IDS: [&str; 8] = [
     "claude-code",
-    "claude-desktop",
     "openclaw",
     "codex",
     "cursor",
     "opencode",
     "gemini-cli",
+    "plasma",
+    "antigravity",
 ];
 
 #[must_use]
 pub fn is_harness_id(raw: &str) -> bool {
     HARNESS_IDS.contains(&raw)
+}
+
+#[must_use]
+pub fn is_toml_harness(harness: &str) -> bool {
+    matches!(harness, "codex" | "plasma")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,9 +62,9 @@ pub struct InstallPlan {
 #[derive(Clone, Debug, Default)]
 pub struct InstallOpts {
     pub harness: String,
-    pub bin: String,
     pub url: String,
     pub token: Option<String>,
+    pub existing_token: Option<String>,
     pub home: String,
     pub settings_file: Option<String>,
 }
@@ -150,7 +156,36 @@ fn require_absolute(what: &str, val: &str) -> Result<(), InstallError> {
     err(format!("{what} must be an absolute path: {val}"))
 }
 
-fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
+pub fn mcp_endpoint_url(base_url: &str) -> Result<String, InstallError> {
+    let mut u = match url::Url::parse(base_url) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => u,
+        Ok(_) => return err(format!("url must be http or https: {base_url}")),
+        Err(_) => return err(format!("url is not a valid URL: {base_url}")),
+    };
+    u.set_query(None);
+    u.set_fragment(None);
+    while u.path().ends_with('/') {
+        let before = u.path().len();
+        {
+            let Ok(mut segs) = u.path_segments_mut() else {
+                return err(format!("url is not a valid URL: {base_url}"));
+            };
+            segs.pop_if_empty();
+        }
+        if u.path().len() == before {
+            break;
+        }
+    }
+    if !u.path().ends_with("/mcp") {
+        let Ok(mut segs) = u.path_segments_mut() else {
+            return err(format!("url is not a valid URL: {base_url}"));
+        };
+        segs.pop_if_empty().push("mcp");
+    }
+    Ok(u.to_string())
+}
+
+fn validate(opts: &InstallOpts) -> Result<String, InstallError> {
     if !is_harness_id(&opts.harness) {
         return err(format!(
             "unknown harness: {} (expected one of {})",
@@ -158,7 +193,6 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
             HARNESS_IDS.join(", ")
         ));
     }
-    require_absolute("superaligned binary", &opts.bin)?;
     require_absolute("home", &opts.home)?;
     if let Some(sf) = &opts.settings_file {
         require_absolute("settings file", sf)?;
@@ -168,11 +202,7 @@ fn validate(opts: &InstallOpts) -> Result<(), InstallError> {
     {
         return err("token must not be empty".to_owned());
     }
-    match url::Url::parse(&opts.url) {
-        Ok(u) if u.scheme() == "http" || u.scheme() == "https" => Ok(()),
-        Ok(_) => err(format!("url must be http or https: {}", opts.url)),
-        Err(_) => err(format!("url is not a valid URL: {}", opts.url)),
-    }
+    mcp_endpoint_url(&opts.url)
 }
 
 #[must_use]
@@ -224,36 +254,43 @@ pub const MCP_NAME: &str = "superaligned";
 pub fn mcp_key(harness: &str) -> &'static [&'static str] {
     match harness {
         "codex" => &["mcp_servers"],
+        "plasma" => &["mcp"],
         "opencode" | "openclaw" => &["mcp", "servers"],
         _ => &["mcpServers"],
     }
 }
 
 #[must_use]
-pub fn mcp_entry(harness: &str, bin: &str) -> Value {
-    let bridge = s("mcp-bridge");
-    match harness {
-        "codex" | "claude-desktop" | "openclaw" => obj(vec![
-            ("command", s(bin)),
-            ("args", Value::Array(vec![bridge])),
-        ]),
-        "opencode" => obj(vec![
-            ("type", s("local")),
-            ("command", Value::Array(vec![s(bin), bridge])),
-        ]),
-        _ => obj(vec![
-            ("type", s("stdio")),
-            ("command", s(bin)),
-            ("args", Value::Array(vec![bridge])),
-        ]),
+pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
+    let auth = token
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| obj(vec![("Authorization", s(&format!("Bearer {t}")))]));
+    let mut entries = match harness {
+        "claude-code" => vec![("type", s("http")), ("url", s(mcp_url))],
+        "opencode" => vec![("type", s("remote")), ("url", s(mcp_url))],
+        "openclaw" => vec![("transport", s("streamable-http")), ("url", s(mcp_url))],
+        "gemini-cli" => vec![("httpUrl", s(mcp_url))],
+        "antigravity" => vec![("disabled", Value::Bool(false)), ("serverUrl", s(mcp_url))],
+        _ => vec![("url", s(mcp_url))],
+    };
+    if let Some(headers) = auth {
+        let header_key = if harness == "codex" {
+            "http_headers"
+        } else {
+            "headers"
+        };
+        entries.push((header_key, headers));
     }
+    obj(entries)
 }
 
 #[must_use]
-pub fn mcp_snippet(bin: &str) -> String {
+pub fn mcp_snippet(url: &str) -> String {
+    let mcp_url = mcp_endpoint_url(url).unwrap_or_else(|_| url.to_owned());
     let doc = obj(vec![(
         "mcpServers",
-        obj(vec![(MCP_NAME, mcp_entry("claude-desktop", bin))]),
+        obj(vec![(MCP_NAME, mcp_entry("claude-code", &mcp_url, None))]),
     )]);
     serde_json::to_string_pretty(&doc).unwrap_or_default()
 }
@@ -261,10 +298,11 @@ pub fn mcp_snippet(bin: &str) -> String {
 #[must_use]
 pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
     match harness {
-        "claude-desktop" => crate::platform::claude_desktop_config(home, env),
         "openclaw" => path_join(&[home, ".openclaw", "openclaw.json"]),
         "cursor" => path_join(&[home, ".cursor", "mcp.json"]),
         "gemini-cli" => path_join(&[home, ".gemini", "settings.json"]),
+        "plasma" => path_join(&[home, ".plasma", "config.toml"]),
+        "antigravity" => path_join(&[home, ".gemini", "config", "mcp_config.json"]),
         "codex" => {
             let codex_home =
                 env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
@@ -303,16 +341,19 @@ pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
 }
 
 pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> {
-    validate(opts)?;
     let mut resolved = opts.clone();
     resolved.settings_file = Some(
         opts.settings_file
             .clone()
             .unwrap_or_else(|| super::settings::settings_path(env, &opts.home)),
     );
-    validate(&resolved)?;
+    let mcp_url = validate(&resolved)?;
+    let header_token = resolved
+        .token
+        .as_deref()
+        .or(resolved.existing_token.as_deref());
     let mut notes = vec![format!(
-        "{} reaches Superaligned through the MCP server `superaligned mcp-bridge`; restart it after installation.",
+        "{} connects to Superaligned over HTTP MCP at {mcp_url}; restart it after installation.",
         opts.harness
     )];
     if opts.harness == "claude-code" {
@@ -321,9 +362,12 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
     let key = mcp_key(&opts.harness);
     let doc = nest(
         key,
-        obj(vec![(MCP_NAME, mcp_entry(&opts.harness, &opts.bin))]),
+        obj(vec![(
+            MCP_NAME,
+            mcp_entry(&opts.harness, &mcp_url, header_token),
+        )]),
     );
-    let (contents, merge) = if opts.harness == "codex" {
+    let (contents, merge) = if is_toml_harness(&opts.harness) {
         (
             bfm_engine::core::toml_json::to_string(&doc),
             Merge::Toml(key),
@@ -351,22 +395,68 @@ mod tests {
     use super::*;
     use bfm_engine::core::compat::env_of;
 
+    fn plan_of(h: &str) -> InstallPlan {
+        plan_of_with_token(h, None)
+    }
+
+    fn plan_of_with_token(h: &str, token: Option<&str>) -> InstallPlan {
+        plan_for(&InstallOpts {
+            harness: h.to_owned(),
+            url: "http://127.0.0.1:8787".to_owned(),
+            token: token.map(str::to_owned),
+            existing_token: None,
+            home: "/home/test".to_owned(),
+            settings_file: None,
+        })
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
     #[test]
-    fn every_harness_gets_the_bridge_in_its_own_mcp_config_and_the_settings_file() {
-        for (h, file) in [
-            ("claude-code", "/home/test/.claude.json"),
-            ("cursor", "/home/test/.cursor/mcp.json"),
-            ("gemini-cli", "/home/test/.gemini/settings.json"),
+    fn mcp_endpoint_url_normalizes_trailing_slashes_and_avoids_double_mcp() {
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787").unwrap_or_default(),
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787/").unwrap_or_default(),
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert_eq!(
+            mcp_endpoint_url("http://127.0.0.1:8787/mcp").unwrap_or_default(),
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert_eq!(
+            mcp_endpoint_url("https://example.com/api/").unwrap_or_default(),
+            "https://example.com/api/mcp"
+        );
+        assert!(mcp_endpoint_url("ftp://127.0.0.1:8787").is_err());
+    }
+
+    #[test]
+    fn every_json_mcp_servers_harness_gets_native_http_entry_and_settings_file() {
+        for (h, file, expected) in [
+            (
+                "claude-code",
+                "/home/test/.claude.json",
+                serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}}),
+            ),
+            (
+                "cursor",
+                "/home/test/.cursor/mcp.json",
+                serde_json::json!({"mcpServers": {"superaligned": {"url": "http://127.0.0.1:8787/mcp"}}}),
+            ),
+            (
+                "gemini-cli",
+                "/home/test/.gemini/settings.json",
+                serde_json::json!({"mcpServers": {"superaligned": {"httpUrl": "http://127.0.0.1:8787/mcp"}}}),
+            ),
+            (
+                "antigravity",
+                "/home/test/.gemini/config/mcp_config.json",
+                serde_json::json!({"mcpServers": {"superaligned": {"disabled": false, "serverUrl": "http://127.0.0.1:8787/mcp"}}}),
+            ),
         ] {
-            let plan = plan_for(&InstallOpts {
-                harness: h.to_owned(),
-                bin: "/opt/bin/bfm".to_owned(),
-                url: "http://127.0.0.1:8787".to_owned(),
-                token: None,
-                home: "/home/test".to_owned(),
-                settings_file: None,
-            })
-            .unwrap_or_else(|e| panic!("{e}"));
+            let plan = plan_of(h);
             assert_eq!(plan.targets.len(), 2, "{h}");
             let settings = bfm_engine::core::toml_json::parse(&plan.targets[0].contents)
                 .unwrap_or_else(|e| panic!("{e}"));
@@ -380,37 +470,53 @@ mod tests {
             assert_eq!(plan.targets[0].merge, Merge::Settings);
             assert_eq!(plan.targets[1].path, file);
             assert_eq!(plan.targets[1].merge, Merge::Json(&["mcpServers"]));
-            assert!(plan.targets[1].contents.contains("mcp-bridge"), "{h}");
+            let doc: Value =
+                serde_json::from_str(&plan.targets[1].contents).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(doc, expected, "{h}");
         }
     }
 
-    fn plan_of(h: &str) -> InstallPlan {
-        plan_for(&InstallOpts {
-            harness: h.to_owned(),
-            bin: "/opt/bin/bfm".to_owned(),
-            url: "http://127.0.0.1:8787".to_owned(),
-            token: None,
-            home: "/home/test".to_owned(),
-            settings_file: None,
-        })
-        .unwrap_or_else(|e| panic!("{e}"))
-    }
-
     #[test]
-    fn codex_gets_an_mcp_servers_table_in_its_config_toml() {
-        let plan = plan_of("codex");
-        let t = &plan.targets[1];
-        assert_eq!(t.path, "/home/test/.codex/config.toml");
-        assert_eq!(t.merge, Merge::Toml(&["mcp_servers"]));
-        let doc = bfm_engine::core::toml_json::parse(&t.contents).unwrap_or_else(|e| panic!("{e}"));
+    fn codex_and_plasma_get_http_url_tables_in_config_toml() {
+        let codex = plan_of_with_token("codex", Some("tok_1"));
+        let ct = &codex.targets[1];
+        assert_eq!(ct.path, "/home/test/.codex/config.toml");
+        assert_eq!(ct.merge, Merge::Toml(&["mcp_servers"]));
+        let cdoc =
+            bfm_engine::core::toml_json::parse(&ct.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            doc,
-            serde_json::json!({"mcp_servers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            cdoc,
+            serde_json::json!({
+                "mcp_servers": {
+                    "superaligned": {
+                        "url": "http://127.0.0.1:8787/mcp",
+                        "http_headers": {"Authorization": "Bearer tok_1"}
+                    }
+                }
+            })
+        );
+
+        let plasma = plan_of_with_token("plasma", Some("tok_2"));
+        let pt = &plasma.targets[1];
+        assert_eq!(pt.path, "/home/test/.plasma/config.toml");
+        assert_eq!(pt.merge, Merge::Toml(&["mcp"]));
+        let pdoc =
+            bfm_engine::core::toml_json::parse(&pt.contents).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            pdoc,
+            serde_json::json!({
+                "mcp": {
+                    "superaligned": {
+                        "url": "http://127.0.0.1:8787/mcp",
+                        "headers": {"Authorization": "Bearer tok_2"}
+                    }
+                }
+            })
         );
     }
 
     #[test]
-    fn opencode_and_openclaw_get_entries_under_mcp_servers() {
+    fn opencode_and_openclaw_get_http_entries_under_mcp_servers() {
         let plan = plan_of("opencode");
         let t = &plan.targets[1];
         assert_eq!(t.path, "/home/test/.config/opencode/opencode.json");
@@ -418,7 +524,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "local", "command": ["/opt/bin/bfm", "mcp-bridge"]}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "remote", "url": "http://127.0.0.1:8787/mcp"}}}})
         );
 
         let claw = plan_of("openclaw");
@@ -428,23 +534,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&ct.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}}})
-        );
-    }
-
-    #[test]
-    fn claude_desktop_gets_untyped_mcp_servers_at_os_path() {
-        let plan = plan_of("claude-desktop");
-        let t = &plan.targets[1];
-        assert_eq!(
-            t.path,
-            crate::platform::claude_desktop_config("/home/test", &Env::default())
-        );
-        assert_eq!(t.merge, Merge::Json(&["mcpServers"]));
-        let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            doc,
-            serde_json::json!({"mcpServers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"transport": "streamable-http", "url": "http://127.0.0.1:8787/mcp"}}}})
         );
     }
 
@@ -465,12 +555,12 @@ mod tests {
     }
 
     #[test]
-    fn mcp_snippet_formats_untyped_json() {
-        let snip = mcp_snippet("/opt/bin/bfm");
+    fn mcp_snippet_formats_http_json() {
+        let snip = mcp_snippet("http://127.0.0.1:8787");
         let parsed: Value = serde_json::from_str(&snip).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             parsed,
-            serde_json::json!({"mcpServers": {"superaligned": {"command": "/opt/bin/bfm", "args": ["mcp-bridge"]}}})
+            serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}})
         );
     }
 }

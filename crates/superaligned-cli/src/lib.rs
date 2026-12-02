@@ -8,7 +8,6 @@ pub mod dispatch;
 pub mod harness;
 pub mod http;
 pub mod install_paths;
-pub mod mcp_bridge;
 pub mod pg;
 pub mod platform;
 pub mod private_file;
@@ -22,18 +21,6 @@ use result::CommandResult;
 pub async fn run(argv: &[String]) -> i32 {
     bfm_engine::service::tls::install_crypto_provider();
     let sys = sys::Sys::process();
-    if argv.first().map(String::as_str) == Some("mcp-bridge") {
-        let mut stderr = std::io::stderr().lock();
-        return mcp_bridge::run_args(
-            &argv[1..],
-            tokio::io::BufReader::new(tokio::io::stdin()),
-            std::io::stdout(),
-            &mut stderr,
-            &sys.env,
-            &sys.home,
-        )
-        .await;
-    }
     let res = dispatch::main_fn(argv, &sys).await;
     emit(&res);
     if res.linger {
