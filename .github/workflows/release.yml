@@ -14,54 +14,91 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { name: darwin-arm64, os: macos-14, triple: aarch64-apple-darwin }
+          - {
+              name: darwin-arm64,
+              os: macos-14,
+              triple: aarch64-apple-darwin,
+              exe: "",
+            }
           - {
               name: linux-x86_64,
               os: ubuntu-24.04,
               triple: x86_64-unknown-linux-musl,
+              exe: "",
             }
           - {
               name: linux-aarch64,
               os: ubuntu-24.04-arm,
               triple: aarch64-unknown-linux-musl,
+              exe: "",
+            }
+          - {
+              name: windows-x86_64,
+              os: windows-latest,
+              triple: x86_64-pc-windows-msvc,
+              exe: ".exe",
             }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Check the tag matches the workspace version
         if: github.ref_type == 'tag'
-        run: node scripts/release-prepare.mjs --check-tag "$GITHUB_REF_NAME"
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: node scripts/release-prepare.mjs --check-tag "$REF_NAME"
 
       - name: Install musl tools
         if: contains(matrix.triple, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Install the pinned toolchain
+        env:
+          TRIPLE: ${{ matrix.triple }}
         run: |
           channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
-          rustup toolchain install "$channel" --profile minimal --target "${{ matrix.triple }}" --no-self-update
+          rustup toolchain install "$channel" --profile minimal --target "$TRIPLE" --no-self-update
 
       - name: Build
         env:
+          TRIPLE: ${{ matrix.triple }}
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked -p superaligned-cli --target "${{ matrix.triple }}"
+        run: |
+          cargo build --release --locked -p superaligned-cli --target "$TRIPLE"
+          cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml --target "$TRIPLE"
 
       - name: Smoke the built binaries
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          EXE: ${{ matrix.exe }}
         run: |
-          target/${{ matrix.triple }}/release/superaligned --help
-          target/${{ matrix.triple }}/release/superaligned --version
-          target/${{ matrix.triple }}/release/bfm --help
-          target/${{ matrix.triple }}/release/bfm --version
+          "target/${TRIPLE}/release/superaligned${EXE}" --help
+          "target/${TRIPLE}/release/superaligned${EXE}" --version
+          "target/${TRIPLE}/release/bfm${EXE}" --help
+          "target/${TRIPLE}/release/bfm${EXE}" --version
+          "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" --help
+          "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" --version
 
       - name: Archive
+        env:
+          NAME: ${{ matrix.name }}
+          TRIPLE: ${{ matrix.triple }}
+          EXE: ${{ matrix.exe }}
         run: |
-          mkdir out
-          tar -czf out/superaligned-${{ matrix.name }}.tar.gz -C target/${{ matrix.triple }}/release superaligned bfm
-          (cd out && (sha256sum superaligned-${{ matrix.name }}.tar.gz 2>/dev/null || shasum -a 256 superaligned-${{ matrix.name }}.tar.gz) > ${{ matrix.name }}.sha256)
+          mkdir -p out stage
+          cp "target/${TRIPLE}/release/superaligned${EXE}" "stage/superaligned${EXE}"
+          cp "target/${TRIPLE}/release/bfm${EXE}" "stage/bfm${EXE}"
+          cp "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" "stage/bfm-worker${EXE}"
+          tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "bfm${EXE}" "bfm-worker${EXE}"
+          (cd out && { sha256sum "superaligned-${NAME}.tar.gz" 2>/dev/null || shasum -a 256 "superaligned-${NAME}.tar.gz"; } > "${NAME}.sha256")
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -84,7 +121,9 @@ jobs:
       - name: Combine checksums and upload
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           cd out
-          cat darwin-arm64.sha256 linux-x86_64.sha256 linux-aarch64.sha256 > checksums.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes ./*.tar.gz checksums.txt --repo "${{ github.repository }}"
+          cat darwin-arm64.sha256 linux-x86_64.sha256 linux-aarch64.sha256 windows-x86_64.sha256 > checksums.txt
+          gh release create "$REF_NAME" --verify-tag --generate-notes ./*.tar.gz checksums.txt --repo "$REPO"

@@ -56,8 +56,14 @@ function main(args) {
     return 1;
   }
   writeFileSync(manifest, bump(readFileSync(manifest, "utf8"), ver));
+  const workerManifest = join(root, "workers/bfm-worker/Cargo.toml");
+  writeFileSync(
+    workerManifest,
+    readFileSync(workerManifest, "utf8").replace(/^(\[package\]\n(?:(?!\[).*\n)*?version = ")[^"]+(")/m, `$1${ver}$2`),
+  );
   run("cargo", ["update", "--workspace"]);
-  run("git", ["add", "Cargo.toml", "Cargo.lock"]);
+  run("cargo", ["update", "--manifest-path", workerManifest, "--workspace"]);
+  run("git", ["add", "Cargo.toml", "Cargo.lock", "workers/bfm-worker/Cargo.toml", "workers/bfm-worker/Cargo.lock"]);
   run("git", ["commit", "-m", `chore(release): prepare ${ver}`]);
   return 0;
 }

@@ -67,10 +67,13 @@ if [ "${actual}" != "${expected}" ]; then
   exit 1
 fi
 
-tar -xzf "${tmp}/${archive}" -C "${tmp}" superaligned bfm
+tar -xzf "${tmp}/${archive}" -C "${tmp}"
 mkdir -p "${INSTALL_DIR}"
 install -m 0755 "${tmp}/superaligned" "${INSTALL_DIR}/superaligned"
 install -m 0755 "${tmp}/bfm" "${INSTALL_DIR}/bfm"
+if [ -f "${tmp}/bfm-worker" ]; then
+  install -m 0755 "${tmp}/bfm-worker" "${INSTALL_DIR}/bfm-worker"
+fi
 
 echo "installed ${INSTALL_DIR}/superaligned (and compat alias ${INSTALL_DIR}/bfm)"
 case ":${PATH}:" in
