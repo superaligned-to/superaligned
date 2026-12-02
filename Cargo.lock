@@ -63,7 +63,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bfm-engine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-tests"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bfm-engine",
  "http-body-util",
@@ -1335,7 +1335,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superaligned-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bfm-engine",
  "chrono",

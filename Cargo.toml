@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.98.0"
 license = "MIT"
@@ -22,8 +22,8 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
-bfm-engine = { path = "crates/bfm-engine", version = "0.2.0" }
-superaligned-cli = { path = "crates/superaligned-cli", version = "0.2.0" }
+bfm-engine = { path = "crates/bfm-engine", version = "0.2.1" }
+superaligned-cli = { path = "crates/superaligned-cli", version = "0.2.1" }
 tokio = { version = "1.53", features = [
   "rt-multi-thread",
   "macros",
