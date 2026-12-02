@@ -100,7 +100,9 @@ url = "2"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1.13"
 # TTY prompts for `init`/`install` — the `@clack/prompts` replacement; prompt
-# and no-TTY behavior is a tested contract.
+# and no-TTY behavior is a tested contract. Zero transitive dependencies, zero
+# build scripts, zero proc macros, `#![forbid(unsafe_code)]`.
+rprompts = "0.1"
 
 [profile.dev]
 debug = 0

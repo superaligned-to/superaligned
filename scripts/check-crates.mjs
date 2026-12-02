@@ -63,7 +63,12 @@ import { fileURLToPath } from "node:url";
 // Unchanged by `bfm-memory` (2026-11-26): a workspace member, and each of its
 // dependencies was already counted.
 // Lowered to 18 (2026-11-30): `aclp` and the worker spawn are gone from the core.
-export const MAX_RUNTIME_CRATES = 18;
+// Raised to 19 (2026-12-02): `rprompts` (zero-dependency, `#![forbid(unsafe_code)]`
+// 1:1 port of `@clack/prompts`) replaces the hand-rolled 760-line `tui.rs` in
+// `superaligned-cli`. Adds +1 lock package, +0 build scripts, +0 proc macros.
+// Rejected: `cliclack` / `dialoguer` / `inquire` (bring `console`/`crossterm`
+// + transitive build-script/proc-macro trees).
+export const MAX_RUNTIME_CRATES = 19;
 
 // First measurement: 262 external packages in the normal-edge closure of the
 // six shipped crates. A ceiling on direct deps alone would let the
@@ -96,7 +101,8 @@ export const MAX_RUNTIME_CRATES = 18;
 // Lowered to 283 (2026-11-11): the Redis client and its closure are gone.
 // Lowered to 279 (2026-11-17): the SQLite driver and its closure are gone.
 // Lowered to 218 (2026-11-30): `aclp` and its closure are gone.
-export const MAX_LOCK_CRATES = 218;
+// Raised to 219 (2026-12-02): `rprompts` (zero transitive dependencies).
+export const MAX_LOCK_CRATES = 219;
 
 // First measurement: 42 packages in the closure ship a `build.rs`. The count
 // includes platform shims the lock resolves but our three shipping targets

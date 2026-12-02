@@ -203,7 +203,7 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
         },
     };
     let _ = yes;
-    if normalized.is_empty() && crate::tui::is_interactive(&sys.env) {
+    if normalized.is_empty() && crate::commands::init_wizard::is_interactive(&sys.env) {
         return crate::commands::init_wizard::run_interactive(&target, sys).await;
     }
 
