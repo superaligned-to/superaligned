@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/bfm-engine",
+  "crates/aclp-hooks",
   "crates/superaligned-cli",
   "crates/bfm-tests",
 ]
@@ -22,6 +23,8 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
+aclp = { version = "0.1", default-features = false }
+aclp-hooks = { path = "crates/aclp-hooks", version = "0.2.1" }
 bfm-engine = { path = "crates/bfm-engine", version = "0.2.1" }
 superaligned-cli = { path = "crates/superaligned-cli", version = "0.2.1" }
 tokio = { version = "1.53", features = [

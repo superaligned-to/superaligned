@@ -147,15 +147,11 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
     assert!(!joined(&first.out).contains(secret));
     assert!(!joined(&first.err).contains(secret));
 
-    for h in [
-        "openclaw",
-        "codex",
-        "cursor",
-        "opencode",
-        "gemini-cli",
-        "plasma",
-        "antigravity",
-    ] {
+    for h in superaligned_cli::harness::HARNESS_IDS
+        .iter()
+        .copied()
+        .filter(|&id| id != "claude-code")
+    {
         let cmd = if h == "cursor" { "install" } else { "connect" };
         let r = cli(&[cmd, h, "--url", &url], ws.home.path(), cwd.path()).await;
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
@@ -303,6 +299,9 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
         &["init", "--help"],
+        &["hook", "--help"],
+        &["hook", "-h"],
+        &["hook"],
         &["frobnicate"],
     ] {
         let _ = cli(a, home.path(), cwd.path()).await;

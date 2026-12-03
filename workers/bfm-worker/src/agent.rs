@@ -459,7 +459,8 @@ mod tests {
                 "create",
                 "import",
                 "projection",
-                "communit",
+                "community",
+                "communities",
                 "vector_put",
             ] {
                 assert!(!t.contains(bad), "{t}");
@@ -555,6 +556,7 @@ mod tests {
             content,
             at: "2026-11-30T10:00:00Z".to_owned(),
             workspace: None,
+            workspace_path: None,
         };
         let turns = [
             t("a", "x".repeat(60)),

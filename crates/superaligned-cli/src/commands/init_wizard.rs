@@ -301,6 +301,10 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
             return silent_exit(1);
         }
     };
+    let listen_port = u16::try_from(cfg.listen_port).unwrap_or(init::DEFAULT_LISTEN_PORT);
+    if let Ok(Some(wp)) = init::ensure_worker_config(&sys.home, listen_port, false) {
+        let _ = log::step(format!("Wrote {wp} (mode 600)"));
+    }
     let base_url = default_url(&cfg);
 
     let mut service_running = false;

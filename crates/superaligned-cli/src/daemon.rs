@@ -30,6 +30,10 @@ pub fn server_log_path(home: &str) -> String {
     format!("{}/logs/server.log", state_dir(home))
 }
 
+pub fn worker_log_path(home: &str) -> String {
+    format!("{}/logs/worker.log", state_dir(home))
+}
+
 fn host_for(address: &str) -> &str {
     match address {
         "0.0.0.0" => "127.0.0.1",

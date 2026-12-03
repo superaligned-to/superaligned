@@ -21,7 +21,7 @@ use tokio::sync::Notify;
 
 use crate::agent::{Agent, MAX_CHARS, transcript};
 use crate::buffer::{Buffer, Turn};
-use crate::config::{DEFAULT_GRAPH, InferenceProvider, WorkerConfig};
+use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
 
 pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
@@ -35,6 +35,7 @@ pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
 pub struct Worker {
     pub client: Client,
     pub agent: Agent,
+    pub routes: GraphRouter,
 }
 
 impl Worker {
@@ -43,6 +44,7 @@ impl Worker {
         Ok(Self {
             client: client(cfg)?,
             agent: Agent::new(cfg.provider.clone(), mcp, cfg.graph_instructions.clone())?,
+            routes: cfg.graph_router(),
         })
     }
 
@@ -130,9 +132,30 @@ impl Worker {
     }
 }
 
+fn session_workspace(turns: &[Turn]) -> (Option<&str>, Option<&str>) {
+    for turn in turns.iter().rev() {
+        let path = turn
+            .workspace_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let name = turn
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if path.is_some() || name.is_some() {
+            return (path, name);
+        }
+    }
+    (None, None)
+}
+
 pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
     for (s, turns) in buf.due(idle) {
-        let res = w.session(DEFAULT_GRAPH, &s, &turns).await;
+        let (ws_path, ws_name) = session_workspace(&turns);
+        let graph = w.routes.graph_for_session(ws_path, ws_name);
+        let res = w.session(graph, &s, &turns).await;
         let Err(e) = res.and_then(|()| buf.done(&s, turns.len())) else {
             continue;
         };
@@ -177,7 +200,15 @@ pub async fn serve(
             }
         })
     };
-    let res = hook::serve(listener, client(&cfg)?, buf, wake, shutdown).await;
+    let res = hook::serve(
+        listener,
+        client(&cfg)?,
+        cfg.graph_router(),
+        buf,
+        wake,
+        shutdown,
+    )
+    .await;
     flusher.abort();
     res
 }

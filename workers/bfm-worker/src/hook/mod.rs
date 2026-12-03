@@ -15,15 +15,18 @@ use bfm::aclp::{
 use bfm::{Client, Recall};
 use serde_json::Value;
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 use crate::buffer::{Buffer, Turn};
+use crate::config::GraphRouter;
 
+mod http_hooks;
 mod session;
 
 use session::{Sessions, Workspace};
 
 pub use bfm::aclp::{ContextItem, ContextReply};
+pub use http_hooks::MAX_HOOK_BODY_BYTES;
 
 pub const CONTEXT_SCHEMA: &str = CONTEXT_RESULT_SCHEMA;
 
@@ -155,6 +158,7 @@ pub fn build_items(
 
 struct Hooks {
     client: Client,
+    routes: GraphRouter,
     buf: Arc<Buffer>,
     sessions: Sessions,
     wake: Arc<Notify>,
@@ -168,6 +172,7 @@ impl Hooks {
             content,
             at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             workspace: self.sessions.workspace(session),
+            workspace_path: self.sessions.workspace_path(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("bfm-worker: aclp: {e}");
@@ -175,18 +180,23 @@ impl Hooks {
     }
 
     async fn recall(&self, session: &str, query: &str) -> Result<Vec<ContextItem>, String> {
+        let workspace_name = self.sessions.workspace(session);
+        let workspace_path = self.sessions.workspace_path(session);
+        let graph = self
+            .routes
+            .graph_for_session(workspace_path.as_deref(), workspace_name.as_deref());
         let mut req = Recall::new(query)
             .limit(MAX_ITEMS as u32)
             .session_key(session)
             .with_memories(true)
             .abstain(true);
-        if let Some(w) = self.sessions.workspace(session) {
+        if let Some(w) = workspace_name {
             req = req.workspace(w);
         }
         let res = self
             .client
-            .recalls()
-            .run(&req)
+            .graphs()
+            .recall(graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
         let items = res
@@ -197,10 +207,101 @@ impl Hooks {
             .collect();
         Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
     }
+
+    fn on_session_started(&self, params: &SessionStartedParams, workspace: Option<Workspace>) {
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(&params.session_id, Some(w));
+        }
+    }
+
+    async fn on_input_submitted(
+        &self,
+        params: &InputSubmittedParams,
+        workspace: Option<Workspace>,
+    ) -> Result<ContextReply, String> {
+        let prompt = prompt(params);
+        let id = params.session_id.as_str();
+        let resolved_ws = params
+            .structured_content
+            .as_ref()
+            .and_then(Workspace::from_structured)
+            .or(workspace);
+        if let Some(w) = resolved_ws {
+            self.sessions.set_workspace(id, Some(w));
+        }
+        if !prompt.is_empty() {
+            self.capture(id, "user", prompt.clone());
+        }
+        if skipped(&prompt) {
+            return Ok(ContextReply::default());
+        }
+        let query = self.sessions.query(id, &prompt, None);
+        let context = self.recall(id, &query).await?;
+        Ok(ContextReply { context })
+    }
+
+    fn on_tool_finished(&self, params: &ToolFinishedParams, workspace: Option<Workspace>) {
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(&params.session_id, Some(w));
+        }
+        if let Some(t) = tool_text(params) {
+            self.capture(&params.session_id, "assistant", t);
+        }
+    }
+
+    fn on_model_finished(&self, params: &ModelFinishedParams, workspace: Option<Workspace>) {
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(&params.session_id, Some(w));
+        }
+        if let Some(t) = reply_text(params) {
+            self.capture(&params.session_id, "assistant", t);
+        }
+    }
+
+    fn on_workspace_changed(&self, params: &WorkspaceChangedParams) {
+        if let Some(id) = &params.session_id {
+            let w = match params.change {
+                WorkspaceChange::Closed => None,
+                WorkspaceChange::Opened | WorkspaceChange::Updated => {
+                    Workspace::from_ref(&params.workspace.uri, params.workspace.name.as_deref())
+                }
+            };
+            self.sessions.set_workspace(id, w);
+        }
+    }
+
+    fn on_compaction_requested(
+        &self,
+        params: &ContextCompactionRequestedParams,
+        workspace: Option<Workspace>,
+    ) {
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(&params.session_id, Some(w));
+        }
+        self.buf.flush_now(&params.session_id);
+        self.wake.notify_one();
+    }
+
+    fn on_session_ended(&self, params: &SessionEndedParams) {
+        self.sessions.end(&params.session_id);
+        self.buf.end(&params.session_id);
+        self.wake.notify_one();
+    }
+
+    fn capture_assistant(&self, session: &str, text: String, workspace: Option<Workspace>) {
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(session, Some(w));
+        }
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            self.capture(session, "assistant", trimmed.to_owned());
+        }
+    }
 }
 
 fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbacks {
-    let (input, tool, reply, moved, compact, end) = (
+    let (start, input, tool, reply, moved, compact, end) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -211,61 +312,30 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
     Callbacks::new()
         .request(schema, move |params: InputSubmittedParams| {
             let hooks = Arc::clone(&input);
-            async move {
-                let prompt = prompt(&params);
-                let id = params.session_id.as_str();
-                if let Some(w) = params
-                    .structured_content
-                    .as_ref()
-                    .and_then(Workspace::from_structured)
-                {
-                    hooks.sessions.set_workspace(id, Some(w));
-                }
-                if !prompt.is_empty() {
-                    hooks.capture(id, "user", prompt.clone());
-                }
-                if skipped(&prompt) {
-                    return Ok(ContextReply::default());
-                }
-                let query = hooks.sessions.query(id, &prompt, None);
-                let context = hooks.recall(id, &query).await?;
-                Ok::<_, String>(ContextReply { context })
-            }
+            async move { hooks.on_input_submitted(&params, None).await }
         })
         .notification(move |params: ToolFinishedParams| {
-            if let Some(t) = tool_text(&params) {
-                tool.capture(&params.session_id, "assistant", t);
-            }
+            tool.on_tool_finished(&params, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: ModelFinishedParams| {
-            if let Some(t) = reply_text(&params) {
-                reply.capture(&params.session_id, "assistant", t);
-            }
+            reply.on_model_finished(&params, None);
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(|_: SessionStartedParams| async { Ok::<_, Infallible>(()) })
+        .notification(move |params: SessionStartedParams| {
+            start.on_session_started(&params, None);
+            async { Ok::<_, Infallible>(()) }
+        })
         .notification(move |params: WorkspaceChangedParams| {
-            if let Some(id) = &params.session_id {
-                let w = match params.change {
-                    WorkspaceChange::Closed => None,
-                    WorkspaceChange::Opened | WorkspaceChange::Updated => {
-                        Workspace::from_ref(&params.workspace.uri, params.workspace.name.as_deref())
-                    }
-                };
-                moved.sessions.set_workspace(id, w);
-            }
+            moved.on_workspace_changed(&params);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: ContextCompactionRequestedParams| {
-            compact.buf.flush_now(&params.session_id);
-            compact.wake.notify_one();
+            compact.on_compaction_requested(&params, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: SessionEndedParams| {
-            end.sessions.end(&params.session_id);
-            end.buf.end(&params.session_id);
-            end.wake.notify_one();
+            end.on_session_ended(&params);
             async { Ok::<_, Infallible>(()) }
         })
 }
@@ -273,25 +343,47 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
 pub async fn serve(
     listener: TcpListener,
     client: Client,
+    routes: GraphRouter,
     buf: Arc<Buffer>,
     wake: Arc<Notify>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
+    let public_addr = listener.local_addr().ok();
+    let internal_listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("bind internal aclp listener: {e}"))?;
+    let internal_addr = internal_listener
+        .local_addr()
+        .map_err(|e| format!("internal aclp listener addr: {e}"))?;
+
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
         eprintln!("bfm-worker: aclp: {err}");
     });
-    if let Ok(addr) = listener.local_addr() {
+    if let Some(addr) = public_addr {
         opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));
     }
     let schema = context_schema()?;
     let hooks = Arc::new(Hooks {
         client,
+        routes,
         buf,
         sessions: Sessions::default(),
         wake,
     });
     let server = Server::new(callbacks(&hooks, &schema), opts).map_err(|e| format!("aclp: {e}"))?;
-    server.serve(listener, shutdown).await;
+    let (internal_stop, internal_rx) = oneshot::channel::<()>();
+    let internal_task = tokio::spawn(async move {
+        server
+            .serve(internal_listener, async {
+                let _ = internal_rx.await;
+            })
+            .await;
+    });
+
+    http_hooks::serve_front(listener, internal_addr, hooks, shutdown).await;
+
+    let _ = internal_stop.send(());
+    let _ = internal_task.await;
     Ok(())
 }
 

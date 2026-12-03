@@ -1,267 +1,316 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 
-use serde_json::Value;
+use aclp_hooks::{
+    ALL_HARNESSES, HarnessId, HarnessScope, HookEnv, HookRuntime, PlanOptions, Scope, ServerAuth,
+    ServerEntry, add_server, describe, find_server, install as apply_plan, plan,
+};
 
-pub const PKG: &str = "@superaligned/aclp@0.1.0";
 pub const SERVER: &str = "bfm";
-pub const EVENTS: [&str; 5] = [
+
+pub const EVENTS: [&str; 6] = [
     "session.started",
     "session.ended",
     "input.submitted",
     "tool.finished",
     "model.finished",
+    "context.compaction.requested",
 ];
 
-const NEED: &str = "ACLP hooks need Node.js 22+ and either the aclp CLI (npm i -g @superaligned/aclp) or npx on PATH";
-
-pub type Run<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
-
-fn on_path(name: &str, env: &BTreeMap<String, String>) -> Option<String> {
-    let exts: Vec<String> = if cfg!(windows) {
-        env.get("PATHEXT")
-            .map_or(".EXE;.CMD", String::as_str)
-            .split(';')
-            .map(|e| format!("{name}{}", e.to_ascii_lowercase()))
-            .collect()
-    } else {
-        vec![name.to_owned()]
-    };
-    std::env::split_paths(env.get("PATH")?)
-        .filter(|d| !d.as_os_str().is_empty())
-        .flat_map(|d| exts.iter().map(move |n| d.join(n)))
-        .find(|p: &PathBuf| p.is_file())
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-pub fn base(env: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
-    on_path("node", env).ok_or(NEED)?;
-    if let Some(bin) = on_path("aclp", env) {
-        return Ok(vec![bin]);
-    }
-    on_path("npx", env)
-        .map(|npx| vec![npx, "-y".to_owned(), PKG.to_owned()])
-        .ok_or_else(|| NEED.to_owned())
-}
-
-fn cmd(base: &[String], rest: &[&str]) -> Vec<String> {
-    base.iter()
-        .cloned()
-        .chain(rest.iter().map(|a| (*a).to_owned()))
-        .collect()
-}
+pub const REQUESTS: [&str; 1] = ["input.submitted"];
 
 #[must_use]
 pub fn url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/aclp")
 }
 
-fn hook_argv(base: &[String], harness: &str, dry: bool) -> Vec<String> {
-    cmd(
-        base,
-        &["install", harness, if dry { "--dry-run" } else { "--yes" }],
-    )
-}
-
-fn json_block(out: &str) -> Option<Value> {
-    let lines: Vec<&str> = out.lines().collect();
-    let start = lines
-        .iter()
-        .position(|l| l.starts_with('[') || l.starts_with('{'))?;
-    (start..lines.len()).rev().find_map(|end| {
-        let l = lines[end].trim_end();
-        (l.ends_with(']') || l.ends_with('}'))
-            .then(|| serde_json::from_str::<Value>(&lines[start..=end].join("\n")).ok())
-            .flatten()
+pub fn parse_harness(raw: &str) -> Result<HarnessId, String> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized == "copilot" {
+        return Ok(HarnessId::CopilotCli);
+    }
+    HarnessId::parse(&normalized).ok_or_else(|| {
+        let supported: Vec<&str> = ALL_HARNESSES.iter().map(|h| h.as_str()).collect();
+        format!(
+            "unknown harness {raw:?}: expected one of {}",
+            supported.join(", ")
+        )
     })
 }
 
-fn harnesses(row: &Value) -> Option<Vec<String>> {
-    match row.get("harnesses") {
-        Some(Value::String(s)) if s == "all" => None,
-        other => Some(
-            other
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ),
+fn superaligned_bin_name() -> &'static str {
+    if cfg!(windows) {
+        "superaligned.exe"
+    } else {
+        "superaligned"
     }
 }
 
-fn add_argv(
-    base: &[String],
-    listed: &str,
-    harness: &str,
-    url: &str,
-) -> Result<Option<Vec<String>>, String> {
-    let rows = json_block(listed).ok_or("aclp server list gave no JSON")?;
-    let cur = rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|r| r.get("name").and_then(Value::as_str) == Some(SERVER));
-    let scope = cur.map_or_else(|| Some(Vec::new()), harnesses);
-    let at_url = cur.and_then(|r| r.get("endpoint")).and_then(Value::as_str) == Some(url);
-    let covered = scope
-        .as_ref()
-        .is_none_or(|v| v.iter().any(|h| h == harness));
-    if at_url && covered {
-        return Ok(None);
-    }
-    let mut a = cmd(base, &["server", "add", SERVER, "--url", url]);
-    match scope {
-        None => a.push("--all".to_owned()),
-        Some(mut v) => {
-            if !v.iter().any(|h| h == harness) {
-                v.push(harness.to_owned());
-            }
-            a.extend(["--harness".to_owned(), v.join(",")]);
+#[must_use]
+pub fn resolve_superaligned_bin(current_exe: Option<&Path>) -> String {
+    if let Some(parent) = current_exe.and_then(Path::parent) {
+        let sibling = parent.join(superaligned_bin_name());
+        if sibling.is_file() {
+            return sibling.to_string_lossy().into_owned();
         }
     }
-    a.extend(["--events".to_owned(), EVENTS.join(",")]);
-    Ok(Some(a))
+    "superaligned".to_owned()
 }
 
-fn shown(argv: &[String]) -> String {
-    argv.join(" ")
+#[must_use]
+pub fn runtime_for(current_exe: Option<&Path>) -> HookRuntime {
+    HookRuntime::superaligned(resolve_superaligned_bin(current_exe))
+}
+
+fn merged_server_entry(
+    existing: Option<&ServerEntry>,
+    harness: HarnessId,
+    endpoint: String,
+) -> ServerEntry {
+    let harnesses = match existing.map(|s| &s.harnesses) {
+        Some(HarnessScope::All) => HarnessScope::All,
+        Some(HarnessScope::Only(list)) => {
+            let mut next = list.clone();
+            if !next.contains(&harness) {
+                next.push(harness);
+            }
+            HarnessScope::Only(next)
+        }
+        None => HarnessScope::Only(vec![harness]),
+    };
+    let mut events: Vec<String> = existing.map_or_else(Vec::new, |s| s.events.clone());
+    for ev in EVENTS {
+        if !events.iter().any(|e| e == ev) {
+            events.push(ev.to_owned());
+        }
+    }
+    let mut requests: Vec<String> = existing.map_or_else(Vec::new, |s| s.requests.clone());
+    for req in REQUESTS {
+        if !requests.iter().any(|r| r == req) {
+            requests.push(req.to_owned());
+        }
+    }
+    ServerEntry {
+        name: SERVER.to_owned(),
+        endpoint,
+        harnesses,
+        events,
+        requests,
+        auth: existing.map_or_else(ServerAuth::default, |s| s.auth.clone()),
+        on_error: existing.and_then(|s| s.on_error),
+    }
 }
 
 pub fn install(
-    run: Run,
-    base: &[String],
+    env: &HookEnv,
+    runtime: &HookRuntime,
     harness: &str,
     port: u16,
     dry: bool,
 ) -> Result<Vec<String>, String> {
-    let url = url(port);
+    let harness_id = parse_harness(harness)?;
+    let opts = PlanOptions {
+        scope: Scope::User,
+        runtime: runtime.clone(),
+    };
+    let hook_plan = plan(harness_id, env, &opts);
+    let endpoint = url(port);
+    let existing = find_server(env, SERVER).map_err(|e| format!("read aclp registry: {e}"))?;
+    let desired = merged_server_entry(existing.as_ref(), harness_id, endpoint.clone());
+
     if dry {
-        let mut out = vec![format!("run: {}", shown(&hook_argv(base, harness, false)))];
-        if let Ok(plan) = run(&hook_argv(base, harness, true)) {
-            out.extend(
-                plan.lines()
-                    .filter(|l| !l.trim().is_empty())
-                    .map(|l| format!("  {}", l.trim_end())),
-            );
+        let mut out = describe(&hook_plan);
+        if existing.as_ref() == Some(&desired) {
+            out.push(format!(
+                "bfm-worker is already registered for {} at {endpoint}",
+                harness_id.as_str()
+            ));
+        } else {
+            out.push(format!(
+                "register {SERVER} in {} for {} at {endpoint} (events: {}; requests: {})",
+                env.registry_path().display(),
+                harness_id.as_str(),
+                desired.events.join(","),
+                desired.requests.join(",")
+            ));
         }
-        out.push(format!(
-            "run: {}",
-            shown(&cmd(
-                base,
-                &[
-                    "server",
-                    "add",
-                    SERVER,
-                    "--url",
-                    &url,
-                    "--harness",
-                    harness,
-                    "--events",
-                    &EVENTS.join(",")
-                ]
-            ))
-        ));
         return Ok(out);
     }
-    run(&hook_argv(base, harness, false))?;
-    let mut out = vec![format!("aclp hook installed for {harness}")];
-    let listed = run(&cmd(base, &["server", "list", "--json"]))
-        .map_err(|e| format!("aclp server list failed: {e}"))?;
-    match add_argv(base, &listed, harness, &url)? {
-        None => out.push(format!(
-            "bfm-worker is already registered for {harness} at {url}"
-        )),
-        Some(add) => {
-            run(&add).map_err(|e| {
-                format!(
-                    "aclp server add failed: {e}\nregister it with: {}",
-                    shown(&add)
-                )
-            })?;
-            out.push(format!("registered bfm-worker for {harness} at {url}"));
-        }
+
+    apply_plan(&hook_plan)
+        .map_err(|e| format!("install aclp hooks for {}: {e}", harness_id.as_str()))?;
+    let mut out = vec![format!("aclp hook installed for {}", harness_id.as_str())];
+    if existing.as_ref() == Some(&desired) {
+        out.push(format!(
+            "bfm-worker is already registered for {} at {endpoint}",
+            harness_id.as_str()
+        ));
+    } else {
+        add_server(env, desired).map_err(|e| format!("register aclp server {SERVER}: {e}"))?;
+        out.push(format!(
+            "registered bfm-worker for {} at {endpoint}",
+            harness_id.as_str()
+        ));
     }
     Ok(out)
 }
 
-pub fn run_command(argv: &[String]) -> Result<String, String> {
-    let Some((cmd, args)) = argv.split_first() else {
-        return Err("empty command".to_owned());
-    };
-    let res = std::process::Command::new(cmd)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&res.stdout),
-        String::from_utf8_lossy(&res.stderr)
-    );
-    if res.status.success() {
-        Ok(text)
-    } else {
-        Err(format!("{} failed: {}", argv.join(" "), text.trim()))
-    }
+pub fn install_current(harness: &str, port: u16, dry: bool) -> Result<Vec<String>, String> {
+    let env = HookEnv::current();
+    let exe = std::env::current_exe().ok();
+    let runtime = runtime_for(exe.as_deref());
+    install(&env, &runtime, harness, port, dry)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::path::PathBuf;
+
+    use aclp_hooks::{load_registry, save_registry};
 
     use super::*;
 
-    #[test]
-    fn install_adds_the_worker_endpoint_for_the_harness() {
-        let base = vec!["aclp".to_owned()];
-        let calls = Mutex::new(Vec::<String>::new());
-        let run = |a: &[String]| -> Result<String, String> {
-            if let Ok(mut c) = calls.lock() {
-                c.push(a.join(" "));
-            }
-            Ok(if a.iter().any(|x| x == "list") {
-                "┌ aclp\n[]\n└ done".to_owned()
-            } else {
-                String::new()
-            })
-        };
-        let out = install(&run, &base, "codex", 8788, false).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            out[1],
-            "registered bfm-worker for codex at http://127.0.0.1:8788/aclp"
-        );
-        let calls = calls.lock().map(|c| c.clone()).unwrap_or_default();
-        assert_eq!(calls[0], "aclp install codex --yes");
-        assert_eq!(
-            calls[2],
-            "aclp server add bfm --url http://127.0.0.1:8788/aclp --harness codex --events session.started,session.ended,input.submitted,tool.finished,model.finished"
-        );
-        assert!(!EVENTS.contains(&"workspace.changed"));
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-install-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        dir
     }
 
     #[test]
-    fn an_existing_registration_is_extended_or_left_alone() {
-        let base = vec!["aclp".to_owned()];
-        let listed = r#"[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":[]}]"#;
-        let add = add_argv(&base, listed, "codex", "http://127.0.0.1:8788/aclp")
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(add.is_some_and(|a| a.join(" ").contains("--harness claude-code,codex")));
-        assert_eq!(
-            add_argv(&base, listed, "claude-code", "http://127.0.0.1:8788/aclp"),
-            Ok(None)
+    fn dry_run_plans_hooks_and_registry_without_writing_files() {
+        let dir = temp_dir("dry");
+        let env = HookEnv::with_paths(&dir, &dir);
+        let rt = HookRuntime::superaligned("superaligned");
+        let out = install(&env, &rt, "claude-code", 8788, true).unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.iter().any(|l| l.contains("settings.json")), "{out:?}");
+        assert!(
+            out.iter().any(|l| l.contains("http://127.0.0.1:8788/aclp")
+                && l.contains("context.compaction.requested")
+                && l.contains("requests: input.submitted")),
+            "{out:?}"
         );
-        let all = r#"[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":"all"}]"#;
+        assert!(!dir.join(".claude").join("settings.json").exists());
+        assert!(!env.registry_path().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_writes_native_superaligned_hooks_and_registers_server_with_compaction() {
+        let dir = temp_dir("real");
+        let env = HookEnv::with_paths(&dir, &dir);
+        let rt = HookRuntime::superaligned("/opt/bin/superaligned");
+        let out = install(&env, &rt, "claude-code", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(out[0], "aclp hook installed for claude-code");
         assert_eq!(
-            add_argv(&base, all, "codex", "http://127.0.0.1:8788/aclp"),
-            Ok(None)
+            out[1],
+            "registered bfm-worker for claude-code at http://127.0.0.1:9123/aclp"
         );
-        let moved = add_argv(&base, all, "codex", "http://127.0.0.1:9000/aclp")
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(moved.is_some_and(|a| a.contains(&"--all".to_owned())));
-        let run = |_: &[String]| -> Result<String, String> { Ok(String::new()) };
-        let dry = install(&run, &base, "codex", 8788, true).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(dry[0], "run: aclp install codex --yes");
+
+        let settings = std::fs::read_to_string(dir.join(".claude").join("settings.json"))
+            .unwrap_or_else(|e| panic!("read settings: {e}"));
+        assert!(settings.contains("/opt/bin/superaligned"), "{settings}");
+        assert!(
+            settings.contains("hook claude-code UserPromptSubmit"),
+            "{settings}"
+        );
+        assert!(
+            settings.contains("hook claude-code PreCompact"),
+            "{settings}"
+        );
+        assert!(!settings.contains("npx"), "{settings}");
+        assert!(!settings.contains("node"), "{settings}");
+
+        let reg = load_registry(&env).unwrap_or_else(|e| panic!("read registry: {e}"));
+        assert_eq!(reg.servers.len(), 1);
+        let bfm = &reg.servers[0];
+        assert_eq!(bfm.name, "bfm");
+        assert_eq!(bfm.endpoint, "http://127.0.0.1:9123/aclp");
+        assert_eq!(
+            bfm.harnesses,
+            HarnessScope::Only(vec![HarnessId::ClaudeCode])
+        );
+        assert_eq!(
+            bfm.events,
+            EVENTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
+        );
+        assert_eq!(bfm.requests, vec!["input.submitted".to_owned()]);
+        assert!(!bfm.events.iter().any(|e| e == "workspace.changed"));
+
+        let again =
+            install(&env, &rt, "claude-code", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            again[1],
+            "bfm-worker is already registered for claude-code at http://127.0.0.1:9123/aclp"
+        );
+
+        let second = install(&env, &rt, "codex", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            second[1],
+            "registered bfm-worker for codex at http://127.0.0.1:9123/aclp"
+        );
+        let reg = load_registry(&env).unwrap_or_else(|e| panic!("read registry: {e}"));
+        assert_eq!(
+            reg.servers[0].harnesses,
+            HarnessScope::Only(vec![HarnessId::ClaudeCode, HarnessId::Codex])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn existing_all_scope_is_preserved_and_missing_events_are_added() {
+        let dir = temp_dir("merge");
+        let env = HookEnv::with_paths(&dir, &dir);
+        let initial = aclp_hooks::Registry {
+            version: aclp_hooks::REGISTRY_VERSION,
+            servers: vec![ServerEntry {
+                name: SERVER.to_owned(),
+                endpoint: "http://127.0.0.1:8788/aclp".to_owned(),
+                harnesses: HarnessScope::All,
+                events: vec!["input.submitted".to_owned()],
+                requests: Vec::new(),
+                auth: ServerAuth::None,
+                on_error: None,
+            }],
+        };
+        save_registry(&env, &initial).unwrap_or_else(|e| panic!("save: {e}"));
+
+        let rt = HookRuntime::superaligned("superaligned");
+        let out = install(&env, &rt, "codex", 9000, false).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            out[1],
+            "registered bfm-worker for codex at http://127.0.0.1:9000/aclp"
+        );
+        let reg = load_registry(&env).unwrap_or_else(|e| panic!("read: {e}"));
+        assert_eq!(reg.servers[0].harnesses, HarnessScope::All);
+        assert_eq!(reg.servers[0].endpoint, "http://127.0.0.1:9000/aclp");
+        assert!(
+            reg.servers[0]
+                .events
+                .iter()
+                .any(|e| e == "context.compaction.requested")
+        );
+        assert_eq!(reg.servers[0].requests, vec!["input.submitted".to_owned()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_sibling_superaligned_binary_or_falls_back_to_path_name() {
+        let dir = temp_dir("bin");
+        let worker_exe = dir.join("bfm-worker");
+        assert_eq!(resolve_superaligned_bin(Some(&worker_exe)), "superaligned");
+        let sibling = dir.join(superaligned_bin_name());
+        std::fs::write(&sibling, b"").unwrap_or_else(|e| panic!("write bin: {e}"));
+        assert_eq!(
+            resolve_superaligned_bin(Some(&worker_exe)),
+            sibling.to_string_lossy()
+        );
+        assert_eq!(resolve_superaligned_bin(None), "superaligned");
+        assert!(parse_harness("unknown-agent").is_err());
+        assert_eq!(parse_harness("copilot"), Ok(HarnessId::CopilotCli));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

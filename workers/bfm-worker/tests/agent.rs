@@ -25,7 +25,7 @@ struct Mock {
     chats: Arc<Mutex<Vec<Value>>>,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
     list_params: Arc<Mutex<Vec<Value>>>,
-    applies: Arc<Mutex<Vec<Value>>>,
+    applies: Arc<Mutex<Vec<(String, Value)>>>,
     tools: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -73,9 +73,9 @@ async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Jso
     (status, Json(body))
 }
 
-async fn apply(State(m): State<Mock>, Path(_): Path<String>, Json(b): Json<Value>) -> Json<Value> {
+async fn apply(State(m): State<Mock>, Path(g): Path<String>, Json(b): Json<Value>) -> Json<Value> {
     if let Ok(mut a) = m.applies.lock() {
-        a.push(b);
+        a.push((g, b));
     }
     Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
 }
@@ -120,6 +120,8 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         server_url: url.to_owned(),
         token: None,
         provider,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
         graph_instructions: BTreeMap::from([(
             DEFAULT_GRAPH.to_owned(),
             "Track deploy targets.".to_owned(),
@@ -152,6 +154,7 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         content: content.to_owned(),
         at: "2026-11-30T10:00:00Z".to_owned(),
         workspace: Some("atlas".to_owned()),
+        workspace_path: None,
     }
 }
 
@@ -306,14 +309,61 @@ async fn passthrough_writes_each_turn_as_a_memory_through_apply() {
     assert!(lock(&m.calls).is_empty());
     let applies = lock(&m.applies);
     assert_eq!(applies.len(), 1);
-    let ops = &applies[0]["operations"];
+    assert_eq!(applies[0].0, "default");
+    let ops = &applies[0].1["operations"];
     assert_eq!(ops[0]["op"], "write");
     assert_eq!(ops[0]["content"], "We deploy on Fridays.");
     assert_eq!(ops[0]["session_key"], "s1");
     assert_eq!(ops[0]["workspace"], "atlas");
     assert_eq!(ops[0]["condition"], "if_absent_by_hash");
     assert_eq!(ops[1]["content"], "Noted.");
-    assert_eq!(applies[0]["idempotency_key"], "worker:default:s1:t1:t2");
+    assert_eq!(applies[0].1["idempotency_key"], "worker:default:s1:t1:t2");
+}
+
+#[tokio::test]
+async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let dir = tmp();
+    let mut config = cfg(&url, InferenceProvider::Passthrough, dir.clone());
+    config.default_graph = "personal".to_owned();
+    config.workspace_graphs = BTreeMap::from([
+        ("/Users/alice/work".to_owned(), "work".to_owned()),
+        ("acme".to_owned(), "acme".to_owned()),
+    ]);
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    buf.push(
+        "s-work",
+        Turn {
+            id: "t1".to_owned(),
+            role: "user".to_owned(),
+            content: "Deploy billing".to_owned(),
+            at: "2026-11-30T10:00:00Z".to_owned(),
+            workspace: Some("billing".to_owned()),
+            workspace_path: Some("/Users/alice/work/billing".to_owned()),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    buf.push(
+        "s-acme",
+        Turn {
+            id: "t2".to_owned(),
+            role: "user".to_owned(),
+            content: "Ship acme".to_owned(),
+            at: "2026-11-30T10:00:01Z".to_owned(),
+            workspace: Some("acme".to_owned()),
+            workspace_path: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let w = Worker::new(&config).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    flush(&w, &buf, Duration::from_millis(1)).await;
+
+    let applies = lock(&m.applies);
+    let graphs: Vec<&str> = applies.iter().map(|(g, _)| g.as_str()).collect();
+    assert_eq!(graphs, vec!["acme", "work"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

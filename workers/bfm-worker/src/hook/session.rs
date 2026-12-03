@@ -15,11 +15,12 @@ const FILLER: [&str; 36] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Workspace {
     pub name: String,
+    pub path: Option<String>,
     pub branch: Option<String>,
 }
 
 fn base(path: &str) -> Option<&str> {
-    path.rsplit('/').find(|part| !part.is_empty())
+    path.rsplit(['/', '\\']).find(|part| !part.is_empty())
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -29,28 +30,112 @@ fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+fn uri_to_path(uri: &str) -> Option<String> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if parsed.scheme() == "file" {
+            if let Ok(path) = parsed.to_file_path() {
+                return Some(path.to_string_lossy().into_owned());
+            }
+            let raw_path = parsed.path();
+            if !raw_path.is_empty() {
+                return Some(raw_path.to_owned());
+            }
+        }
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
 impl Workspace {
     #[must_use]
     pub(super) fn from_structured(v: &Value) -> Option<Self> {
-        let name = field(v, "repo").or_else(|| field(v, "cwd").and_then(base))?;
+        let path = field(v, "cwd")
+            .or_else(|| field(v, "root"))
+            .map(str::to_owned);
+        let name = field(v, "repo").or_else(|| path.as_deref().and_then(base))?;
 
         Some(Self {
             name: name.to_owned(),
+            path,
             branch: field(v, "branch").map(str::to_owned),
         })
     }
 
     #[must_use]
     pub(super) fn from_ref(uri: &str, name: Option<&str>) -> Option<Self> {
+        let path = uri_to_path(uri);
         let name = name
             .map(str::trim)
             .filter(|n| !n.is_empty())
+            .or_else(|| path.as_deref().and_then(base))
             .or_else(|| base(uri))?;
 
         Some(Self {
             name: name.to_owned(),
+            path,
             branch: None,
         })
+    }
+
+    #[must_use]
+    pub(super) fn from_hook_payload(v: &Value) -> Option<Self> {
+        if let Some(ws) = Self::from_structured(v) {
+            return Some(ws);
+        }
+        let branch = field(v, "branch").map(str::to_owned);
+        if let Some(root) = v
+            .get("workspace_roots")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.iter().find_map(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let name = field(v, "repo").or_else(|| base(root))?;
+            return Some(Self {
+                name: name.to_owned(),
+                path: Some(root.to_owned()),
+                branch,
+            });
+        }
+        if let Some(dir) = field(v, "project_dir").or_else(|| field(v, "projectDir")) {
+            let name = field(v, "repo").or_else(|| base(dir))?;
+            return Some(Self {
+                name: name.to_owned(),
+                path: Some(dir.to_owned()),
+                branch,
+            });
+        }
+        if let Some(raw_ws) = v.get("workspace") {
+            if let Some(s) = raw_ws.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let is_path = s.contains('/') || s.contains('\\');
+                let name = if is_path { base(s)? } else { s };
+                return Some(Self {
+                    name: name.to_owned(),
+                    path: is_path.then(|| s.to_owned()),
+                    branch,
+                });
+            }
+            if raw_ws.is_object() {
+                if let Some(ws) = Self::from_structured(raw_ws) {
+                    return Some(ws);
+                }
+                if let Some(uri) = field(raw_ws, "uri").or_else(|| field(raw_ws, "path")) {
+                    return Self::from_ref(uri, field(raw_ws, "name"));
+                }
+                if let Some(name) = field(raw_ws, "name") {
+                    return Some(Self {
+                        name: name.to_owned(),
+                        path: None,
+                        branch,
+                    });
+                }
+            }
+        }
+        None
     }
 }
 
@@ -96,6 +181,17 @@ impl Sessions {
             .workspace
             .as_ref()
             .map(|w| w.name.clone())
+    }
+
+    pub(super) fn workspace_path(&self, id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)?
+            .workspace
+            .as_ref()?
+            .path
+            .clone()
     }
 
     pub(super) fn end(&self, id: &str) {
@@ -162,6 +258,7 @@ mod tests {
             Workspace::from_structured(&full),
             Some(Workspace {
                 name: "atlas".to_owned(),
+                path: Some("/w/atlas/crates".to_owned()),
                 branch: Some("main".to_owned())
             })
         );
@@ -169,13 +266,43 @@ mod tests {
         let bare = json!({"cwd": "/tmp/scratch/", "date": "2026-11-10"});
 
         assert_eq!(
-            Workspace::from_structured(&bare).map(|w| w.name),
-            Some("scratch".to_owned())
+            Workspace::from_structured(&bare),
+            Some(Workspace {
+                name: "scratch".to_owned(),
+                path: Some("/tmp/scratch/".to_owned()),
+                branch: None,
+            })
         );
         assert_eq!(Workspace::from_structured(&json!({})), None);
         assert_eq!(
-            Workspace::from_ref("file:///w/atlas", None).map(|w| w.name),
-            Some("atlas".to_owned())
+            Workspace::from_ref("file:///w/atlas", None),
+            Some(Workspace {
+                name: "atlas".to_owned(),
+                path: Some("/w/atlas".to_owned()),
+                branch: None,
+            })
+        );
+    }
+
+    #[test]
+    fn hook_payload_extracts_cwd_roots_and_workspace_objects() {
+        let cursor = json!({"workspace_roots": ["/Users/alice/work/atlas"]});
+        assert_eq!(
+            Workspace::from_hook_payload(&cursor),
+            Some(Workspace {
+                name: "atlas".to_owned(),
+                path: Some("/Users/alice/work/atlas".to_owned()),
+                branch: None,
+            })
+        );
+        let named = json!({"workspace": "acme"});
+        assert_eq!(
+            Workspace::from_hook_payload(&named),
+            Some(Workspace {
+                name: "acme".to_owned(),
+                path: None,
+                branch: None,
+            })
         );
     }
 
@@ -187,6 +314,7 @@ mod tests {
             sessions.query("s", "fix the flaky stem test", None),
             "fix the flaky stem test\natlas"
         );
+        assert_eq!(sessions.workspace_path("s").as_deref(), Some("/w/atlas"));
         sessions.end("s");
         assert_eq!(
             sessions.query("s", "fix the flaky stem test", None),

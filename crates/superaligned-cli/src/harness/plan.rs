@@ -1,9 +1,10 @@
 use std::fmt;
+use std::path::Path;
 
 use bfm_engine::core::compat::{Env, env_value};
 use serde_json::Value;
 
-pub const HARNESS_IDS: [&str; 8] = [
+pub const HARNESS_IDS: [&str; 20] = [
     "claude-code",
     "openclaw",
     "codex",
@@ -12,6 +13,18 @@ pub const HARNESS_IDS: [&str; 8] = [
     "gemini-cli",
     "plasma",
     "antigravity",
+    "droid",
+    "goose",
+    "cline-cli",
+    "roo-code",
+    "windsurf",
+    "zed",
+    "copilot-cli",
+    "openhands",
+    "moltis",
+    "continue",
+    "zeroclaw",
+    "picoclaw",
 ];
 
 #[must_use]
@@ -21,13 +34,19 @@ pub fn is_harness_id(raw: &str) -> bool {
 
 #[must_use]
 pub fn is_toml_harness(harness: &str) -> bool {
-    matches!(harness, "codex" | "plasma")
+    matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw")
+}
+
+#[must_use]
+pub fn is_yaml_harness(harness: &str) -> bool {
+    matches!(harness, "goose")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merge {
     Json(&'static [&'static str]),
     Toml(&'static [&'static str]),
+    Yaml(&'static [&'static str]),
 }
 
 impl Merge {
@@ -36,6 +55,7 @@ impl Merge {
         match self {
             Merge::Json(_) => "json-merge-mcp",
             Merge::Toml(_) => "toml-merge-mcp",
+            Merge::Yaml(_) => "yaml-merge-mcp",
         }
     }
 }
@@ -78,26 +98,52 @@ fn err<T>(msg: String) -> Result<T, InstallError> {
     Err(InstallError(msg))
 }
 
-#[must_use]
-pub fn is_absolute(p: &str) -> bool {
-    p.starts_with('/')
+fn is_windows_drive_abs(p: &str) -> bool {
+    let bytes = p.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+fn is_windows_unc(p: &str) -> bool {
+    p.starts_with(r"\\")
+}
+
+fn split_unc_root(p: &str) -> Option<(String, &str)> {
+    let rest = p.strip_prefix(r"\\")?;
+    let sep_pos = rest.find(['\\', '/']);
+    let (server, after_server) = match sep_pos {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (rest, ""),
+    };
+    if server.is_empty() {
+        return None;
+    }
+    let after_server = after_server.trim_start_matches(['\\', '/']);
+    if after_server.is_empty() {
+        return Some((format!(r"\\{server}"), ""));
+    }
+    let share_pos = after_server.find(['\\', '/']);
+    let (share, tail) = match share_pos {
+        Some(i) => (&after_server[..i], &after_server[i + 1..]),
+        None => (after_server, ""),
+    };
+    if share.is_empty() {
+        Some((format!(r"\\{server}"), ""))
+    } else {
+        Some((format!(r"\\{server}\{share}"), tail))
+    }
 }
 
 #[must_use]
-pub fn path_join(parts: &[&str]) -> String {
-    let joined = parts
-        .iter()
-        .filter(|p| !p.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join("/");
-    if joined.is_empty() {
-        return ".".to_owned();
-    }
-    let abs = joined.starts_with('/');
-    let trailing = joined.ends_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for seg in joined.split('/') {
+pub fn is_absolute(p: &str) -> bool {
+    Path::new(p).is_absolute() || p.starts_with('/') || is_windows_drive_abs(p) || is_windows_unc(p)
+}
+
+fn normalize_segments<'a>(segments: impl Iterator<Item = &'a str>, abs: bool) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = Vec::new();
+    for seg in segments {
         match seg {
             "" | "." => {}
             ".." => {
@@ -110,19 +156,117 @@ pub fn path_join(parts: &[&str]) -> String {
             s => out.push(s),
         }
     }
-    let mut res = out.join("/");
+    out
+}
+
+#[must_use]
+pub fn path_join(parts: &[&str]) -> String {
+    let non_empty: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    let Some((&first, rest)) = non_empty.split_first() else {
+        return ".".to_owned();
+    };
+    let trailing = non_empty
+        .last()
+        .is_some_and(|p| p.ends_with('/') || p.ends_with('\\'));
+
+    if is_windows_unc(first) {
+        let (root, first_tail) = split_unc_root(first).unwrap_or_else(|| (r"\\".to_owned(), ""));
+        let segs = std::iter::once(first_tail)
+            .chain(rest.iter().copied())
+            .flat_map(|p| p.split(['/', '\\']));
+        let out = normalize_segments(segs, true);
+        if out.is_empty() {
+            return root;
+        }
+        let mut res = format!(r"{root}\{}", out.join(r"\"));
+        if trailing && !res.ends_with('\\') {
+            res.push('\\');
+        }
+        return res;
+    }
+
+    if is_windows_drive_abs(first) {
+        let drive = &first[..2];
+        let sep = if first.as_bytes()[2] == b'\\' {
+            '\\'
+        } else {
+            '/'
+        };
+        let sep_str = if sep == '\\' { r"\" } else { "/" };
+        let segs = std::iter::once(&first[3..])
+            .chain(rest.iter().copied())
+            .flat_map(|p| p.split(['/', '\\']));
+        let out = normalize_segments(segs, true);
+        let mut res = format!("{drive}{sep}{}", out.join(sep_str));
+        if trailing && !out.is_empty() && !res.ends_with(sep) {
+            res.push(sep);
+        }
+        return res;
+    }
+
+    let abs = first.starts_with('/');
+    let sep = if !abs && non_empty.iter().any(|p| p.contains('\\')) {
+        '\\'
+    } else {
+        '/'
+    };
+    let sep_str = if sep == '\\' { r"\" } else { "/" };
+    let segs = non_empty.iter().flat_map(|p| p.split(['/', '\\']));
+    let out = normalize_segments(segs, abs);
+    let mut res = out.join(sep_str);
     if res.is_empty() && !abs {
         res = ".".to_owned();
     }
     if trailing && !res.is_empty() && res != "." {
-        res.push('/');
+        res.push(sep);
     }
     if abs { format!("/{res}") } else { res }
 }
 
 #[must_use]
 pub fn path_dirname(p: &str) -> String {
-    let trimmed = p.trim_end_matches('/');
+    if is_windows_unc(p) {
+        let Some((root, tail)) = split_unc_root(p) else {
+            return r"\\".to_owned();
+        };
+        let trimmed = tail.trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            return root;
+        }
+        return match trimmed.rfind(['\\', '/']) {
+            None => root,
+            Some(i) => {
+                let d = trimmed[..i].trim_end_matches(['\\', '/']);
+                if d.is_empty() {
+                    root
+                } else {
+                    format!(r"{root}\{d}")
+                }
+            }
+        };
+    }
+
+    if is_windows_drive_abs(p) {
+        let drive = &p[..2];
+        let sep = p.as_bytes()[2] as char;
+        let trimmed = p[3..].trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            return format!("{drive}{sep}");
+        }
+        return match trimmed.rfind(['\\', '/']) {
+            None => format!("{drive}{sep}"),
+            Some(i) => {
+                let d = trimmed[..i].trim_end_matches(['\\', '/']);
+                if d.is_empty() {
+                    format!("{drive}{sep}")
+                } else {
+                    format!("{drive}{sep}{d}")
+                }
+            }
+        };
+    }
+
+    let trimmed = p.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() {
         return if p.starts_with('/') {
             "/".to_owned()
@@ -130,10 +274,10 @@ pub fn path_dirname(p: &str) -> String {
             ".".to_owned()
         };
     }
-    match trimmed.rfind('/') {
+    match trimmed.rfind(['/', '\\']) {
         None => ".".to_owned(),
         Some(i) => {
-            let d = trimmed[..i].trim_end_matches('/');
+            let d = trimmed[..i].trim_end_matches(['/', '\\']);
             if d.is_empty() {
                 "/".to_owned()
             } else {
@@ -222,7 +366,10 @@ pub fn mcp_key(harness: &str) -> &'static [&'static str] {
     match harness {
         "codex" => &["mcp_servers"],
         "plasma" => &["mcp"],
-        "opencode" | "openclaw" => &["mcp", "servers"],
+        "opencode" | "openclaw" | "moltis" | "zeroclaw" => &["mcp", "servers"],
+        "zed" => &["context_servers"],
+        "goose" => &["extensions"],
+        "picoclaw" => &["tools", "mcp", "servers"],
         _ => &["mcpServers"],
     }
 }
@@ -234,11 +381,20 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
         .filter(|t| !t.is_empty())
         .map(|t| obj(vec![("Authorization", s(&format!("Bearer {t}")))]));
     let mut entries = match harness {
-        "claude-code" => vec![("type", s("http")), ("url", s(mcp_url))],
+        "claude-code" | "droid" | "copilot-cli" => vec![("type", s("http")), ("url", s(mcp_url))],
         "opencode" => vec![("type", s("remote")), ("url", s(mcp_url))],
         "openclaw" => vec![("transport", s("streamable-http")), ("url", s(mcp_url))],
         "gemini-cli" => vec![("httpUrl", s(mcp_url))],
         "antigravity" => vec![("disabled", Value::Bool(false)), ("serverUrl", s(mcp_url))],
+        "windsurf" => vec![("serverUrl", s(mcp_url))],
+        "cline-cli" => vec![("type", s("streamableHttp")), ("url", s(mcp_url))],
+        "roo-code" | "continue" => vec![("type", s("streamable-http")), ("url", s(mcp_url))],
+        "goose" => vec![
+            ("enabled", Value::Bool(true)),
+            ("name", s(MCP_NAME)),
+            ("type", s("streamable_http")),
+            ("uri", s(mcp_url)),
+        ],
         _ => vec![("url", s(mcp_url))],
     };
     if let Some(headers) = auth {
@@ -262,12 +418,23 @@ pub fn mcp_snippet(url: &str) -> String {
     serde_json::to_string_pretty(&doc).unwrap_or_default()
 }
 
+fn xdg_config_home(home: &str, env: &Env) -> String {
+    env_value(env, "XDG_CONFIG_HOME")
+        .filter(|v| is_absolute(v))
+        .unwrap_or_else(|| path_join(&[home, ".config"]))
+}
+
 #[must_use]
 pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
     match harness {
         "openclaw" => path_join(&[home, ".openclaw", "openclaw.json"]),
         "cursor" => path_join(&[home, ".cursor", "mcp.json"]),
-        "gemini-cli" => path_join(&[home, ".gemini", "settings.json"]),
+        "gemini-cli" => {
+            let gemini_home = env_value(env, "GEMINI_CLI_HOME")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[home, ".gemini"]));
+            path_join(&[&gemini_home, "settings.json"])
+        }
         "plasma" => path_join(&[home, ".plasma", "config.toml"]),
         "antigravity" => path_join(&[home, ".gemini", "config", "mcp_config.json"]),
         "codex" => {
@@ -275,12 +442,30 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
                 env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
             path_join(&[&codex_home, "config.toml"])
         }
-        "opencode" => {
-            let xdg = env_value(env, "XDG_CONFIG_HOME")
+        "opencode" => path_join(&[&xdg_config_home(home, env), "opencode", "opencode.json"]),
+        "droid" => path_join(&[home, ".factory", "mcp.json"]),
+        "goose" => path_join(&[&xdg_config_home(home, env), "goose", "config.yaml"]),
+        "cline-cli" => path_join(&[
+            home,
+            ".cline",
+            "data",
+            "settings",
+            "cline_mcp_settings.json",
+        ]),
+        "roo-code" => path_join(&[home, ".roo", "mcp.json"]),
+        "windsurf" => path_join(&[home, ".codeium", "windsurf", "mcp_config.json"]),
+        "zed" => path_join(&[&xdg_config_home(home, env), "zed", "settings.json"]),
+        "copilot-cli" => {
+            let copilot_home = env_value(env, "COPILOT_HOME")
                 .filter(|v| is_absolute(v))
-                .unwrap_or_else(|| path_join(&[home, ".config"]));
-            path_join(&[&xdg, "opencode", "opencode.json"])
+                .unwrap_or_else(|| path_join(&[home, ".copilot"]));
+            path_join(&[&copilot_home, "mcp-config.json"])
         }
+        "openhands" => path_join(&[home, ".openhands", "mcp.json"]),
+        "moltis" => path_join(&[&xdg_config_home(home, env), "moltis", "moltis.toml"]),
+        "continue" => path_join(&[home, ".continue", "config.json"]),
+        "zeroclaw" => path_join(&[home, ".zeroclaw", "config.toml"]),
+        "picoclaw" => path_join(&[home, ".picoclaw", "config.json"]),
         _ => path_join(&[home, ".claude.json"]),
     }
 }
@@ -318,20 +503,22 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
         notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: superaligned doctor and /mcp".into());
     }
     let key = mcp_key(&opts.harness);
-    let doc = nest(
-        key,
-        obj(vec![(
-            MCP_NAME,
-            mcp_entry(&opts.harness, &mcp_url, header_token),
-        )]),
-    );
-    let (contents, merge) = if is_toml_harness(&opts.harness) {
+    let entry = mcp_entry(&opts.harness, &mcp_url, header_token);
+    let (contents, merge) = if is_yaml_harness(&opts.harness) {
         (
-            bfm_engine::core::toml_json::to_string(&doc),
-            Merge::Toml(key),
+            super::yaml::render_yaml_doc(key[0], MCP_NAME, &entry),
+            Merge::Yaml(key),
         )
     } else {
-        (pretty(&doc), Merge::Json(key))
+        let doc = nest(key, obj(vec![(MCP_NAME, entry)]));
+        if is_toml_harness(&opts.harness) {
+            (
+                bfm_engine::core::toml_json::to_string(&doc),
+                Merge::Toml(key),
+            )
+        } else {
+            (pretty(&doc), Merge::Json(key))
+        }
     };
     Ok(InstallPlan {
         harness: opts.harness.clone(),
@@ -508,6 +695,167 @@ mod tests {
         assert_eq!(
             parsed,
             serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}})
+        );
+    }
+
+    #[test]
+    fn windows_drive_and_unc_paths_are_absolute_joined_and_dirname_safe() {
+        assert!(is_absolute("/home/alice"));
+        assert!(is_absolute(r"C:\Users\alice"));
+        assert!(is_absolute("C:/Users/alice"));
+        assert!(is_absolute(r"\\server\share\alice"));
+        assert!(is_absolute(r"\\server\share"));
+        assert!(!is_absolute("C:relative"));
+        assert!(!is_absolute("relative/path"));
+        assert!(!is_absolute(""));
+
+        assert_eq!(
+            path_join(&[r"C:\Users\alice", ".cursor", "mcp.json"]),
+            r"C:\Users\alice\.cursor\mcp.json"
+        );
+        assert_eq!(
+            path_join(&["C:/Users/alice", ".cursor", "mcp.json"]),
+            "C:/Users/alice/.cursor/mcp.json"
+        );
+        assert_eq!(
+            path_join(&[r"C:\Users\alice\", "..", "bob", ".claude.json"]),
+            r"C:\Users\bob\.claude.json"
+        );
+        assert_eq!(path_join(&[r"C:\", ".."]), r"C:\");
+        assert_eq!(
+            path_join(&[r"\\server\share\alice", ".cursor", "mcp.json"]),
+            r"\\server\share\alice\.cursor\mcp.json"
+        );
+        assert_eq!(
+            path_join(&[r"\\server\share", "..", "x"]),
+            r"\\server\share\x"
+        );
+
+        assert_eq!(
+            path_dirname(r"C:\Users\alice\.cursor\mcp.json"),
+            r"C:\Users\alice\.cursor"
+        );
+        assert_eq!(path_dirname("C:/Users/alice/mcp.json"), "C:/Users/alice");
+        assert_eq!(path_dirname(r"C:\mcp.json"), r"C:\");
+        assert_eq!(path_dirname(r"C:\"), r"C:\");
+        assert_eq!(
+            path_dirname(r"\\server\share\alice\mcp.json"),
+            r"\\server\share\alice"
+        );
+        assert_eq!(path_dirname(r"\\server\share\mcp.json"), r"\\server\share");
+        assert_eq!(path_dirname(r"\\server\share"), r"\\server\share");
+
+        let win_plan = plan_for(&InstallOpts {
+            harness: "cursor".to_owned(),
+            url: "http://127.0.0.1:8787".to_owned(),
+            token: None,
+            home: r"C:\Users\alice".to_owned(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(win_plan.targets[0].path, r"C:\Users\alice\.cursor\mcp.json");
+
+        let unc_plan = plan_for(&InstallOpts {
+            harness: "claude-code".to_owned(),
+            url: "http://127.0.0.1:8787".to_owned(),
+            token: None,
+            home: r"\\fileserver\profiles\alice".to_owned(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            unc_plan.targets[0].path,
+            r"\\fileserver\profiles\alice\.claude.json"
+        );
+    }
+
+    #[test]
+    fn all_20_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
+        assert_eq!(HARNESS_IDS.len(), 20);
+        for (h, path, merge) in [
+            (
+                "droid",
+                "/home/test/.factory/mcp.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "goose",
+                "/home/test/.config/goose/config.yaml",
+                Merge::Yaml(&["extensions"]),
+            ),
+            (
+                "cline-cli",
+                "/home/test/.cline/data/settings/cline_mcp_settings.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "roo-code",
+                "/home/test/.roo/mcp.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "windsurf",
+                "/home/test/.codeium/windsurf/mcp_config.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "zed",
+                "/home/test/.config/zed/settings.json",
+                Merge::Json(&["context_servers"]),
+            ),
+            (
+                "copilot-cli",
+                "/home/test/.copilot/mcp-config.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "openhands",
+                "/home/test/.openhands/mcp.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "moltis",
+                "/home/test/.config/moltis/moltis.toml",
+                Merge::Toml(&["mcp", "servers"]),
+            ),
+            (
+                "continue",
+                "/home/test/.continue/config.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "zeroclaw",
+                "/home/test/.zeroclaw/config.toml",
+                Merge::Toml(&["mcp", "servers"]),
+            ),
+            (
+                "picoclaw",
+                "/home/test/.picoclaw/config.json",
+                Merge::Json(&["tools", "mcp", "servers"]),
+            ),
+        ] {
+            let plan = plan_of(h);
+            assert_eq!(plan.targets.len(), 1, "{h}");
+            assert_eq!(plan.targets[0].path, path, "{h}");
+            assert_eq!(plan.targets[0].merge, merge, "{h}");
+        }
+
+        let goose = plan_of_with_token("goose", Some("tok_g"));
+        assert!(goose.targets[0].contents.contains("type: streamable_http"));
+        assert!(
+            goose.targets[0]
+                .contents
+                .contains("uri: \"http://127.0.0.1:8787/mcp\"")
+        );
+        assert!(
+            goose.targets[0]
+                .contents
+                .contains("Authorization: \"Bearer tok_g\"")
+        );
+
+        let pico: Value =
+            serde_json::from_str(&plan_of("picoclaw").targets[0].contents).unwrap_or_default();
+        assert_eq!(
+            pico["tools"]["mcp"]["servers"]["superaligned"]["url"],
+            "http://127.0.0.1:8787/mcp"
         );
     }
 }

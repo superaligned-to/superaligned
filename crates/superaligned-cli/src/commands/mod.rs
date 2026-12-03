@@ -1,4 +1,5 @@
 pub mod doctor;
+pub mod hook;
 pub mod init;
 pub mod init_wizard;
 pub mod install;

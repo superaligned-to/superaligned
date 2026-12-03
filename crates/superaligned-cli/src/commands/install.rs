@@ -1,13 +1,19 @@
 use std::path::{Path, PathBuf};
 
+use aclp_hooks::HarnessId;
 use bfm_engine::core::compat::env_value;
 use bfm_engine::service::config::Config;
 
-use crate::args::{has, last_of, parse_long};
+use crate::args::{has, last_of, parse_long, strs};
+use crate::commands::hook::hook_env_from_sys;
+use crate::harness::aclp::{
+    DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_supported_harness,
+    preview_connect, resolve_aclp_url, validate_server_name,
+};
 use crate::harness::detect::{detect_harness, path_with};
 use crate::harness::install::apply;
 use crate::harness::plan::{
-    HARNESS_IDS, InstallOpts, is_harness_id, mcp_endpoint_url, plan_for_env,
+    InstallOpts, InstallPlan, is_harness_id, mcp_endpoint_url, plan_for_env,
 };
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -15,17 +21,17 @@ use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
 pub fn install_usage() -> Vec<String> {
-    vec![
-        format!(
-            "usage: superaligned connect <{}|--all> [options]",
-            HARNESS_IDS.join("|")
-        ),
-        String::new(),
-        "  --all                 connect every detected agent harness".to_owned(),
-        "  --url <url>           server base URL".to_owned(),
-        "  --dry-run             preview changes without writing files".to_owned(),
-        "  --config <path>       config file path".to_owned(),
-    ]
+    strs(&[
+        "usage: superaligned connect <harness|--all> [options]",
+        "",
+        "  --all                 connect every detected agent harness",
+        "  --url <url>           server base URL",
+        "  --mcp-only            configure MCP only and skip ACLP hooks",
+        "  --aclp-url <url>      ACLP worker endpoint URL",
+        "  --server-name <name>  ACLP server registry name (default: bfm)",
+        "  --dry-run             preview changes without writing files",
+        "  --config <path>       config file path",
+    ])
 }
 
 pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
@@ -50,10 +56,10 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             Err(e) => fail(vec![e]),
         };
     }
-    if !is_harness_id(first) {
+    if !is_supported_harness(first) {
         let mut e = vec![format!(
             "unknown harness: {first} (expected one of {}, or --all)",
-            HARNESS_IDS.join(", ")
+            all_connectable_harnesses().join(", ")
         )];
         e.extend(install_usage());
         return fail(e);
@@ -67,6 +73,9 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
 struct ConnectArgs {
     server: Option<String>,
     token: Option<String>,
+    aclp_url: String,
+    server_name: String,
+    mcp_only: bool,
     dry: bool,
 }
 
@@ -75,7 +84,11 @@ fn resolve_connect_args(
     rest: &[String],
     sys: &Sys,
 ) -> Result<ConnectArgs, String> {
-    let parsed = parse_long(rest, &["--url"], &["--dry-run"])?;
+    let parsed = parse_long(
+        rest,
+        &["--url", "--aclp-url", "--server-name"],
+        &["--dry-run", "--mcp-only"],
+    )?;
     let env_settings = read_settings(&sys.env);
     let url = last_of(&parsed, "--url")
         .map(str::to_owned)
@@ -85,10 +98,18 @@ fn resolve_connect_args(
         Some(u) => Some(normalize_server_url(&u)?),
         None => None,
     };
+    let aclp_url = resolve_aclp_url(last_of(&parsed, "--aclp-url"), &sys.home)?;
+    let server_name = validate_server_name(
+        last_of(&parsed, "--server-name").unwrap_or(DEFAULT_ACLP_SERVER_NAME),
+    )?;
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
+    let mcp_only = parsed.iter().any(|(k, _)| k == "--mcp-only");
     Ok(ConnectArgs {
         server,
         token: env_settings.token,
+        aclp_url,
+        server_name,
+        mcp_only,
         dry,
     })
 }
@@ -111,6 +132,89 @@ fn install_all(cfg: Option<&Config>, rest: &[String], sys: &Sys) -> Result<Comma
     install_all_with(cfg, rest, sys, &apps, &path)
 }
 
+fn detect_connectable(
+    sys: &Sys,
+    apps: &[PathBuf],
+    path: &str,
+    mcp_only: bool,
+) -> Vec<&'static str> {
+    let hook_env = hook_env_from_sys(sys);
+    let aclp_found = if mcp_only {
+        Vec::new()
+    } else {
+        aclp_hooks::detect_all(&hook_env)
+    };
+    all_connectable_harnesses()
+        .into_iter()
+        .filter(|&id| {
+            let mcp_ok = is_harness_id(id) && detect_harness(id, apps, path, false).found;
+            if mcp_only {
+                return mcp_ok;
+            }
+            let aclp_ok = HarnessId::parse(id).is_some_and(|hid| aclp_found.contains(&hid));
+            mcp_ok || aclp_ok
+        })
+        .collect()
+}
+
+fn push_unique_notes(dst: &mut Vec<String>, src: &[String]) {
+    for note in src {
+        if !dst.contains(note) {
+            dst.push(note.clone());
+        }
+    }
+}
+
+fn connect_one(
+    harness: &str,
+    mcp_plan: Option<&InstallPlan>,
+    args: &ConnectArgs,
+    sys: &Sys,
+    out: &mut Vec<String>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let verb = if args.dry {
+        "would connect"
+    } else {
+        "connected"
+    };
+    out.push(format!("{verb} {harness} to Superaligned:"));
+
+    if let Some(plan) = mcp_plan {
+        if args.dry {
+            for t in &plan.targets {
+                out.push(format!("  {} ({:o}, {})", t.path, t.mode, t.merge.as_str()));
+            }
+            push_unique_notes(notes, &plan.notes);
+        } else {
+            let res = apply(plan).map_err(|e| e.0)?;
+            for p in &res.written {
+                out.push(format!("  {p}"));
+            }
+            push_unique_notes(notes, &res.notes);
+        }
+    }
+
+    if !args.mcp_only
+        && let Some(hid) = HarnessId::parse(harness)
+    {
+        if args.dry {
+            let (lines, hook_notes) = preview_connect(hid, &args.server_name, &args.aclp_url, sys);
+            for line in lines {
+                out.push(format!("  {line}"));
+            }
+            push_unique_notes(notes, &hook_notes);
+        } else {
+            let (lines, hook_notes) = apply_connect(hid, &args.server_name, &args.aclp_url, sys)?;
+            for line in lines {
+                out.push(format!("  {line}"));
+            }
+            push_unique_notes(notes, &hook_notes);
+        }
+    }
+    Ok(())
+}
+
 fn install_all_with(
     cfg: Option<&Config>,
     rest: &[String],
@@ -119,11 +223,7 @@ fn install_all_with(
     path: &str,
 ) -> Result<CommandResult, String> {
     let args = resolve_connect_args(cfg, rest, sys)?;
-    let detected: Vec<&'static str> = HARNESS_IDS
-        .iter()
-        .copied()
-        .filter(|&id| detect_harness(id, apps, path, false).found)
-        .collect();
+    let detected = detect_connectable(sys, apps, path, args.mcp_only);
     if detected.is_empty() {
         let mcp_url = args
             .server
@@ -135,55 +235,63 @@ fn install_all_with(
             format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
         ]));
     }
-    let Some(server) = args.server else {
+    let needs_mcp_url = detected.iter().any(|&h| is_harness_id(h));
+    if needs_mcp_url && args.server.is_none() {
         let mut e = vec!["--url is required when no config file is present".to_owned()];
         e.extend(install_usage());
         return Ok(fail(e));
-    };
-    let mut plans = Vec::with_capacity(detected.len());
-    for harness in detected {
-        let plan = plan_for_env(
-            &InstallOpts {
-                harness: harness.to_owned(),
-                url: server.clone(),
-                token: args.token.clone(),
-                home: sys.home.clone(),
-            },
-            &sys.env,
-        )
-        .map_err(|e| e.0)?;
-        plans.push(plan);
     }
+
+    let mut planned: Vec<(&'static str, Option<InstallPlan>)> = Vec::with_capacity(detected.len());
+    for harness in detected {
+        let mcp_plan = if is_harness_id(harness) {
+            let server = args
+                .server
+                .clone()
+                .ok_or_else(|| "--url is required when no config file is present".to_owned())?;
+            let plan = plan_for_env(
+                &InstallOpts {
+                    harness: harness.to_owned(),
+                    url: server,
+                    token: args.token.clone(),
+                    home: sys.home.clone(),
+                },
+                &sys.env,
+            )
+            .map_err(|e| e.0)?;
+            Some(plan)
+        } else {
+            None
+        };
+        planned.push((harness, mcp_plan));
+    }
+
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    for plan in &plans {
-        let (head, written): (String, Vec<String>) = if args.dry {
-            (
-                format!("would connect {} to Superaligned:", plan.harness),
-                plan.targets
-                    .iter()
-                    .map(|t| format!("{} ({:o}, {})", t.path, t.mode, t.merge.as_str()))
-                    .collect(),
-            )
-        } else {
-            let res = apply(plan).map_err(|e| e.0)?;
-            (
-                format!("connected {} to Superaligned:", plan.harness),
-                res.written,
-            )
-        };
-        out.push(head);
-        out.extend(written.iter().map(|p| format!("  {p}")));
-        for note in &plan.notes {
-            if !notes.contains(note) {
-                notes.push(note.clone());
-            }
+    let mut any_aclp = false;
+    for (harness, mcp_plan) in &planned {
+        if !args.mcp_only && HarnessId::parse(harness).is_some() {
+            any_aclp = true;
         }
+        connect_one(harness, mcp_plan.as_ref(), &args, sys, &mut out, &mut notes)?;
     }
+
     out.push(String::new());
-    out.push(format!("local service: {server}"));
-    out.push(String::new());
-    out.extend(notes.iter().map(|n| format!("  {n}")));
+    if let Some(ref server) = args.server
+        && needs_mcp_url
+    {
+        out.push(format!("local service: {server}"));
+    }
+    if any_aclp {
+        out.push(format!(
+            "aclp worker: {} (server: {})",
+            args.aclp_url, args.server_name
+        ));
+    }
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.extend(notes.iter().map(|n| format!("  {n}")));
+    }
     Ok(ok(out))
 }
 
@@ -194,48 +302,63 @@ fn install_inner(
     sys: &Sys,
 ) -> Result<CommandResult, String> {
     let args = resolve_connect_args(cfg, rest, sys)?;
-    let Some(server) = args.server else {
-        let mut e = vec!["--url is required when no config file is present".to_owned()];
-        e.extend(install_usage());
-        return Ok(fail(e));
-    };
-    let plan = plan_for_env(
-        &InstallOpts {
-            harness: harness.to_owned(),
-            url: server.clone(),
-            token: args.token,
-            home: sys.home.clone(),
-        },
-        &sys.env,
-    )
-    .map_err(|e| e.0)?;
-    let (head, written): (String, Vec<String>) = if args.dry {
-        (
-            format!("would connect {} to Superaligned:", plan.harness),
-            plan.targets
-                .iter()
-                .map(|t| format!("{} ({:o}, {})", t.path, t.mode, t.merge.as_str()))
-                .collect(),
+    let has_mcp = is_harness_id(harness);
+    let has_aclp = HarnessId::parse(harness).is_some();
+    if args.mcp_only && !has_mcp {
+        return Ok(fail(vec![format!(
+            "{harness} has no MCP config target; omit --mcp-only to install ACLP hooks"
+        )]));
+    }
+    let mcp_plan = if has_mcp {
+        let Some(ref server) = args.server else {
+            let mut e = vec!["--url is required when no config file is present".to_owned()];
+            e.extend(install_usage());
+            return Ok(fail(e));
+        };
+        let plan = plan_for_env(
+            &InstallOpts {
+                harness: harness.to_owned(),
+                url: server.clone(),
+                token: args.token.clone(),
+                home: sys.home.clone(),
+            },
+            &sys.env,
         )
+        .map_err(|e| e.0)?;
+        Some(plan)
     } else {
-        let res = apply(&plan).map_err(|e| e.0)?;
-        (
-            format!("connected {} to Superaligned:", plan.harness),
-            res.written,
-        )
+        None
     };
-    let mut out = vec![head];
-    out.extend(written.iter().map(|p| format!("  {p}")));
+
+    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    connect_one(harness, mcp_plan.as_ref(), &args, sys, &mut out, &mut notes)?;
+
     out.push(String::new());
-    out.push(format!("local service: {server}"));
-    out.push(String::new());
-    out.extend(plan.notes.iter().map(|n| format!("  {n}")));
+    if let Some(ref server) = args.server
+        && has_mcp
+    {
+        out.push(format!("local service: {server}"));
+    }
+    if !args.mcp_only && has_aclp {
+        out.push(format!(
+            "aclp worker: {} (server: {})",
+            args.aclp_url, args.server_name
+        ));
+    }
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.extend(notes.iter().map(|n| format!("  {n}")));
+    }
     Ok(ok(out))
 }
 
 #[cfg(test)]
 mod tests {
+    use aclp_hooks::{ALL_HARNESSES, HarnessScope, find_server};
+
     use super::*;
+    use crate::harness::plan::{HARNESS_IDS, mcp_config_path_in};
 
     fn home(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -258,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn install_writes_only_the_harness_mcp_config() {
+    fn install_writes_mcp_config_aclp_hooks_and_registers_worker() {
         let sys = home("real");
         let r = run_install(
             None,
@@ -274,6 +397,89 @@ mod tests {
             std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
         assert!(mcp.contains("http://127.0.0.1:8787/mcp"), "{mcp}");
         assert!(!mcp.contains("mcp-bridge"), "{mcp}");
+
+        let hooks =
+            std::fs::read_to_string(format!("{}/.cursor/hooks.json", sys.home)).unwrap_or_default();
+        assert!(hooks.contains("hook cursor "), "{hooks}");
+
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm server in servers.json"));
+        assert_eq!(srv.endpoint, "http://127.0.0.1:8788/aclp");
+        assert_eq!(srv.harnesses, HarnessScope::Only(vec![HarnessId::Cursor]));
+        assert!(
+            srv.events
+                .contains(&"context.compaction.requested".to_owned())
+        );
+        assert_eq!(srv.requests, vec!["input.submitted".to_owned()]);
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn mcp_only_and_custom_aclp_url_and_server_name_flags_work() {
+        let sys = home("flags");
+        let mcp_only = run_install(
+            None,
+            &args(&["cursor", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &sys,
+        );
+        assert_eq!(mcp_only.exit_code, 0, "{:?}", mcp_only.err);
+        assert!(Path::new(&format!("{}/.cursor/mcp.json", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.cursor/hooks.json", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.config/aclp/servers.json", sys.home)).exists());
+
+        let custom = run_install(
+            None,
+            &args(&[
+                "claude-code",
+                "--url",
+                "http://127.0.0.1:8787",
+                "--aclp-url",
+                "http://127.0.0.1:18788/aclp",
+                "--server-name",
+                "superaligned",
+            ]),
+            &sys,
+        );
+        assert_eq!(custom.exit_code, 0, "{:?}", custom.err);
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "superaligned")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("missing custom aclp server"));
+        assert_eq!(srv.endpoint, "http://127.0.0.1:18788/aclp");
+        assert_eq!(
+            srv.harnesses,
+            HarnessScope::Only(vec![HarnessId::ClaudeCode])
+        );
+
+        let hermes_mcp_only = run_install(None, &args(&["hermes", "--mcp-only"]), &sys);
+        assert_eq!(hermes_mcp_only.exit_code, 1);
+        assert!(hermes_mcp_only.err[0].contains("has no MCP config target"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_reads_aclp_port_from_worker_toml() {
+        let sys = home("worker-port");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 9199\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let r = run_install(None, &args(&["hermes"]), &sys);
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("missing bfm server"));
+        assert_eq!(srv.endpoint, "http://127.0.0.1:9199/aclp");
+        assert_eq!(srv.harnesses, HarnessScope::Only(vec![HarnessId::Hermes]));
+        assert!(Path::new(&format!("{}/.hermes/plugins/aclp/__init__.py", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -337,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_prints_the_targets_and_changes_nothing() {
+    fn dry_run_prints_both_mcp_and_aclp_targets_and_changes_nothing() {
         let sys = home("dry");
         let r = run_install(
             None,
@@ -347,7 +553,11 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
         assert!(text.contains(".claude.json"), "{text}");
+        assert!(text.contains("aclp hook:"), "{text}");
+        assert!(text.contains("aclp server:"), "{text}");
         assert!(!Path::new(&format!("{}/.claude.json", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.claude/settings.json", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.config/aclp/servers.json", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -358,6 +568,37 @@ mod tests {
         let r = run_install(None, &args(&["nope"]), &sys);
         assert_eq!(r.exit_code, 1);
         assert!(r.err[0].starts_with("unknown harness: nope"), "{:?}", r.err);
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn every_mcp_and_aclp_harness_can_be_connected() {
+        let sys = home("all31");
+        let all = all_connectable_harnesses();
+        assert_eq!(HARNESS_IDS.len(), 20);
+        assert_eq!(ALL_HARNESSES.len(), 27);
+        assert_eq!(all.len(), 31);
+
+        for &h in &all {
+            let r = run_install(None, &args(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
+            assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
+            if is_harness_id(h) {
+                let p = mcp_config_path_in(h, &sys.home, &sys.env);
+                assert!(Path::new(&p).exists(), "{h} missing MCP file {p}");
+            }
+        }
+
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm server"));
+        let HarnessScope::Only(registered) = srv.harnesses else {
+            panic!("expected HarnessScope::Only");
+        };
+        assert_eq!(registered.len(), ALL_HARNESSES.len());
+        for h in ALL_HARNESSES {
+            assert!(registered.contains(&h), "missing {h} in servers.json");
+        }
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -377,13 +618,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn connect_all_connects_every_detected_harness_with_options() {
+    fn connect_all_connects_every_detected_mcp_and_aclp_harness_with_options() {
         use std::os::unix::fs::PermissionsExt as _;
 
         let mut sys = home("all-some");
         let apps = Path::new(&sys.home).join("apps");
         let bin = Path::new(&sys.home).join("bin");
         std::fs::create_dir_all(apps.join("Cursor.app")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(Path::new(&sys.home).join(".hermes"))
+            .unwrap_or_else(|e| panic!("{e}"));
         std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
         let claude = bin.join("claude");
         std::fs::write(&claude, "#!/bin/sh\necho 2.0.0\n").unwrap_or_else(|e| panic!("{e}"));
@@ -405,6 +648,7 @@ mod tests {
         let dry_text = dry.out.join("\n");
         assert!(dry_text.contains("would connect claude-code"), "{dry_text}");
         assert!(dry_text.contains("would connect cursor"), "{dry_text}");
+        assert!(dry_text.contains("would connect hermes"), "{dry_text}");
         assert!(!dry_text.contains(secret));
 
         let r = install_all_with(
@@ -419,9 +663,13 @@ mod tests {
         let out = r.out.join("\n");
         assert!(out.contains("connected claude-code"), "{out}");
         assert!(out.contains("connected cursor"), "{out}");
+        assert!(out.contains("connected hermes"), "{out}");
         assert!(!out.contains(secret));
         assert!(Path::new(&format!("{}/.claude.json", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.claude/settings.json", sys.home)).exists());
         assert!(Path::new(&format!("{}/.cursor/mcp.json", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.cursor/hooks.json", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.hermes/plugins/aclp/__init__.py", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.codex/config.toml", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
         let saved =

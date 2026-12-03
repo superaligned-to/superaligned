@@ -19,6 +19,8 @@ pub struct Turn {
     pub at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,6 +228,7 @@ mod tests {
             content: format!("turn {id}"),
             at: "2026-11-30T10:00:00Z".to_owned(),
             workspace: None,
+            workspace_path: None,
         }
     }
 

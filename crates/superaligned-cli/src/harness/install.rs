@@ -7,8 +7,9 @@ use serde_json::{Map, Value};
 
 use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
-    mcp_config_path_in, mcp_key, path_dirname, plan_for_env,
+    is_yaml_harness, mcp_config_path_in, mcp_key, path_dirname, plan_for_env,
 };
+use super::yaml::{merge_yaml_doc, registered_yaml_keys, remove_yaml_at};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyResult {
@@ -216,13 +217,14 @@ fn is_http_mcp_entry(entry: &Value) -> bool {
     let Some(f) = entry.as_object() else {
         return false;
     };
-    if f.contains_key("command") {
+    if f.contains_key("command") || f.contains_key("cmd") {
         return false;
     }
     let Some(raw) = f
         .get("url")
         .or_else(|| f.get("httpUrl"))
         .or_else(|| f.get("serverUrl"))
+        .or_else(|| f.get("uri"))
         .and_then(Value::as_str)
     else {
         return false;
@@ -247,6 +249,9 @@ pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
 }
 
 pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
+    if is_yaml_harness(harness) {
+        return registered_yaml_keys(raw, mcp_key(harness));
+    }
     let doc: Value = if is_toml_harness(harness) {
         match bfm_engine::core::toml_json::parse(raw) {
             Ok(v) => v,
@@ -276,7 +281,7 @@ pub(crate) fn is_registered_in_raw(harness: &str, raw: &str) -> bool {
     !registered_keys_in_raw(harness, raw).is_empty()
 }
 
-fn slot(servers: &Obj, name: &str) -> String {
+pub(crate) fn slot(servers: &Obj, name: &str) -> String {
     let free = |k: &str| servers.get(k).is_none_or(|v| is_current_mcp_client(k, v));
     if free(name) {
         return name.to_owned();
@@ -426,6 +431,11 @@ fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallErro
     let key = match t.merge {
         Merge::Toml(key) => {
             let out = merge_toml_mcp(&t.path, &t.contents, key)?;
+            write_atomic(&t.path, &out, t.mode)?;
+            return Ok((created, None));
+        }
+        Merge::Yaml(key) => {
+            let out = merge_yaml_doc(&t.path, &t.contents, key)?;
             write_atomic(&t.path, &out, t.mode)?;
             return Ok((created, None));
         }
@@ -607,6 +617,9 @@ pub fn disconnect(
     let key = mcp_key(harness);
     if is_toml_harness(harness) {
         return remove_toml_at(&path, key, remove_if_empty).map(|changed| changed.then_some(path));
+    }
+    if is_yaml_harness(harness) {
+        return remove_yaml_at(&path, key, remove_if_empty).map(|changed| changed.then_some(path));
     }
     let (Some(mut root), _) = read_json_object(&path)? else {
         return Ok(None);

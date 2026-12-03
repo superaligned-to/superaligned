@@ -1,0 +1,264 @@
+use std::io::Read as _;
+
+use aclp_hooks::{DispatchOptions, HookEnv, MAX_STDIN_BYTES, RunOptions};
+
+use crate::args::{has, strs};
+use crate::result::CommandResult;
+use crate::sys::Sys;
+
+pub fn hook_usage() -> Vec<String> {
+    strs(&[
+        "usage: superaligned hook <harness> <event>",
+        "",
+        "Run an ACLP lifecycle hook for an agent harness, reading JSON from stdin.",
+    ])
+}
+
+#[must_use]
+pub fn hook_env_from_sys(sys: &Sys) -> HookEnv {
+    let mut env = HookEnv::with_paths(&sys.home, &sys.cwd);
+    for (k, v) in &sys.env {
+        env.vars.insert(k.clone(), v.clone());
+    }
+    env
+}
+
+fn check_hook_args(argv: &[String]) -> Result<(&str, &str), CommandResult> {
+    if has(argv, "--help") || has(argv, "-h") {
+        return Err(CommandResult::ok(hook_usage()));
+    }
+    if argv.is_empty() {
+        return Err(CommandResult {
+            exit_code: 1,
+            out: hook_usage(),
+            err: Vec::new(),
+        });
+    }
+    if argv.len() != 2 || argv[0].starts_with('-') || argv[1].starts_with('-') {
+        let mut err = vec!["expected <harness> <event>".to_owned()];
+        err.extend(hook_usage());
+        return Err(CommandResult::fail(err));
+    }
+    Ok((argv[0].as_str(), argv[1].as_str()))
+}
+
+fn strip_trailing_newline(text: String) -> Vec<String> {
+    let trimmed = text
+        .strip_suffix('\n')
+        .unwrap_or(&text)
+        .strip_suffix('\r')
+        .unwrap_or_else(|| text.strip_suffix('\n').unwrap_or(&text));
+    vec![trimmed.to_owned()]
+}
+
+pub async fn run_hook_with_stdin(argv: &[String], stdin: &str, sys: &Sys) -> CommandResult {
+    let (harness, event) = match check_hook_args(argv) {
+        Ok(pair) => pair,
+        Err(early) => return early,
+    };
+    let env = hook_env_from_sys(sys);
+    let output = aclp_hooks::run_hook(
+        harness,
+        event,
+        stdin,
+        RunOptions {
+            env: Some(env),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    CommandResult {
+        exit_code: u32::try_from(output.exit_code).unwrap_or(1),
+        out: output
+            .stdout
+            .map(strip_trailing_newline)
+            .unwrap_or_default(),
+        err: output
+            .stderr
+            .map(strip_trailing_newline)
+            .unwrap_or_default(),
+    }
+}
+
+pub async fn run_hook(argv: &[String], sys: &Sys) -> CommandResult {
+    if let Err(early) = check_hook_args(argv) {
+        return early;
+    }
+    let stdin = tokio::task::spawn_blocking(|| {
+        let mut buf = Vec::new();
+        let limit = (MAX_STDIN_BYTES as u64).saturating_add(1);
+        let _ = std::io::stdin().take(limit).read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
+    })
+    .await
+    .unwrap_or_default();
+    run_hook_with_stdin(argv, &stdin, sys).await
+}
+
+#[cfg(test)]
+mod tests {
+    use aclp_hooks::{HarnessId, HarnessScope, ServerAuth, ServerEntry, add_server};
+    use bfm_engine::core::compat::Env;
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-hook-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            home: h.clone(),
+            cwd: h,
+            env: Env::new(),
+        }
+    }
+
+    async fn start_stub_aclp_server(reply_result: Value) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let result_val = reply_result.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16_384];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(&buf[..n]);
+                    let body_in = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+                    let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+                    let id = rpc.get("id").cloned();
+                    let response = match id {
+                        Some(req_id) => {
+                            let body = json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": result_val,
+                            })
+                            .to_string();
+                            format!(
+                                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
+                        None => "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned(),
+                    };
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}/aclp")
+    }
+
+    #[tokio::test]
+    async fn hook_help_prints_usage_without_touching_home() {
+        let sys = temp_sys("help");
+        let help = run_hook(&strs(&["--help"]), &sys).await;
+        assert_eq!(help.exit_code, 0);
+        assert!(help.out[0].contains("usage: superaligned hook <harness> <event>"));
+        assert!(help.err.is_empty());
+
+        let missing = run_hook(&[], &sys).await;
+        assert_eq!(missing.exit_code, 1);
+        assert!(missing.out[0].contains("usage: superaligned hook <harness> <event>"));
+
+        let bad = run_hook(&strs(&["claude-code"]), &sys).await;
+        assert_eq!(bad.exit_code, 1);
+        assert!(bad.err[0].contains("expected <harness> <event>"));
+
+        let entries: Vec<_> = std::fs::read_dir(&sys.home)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .collect();
+        assert!(entries.is_empty(), "help must not create files in home");
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn hook_dispatches_prompt_and_tool_guard_against_live_aclp_server() {
+        let sys = temp_sys("live");
+        let env = hook_env_from_sys(&sys);
+
+        let ctx_url = start_stub_aclp_server(json!({
+            "context": [{"content": "Recall from local worker."}]
+        }))
+        .await;
+        add_server(
+            &env,
+            ServerEntry {
+                name: "bfm".to_owned(),
+                endpoint: ctx_url,
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
+                events: vec!["input.submitted".to_owned()],
+                requests: vec!["input.submitted".to_owned()],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let res = run_hook_with_stdin(
+            &strs(&["claude-code", "UserPromptSubmit"]),
+            r#"{"session_id":"s-1","prompt":"hello"}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(res.err.is_empty());
+        assert_eq!(res.out.len(), 1);
+        let parsed: Value = serde_json::from_str(&res.out[0]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            parsed["hookSpecificOutput"]["additionalContext"],
+            "Recall from local worker."
+        );
+
+        let deny_url = start_stub_aclp_server(json!({
+            "decision": "deny",
+            "reason": "policy denied"
+        }))
+        .await;
+        add_server(
+            &env,
+            ServerEntry {
+                name: "guard".to_owned(),
+                endpoint: deny_url,
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
+                events: vec!["tool.requested".to_owned()],
+                requests: vec!["tool.requested".to_owned()],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let blocked = run_hook_with_stdin(
+            &strs(&["claude-code", "PreToolUse"]),
+            r#"{"session_id":"s-1","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(blocked.exit_code, 2, "{:?}", blocked.err);
+        assert!(blocked.out.is_empty());
+        assert!(
+            blocked
+                .err
+                .first()
+                .is_some_and(|l| l.contains("guard: policy denied")),
+            "{:?}",
+            blocked.err
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+}

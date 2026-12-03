@@ -72,6 +72,54 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["agy"],
         },
+        "droid" => Probe {
+            apps: &[],
+            bins: &["droid"],
+        },
+        "goose" => Probe {
+            apps: &["Goose.app"],
+            bins: &["goose"],
+        },
+        "cline-cli" => Probe {
+            apps: &[],
+            bins: &["cline"],
+        },
+        "roo-code" => Probe {
+            apps: &[],
+            bins: &["roo"],
+        },
+        "windsurf" => Probe {
+            apps: &["Windsurf.app"],
+            bins: &["windsurf"],
+        },
+        "zed" => Probe {
+            apps: &["Zed.app"],
+            bins: &["zed"],
+        },
+        "copilot-cli" => Probe {
+            apps: &[],
+            bins: &["copilot"],
+        },
+        "openhands" => Probe {
+            apps: &[],
+            bins: &["openhands"],
+        },
+        "moltis" => Probe {
+            apps: &[],
+            bins: &["moltis"],
+        },
+        "continue" => Probe {
+            apps: &[],
+            bins: &["cn", "continue"],
+        },
+        "zeroclaw" => Probe {
+            apps: &[],
+            bins: &["zeroclaw"],
+        },
+        "picoclaw" => Probe {
+            apps: &[],
+            bins: &["picoclaw"],
+        },
         _ => return None,
     })
 }
@@ -87,6 +135,29 @@ pub fn display_name(harness: &str) -> Option<&'static str> {
         "gemini-cli" => "Gemini CLI",
         "plasma" => "Plasma",
         "antigravity" => "Antigravity",
+        "droid" => "Factory Droid",
+        "goose" => "Goose",
+        "cline-cli" => "Cline CLI",
+        "roo-code" => "Roo Code",
+        "windsurf" => "Windsurf",
+        "zed" => "Zed",
+        "copilot-cli" => "GitHub Copilot CLI",
+        "openhands" => "OpenHands",
+        "moltis" => "Moltis",
+        "continue" => "Continue",
+        "zeroclaw" => "ZeroClaw",
+        "picoclaw" => "PicoClaw",
+        "pi" => "Pi",
+        "omp" => "OMP",
+        "hermes" => "Hermes Agent",
+        "kiro-cli" => "Kiro CLI",
+        "amp" => "Amp",
+        "devin-cli" => "Devin CLI",
+        "qwen-code" => "Qwen Code",
+        "auggie" => "Auggie CLI",
+        "crush" => "Crush",
+        "claude-desktop" => "Claude Desktop",
+        "chatgpt-desktop" => "ChatGPT Desktop",
         _ => return None,
     })
 }
@@ -375,7 +446,7 @@ mod tests {
             &bin.to_string_lossy(),
             true,
         );
-        assert_eq!(statuses.len(), 8);
+        assert_eq!(statuses.len(), 20);
         let plasma = statuses
             .iter()
             .find(|s| s.id == "plasma")

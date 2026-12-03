@@ -2,11 +2,14 @@ use std::path::Path;
 
 use bfm_engine::service::config::Config;
 
-use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path};
+use crate::commands::init;
+use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
+use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub const LABEL: &str = "com.superaligned.bfm.server";
+pub const WORKER_LABEL: &str = "com.superaligned.bfm.worker";
 pub const BOOT_NOTE: &str =
     "Superaligned runs until the next reboot, then starts again when you log in to the desktop";
 const POLL_MS: u64 = 100;
@@ -103,6 +106,28 @@ pub fn plist_path(home: &str) -> String {
     plist_of(home, LABEL)
 }
 
+pub fn worker_plist_path(home: &str) -> String {
+    plist_of(home, WORKER_LABEL)
+}
+
+#[must_use]
+pub fn find_worker_binary(exe: &str, env_path: &str) -> Option<String> {
+    let name = if cfg!(windows) {
+        "bfm-worker.exe"
+    } else {
+        "bfm-worker"
+    };
+    if let Some(parent) = Path::new(exe).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let beside = parent.join(name);
+        if crate::platform::is_executable(&beside) {
+            return Some(beside.to_string_lossy().into_owned());
+        }
+    }
+    crate::platform::find_bin("bfm-worker", env_path).map(|p| p.to_string_lossy().into_owned())
+}
+
 pub fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -117,8 +142,7 @@ pub struct Unit<'a> {
     pub home: &'a str,
 }
 
-pub fn render_plist(u: &Unit<'_>) -> String {
-    let args = [u.exe, "serve", "--config", u.config];
+fn render_plist_for(label: &str, args: &[&str], u: &Unit<'_>) -> String {
     let dir = Path::new(u.config)
         .parent()
         .map_or_else(|| ".".to_owned(), |p| p.to_string_lossy().into_owned());
@@ -127,7 +151,7 @@ pub fn render_plist(u: &Unit<'_>) -> String {
         r#"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">"#.to_owned(),
         r#"<plist version="1.0">"#.to_owned(),
         "<dict>".to_owned(),
-        format!("  <key>Label</key><string>{LABEL}</string>"),
+        format!("  <key>Label</key><string>{label}</string>"),
         "  <key>LimitLoadToSessionType</key>".to_owned(),
         "  <array>".to_owned(),
         "    <string>Aqua</string>".to_owned(),
@@ -172,6 +196,14 @@ pub fn render_plist(u: &Unit<'_>) -> String {
     v.join("\n")
 }
 
+pub fn render_plist(u: &Unit<'_>) -> String {
+    render_plist_for(LABEL, &[u.exe, "serve", "--config", u.config], u)
+}
+
+pub fn render_worker_plist(u: &Unit<'_>) -> String {
+    render_plist_for(WORKER_LABEL, &[u.exe, "--config", u.config], u)
+}
+
 fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
     CommandResult {
         exit_code: code,
@@ -196,14 +228,22 @@ fn user_domain(uid: &str) -> String {
     format!("user/{uid}")
 }
 
-pub fn locate(
+pub fn locate_label(
     uid: &str,
+    label: &'static str,
     run: &(dyn Fn(&[String]) -> Exec + Sync),
 ) -> Option<(String, &'static str)> {
     [gui(uid), user_domain(uid)]
         .into_iter()
-        .find(|d| ok(&printed(run, &format!("{d}/{LABEL}"))))
-        .map(|d| (d, LABEL))
+        .find(|d| ok(&printed(run, &format!("{d}/{label}"))))
+        .map(|d| (d, label))
+}
+
+pub fn locate(
+    uid: &str,
+    run: &(dyn Fn(&[String]) -> Exec + Sync),
+) -> Option<(String, &'static str)> {
+    locate_label(uid, LABEL, run)
 }
 
 pub fn find<O: Ops>(c: &SvcCtx<'_, O>) -> Option<(String, &'static str)> {
@@ -234,14 +274,18 @@ pub async fn bootout_label<O: Ops>(c: &SvcCtx<'_, O>, domain: &str, label: &str)
     true
 }
 
-async fn bootout_agents<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+async fn bootout_all_domains<O: Ops>(c: &SvcCtx<'_, O>, label: &str) -> bool {
     let mut gone = true;
     for d in [gui(&c.uid), user_domain(&c.uid)] {
-        if loaded(c, &d, LABEL) {
-            gone &= bootout_label(c, &d, LABEL).await;
+        if loaded(c, &d, label) {
+            gone &= bootout_label(c, &d, label).await;
         }
     }
     gone
+}
+
+async fn bootout_agents<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+    bootout_all_domains(c, LABEL).await
 }
 
 fn absolute(config_path: &str) -> String {
@@ -316,7 +360,66 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
     if domain.starts_with("user/") {
         out.push(BOOT_NOTE.to_owned());
     }
-    answered(cfg, c, out).await
+    let mut result = answered(cfg, c, out).await;
+    if result.exit_code != 0 {
+        return result;
+    }
+    if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path)
+        && let Err(e) = install_worker(cfg, &worker_exe, &domain, c, &mut result.out).await
+    {
+        return res(1, result.out, vec![e]);
+    }
+    result
+}
+
+async fn install_worker<O: Ops>(
+    cfg: &Config,
+    worker_exe: &str,
+    domain: &str,
+    c: &SvcCtx<'_, O>,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    let listen_port = u16::try_from(cfg.listen_port).unwrap_or(init::DEFAULT_LISTEN_PORT);
+    let _ = init::ensure_worker_config(&c.home, listen_port, false)?;
+    let worker_cfg = absolute(&worker_config_path(&c.home).to_string_lossy());
+    let worker_log = worker_log_path(&c.home);
+    let worker_plist = worker_plist_path(&c.home);
+    for p in [&worker_log, &worker_plist] {
+        if let Some(d) = Path::new(p).parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+    }
+    let body = render_worker_plist(&Unit {
+        exe: worker_exe,
+        config: &worker_cfg,
+        log: &worker_log,
+        path: &c.env_path,
+        home: &c.home,
+    });
+    write_mode(&worker_plist, &body, 0o600).map_err(|e| e.to_string())?;
+    if !bootout_all_domains(c, WORKER_LABEL).await {
+        return Err(format!(
+            "the previous {WORKER_LABEL} did not unload in time"
+        ));
+    }
+    let boot = (c.run)(&[
+        "bootstrap".to_owned(),
+        domain.to_owned(),
+        worker_plist.clone(),
+    ]);
+    if !ok(&boot) {
+        return Err(format!(
+            "launchctl bootstrap {domain} ({WORKER_LABEL}) failed: {}",
+            boot.stderr.trim()
+        ));
+    }
+    let aclp_port = read_worker_aclp_port(&c.home);
+    out.push(format!("installed {WORKER_LABEL}"));
+    out.push(format!("worker agent: {worker_plist}"));
+    out.push(format!("worker config: {worker_cfg}"));
+    out.push(format!("worker log: {worker_log}"));
+    out.push(format!("worker port: {aclp_port}"));
+    Ok(())
 }
 
 pub fn write_mode(path: &str, body: &str, mode: u32) -> std::io::Result<()> {
@@ -334,23 +437,39 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
     let gone = bootout_agents(c).await;
     let plist = plist_path(&c.home);
     let _ = std::fs::remove_file(&plist);
-    if !gone {
-        return res(
-            1,
-            vec![format!("agent: {plist} (deleted)")],
-            vec![format!(
-                "{LABEL} is still loaded; it will not return after a reboot"
-            )],
-        );
+
+    let worker_plist = worker_plist_path(&c.home);
+    let has_worker =
+        Path::new(&worker_plist).exists() || locate_label(&c.uid, WORKER_LABEL, c.run).is_some();
+    let worker_gone = if has_worker {
+        let g = bootout_all_domains(c, WORKER_LABEL).await;
+        let _ = std::fs::remove_file(&worker_plist);
+        g
+    } else {
+        true
+    };
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    if gone {
+        out.push(format!("removed {LABEL}"));
+    } else {
+        err.push(format!(
+            "{LABEL} is still loaded; it will not return after a reboot"
+        ));
     }
-    res(
-        0,
-        vec![
-            format!("removed {LABEL}"),
-            format!("agent: {plist} (deleted)"),
-        ],
-        Vec::new(),
-    )
+    out.push(format!("agent: {plist} (deleted)"));
+    if has_worker {
+        if worker_gone {
+            out.push(format!("removed {WORKER_LABEL}"));
+        } else {
+            err.push(format!(
+                "{WORKER_LABEL} is still loaded; it will not return after a reboot"
+            ));
+        }
+        out.push(format!("worker agent: {worker_plist} (deleted)"));
+    }
+    res(u32::from(!err.is_empty()), out, err)
 }
 
 async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
@@ -379,29 +498,58 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         );
     }
     let health = await_answer(cfg, c.ops, START_TIMEOUT_MS).await;
-    if health == Health::Answering {
+    if health != Health::Answering {
         return res(
-            0,
-            vec![
-                format!("restarted {label}"),
-                format!(
-                    "Superaligned listening on {}:{}",
-                    cfg.listen_address, cfg.listen_port
-                ),
-            ],
-            Vec::new(),
+            1,
+            vec![format!("restarted {label}")],
+            vec![format!(
+                "nothing answered on {}:{}; check {}",
+                cfg.listen_address,
+                cfg.listen_port,
+                server_log_path(&c.home)
+            )],
         );
     }
-    res(
-        1,
-        vec![format!("restarted {label}")],
-        vec![format!(
-            "nothing answered on {}:{}; check {}",
-            cfg.listen_address,
-            cfg.listen_port,
-            server_log_path(&c.home)
-        )],
-    )
+    let mut out = vec![
+        format!("restarted {label}"),
+        format!(
+            "Superaligned listening on {}:{}",
+            cfg.listen_address, cfg.listen_port
+        ),
+    ];
+    let worker_plist = worker_plist_path(&c.home);
+    if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
+        let w_kicked = (c.run)(&[
+            "kickstart".to_owned(),
+            "-k".to_owned(),
+            format!("{w_domain}/{w_label}"),
+        ]);
+        if !ok(&w_kicked) {
+            return res(
+                1,
+                out,
+                vec![format!(
+                    "launchctl kickstart ({w_label}) failed: {}",
+                    w_kicked.stderr.trim()
+                )],
+            );
+        }
+        out.push(format!("restarted {w_label}"));
+    } else if Path::new(&worker_plist).exists() {
+        let w_boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
+        if !ok(&w_boot) {
+            return res(
+                1,
+                out,
+                vec![format!(
+                    "launchctl bootstrap ({WORKER_LABEL}) failed: {}",
+                    w_boot.stderr.trim()
+                )],
+            );
+        }
+        out.push(format!("started {WORKER_LABEL}"));
+    }
+    res(0, out, Vec::new())
 }
 
 pub fn parse_print(stdout: &str) -> (Option<String>, Option<u64>) {
@@ -419,6 +567,39 @@ pub fn parse_print(stdout: &str) -> (Option<String>, Option<u64>) {
     )
 }
 
+async fn append_worker_status<O: Ops>(c: &SvcCtx<'_, O>, out: &mut Vec<String>) -> Option<bool> {
+    let worker_plist = worker_plist_path(&c.home);
+    let found = locate_label(&c.uid, WORKER_LABEL, c.run);
+    if found.is_none() && !Path::new(&worker_plist).exists() {
+        return None;
+    }
+    let port = read_worker_aclp_port(&c.home);
+    let Some((domain, label)) = found else {
+        out.push(format!(
+            "worker: {WORKER_LABEL} is not running (port {port})"
+        ));
+        out.push(format!("worker agent: {worker_plist}"));
+        return Some(false);
+    };
+    let (state, pid) = parse_print(&printed(c.run, &format!("{domain}/{label}")).stdout);
+    let running = state.as_deref() == Some("running") || !c.ops.free("127.0.0.1", port).await;
+    out.push(if running {
+        format!("worker: {label} is running (port {port})")
+    } else {
+        format!("worker: {label} is not running (port {port})")
+    });
+    out.push(format!(
+        "worker state: {}",
+        state.unwrap_or_else(|| "unknown".to_owned())
+    ));
+    out.push(format!(
+        "worker pid: {}",
+        pid.map_or("none".to_owned(), |p| p.to_string())
+    ));
+    out.push(format!("worker log: {}", worker_log_path(&c.home)));
+    Some(running)
+}
+
 async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     let Some((domain, label)) = find(c) else {
         let mut out = vec![
@@ -428,6 +609,7 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         if Path::new(&plist_path(&c.home)).exists() {
             out.push("it is installed; run `superaligned service install`".to_owned());
         }
+        let _ = append_worker_status(c, &mut out).await;
         return res(1, out, Vec::new());
     };
     let (state, pid) = parse_print(&printed(c.run, &format!("{domain}/{label}")).stdout);
@@ -451,7 +633,8 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     if domain.starts_with("user/") {
         out.push(BOOT_NOTE.to_owned());
     }
-    res(u32::from(!up), out, Vec::new())
+    let worker_ok = append_worker_status(c, &mut out).await.unwrap_or(true);
+    res(u32::from(!up || !worker_ok), out, Vec::new())
 }
 
 fn print_plist_path(stdout: &str) -> Option<String> {
@@ -839,6 +1022,131 @@ mod tests {
         };
         let (_, err) = doctor_report(&cfg(), &ctx(&h, &other, &quiet)).await;
         assert!(err[0].contains("installed but not loaded"), "{err:?}");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    struct LiveOps {
+        worker_listening: bool,
+    }
+
+    impl Ops for LiveOps {
+        async fn probe(&self, _a: &str, _p: u16) -> Health {
+            Health::Answering
+        }
+        async fn free(&self, _a: &str, _p: u16) -> bool {
+            !self.worker_listening
+        }
+        fn now(&self) -> f64 {
+            0.0
+        }
+        async fn wait(&self, _ms: u64) {}
+    }
+
+    #[test]
+    fn worker_plist_runs_bfm_worker_with_config_and_worker_log() {
+        let agent = render_worker_plist(&Unit {
+            exe: "/opt/bin/bfm-worker",
+            config: "/Users/x/.superaligned/worker.toml",
+            log: "/Users/x/.superaligned/logs/worker.log",
+            path: "/usr/bin:/bin",
+            home: "/Users/x",
+        });
+        assert!(agent.contains("<key>Label</key><string>com.superaligned.bfm.worker</string>"));
+        assert!(agent.contains("    <string>/opt/bin/bfm-worker</string>\n    <string>--config</string>\n    <string>/Users/x/.superaligned/worker.toml</string>"));
+        assert!(agent.contains(
+            "<key>StandardOutPath</key><string>/Users/x/.superaligned/logs/worker.log</string>"
+        ));
+        assert_eq!(
+            worker_plist_path("/Users/x"),
+            "/Users/x/Library/LaunchAgents/com.superaligned.bfm.worker.plist"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unified_service_manages_worker_install_status_restart_and_uninstall() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let h = temp();
+        let bin = Path::new(&h).join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let sa_exe = bin.join("superaligned");
+        let worker_exe = bin.join("bfm-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            find_worker_binary(&sa_exe.to_string_lossy(), ""),
+            Some(worker_exe.to_string_lossy().into_owned())
+        );
+
+        let fake = Fake::new(true, &[]);
+        let run = |a: &[String]| {
+            let mut e = fake.call(a);
+            if a.first().map(String::as_str) == Some("print")
+                && a.get(1).is_some_and(|t| t.ends_with(WORKER_LABEL))
+                && e.status == Some(0)
+            {
+                e.stdout = "state = running\npid = 9001\n".to_owned();
+            }
+            e
+        };
+        let ops = LiveOps {
+            worker_listening: true,
+        };
+        let c = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        let config = cfg();
+
+        let inst = run_service_with(&config, &argv(&["install"]), "/x.toml", &c).await;
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+        assert!(Path::new(&plist_path(&h)).exists());
+        assert!(Path::new(&worker_plist_path(&h)).exists());
+        assert!(worker_config_path(&h).exists());
+        assert!(fake.has(&format!("gui/501/{LABEL}")));
+        assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(inst.out.iter().any(|l| l.contains(WORKER_LABEL)));
+
+        let st = run_service_with(&config, &argv(&["status"]), "/x.toml", &c).await;
+        assert_eq!(st.exit_code, 0, "{:?}", st.out);
+        let st_text = st.out.join("\n");
+        assert!(
+            st_text.contains("worker: com.superaligned.bfm.worker is running (port 8788)"),
+            "{st_text}"
+        );
+
+        let rst = run_service_with(&config, &argv(&["restart"]), "/x.toml", &c).await;
+        assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
+        assert!(fake.saw(&format!("kickstart -k gui/501/{LABEL}")));
+        assert!(fake.saw(&format!("kickstart -k gui/501/{WORKER_LABEL}")));
+        assert!(
+            rst.out
+                .iter()
+                .any(|l| l == &format!("restarted {WORKER_LABEL}"))
+        );
+
+        let uninst = run_service_with(&config, &argv(&["uninstall"]), "/x.toml", &c).await;
+        assert_eq!(uninst.exit_code, 0, "{:?}", uninst.err);
+        assert!(!Path::new(&plist_path(&h)).exists());
+        assert!(!Path::new(&worker_plist_path(&h)).exists());
+        assert!(!fake.has(&format!("gui/501/{LABEL}")));
+        assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(
+            uninst
+                .out
+                .iter()
+                .any(|l| l == &format!("removed {WORKER_LABEL}"))
+        );
+
         let _ = std::fs::remove_dir_all(&h);
     }
 }

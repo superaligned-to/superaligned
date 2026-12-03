@@ -1,6 +1,6 @@
 use crate::Worker;
 use crate::agent::{CHECK, called};
-use crate::config::{DEFAULT_GRAPH, InferenceProvider, WorkerConfig};
+use crate::config::{InferenceProvider, WorkerConfig};
 use crate::mcp::TOOLS;
 
 #[must_use]
@@ -31,7 +31,8 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
 
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     let w = Worker::new(cfg)?;
-    let n = w.agent.mcp.tools_for(DEFAULT_GRAPH).await?.len();
+    let graph = cfg.default_graph.as_str();
+    let n = w.agent.mcp.tools_for(graph).await?.len();
     if n < TOOLS.len() {
         return Err(format!(
             "{} lists {n} of the {} graph tools the agent needs",
@@ -44,7 +45,7 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     }
     let out = w
         .agent
-        .run(DEFAULT_GRAPH, "This is a connectivity check.", CHECK)
+        .run(graph, "This is a connectivity check.", CHECK)
         .await?;
     if !called(&w.agent.provider, &out, "graph_ontology_get") {
         return Err("the agent finished without calling graph_ontology_get".to_owned());

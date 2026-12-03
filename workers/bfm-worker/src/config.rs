@@ -56,14 +56,54 @@ pub enum InferenceProvider {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphRouter {
+    pub default_graph: String,
+    pub workspace_graphs: BTreeMap<String, String>,
+}
+
+impl GraphRouter {
+    #[must_use]
+    pub fn graph_for(&self, workspace: Option<&str>) -> &str {
+        resolve_graph(&self.default_graph, &self.workspace_graphs, workspace)
+    }
+
+    #[must_use]
+    pub fn graph_for_session(&self, path: Option<&str>, name: Option<&str>) -> &str {
+        resolve_graph_session(&self.default_graph, &self.workspace_graphs, path, name)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerConfig {
     pub server_url: String,
     pub token: Option<String>,
     pub provider: InferenceProvider,
+    pub default_graph: String,
+    pub workspace_graphs: BTreeMap<String, String>,
     pub graph_instructions: BTreeMap<String, String>,
     pub aclp_port: u16,
     pub state_dir: PathBuf,
     pub idle_flush: Duration,
+}
+
+impl WorkerConfig {
+    #[must_use]
+    pub fn graph_for(&self, workspace: Option<&str>) -> &str {
+        resolve_graph(&self.default_graph, &self.workspace_graphs, workspace)
+    }
+
+    #[must_use]
+    pub fn graph_for_session(&self, path: Option<&str>, name: Option<&str>) -> &str {
+        resolve_graph_session(&self.default_graph, &self.workspace_graphs, path, name)
+    }
+
+    #[must_use]
+    pub fn graph_router(&self) -> GraphRouter {
+        GraphRouter {
+            default_graph: self.default_graph.clone(),
+            workspace_graphs: self.workspace_graphs.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +137,8 @@ struct WorkerFileConfig {
     aclp_port: Option<u16>,
     state_dir: Option<String>,
     idle_flush_ms: Option<u64>,
+    default_graph: Option<String>,
+    workspaces: BTreeMap<String, String>,
     graphs: BTreeMap<String, GraphFileConfig>,
 }
 
@@ -115,6 +157,71 @@ pub fn graph_name_is_valid(graph: &str) -> bool {
     first.is_ascii_lowercase()
         && graph.len() <= 63
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn normalize_workspace(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    if replaced == "/" {
+        return replaced;
+    }
+    replaced.trim_end_matches('/').to_owned()
+}
+
+fn workspace_prefix_len(pattern: &str, workspace: &str) -> Option<usize> {
+    if pattern.is_empty() || workspace.is_empty() {
+        return None;
+    }
+    if workspace == pattern {
+        return Some(pattern.len());
+    }
+    if pattern == "/" {
+        return workspace.starts_with('/').then_some(1);
+    }
+    workspace
+        .strip_prefix(pattern)
+        .filter(|rest| rest.starts_with('/'))
+        .map(|_| pattern.len())
+}
+
+fn match_workspace<'a>(
+    workspace_graphs: &'a BTreeMap<String, String>,
+    workspace: &str,
+) -> Option<&'a str> {
+    let norm = normalize_workspace(workspace);
+    if norm.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, &'a str)> = None;
+    for (pat, graph) in workspace_graphs {
+        let pat_norm = normalize_workspace(pat);
+        if let Some(len) = workspace_prefix_len(&pat_norm, &norm)
+            && best.is_none_or(|(best_len, _)| len > best_len)
+        {
+            best = Some((len, graph.as_str()));
+        }
+    }
+    best.map(|(_, graph)| graph)
+}
+
+fn resolve_graph<'a>(
+    default_graph: &'a str,
+    workspace_graphs: &'a BTreeMap<String, String>,
+    workspace: Option<&str>,
+) -> &'a str {
+    workspace
+        .and_then(|w| match_workspace(workspace_graphs, w))
+        .unwrap_or(default_graph)
+}
+
+fn resolve_graph_session<'a>(
+    default_graph: &'a str,
+    workspace_graphs: &'a BTreeMap<String, String>,
+    path: Option<&str>,
+    name: Option<&str>,
+) -> &'a str {
+    path.and_then(|p| match_workspace(workspace_graphs, p))
+        .or_else(|| name.and_then(|n| match_workspace(workspace_graphs, n)))
+        .unwrap_or(default_graph)
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {
@@ -198,7 +305,11 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .or_else(|| non_empty(file_cfg.state_dir))
         .unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned());
     let mut idle_ms = file_cfg.idle_flush_ms.unwrap_or(DEFAULT_IDLE_FLUSH_MS);
-    let mut graph = DEFAULT_GRAPH.to_owned();
+    let mut default_graph = non_empty(env.get("BFM_DEFAULT_GRAPH").cloned())
+        .or_else(|| non_empty(env.get("SUPERALIGNED_GRAPH").cloned()))
+        .or_else(|| non_empty(file_cfg.default_graph))
+        .unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
+    let mut graph: Option<String> = None;
     let mut paths: Vec<String> = Vec::new();
     let mut provider_name =
         non_empty(env.get("BFM_WORKER_PROVIDER").cloned()).or_else(|| non_empty(file_cfg.provider));
@@ -212,6 +323,26 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         non_empty(env.get("BFM_HARNESS_BIN").cloned()).or_else(|| non_empty(file_cfg.harness_bin));
     let mut check = false;
     let mut dry = false;
+
+    let mut workspace_graphs = BTreeMap::new();
+    for (ws, g) in file_cfg.workspaces {
+        let ws_trimmed = ws.trim();
+        if ws_trimmed.is_empty() {
+            return Err("workspace routing key in worker config cannot be empty".to_owned());
+        }
+        let target = g.trim();
+        if !graph_name_is_valid(target) {
+            return Err(format!(
+                "invalid graph name for workspace {ws_trimmed:?} in worker config: {target}"
+            ));
+        }
+        let key = if ws_trimmed.starts_with("~/") {
+            expand(ws_trimmed, env).to_string_lossy().into_owned()
+        } else {
+            ws_trimmed.to_owned()
+        };
+        workspace_graphs.insert(key, target.to_owned());
+    }
 
     let mut graph_instructions = BTreeMap::new();
     for (g, gcfg) in file_cfg.graphs {
@@ -261,7 +392,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--idle-flush-ms" => {
                 idle_ms = positive("--idle-flush-ms", &next_val(&mut i, "--idle-flush-ms")?)?;
             }
-            "--graph" if import => graph = next_val(&mut i, "--graph")?,
+            "--default-graph" => {
+                default_graph = next_val(&mut i, "--default-graph")?;
+            }
+            "--graph" if import => graph = Some(next_val(&mut i, "--graph")?),
             "--provider" => {
                 provider_name = non_empty(Some(next_val(&mut i, "--provider")?));
             }
@@ -321,10 +455,15 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if idle_ms == 0 {
         return Err("idle_flush_ms must be positive".to_owned());
     }
+    if !graph_name_is_valid(&default_graph) {
+        return Err(format!("invalid default_graph: {default_graph}"));
+    }
     let cfg = Box::new(WorkerConfig {
         server_url,
         token,
         provider,
+        default_graph: default_graph.clone(),
+        workspace_graphs,
         graph_instructions,
         aclp_port,
         state_dir: expand(&state_dir, env),
@@ -336,6 +475,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if !import {
         return Ok(ParseOutcome::Run(cfg));
     }
+    let graph = graph.unwrap_or(default_graph);
     if !graph_name_is_valid(&graph) {
         return Err(format!("invalid --graph: {graph}"));
     }
@@ -411,9 +551,10 @@ pub fn usage() -> &'static str {
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: BFM_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the openai or harness provider (env: BFM_LLM_MODEL)\n  \
        --llm-api-key <KEY>              API key for the openai provider (env: BFM_LLM_API_KEY)\n  \
+       --default-graph <NAME>           Default graph for recall and writes (env: BFM_DEFAULT_GRAPH, SUPERALIGNED_GRAPH, default: default)\n  \
        --graph-instructions <G>=<TEXT>  Per-graph agent instructions (repeatable; env: BFM_GRAPH_INSTRUCTIONS JSON)\n  \
-       --graph <NAME>                   import only: target graph (default: default)\n  \
-       --dry-run                        install only: print the aclp commands without running them\n  \
+       --graph <NAME>                   import only: target graph (default: default_graph)\n  \
+       --dry-run                        install only: print planned hook and registry changes without writing files\n  \
        -h, --help                       Show this help\n  \
        -V, --version                    Show version"
 }
@@ -640,5 +781,80 @@ instructions = "Extract incidents and affected services."
         assert!(parse_args(&["install".to_owned()], &env).is_err());
         assert!(parse_args(&["a.md".to_owned()], &env).is_err());
         assert!(parse_args(&["--aclp-port".to_owned(), "0".to_owned()], &env).is_err());
+    }
+
+    #[test]
+    fn parses_default_graph_and_workspace_routing_with_longest_prefix_matching() {
+        let (dir, args) = write_cfg(
+            r#"default_graph = "personal"
+
+[workspaces]
+"/Users/alice/work/" = "work"
+"/Users/alice/work/acme" = "acme"
+"~/sandbox" = "sandbox"
+"solo_repo" = "solo"
+'C:\Projects\Alpha\' = "alpha"
+"#,
+        );
+        let env = BTreeMap::from([("HOME".to_owned(), "/Users/alice".to_owned())]);
+        let ParseOutcome::Run(cfg) = parse_args(&args, &env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.default_graph, "personal");
+        assert_eq!(cfg.graph_for(None), "personal");
+        assert_eq!(cfg.graph_for(Some("")), "personal");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/other")), "personal");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/workshop")), "personal");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work")), "work");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work/")), "work");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work/other")), "work");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme")), "acme");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme/crates")), "acme");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme2")), "work");
+        assert_eq!(cfg.graph_for(Some("/Users/alice/sandbox/demo")), "sandbox");
+        assert_eq!(cfg.graph_for(Some("solo_repo")), "solo");
+        assert_eq!(cfg.graph_for(Some("solo_repo/sub")), "solo");
+        assert_eq!(cfg.graph_for(Some("solo_repo2")), "personal");
+        assert_eq!(cfg.graph_for(Some(r"C:\Projects\Alpha\src")), "alpha");
+        assert_eq!(cfg.graph_for(Some("C:/Projects/Alpha")), "alpha");
+        assert_eq!(cfg.graph_for(Some(r"C:\Projects\Alphabet")), "personal");
+
+        let env_sa = BTreeMap::from([
+            ("HOME".to_owned(), "/Users/alice".to_owned()),
+            ("SUPERALIGNED_GRAPH".to_owned(), "from_sa".to_owned()),
+        ]);
+        let ParseOutcome::Run(cfg) = parse_args(&args, &env_sa).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.default_graph, "from_sa");
+
+        let env_bfm = BTreeMap::from([
+            ("HOME".to_owned(), "/Users/alice".to_owned()),
+            ("SUPERALIGNED_GRAPH".to_owned(), "from_sa".to_owned()),
+            ("BFM_DEFAULT_GRAPH".to_owned(), "from_bfm".to_owned()),
+        ]);
+        let ParseOutcome::Run(cfg) = parse_args(&args, &env_bfm).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.default_graph, "from_bfm");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_invalid_default_graph_or_workspace_target_graph() {
+        let (dir, args) = write_cfg("default_graph = \"Bad-Graph\"\n");
+        assert!(parse_args(&args, &BTreeMap::new()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (dir, args) = write_cfg("[workspaces]\n\"/work\" = \"Bad-Graph\"\n");
+        assert!(parse_args(&args, &BTreeMap::new()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let env = BTreeMap::from([("BFM_DEFAULT_GRAPH".to_owned(), "INVALID".to_owned())]);
+        assert!(parse_args(&[], &env).is_err());
     }
 }

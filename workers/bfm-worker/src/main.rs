@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bfm_worker::check::{describe, probe};
 use bfm_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
-use bfm_worker::install::{base, install, run_command};
+use bfm_worker::install::install_current;
 
 async fn check(cfg: &WorkerConfig) -> i32 {
     println!("provider: {}", describe(&cfg.provider));
@@ -75,7 +75,7 @@ async fn main() {
             harness,
             aclp_port,
             dry,
-        }) => done(base(&env).and_then(|b| install(&run_command, &b, &harness, aclp_port, dry))),
+        }) => done(install_current(&harness, aclp_port, dry)),
         Ok(ParseOutcome::Check(cfg)) => check(&cfg).await,
         Ok(ParseOutcome::Help) => {
             println!("{}", usage());

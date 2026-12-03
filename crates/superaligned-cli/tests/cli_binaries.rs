@@ -136,21 +136,39 @@ fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
         );
         assert!(help_text.contains("set up local storage and config"));
         assert!(!help_text.contains("PG18"));
+        let hook_help = t.run(bin, &["hook", "--help"]);
+        assert!(
+            hook_help.status.success(),
+            "{bin}: {}",
+            stderr_str(&hook_help)
+        );
+        assert!(
+            stdout_str(&hook_help).contains("usage: superaligned hook <harness> <event>"),
+            "{}",
+            stdout_str(&hook_help)
+        );
     }
 }
 
 fn assert_single_superaligned_entry(harness: &str, raw: &str) {
-    if matches!(harness, "codex" | "plasma") {
+    if harness == "goose" {
+        assert!(raw.contains("extensions:\n"), "{raw}");
+        assert!(raw.contains("  superaligned:\n"), "{raw}");
+        assert!(raw.contains("type: streamable_http"), "{raw}");
+        assert!(raw.contains("uri: \"http://127.0.0.1:8787/mcp\""), "{raw}");
+        assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
+        return;
+    }
+
+    if matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw") {
         let doc = bfm_engine::core::toml_json::parse(raw)
             .unwrap_or_else(|e| panic!("{harness} TOML parse: {e}\n{raw}"));
-        let key = if harness == "plasma" {
-            "mcp"
-        } else {
-            "mcp_servers"
-        };
-        let servers = doc[key]
-            .as_object()
-            .unwrap_or_else(|| panic!("no {key} in {raw}"));
+        let servers = match harness {
+            "plasma" => doc["mcp"].as_object(),
+            "codex" => doc["mcp_servers"].as_object(),
+            _ => doc["mcp"]["servers"].as_object(),
+        }
+        .unwrap_or_else(|| panic!("{harness} missing MCP table in {raw}"));
         assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
         let entry = &servers["superaligned"];
         assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
@@ -164,17 +182,28 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         "opencode" | "openclaw" => doc["mcp"]["servers"]
             .as_object()
             .unwrap_or_else(|| panic!("{harness} missing mcp.servers: {raw}")),
+        "zed" => doc["context_servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{harness} missing context_servers: {raw}")),
+        "picoclaw" => doc["tools"]["mcp"]["servers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{harness} missing tools.mcp.servers: {raw}")),
         _ => doc["mcpServers"]
             .as_object()
             .unwrap_or_else(|| panic!("{harness} missing mcpServers: {raw}")),
     };
-    assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
+    let expected_count = if harness == "zed" { 2 } else { 1 };
+    assert_eq!(
+        servers.len(),
+        expected_count,
+        "{harness} servers: {servers:?}"
+    );
     let entry = servers
         .get("superaligned")
         .unwrap_or_else(|| panic!("{harness} missing superaligned key: {raw}"));
     assert!(entry.get("command").is_none(), "{harness}: {entry}");
     match harness {
-        "claude-code" => {
+        "claude-code" | "droid" | "copilot-cli" => {
             assert_eq!(entry["type"], "http");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
         }
@@ -186,11 +215,22 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
             assert_eq!(entry["transport"], "streamable-http");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
         }
+        "cline-cli" => {
+            assert_eq!(entry["type"], "streamableHttp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
+        "roo-code" | "continue" => {
+            assert_eq!(entry["type"], "streamable-http");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
         "gemini-cli" => {
             assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp");
         }
         "antigravity" => {
             assert_eq!(entry["disabled"], false);
+            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp");
+        }
+        "windsurf" => {
             assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp");
         }
         _ => {
@@ -201,12 +241,12 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
 
 #[test]
 fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses() {
-    let t = TempHome::new("all8");
+    let t = TempHome::new("all20");
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let bfm = env!("CARGO_BIN_EXE_bfm");
     let token = "tok_m6_isolated_secret";
 
-    assert_eq!(HARNESS_IDS.len(), 8);
+    assert_eq!(HARNESS_IDS.len(), 20);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
         let extra = if idx == 0 {
             vec![("SUPERALIGNED_TOKEN", token)]
@@ -234,6 +274,13 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         !t.home().join(".superaligned").join("harness.toml").exists(),
         "harness.toml must not be created"
     );
+    let aclp_registry = t.xdg_config_home().join("aclp").join("servers.json");
+    assert!(
+        aclp_registry.exists(),
+        "aclp servers.json should be created"
+    );
+    let reg_raw = fs::read_to_string(&aclp_registry).unwrap_or_default();
+    assert!(reg_raw.contains("http://127.0.0.1:8788/aclp"), "{reg_raw}");
 
     for &h in &HARNESS_IDS {
         let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
@@ -272,6 +319,8 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     assert!(off_one.status.success(), "{}", stderr_str(&off_one));
     let off_all = t.run(sa, &["disconnect", "--all"]);
     assert!(off_all.status.success(), "{}", stderr_str(&off_all));
+    let reg_after = fs::read_to_string(&aclp_registry).unwrap_or_default();
+    assert!(!reg_after.contains("\"bfm\""), "{reg_after}");
 
     let doc_after = t.run(sa, &["doctor"]);
     assert!(!doc_after.status.success());
@@ -483,5 +532,88 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
     assert_eq!(
         cursor_uninst["mcpServers"]["superaligned"]["command"],
         "/usr/bin/foreign-sa"
+    );
+}
+
+#[test]
+fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::process::Stdio;
+    use std::thread;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let srv = thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let raw = String::from_utf8_lossy(&buf[..n]);
+        let body_in = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+        let id = rpc.get("id").cloned().unwrap_or(Value::from(1));
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "context": [{"content": "Native Rust hook context."}]
+            }
+        })
+        .to_string();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+    });
+
+    let t = TempHome::new("hook-bin");
+    t.prepare();
+    let sa = env!("CARGO_BIN_EXE_superaligned");
+    let aclp_url = format!("http://{addr}/aclp");
+
+    let connected = t.run(
+        sa,
+        &[
+            "connect",
+            "claude-code",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--aclp-url",
+            &aclp_url,
+        ],
+    );
+    assert!(connected.status.success(), "{}", stderr_str(&connected));
+
+    let mut child = Command::new(sa)
+        .args(["hook", "claude-code", "UserPromptSubmit"])
+        .current_dir(t.cwd())
+        .env("HOME", t.home())
+        .env("XDG_CONFIG_HOME", t.xdg_config_home())
+        .env("PATH", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn hook: {e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(br#"{"session_id":"bin-1","prompt":"hello"}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let out = child
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("wait hook: {e}"));
+    let _ = srv.join();
+
+    assert!(out.status.success(), "{}", stderr_str(&out));
+    let parsed: Value = serde_json::from_str(&stdout_str(&out))
+        .unwrap_or_else(|e| panic!("bad JSON {}: {e}", stdout_str(&out)));
+    assert_eq!(
+        parsed["hookSpecificOutput"]["additionalContext"],
+        "Native Rust hook context."
     );
 }

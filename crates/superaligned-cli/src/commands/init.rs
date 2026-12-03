@@ -34,6 +34,8 @@ const DEFAULT_CONFIG: &str = r#"listen_address = "127.0.0.1"
 listen_port = 8787
 "#;
 
+pub(crate) const DEFAULT_LISTEN_PORT: u16 = 8787;
+
 const NO_URL: &str = "# database_url = \"postgres://user:password@host:5432/db\"\n";
 
 async fn docker(args: &[&str], env: Option<(&str, &str)>) -> std::io::Result<Output> {
@@ -161,6 +163,49 @@ pub(crate) fn render_config(url: &str) -> String {
     format!("{DEFAULT_CONFIG}database_url = {}\n", toml_str(url))
 }
 
+#[must_use]
+pub fn render_worker_config(listen_port: u16) -> String {
+    format!(
+        "server_url = \"http://127.0.0.1:{listen_port}\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
+    )
+}
+
+#[must_use]
+pub fn listen_port_from_config(path: &Path) -> u16 {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return DEFAULT_LISTEN_PORT;
+    };
+    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+        return DEFAULT_LISTEN_PORT;
+    };
+    doc.get("listen_port")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(DEFAULT_LISTEN_PORT)
+}
+
+pub fn ensure_worker_config(
+    home: &str,
+    listen_port: u16,
+    force: bool,
+) -> Result<Option<String>, String> {
+    let path = crate::harness::aclp::worker_config_path(home);
+    if path.exists() && !force {
+        return Ok(None);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    let path_str = path.to_string_lossy().into_owned();
+    let body = render_worker_config(listen_port);
+    write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
+    Ok(Some(path_str))
+}
+
 pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let layout = crate::pg::Layout::local(home);
     let msgs = crate::pg::run_install(&layout).await?;
@@ -220,7 +265,14 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     let target_path = Path::new(&target);
     if target_path.exists() && !force {
         if yes {
-            return CommandResult::ok(vec![format!("keeping existing {target}")]);
+            let mut out = vec![format!("keeping existing {target}")];
+            let port = listen_port_from_config(target_path);
+            match ensure_worker_config(&sys.home, port, false) {
+                Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+                Ok(None) => {}
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+            return CommandResult::ok(out);
         }
         return CommandResult::fail(vec![format!(
             "{target} already exists; pass --force to overwrite"
@@ -257,6 +309,11 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
     }
     out.push(format!("wrote {target} (mode 600)"));
+    match ensure_worker_config(&sys.home, DEFAULT_LISTEN_PORT, force) {
+        Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+        Ok(None) => {}
+        Err(e) => return CommandResult::fail(vec![e]),
+    }
     match url {
         Ok(_) => out.push(
             "next: edit bfm.toml if needed, then run `superaligned service install` or `superaligned serve`"
@@ -319,10 +376,44 @@ mod tests {
 
         let kept = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
         assert_eq!(kept.exit_code, 0, "{:?}", kept.err);
-        assert_eq!(kept.out, vec![format!("keeping existing {target}")]);
+        assert_eq!(kept.out[0], format!("keeping existing {target}"));
         assert_eq!(
             std::fs::read_to_string(&cfg_path).unwrap_or_default(),
             original
+        );
+        let worker_cfg = crate::harness::aclp::worker_config_path(&sys.home);
+        assert!(worker_cfg.exists(), "init --yes should create worker.toml");
+        let worker_raw = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert_eq!(
+            worker_raw,
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
+        );
+
+        let custom_worker =
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 9999\ndefault_graph = \"ops\"\n";
+        std::fs::write(&worker_cfg, custom_worker).unwrap_or_else(|e| panic!("{e}"));
+        let kept_again = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
+        assert_eq!(kept_again.exit_code, 0, "{:?}", kept_again.err);
+        assert_eq!(kept_again.out, vec![format!("keeping existing {target}")]);
+        assert_eq!(
+            std::fs::read_to_string(&worker_cfg).unwrap_or_default(),
+            custom_worker
+        );
+
+        let forced = run_init(
+            &[
+                "--force".to_owned(),
+                "--database-url".to_owned(),
+                "postgres://u@127.0.0.1:5432/bfm".to_owned(),
+            ],
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(forced.exit_code, 0, "{:?}", forced.err);
+        assert_eq!(
+            std::fs::read_to_string(&worker_cfg).unwrap_or_default(),
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
         );
 
         let refused = run_init(&[], Some(&target), &sys).await;

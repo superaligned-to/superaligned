@@ -7,6 +7,32 @@ pub fn hook_binary_path() -> String {
         .unwrap_or_else(|_| "superaligned".to_owned())
 }
 
+pub fn aclp_hook_binary_path() -> String {
+    let Ok(exe) = std::env::current_exe() else {
+        return "superaligned".to_owned();
+    };
+    let name = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if matches!(
+        name.as_str(),
+        "superaligned"
+            | "superaligned.exe"
+            | "bfm"
+            | "bfm.exe"
+            | "aclp"
+            | "aclp.exe"
+            | "aclp-hooks"
+            | "aclp-hooks.exe"
+    ) {
+        exe.to_string_lossy().into_owned()
+    } else {
+        "superaligned".to_owned()
+    }
+}
+
 pub fn default_url(cfg: &Config) -> String {
     let host = if cfg.listen_address == "0.0.0.0" {
         "127.0.0.1"

@@ -5,15 +5,15 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MAX_RUNTIME_CRATES = 18;
+export const MAX_RUNTIME_CRATES = 19;
 
-export const MAX_LOCK_CRATES = 219;
+export const MAX_LOCK_CRATES = 260;
 
-export const MAX_BUILD_SCRIPT_CRATES = 36;
+export const MAX_BUILD_SCRIPT_CRATES = 43;
 
-export const MAX_PROC_MACRO_CRATES = 15;
+export const MAX_PROC_MACRO_CRATES = 21;
 
-export const SHIPPED_CRATES = ["bfm-engine", "superaligned-cli"];
+export const SHIPPED_CRATES = ["bfm-engine", "aclp-hooks", "superaligned-cli"];
 
 export const PUBLISHABLE_CRATES = [];
 
