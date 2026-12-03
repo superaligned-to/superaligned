@@ -98,14 +98,102 @@ pub fn remove_if_exists(path: &Path) -> Result<(), HookError> {
     }
 }
 
+#[must_use]
+pub fn strip_jsonc(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut no_comments = Vec::with_capacity(bytes.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            no_comments.push(b);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+        } else if b == b'"' {
+            in_string = true;
+            no_comments.push(b);
+            i += 1;
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                i += 2;
+            } else {
+                i = bytes.len();
+            }
+            no_comments.push(b' ');
+        } else {
+            no_comments.push(b);
+            i += 1;
+        }
+    }
+
+    let mut out = Vec::with_capacity(no_comments.len());
+    in_string = false;
+    escaped = false;
+    i = 0;
+
+    while i < no_comments.len() {
+        let b = no_comments[i];
+        if in_string {
+            out.push(b);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+        } else if b == b'"' {
+            in_string = true;
+            out.push(b);
+            i += 1;
+        } else if b == b',' {
+            let mut j = i + 1;
+            while j < no_comments.len() && no_comments[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < no_comments.len() && (no_comments[j] == b'}' || no_comments[j] == b']') {
+                i += 1;
+            } else {
+                out.push(b);
+                i += 1;
+            }
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
 pub fn read_json_object(path: &Path) -> Result<Option<Map<String, Value>>, HookError> {
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
-    if text.trim().is_empty() {
+    let cleaned = strip_jsonc(&text);
+    if cleaned.trim().is_empty() {
         return Ok(None);
     }
-    let parsed: Value = serde_json::from_str(&text)?;
+    let parsed: Value = serde_json::from_str(&cleaned)?;
     match parsed {
         Value::Object(map) => Ok(Some(map)),
         _ => Err(HookError::invalid_config(format!(

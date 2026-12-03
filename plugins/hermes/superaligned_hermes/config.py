@@ -23,13 +23,16 @@ _FALSY = frozenset({"0", "false", "no", "off"})
 
 _ENV_SIGNAL_KEYS = (
     "SUPERALIGNED_URL",
-    "BFM_URL",
     "SUPERALIGNED_ACLP_URL",
-    "BFM_ACLP_URL",
     "SUPERALIGNED_GRAPH",
-    "BFM_GRAPH",
     "SUPERALIGNED_TOKEN",
+    "SUPERALIGNED_ACLP_TOKEN",
+    "SUPERALIGNED_WORKER_TOKEN",
+    "BFM_URL",
+    "BFM_ACLP_URL",
+    "BFM_GRAPH",
     "BFM_TOKEN",
+    "BFM_ACLP_TOKEN",
 )
 
 
@@ -39,6 +42,7 @@ class SuperalignedHermesConfig:
     aclp_url: str = DEFAULT_ACLP_URL
     graph: str = DEFAULT_GRAPH
     token: str | None = None
+    aclp_token: str | None = None
     recall_limit: int = DEFAULT_RECALL_LIMIT
     timeout_s: float = DEFAULT_TIMEOUT_S
     enabled: bool = True
@@ -131,6 +135,7 @@ def resolve_config(
     raw_aclp = _non_empty_str(mapping.get("aclp_url"))
     raw_graph = _non_empty_str(mapping.get("graph"))
     raw_token = _non_empty_str(mapping.get("token"))
+    raw_aclp_token = _non_empty_str(mapping.get("aclp_token"))
 
     env_url = _non_empty_str(source_env.get("SUPERALIGNED_URL")) or _non_empty_str(
         source_env.get("BFM_URL")
@@ -144,11 +149,17 @@ def resolve_config(
     env_token = _non_empty_str(source_env.get("SUPERALIGNED_TOKEN")) or _non_empty_str(
         source_env.get("BFM_TOKEN")
     )
+    env_aclp_token = (
+        _non_empty_str(source_env.get("SUPERALIGNED_ACLP_TOKEN"))
+        or _non_empty_str(source_env.get("SUPERALIGNED_WORKER_TOKEN"))
+        or _non_empty_str(source_env.get("BFM_ACLP_TOKEN"))
+    )
 
     url = _validate_http_url(raw_url or env_url or DEFAULT_URL, "url")
     aclp_url = _validate_http_url(raw_aclp or env_aclp or DEFAULT_ACLP_URL, "aclp_url")
     graph = raw_graph or env_graph or DEFAULT_GRAPH
     token = raw_token or env_token
+    aclp_token = raw_aclp_token or env_aclp_token
 
     recall_limit = _parse_int(
         mapping.get("recall_limit"),
@@ -169,7 +180,7 @@ def resolve_config(
     )
 
     has_raw_signal = any(
-        value is not None for value in (raw_url, raw_aclp, raw_graph, raw_token)
+        value is not None for value in (raw_url, raw_aclp, raw_graph, raw_token, raw_aclp_token)
     )
     has_env_signal = any(_non_empty_str(source_env.get(key)) is not None for key in _ENV_SIGNAL_KEYS)
 
@@ -178,6 +189,7 @@ def resolve_config(
         aclp_url=aclp_url,
         graph=graph,
         token=token,
+        aclp_token=aclp_token,
         recall_limit=recall_limit,
         timeout_s=timeout_s,
         enabled=enabled,
@@ -267,10 +279,20 @@ def config_schema() -> list[dict[str, object]]:
         {
             "key": "token",
             "label": "Bearer Token",
-            "description": "Optional bearer token for authenticated Superaligned and ACLP servers.",
+            "description": "Optional bearer token for authenticated Superaligned API (and ACLP fallback).",
             "type": "string",
             "default": None,
             "env_var": "SUPERALIGNED_TOKEN",
+            "required": False,
+            "secret": True,
+        },
+        {
+            "key": "aclp_token",
+            "label": "ACLP Bearer Token",
+            "description": "Optional bearer token for authenticated ACLP worker endpoints (falls back to token).",
+            "type": "string",
+            "default": None,
+            "env_var": "SUPERALIGNED_ACLP_TOKEN",
             "required": False,
             "secret": True,
         },

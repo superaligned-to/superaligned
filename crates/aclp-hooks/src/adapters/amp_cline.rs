@@ -2,7 +2,8 @@ use serde_json::Value;
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, MapOptions, non_empty_str, plugin_render, to_messages,
+    Canonical, HookInput, MapOptions, extract_assistant_text, extract_workspace_structured,
+    non_empty_str, plugin_render, to_messages,
 };
 use crate::adapters::plugins::{amp_plugin_file, cline_plugin_file};
 use crate::paths::HookEnv;
@@ -24,13 +25,13 @@ pub struct AmpAdapter;
 
 pub static AMP: AmpAdapter = AmpAdapter;
 
-fn amp_normalize(payload: &Value) -> HookInput {
+fn amp_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
     HookInput {
         session_id: non_empty_str(obj.get("threadId")),
-        prompt: non_empty_str(obj.get("message")),
+        prompt: non_empty_str(obj.get("message")).or_else(|| non_empty_str(obj.get("prompt"))),
         tool: non_empty_str(obj.get("tool")),
         call_id: non_empty_str(obj.get("toolUseID")),
         input: obj.get("input").filter(|v| !v.is_null()).cloned(),
@@ -41,6 +42,8 @@ fn amp_normalize(payload: &Value) -> HookInput {
         agent_type: None,
         transcript: None,
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
@@ -88,7 +91,7 @@ impl Adapter for AmpAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let failed = event == "tool.result"
             && payload
                 .as_object()
@@ -110,7 +113,7 @@ impl Adapter for AmpAdapter {
         };
         to_messages(
             canonical,
-            amp_normalize(payload),
+            amp_normalize(payload, env),
             MapOptions {
                 guarded: true,
                 usage: None,
@@ -137,7 +140,7 @@ pub struct ClineCliAdapter;
 
 pub static CLINE_CLI: ClineCliAdapter = ClineCliAdapter;
 
-fn cline_normalize(payload: &Value) -> HookInput {
+fn cline_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
@@ -154,6 +157,8 @@ fn cline_normalize(payload: &Value) -> HookInput {
         agent_type: None,
         transcript: None,
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
@@ -224,7 +229,7 @@ impl Adapter for ClineCliAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let failed = event == "tool.after"
             && payload
                 .as_object()
@@ -247,7 +252,7 @@ impl Adapter for ClineCliAdapter {
         };
         let mut messages = to_messages(
             canonical,
-            cline_normalize(payload),
+            cline_normalize(payload, env),
             MapOptions {
                 guarded: true,
                 usage: None,

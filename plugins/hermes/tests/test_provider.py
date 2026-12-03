@@ -283,6 +283,7 @@ def test_config_resolution_and_validation() -> None:
     assert default_cfg.aclp_url == DEFAULT_ACLP_URL
     assert default_cfg.graph == DEFAULT_GRAPH
     assert default_cfg.token is None
+    assert default_cfg.aclp_token is None
     assert default_cfg.recall_limit == DEFAULT_RECALL_LIMIT
     assert default_cfg.timeout_s == DEFAULT_TIMEOUT_S
     assert default_cfg.enabled is True
@@ -306,6 +307,32 @@ def test_config_resolution_and_validation() -> None:
     assert env_cfg.recall_limit == 10
     assert env_cfg.timeout_s == 3.5
     assert env_cfg.configured_explicitly is True
+
+    sa_cfg = resolve_config(
+        None,
+        env={
+            "SUPERALIGNED_URL": "http://127.0.0.1:8787/",
+            "SUPERALIGNED_ACLP_URL": "http://127.0.0.1:8788/aclp/",
+            "SUPERALIGNED_GRAPH": "core",
+            "SUPERALIGNED_TOKEN": "tok-api",
+            "SUPERALIGNED_WORKER_TOKEN": "tok-worker",
+        },
+    )
+    assert sa_cfg.url == "http://127.0.0.1:8787"
+    assert sa_cfg.aclp_url == "http://127.0.0.1:8788/aclp"
+    assert sa_cfg.graph == "core"
+    assert sa_cfg.token == "tok-api"
+    assert sa_cfg.aclp_token == "tok-worker"
+    assert sa_cfg.configured_explicitly is True
+
+    aclp_precedence = resolve_config(
+        None,
+        env={
+            "SUPERALIGNED_ACLP_TOKEN": "tok-aclp-primary",
+            "SUPERALIGNED_WORKER_TOKEN": "tok-worker-secondary",
+        },
+    )
+    assert aclp_precedence.aclp_token == "tok-aclp-primary"
 
     disabled_cfg = resolve_config(None, env={"SUPERALIGNED_DISABLED": "1"})
     assert disabled_cfg.enabled is False
@@ -377,9 +404,10 @@ def test_subclass_resolution_and_register_entrypoint(monkeypatch: pytest.MonkeyP
 
 def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
     token = "hermes-secret-token"
+    aclp_token = "hermes-worker-token"
     with (
         live_mock_superaligned_server() as (engine_url, engine_state),
-        live_aclp_server(token=token) as (aclp_url, aclp_events),
+        live_aclp_server(token=aclp_token) as (aclp_url, aclp_events),
     ):
         provider = SuperalignedMemoryProvider(
             {
@@ -387,6 +415,7 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
                 "aclp_url": aclp_url,
                 "graph": "engineering",
                 "token": token,
+                "aclp_token": aclp_token,
                 "recall_limit": 5,
                 "timeout_s": 3.0,
             },
@@ -401,6 +430,7 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
             "aclp_url",
             "graph",
             "token",
+            "aclp_token",
             "recall_limit",
             "timeout_s",
         ]
@@ -413,7 +443,7 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
             "superaligned_apply",
         ]
 
-        provider.initialize("sess-hermes-1", workspace="orbit")
+        provider.initialize("sess-hermes-1", cwd=r"C:\Users\alice\work\orbit\\")
         assert 'graph "engineering"' in provider.system_prompt_block()
 
         recalled = provider.prefetch("How does Orbit deploy?", session_id="sess-hermes-1")
@@ -447,6 +477,11 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         ]
         assert aclp_events[0].client == "hermes-superaligned/0.1.0 hermes"
         assert aclp_events[1].params["sessionId"] == "sess-hermes-1"
+        assert aclp_events[1].params["structuredContent"] == {
+            "cwd": r"C:\Users\alice\work\orbit\\",
+            "repo": "orbit",
+            "captureOnly": True,
+        }
         assert aclp_events[3].params["reason"] == "pre_compress"
 
         provider.on_memory_write("add", "MEMORY.md", "Orbit runs Postgres 18.")

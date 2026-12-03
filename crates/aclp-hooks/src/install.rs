@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::edits::{
-    Change, ChangeAction, apply_block, apply_file, apply_json, apply_toml, block_ready, file_ready,
-    json_ready, owns_command, remove_block, remove_file, remove_json, remove_toml, toml_ready,
+    Change, ChangeAction, apply_block, apply_file, apply_json, apply_toml, apply_yaml_list,
+    block_ready, file_ready, json_ready, owns_command, remove_block, remove_file, remove_json,
+    remove_toml, remove_yaml_list, toml_ready, yaml_list_ready,
 };
 use crate::error::HookError;
 use crate::files::{read_json_object, write_json};
@@ -193,6 +194,7 @@ fn apply_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {
         Edit::Block(e) => apply_block(e, harness),
         Edit::Json(e) => apply_json(e, harness),
         Edit::Toml(e) => apply_toml(e, harness),
+        Edit::YamlList(e) => apply_yaml_list(e),
     }
 }
 
@@ -203,6 +205,7 @@ fn edit_ready(edit: &Edit, harness: &str) -> Result<bool, HookError> {
         Edit::Block(e) => block_ready(e, harness),
         Edit::Json(e) => json_ready(e),
         Edit::Toml(e) => toml_ready(e),
+        Edit::YamlList(e) => yaml_list_ready(e),
     }
 }
 
@@ -213,6 +216,7 @@ fn revert_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {
         Edit::Block(e) => remove_block(e, harness),
         Edit::Json(e) => remove_json(e, harness),
         Edit::Toml(e) => remove_toml(e, harness),
+        Edit::YamlList(e) => remove_yaml_list(e),
     }
 }
 
@@ -283,6 +287,13 @@ pub fn describe(plan: &Plan) -> Vec<String> {
                 e.path.display(),
                 e.command,
                 e.args
+            ),
+            Edit::YamlList(e) => format!(
+                "add {} to {}.{} in {}",
+                e.item,
+                e.section,
+                e.key,
+                e.path.display()
             ),
         })
         .collect()

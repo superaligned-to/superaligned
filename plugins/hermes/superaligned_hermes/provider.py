@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import os
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -130,8 +131,11 @@ def _optional_bool(value: object) -> bool | None:
 def _basename(path_value: str | None) -> str | None:
     if path_value is None:
         return None
-    parts = [part for part in path_value.split("/") if part]
-    return parts[-1] if parts else None
+    cleaned = path_value.strip().rstrip("/\\")
+    if not cleaned:
+        return None
+    base = os.path.basename(cleaned.replace("\\", "/"))
+    return base or None
 
 
 def _extract_content_text(content: object) -> str | None:
@@ -142,7 +146,7 @@ def _extract_content_text(content: object) -> str | None:
         return None
     parts: list[str] = []
     for block in content:
-        if isinstance(block, Mapping) and block.get("type") == "text":
+        if isinstance(block, Mapping) and block.get("type") in ("text", "output_text"):
             text = _non_empty(block.get("text"))
             if text is not None:
                 parts.append(text)
@@ -200,6 +204,7 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         self._cwd = cwd
         self._httpx_transport = httpx_transport
         self._session_id: str | None = None
+        self._workspace_cwd: str | None = str(cwd) if cwd is not None else None
         self._workspace: str | None = None
         self._client: superaligned.Client | None = None
         self._aclp_client: aclp.Client | None = None
@@ -236,7 +241,8 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
     def _ensure_aclp_client(self) -> aclp.Client:
         with self._lock:
             if self._aclp_client is None:
-                auth = f"Bearer {self._config.token}" if self._config.token is not None else None
+                aclp_token = self._config.aclp_token or self._config.token
+                auth = f"Bearer {aclp_token}" if aclp_token is not None else None
                 client_info: ClientInfo = {
                     "name": "hermes-superaligned",
                     "version": PLUGIN_VERSION,
@@ -284,12 +290,25 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         except Exception as err:
             _LOGGER.warning("aclp batch emit failed: %s", err)
 
+    def _structured_content(self, *, capture_only: bool = False) -> dict[str, object] | None:
+        structured: dict[str, object] = {}
+        if self._workspace_cwd is not None:
+            structured["cwd"] = self._workspace_cwd
+        if self._workspace is not None:
+            structured["repo"] = self._workspace
+        if capture_only:
+            structured["captureOnly"] = True
+        return structured or None
+
     def initialize(self, session_id: str, **kwargs: object) -> None:
         self._session_id = _non_empty(session_id) or "hermes-session"
+        raw_cwd = _non_empty(kwargs.get("cwd"))
+        if raw_cwd is not None:
+            self._workspace_cwd = raw_cwd
         workspace = (
             _non_empty(kwargs.get("workspace"))
             or _non_empty(kwargs.get("repo"))
-            or _basename(_non_empty(kwargs.get("cwd")))
+            or _basename(self._workspace_cwd)
         )
         if workspace is not None:
             self._workspace = workspace
@@ -312,8 +331,9 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             "sessionId": session_id,
             "content": [{"type": "text", "text": query}],
         }
-        if self._workspace is not None:
-            params["structuredContent"] = {"repo": self._workspace}
+        structured = self._structured_content()
+        if structured is not None:
+            params["structuredContent"] = structured
         cfg = AclpMemoryConfig(
             graph=self._config.graph,
             limit=self._config.recall_limit,
@@ -375,8 +395,9 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                 "sessionId": sid,
                 "content": [{"type": "text", "text": user_text}],
             }
-            if self._workspace is not None:
-                input_params["structuredContent"] = {"repo": self._workspace}
+            structured = self._structured_content(capture_only=True)
+            if structured is not None:
+                input_params["structuredContent"] = structured
             events.append(("input.submitted", input_params))
         if assistant_text is not None:
             model_params: dict[str, object] = {

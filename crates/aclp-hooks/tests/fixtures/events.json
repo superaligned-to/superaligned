@@ -64,7 +64,7 @@
         "prompt_response": "Done",
         "stop_hook_active": false
       },
-      "methods": ["run.finished"]
+      "methods": ["run.finished", "model.finished"]
     },
     {
       "event": "SessionEnd",
@@ -282,7 +282,7 @@
         "execution_id": "e-3",
         "tool_info": { "response": "Done" }
       },
-      "methods": ["run.finished"]
+      "methods": ["run.finished", "model.finished"]
     }
   ],
   "copilot-cli": [
@@ -409,7 +409,7 @@
         "cwd": "/w",
         "last_assistant_message": "Done"
       },
-      "methods": ["run.finished"]
+      "methods": ["run.finished", "model.finished"]
     },
     {
       "event": "SessionEnd",

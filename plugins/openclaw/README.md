@@ -1,4 +1,4 @@
-# `@superaligned/openclaw-superaligned`
+# `@superaligned/openclaw`
 
 Native OpenClaw memory plugin backed by the Superaligned deterministic, bitemporal knowledge graph (`@superaligned/sdk`) and ACLP (`@superaligned/aclp`).
 
@@ -12,10 +12,12 @@ The plugin supports both OpenClaw memory integration modes in a single package:
 Both modes wire:
 
 - Lifecycle hooks (`api.on(...)`):
-  - `before_prompt_build`: runs token-budgeted recall via `POST /v1/graphs/{graph}/recalls` and returns `{ prependContext }` when memories match.
-  - `agent_end`: emits `input.submitted` and `model.finished` turns to the ACLP endpoint.
-  - `before_compaction`: emits `context.compaction.requested` to flush spooled turns before compaction.
-  - `session_end`: emits `session.ended`.
+  - `before_prompt_build`: runs token-budgeted recall via `POST /v1/graphs/{graph}/recalls` (isolating group and channel chats into `openclaw:group:<channel>:<peer_or_session>` when `allowDmInGroups` is `false`), returns `{ prependContext }` when memories match, and forwards the prompt to ACLP capture with `capture_only=1`.
+  - `after_tool_call`: forwards tool executions and scope metadata to ACLP capture with `capture_only=1`.
+  - `llm_output`: forwards model output text, usage, and scope metadata to ACLP capture with `capture_only=1`.
+  - `agent_end`: forwards turn completion and assistant responses to ACLP capture with `capture_only=1`.
+  - `before_compaction`: flushes spooled turns before compaction via `capture_only=1`.
+  - `session_end`: closes the session and flushes buffered turns via `capture_only=1`.
 - Native tools (`api.registerTool(...)` with `promptGuidance`):
   - `superaligned_recall`
   - `superaligned_search`
@@ -29,7 +31,7 @@ All recall and lifecycle hooks fail open: if the Superaligned HTTP API or ACLP e
 Start Superaligned locally (HTTP API on `127.0.0.1:8787`, ACLP worker on `127.0.0.1:8788/aclp`), then enable the plugin in OpenClaw:
 
 ```bash
-openclaw plugins install @superaligned/openclaw-superaligned
+openclaw plugins install @superaligned/openclaw
 openclaw plugins enable superaligned
 openclaw config set plugins.slots.memory superaligned
 openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess true --strict-json
@@ -46,15 +48,17 @@ openclaw config set plugins.entries.superaligned.config.mode companion
 
 Settings resolve in order: plugin config, environment variable, default.
 
-| Option        | Environment fallback                    | Default                      | Description                                    |
-| ------------- | --------------------------------------- | ---------------------------- | ---------------------------------------------- |
-| `url`         | `SUPERALIGNED_URL`, `BFM_URL`           | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL                 |
-| `aclpUrl`     | `SUPERALIGNED_ACLP_URL`, `BFM_ACLP_URL` | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL for turn capture and flushes |
-| `graph`       | `SUPERALIGNED_GRAPH`, `BFM_GRAPH`       | `default`                    | Target Superaligned named graph                |
-| `token`       | `SUPERALIGNED_TOKEN`, `BFM_TOKEN`       | none                         | Bearer token for authenticated servers         |
-| `mode`        | `SUPERALIGNED_OPENCLAW_MODE`            | `exclusive`                  | `exclusive` or `companion`                     |
-| `recallLimit` | `SUPERALIGNED_RECALL_LIMIT`             | `8`                          | Max memories returned per recall (1 to 50)     |
-| `timeoutMs`   | `SUPERALIGNED_TIMEOUT_MS`               | `5000`                       | Per-request timeout in ms (100 to 60000)       |
+| Option            | Environment variable                                   | Default                      | Description                                                         |
+| ----------------- | ------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------- |
+| `url`             | `SUPERALIGNED_URL`                                     | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL                                      |
+| `aclpUrl`         | `SUPERALIGNED_ACLP_URL`                                | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL for turn capture and flushes                      |
+| `graph`           | `SUPERALIGNED_GRAPH`                                   | `default`                    | Target Superaligned named graph                                     |
+| `token`           | `SUPERALIGNED_TOKEN`                                   | none                         | Bearer token for authenticated Superaligned API (and ACLP fallback) |
+| `aclpToken`       | `SUPERALIGNED_ACLP_TOKEN`, `SUPERALIGNED_WORKER_TOKEN` | none                         | Optional bearer token for ACLP hook endpoints                       |
+| `allowDmInGroups` | `SUPERALIGNED_ALLOW_DM_IN_GROUPS`                      | `false`                      | Allow DM memories during group/channel recalls when `true`          |
+| `mode`            | `SUPERALIGNED_OPENCLAW_MODE`                           | `exclusive`                  | `exclusive` or `companion`                                          |
+| `recallLimit`     | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
+| `timeoutMs`       | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
 
 ## Development
 

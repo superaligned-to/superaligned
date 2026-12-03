@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookSpec, MapOptions, claude_input, grouped, hook_line, non_empty_str, quiet,
-    quote_unix, to_messages,
+    Canonical, HookSpec, MapOptions, claude_input, extract_workspace_structured, grouped,
+    hook_line, merge_structured_content, non_empty_str, quiet, quote_unix, to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::HookEnv;
@@ -123,7 +123,7 @@ impl Adapter for GooseAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let Some(canonical) = GOOSE_EVENTS
             .contains(&event)
             .then(|| Canonical::parse(event))
@@ -137,6 +137,10 @@ impl Adapter for GooseAdapter {
         {
             input.session_id = non_empty_str(obj.get("sessionId"));
         }
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_workspace_structured(payload, env),
+        );
         to_messages(
             canonical,
             input,
@@ -208,7 +212,7 @@ impl Adapter for CrushAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let canonical = match event {
             "SessionStart" => Canonical::SessionStart,
             "PreToolUse" => Canonical::PreToolUse,
@@ -218,9 +222,14 @@ impl Adapter for CrushAdapter {
             "SessionEnd" => Canonical::SessionEnd,
             _ => return Vec::new(),
         };
+        let mut input = claude_input(payload);
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_workspace_structured(payload, env),
+        );
         to_messages(
             canonical,
-            claude_input(payload),
+            input,
             MapOptions {
                 guarded: false,
                 usage: None,

@@ -35,14 +35,15 @@ memory:
 
 ## Configuration
 
-| Key            | Environment fallback                    | Default                      | Description                              |
-| -------------- | --------------------------------------- | ---------------------------- | ---------------------------------------- |
-| `url`          | `SUPERALIGNED_URL`, `BFM_URL`           | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL           |
-| `aclp_url`     | `SUPERALIGNED_ACLP_URL`, `BFM_ACLP_URL` | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL                        |
-| `graph`        | `SUPERALIGNED_GRAPH`, `BFM_GRAPH`       | `default`                    | Target Superaligned named graph          |
-| `token`        | `SUPERALIGNED_TOKEN`, `BFM_TOKEN`       | none                         | Optional bearer token                    |
-| `recall_limit` | `SUPERALIGNED_RECALL_LIMIT`             | `8`                          | Max memories injected per turn (1 to 50) |
-| `timeout_s`    | `SUPERALIGNED_TIMEOUT_S`                | `5.0`                        | Request timeout in seconds               |
+| Key            | Environment variable                                        | Default                      | Description                                                                |
+| -------------- | ----------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------- |
+| `url`          | `SUPERALIGNED_URL`                                          | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL                                             |
+| `aclp_url`     | `SUPERALIGNED_ACLP_URL`                                     | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL                                                          |
+| `graph`        | `SUPERALIGNED_GRAPH`                                        | `default`                    | Target Superaligned named graph                                            |
+| `token`        | `SUPERALIGNED_TOKEN`                                        | none                         | Optional bearer token for Superaligned API (and ACLP fallback)             |
+| `aclp_token`   | `SUPERALIGNED_ACLP_TOKEN`, `SUPERALIGNED_WORKER_TOKEN`      | none                         | Optional bearer token for ACLP worker endpoints (falls back to `token`)    |
+| `recall_limit` | `SUPERALIGNED_RECALL_LIMIT`                                 | `8`                          | Max memories injected per turn (1 to 50)                                   |
+| `timeout_s`    | `SUPERALIGNED_TIMEOUT_S`                                    | `5.0`                        | Request timeout in seconds                                                 |
 
 ## Development
 

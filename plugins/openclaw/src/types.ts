@@ -5,6 +5,8 @@ export interface SuperalignedPluginConfig {
   readonly aclpUrl?: string;
   readonly graph?: string;
   readonly token?: string;
+  readonly aclpToken?: string;
+  readonly allowDmInGroups?: boolean;
   readonly mode?: OpenClawMemoryMode;
   readonly recallLimit?: number;
   readonly timeoutMs?: number;
@@ -15,25 +17,36 @@ export interface ResolvedSuperalignedConfig {
   readonly aclpUrl: string;
   readonly graph: string;
   readonly token?: string;
+  readonly aclpToken?: string;
+  readonly allowDmInGroups: boolean;
   readonly mode: OpenClawMemoryMode;
   readonly recallLimit: number;
   readonly timeoutMs: number;
 }
 
-export interface OpenClawHookContext {
+export interface OpenClawScopeFields {
   readonly sessionId?: string;
   readonly sessionKey?: string;
   readonly agentId?: string;
+  readonly channel?: string;
+  readonly channelId?: string;
+  readonly messageProvider?: string;
+  readonly chatType?: string;
+  readonly isGroup?: boolean;
+  readonly peer?: string | { readonly id?: string };
+  readonly peerId?: string;
+  readonly groupId?: string;
+  readonly conversationId?: string;
   readonly workspace?: string;
+  readonly workspaceDir?: string;
+  readonly repo?: string;
   readonly cwd?: string;
 }
 
-export interface OpenClawPromptBuildEvent {
+export interface OpenClawHookContext extends OpenClawScopeFields {}
+
+export interface OpenClawPromptBuildEvent extends OpenClawScopeFields {
   readonly prompt?: string;
-  readonly sessionId?: string;
-  readonly workspace?: string;
-  readonly repo?: string;
-  readonly cwd?: string;
 }
 
 export interface OpenClawPromptBuildResult {
@@ -46,27 +59,50 @@ export interface OpenClawMessage {
   readonly content?: unknown;
 }
 
-export interface OpenClawAgentEndEvent {
-  readonly sessionId?: string;
+export interface OpenClawAfterToolCallEvent extends OpenClawScopeFields {
+  readonly toolName?: string;
+  readonly toolCallId?: string;
+  readonly params?: unknown;
+  readonly result?: unknown;
+  readonly error?: string;
+  readonly durationMs?: number;
+}
+
+export interface OpenClawLlmUsage {
+  readonly input?: number;
+  readonly output?: number;
+  readonly cacheRead?: number;
+  readonly cacheWrite?: number;
+}
+
+export interface OpenClawLlmOutputEvent extends OpenClawScopeFields {
+  readonly response?: string;
+  readonly assistantMessage?: string;
+  readonly assistant_message?: string;
+  readonly text?: string;
+  readonly assistantTexts?: readonly string[];
+  readonly output?: unknown;
+  readonly messages?: readonly OpenClawMessage[];
+  readonly model?: string | { readonly name?: string; readonly provider?: string };
+  readonly provider?: string;
+  readonly usage?: OpenClawLlmUsage;
+}
+
+export interface OpenClawAgentEndEvent extends OpenClawScopeFields {
   readonly prompt?: string;
   readonly userMessage?: string;
   readonly response?: string;
   readonly assistantMessage?: string;
   readonly messages?: readonly OpenClawMessage[];
-  readonly workspace?: string;
-  readonly repo?: string;
-  readonly cwd?: string;
   readonly status?: string;
 }
 
-export interface OpenClawCompactionEvent {
-  readonly sessionId?: string;
+export interface OpenClawCompactionEvent extends OpenClawScopeFields {
   readonly reason?: string;
   readonly trigger?: string;
 }
 
-export interface OpenClawSessionEndEvent {
-  readonly sessionId?: string;
+export interface OpenClawSessionEndEvent extends OpenClawScopeFields {
   readonly reason?: string;
 }
 
@@ -75,6 +111,8 @@ export interface OpenClawHookEventMap {
     event: OpenClawPromptBuildEvent,
     ctx?: OpenClawHookContext,
   ) => Promise<OpenClawPromptBuildResult | undefined> | OpenClawPromptBuildResult | undefined;
+  readonly after_tool_call: (event: OpenClawAfterToolCallEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
+  readonly llm_output: (event: OpenClawLlmOutputEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
   readonly agent_end: (event: OpenClawAgentEndEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
   readonly before_compaction: (event: OpenClawCompactionEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
   readonly session_end: (event: OpenClawSessionEndEvent, ctx?: OpenClawHookContext) => Promise<void> | void;

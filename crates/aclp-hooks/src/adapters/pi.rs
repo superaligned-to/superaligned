@@ -1,17 +1,21 @@
 use std::path::PathBuf;
 
 use aclp::events::{
-    ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams,
-    ObservedToolCall, ProposedToolCall, RunCompletion, RunFinishedParams, SessionEndedParams,
-    SessionStartedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
+    ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams, ModelCompletion,
+    ModelFinishedParams, ModelOutput, ModelRef, ObservedToolCall, ProposedToolCall, RunCompletion,
+    RunFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    ToolFinishedParams, ToolRequestedParams, Usage,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Number, Value};
 
 use crate::adapters::Adapter;
-use crate::adapters::command::{non_empty_str, output_text, plugin_render};
+use crate::adapters::command::{
+    extract_assistant_text, extract_content_text, extract_workspace_structured,
+    model_finished_text, non_empty_str, output_text, plugin_render, trimmed_str,
+};
 use crate::adapters::plugins::pi_extension_file;
 use crate::paths::HookEnv;
-use crate::transcript::{UsageRecord, non_neg_u64, usage_messages};
+use crate::transcript::non_neg_u64;
 use crate::types::{
     AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, Outcome, Plan, PlanOptions,
     Scope, Support,
@@ -28,31 +32,50 @@ const PI_EVENTS: &[&str] = &[
     "session_shutdown",
 ];
 
-fn pi_usage(session_id: &str, message: Option<&Value>) -> Vec<HookMessage> {
+fn pi_message_end(session_id: &str, message: Option<&Value>) -> Vec<HookMessage> {
     let Some(msg) = message.and_then(Value::as_object) else {
         return Vec::new();
     };
     if msg.get("role").and_then(Value::as_str) != Some("assistant") {
         return Vec::new();
     }
-    let Some(u) = msg.get("usage").and_then(Value::as_object) else {
+    let usage = msg.get("usage").and_then(Value::as_object).map(|u| {
+        let cached = non_neg_u64(u.get("cacheRead"));
+        Usage {
+            input_tokens: Some(Number::from(
+                non_neg_u64(u.get("input")) + non_neg_u64(u.get("cacheWrite")) + cached,
+            )),
+            output_tokens: Some(Number::from(non_neg_u64(u.get("output")))),
+            cached_input_tokens: Some(Number::from(cached)),
+        }
+    });
+    let text = extract_content_text(msg.get("content")).or_else(|| trimmed_str(msg.get("text")));
+    if usage.is_none() && text.is_none() {
         return Vec::new();
-    };
-    let cached = non_neg_u64(u.get("cacheRead"));
-    usage_messages(
-        session_id,
-        vec![UsageRecord {
-            id: non_empty_str(msg.get("responseId")),
-            model: non_empty_str(msg.get("model")),
-            input_tokens: non_neg_u64(u.get("input")) + non_neg_u64(u.get("cacheWrite")) + cached,
-            output_tokens: non_neg_u64(u.get("output")),
-            cached_input_tokens: cached,
-        }],
-        None,
-    )
+    }
+    let output = text.map(|t| ModelOutput {
+        content: vec![ContentBlock::Text { text: t }],
+        calls: None,
+        structured_content: None,
+    });
+    vec![HookMessage::new(
+        AclpEvent::ModelFinished(ModelFinishedParams {
+            session_id: session_id.to_owned(),
+            run_id: None,
+            agent_id: None,
+            model: non_empty_str(msg.get("model")).map(|name| ModelRef {
+                name,
+                provider: None,
+            }),
+            model_call_id: non_empty_str(msg.get("responseId")),
+            outcome: ModelCompletion::Succeeded { output },
+            usage,
+        }),
+        false,
+    )]
 }
 
-fn map_pi(event: &str, payload: &Value) -> Vec<HookMessage> {
+fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
     let Some(obj) = payload.as_object() else {
         return Vec::new();
     };
@@ -94,7 +117,7 @@ fn map_pi(event: &str, payload: &Value) -> Vec<HookMessage> {
                     run_id: None,
                     agent_id: None,
                     content: vec![ContentBlock::Text { text }],
-                    structured_content: None,
+                    structured_content: extract_workspace_structured(payload, env),
                 }),
                 true,
             )]
@@ -172,16 +195,22 @@ fn map_pi(event: &str, payload: &Value) -> Vec<HookMessage> {
             }),
             false,
         )],
-        "message_end" => pi_usage(&session_id, obj.get("message")),
-        "agent_end" => vec![HookMessage::new(
-            AclpEvent::RunFinished(RunFinishedParams {
-                session_id,
-                run_id: None,
-                agent_id: None,
-                outcome: RunCompletion::Succeeded { output: None },
-            }),
-            false,
-        )],
+        "message_end" => pi_message_end(&session_id, obj.get("message")),
+        "agent_end" => {
+            let mut out = vec![HookMessage::new(
+                AclpEvent::RunFinished(RunFinishedParams {
+                    session_id: session_id.clone(),
+                    run_id: None,
+                    agent_id: None,
+                    outcome: RunCompletion::Succeeded { output: None },
+                }),
+                false,
+            )];
+            if let Some(text) = extract_assistant_text(payload) {
+                out.push(model_finished_text(session_id, None, text));
+            }
+            out
+        }
         _ => Vec::new(),
     }
 }
@@ -235,8 +264,8 @@ impl Adapter for PiAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        map_pi(event, payload)
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        map_pi(event, payload, env)
     }
 
     fn render(&self, event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
@@ -296,8 +325,8 @@ impl Adapter for OmpAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        map_pi(event, payload)
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        map_pi(event, payload, env)
     }
 
     fn render(&self, event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {

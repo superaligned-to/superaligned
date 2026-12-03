@@ -12,6 +12,7 @@ pub mod run;
 pub mod toml_ops;
 pub mod transcript;
 pub mod types;
+pub mod yaml_ops;
 
 pub use adapters::{Adapter, adapter_for, all_adapters, detect, detect_all};
 pub use credentials::{
@@ -38,7 +39,7 @@ pub use run::{
 pub use types::{
     ALL_HARNESSES, AclpEvent, BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput,
     HookRuntime, HooksEdit, JsonEdit, Outcome, Plan, PlanOptions, SUPPORTED_EVENTS, Scope, Support,
-    TomlEdit,
+    TomlEdit, YamlListEdit,
 };
 
 #[must_use]

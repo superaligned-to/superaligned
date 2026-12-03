@@ -26,6 +26,15 @@
         "type": "string",
         "description": "Optional bearer token for authenticated Superaligned and ACLP endpoints."
       },
+      "aclpToken": {
+        "type": "string",
+        "description": "Optional bearer token for authenticated ACLP hook endpoints (falls back to token when omitted)."
+      },
+      "allowDmInGroups": {
+        "type": "boolean",
+        "default": false,
+        "description": "When false (default), group and channel chats scope recall and capture to an isolated group workspace so private DM memories do not leak into group chats."
+      },
       "mode": {
         "type": "string",
         "enum": ["exclusive", "companion"],

@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, MapOptions, hook_line, joined, non_empty_str, to_messages,
+    Canonical, HookInput, MapOptions, extract_assistant_text, extract_content_text,
+    extract_workspace_structured, hook_line, joined, non_empty_str, to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::HookEnv;
@@ -23,28 +24,13 @@ pub struct MoltisAdapter;
 
 pub static MOLTIS: MoltisAdapter = MoltisAdapter;
 
-fn text_of(content: Option<&Value>) -> Option<String> {
-    if let Some(direct) = non_empty_str(content) {
-        return Some(direct);
-    }
-    let items = content?.as_array()?;
-    let parts: Vec<&str> = items
-        .iter()
-        .filter_map(Value::as_object)
-        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect();
-    let combined = parts.join("\n");
-    (!combined.is_empty()).then_some(combined)
-}
-
 fn last_user_prompt(messages: &[Value]) -> Option<String> {
     for item in messages.iter().rev() {
         let Some(obj) = item.as_object() else {
             continue;
         };
         if obj.get("role").and_then(Value::as_str) == Some("user")
-            && let Some(prompt) = text_of(obj.get("content"))
+            && let Some(prompt) = extract_content_text(obj.get("content"))
         {
             return Some(prompt);
         }
@@ -65,7 +51,7 @@ fn resolve_event<'a>(event: &'a str, payload: Option<&'a Value>) -> &'a str {
     event
 }
 
-fn normalize(payload: &Value) -> HookInput {
+fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
@@ -107,6 +93,8 @@ fn normalize(payload: &Value) -> HookInput {
         agent_type: None,
         transcript: None,
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
@@ -181,7 +169,7 @@ impl Adapter for MoltisAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let resolved = resolve_event(event, Some(payload));
         let failed = resolved == "AfterToolCall"
             && payload.as_object().is_some_and(|obj| {
@@ -203,7 +191,7 @@ impl Adapter for MoltisAdapter {
         };
         to_messages(
             canonical,
-            normalize(payload),
+            normalize(payload, env),
             MapOptions {
                 guarded: true,
                 usage: None,

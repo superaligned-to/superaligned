@@ -1,12 +1,15 @@
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams,
-    ObservedToolCall, ProposedToolCall, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams, ToolRequestedParams,
+    ObservedToolCall, ProposedToolCall, RunCompletion, RunFinishedParams, SessionEndedParams,
+    SessionStartedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
 };
 use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
-use crate::adapters::command::{non_empty_str, output_text, plugin_render};
+use crate::adapters::command::{
+    extract_assistant_text, extract_workspace_structured, model_finished_text, non_empty_str,
+    output_text, plugin_render,
+};
 use crate::adapters::plugins::opencode_plugin_file;
 use crate::paths::HookEnv;
 use crate::types::{
@@ -19,6 +22,8 @@ const OPENCODE_EVENTS: &[&str] = &[
     "prompt",
     "tool.before",
     "tool.after",
+    "message.updated",
+    "session.idle",
     "session.compacting",
     "session.deleted",
 ];
@@ -71,11 +76,18 @@ impl Adapter for OpencodeAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let Some(obj) = payload.as_object() else {
             return Vec::new();
         };
-        let Some(session_id) = non_empty_str(obj.get("sessionID")) else {
+        let Some(session_id) = non_empty_str(obj.get("sessionID"))
+            .or_else(|| non_empty_str(obj.get("sessionId")))
+            .or_else(|| {
+                obj.get("info")
+                    .and_then(Value::as_object)
+                    .and_then(|info| non_empty_str(info.get("sessionID")))
+            })
+        else {
             return Vec::new();
         };
         let tool = non_empty_str(obj.get("tool"));
@@ -124,10 +136,40 @@ impl Adapter for OpencodeAdapter {
                         run_id: None,
                         agent_id: None,
                         content: vec![ContentBlock::Text { text }],
-                        structured_content: None,
+                        structured_content: extract_workspace_structured(payload, env),
                     }),
                     true,
                 )]
+            }
+            "message.updated" | "response" => {
+                let role = obj.get("role").and_then(Value::as_str).or_else(|| {
+                    obj.get("info")
+                        .and_then(Value::as_object)
+                        .and_then(|info| info.get("role"))
+                        .and_then(Value::as_str)
+                });
+                if matches!(role, Some(r) if r != "assistant") {
+                    return Vec::new();
+                }
+                match extract_assistant_text(payload) {
+                    Some(text) => vec![model_finished_text(session_id, None, text)],
+                    None => Vec::new(),
+                }
+            }
+            "session.idle" => {
+                let mut out = vec![HookMessage::new(
+                    AclpEvent::RunFinished(RunFinishedParams {
+                        session_id: session_id.clone(),
+                        run_id: None,
+                        agent_id: None,
+                        outcome: RunCompletion::Succeeded { output: None },
+                    }),
+                    false,
+                )];
+                if let Some(text) = extract_assistant_text(payload) {
+                    out.push(model_finished_text(session_id, None, text));
+                }
+                out
             }
             "tool.before" => {
                 let Some(name) = tool else {

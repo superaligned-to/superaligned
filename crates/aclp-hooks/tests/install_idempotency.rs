@@ -69,12 +69,24 @@ fn seed_edit(edit: &Edit) -> Option<String> {
             "# my own codex config\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"other\"\n"
                 .to_owned(),
         ),
+        Edit::YamlList(_) => Some(
+            "# my own hermes config\nmodel: claude-sonnet-4\nplugins:\n  enabled:\n    - other-plugin\n"
+                .to_owned(),
+        ),
         Edit::Json(e) => {
-            let mut section = Map::new();
-            section.insert("mine".to_owned(), json!({ "command": "mine" }));
-            let mut doc = Map::new();
+            let mut leaf = Map::new();
+            leaf.insert("mine".to_owned(), json!({ "command": "mine" }));
+            let mut nested = Value::Object(leaf);
+            for seg in e.section.split('.').rev().filter(|s| !s.is_empty()) {
+                let mut parent = Map::new();
+                parent.insert(seg.to_owned(), nested);
+                nested = Value::Object(parent);
+            }
+            let mut doc = match nested {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
             doc.insert("theme".to_owned(), json!("dark"));
-            doc.insert(e.section.clone(), Value::Object(section));
             Some(format!(
                 "{}\n",
                 serde_json::to_string_pretty(&doc).unwrap_or_default()
@@ -197,6 +209,11 @@ fn all_27_harnesses_install_idempotently_and_uninstall_cleanly_in_both_scopes() 
                         assert!(text.contains("# my own codex config"));
                         assert!(text.contains("[mcp_servers.other]"));
                         assert!(text.contains("[mcp_servers.aclp]"));
+                    }
+                    Edit::YamlList(e) => {
+                        assert!(text.contains("# my own hermes config"));
+                        assert!(text.contains("- other-plugin"));
+                        assert!(text.contains(&format!("- {}", e.item)));
                     }
                     Edit::Json(_) => {
                         assert!(text.contains("\"mine\""));
@@ -378,20 +395,23 @@ fn executable_script_and_plugin_files_guard_unmanaged_user_files() {
     assert_eq!(read_file(&plugin_path), "export default {};\n");
 
     let hermes_plan = plan(HarnessId::Hermes, &env, &PlanOptions::default());
-    assert_eq!(hermes_plan.edits.len(), 2);
+    assert_eq!(hermes_plan.edits.len(), 3);
     if let Err(err) = install(&hermes_plan) {
         panic!("hermes install failed: {err}");
     }
     let yaml = read_file(hermes_plan.edits[0].path());
     let py = read_file(hermes_plan.edits[1].path());
+    let cfg = read_file(hermes_plan.edits[2].path());
     assert!(yaml.contains("provides_hooks:"));
     assert!(yaml.contains("- pre_llm_call"));
     assert!(py.contains("def register(ctx):"));
     assert!(py.contains("HOOK_ARGV"));
+    assert!(cfg.contains("plugins:"));
+    assert!(cfg.contains("- aclp"));
 }
 
 #[test]
-fn droid_prefers_standalone_hooks_json_and_detect_honors_env_and_windows_appdata() {
+fn droid_uses_stable_settings_path_and_detect_honors_env_and_windows_appdata() {
     let tmp = TempDir::new("detect");
     let env = tmp.env();
 
@@ -404,14 +424,25 @@ fn droid_prefers_standalone_hooks_json_and_detect_honors_env_and_windows_appdata
         p_settings.edits[0].path(),
         factory_dir.join("settings.json")
     );
+    if let Err(err) = install(&p_settings) {
+        panic!("droid install failed: {err}");
+    }
 
     write_file(&factory_dir.join("hooks.json"), "{}\n");
-    let p_hooks = plan(HarnessId::Droid, &env, &PlanOptions::default());
-    assert_eq!(p_hooks.edits[0].path(), factory_dir.join("hooks.json"));
+    let p_after = plan(HarnessId::Droid, &env, &PlanOptions::default());
+    assert_eq!(p_after.edits[0].path(), factory_dir.join("settings.json"));
     assert!(matches!(
-        &p_hooks.edits[0],
-        Edit::Hooks(h) if h.root.is_none()
+        &p_after.edits[0],
+        Edit::Hooks(h) if h.root.as_deref() == Some("hooks")
     ));
+    let st = match status(&p_after) {
+        Ok(s) => s,
+        Err(err) => panic!("droid status failed: {err}"),
+    };
+    assert!(st.installed);
+    if let Err(err) = uninstall(&p_after) {
+        panic!("droid uninstall failed: {err}");
+    }
 
     let custom_codex = tmp.0.join("custom-codex");
     let custom_appdata = tmp.0.join("Roaming");

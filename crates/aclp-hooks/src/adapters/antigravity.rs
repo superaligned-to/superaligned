@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, HookSpec, MapOptions, command_handler, hook_line, joined, non_empty_str,
-    to_messages,
+    Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_assistant_text,
+    extract_workspace_structured, hook_line, joined, non_empty_str, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -34,7 +34,7 @@ pub struct AntigravityAdapter;
 
 pub static ANTIGRAVITY: AntigravityAdapter = AntigravityAdapter;
 
-fn normalize(payload: &Value) -> HookInput {
+fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
@@ -53,13 +53,22 @@ fn normalize(payload: &Value) -> HookInput {
             .or_else(|| obj.get("toolArgs"))
             .filter(|v| !v.is_null())
             .cloned(),
-        output: None,
+        output: obj
+            .get("toolOutput")
+            .or_else(|| obj.get("tool_output"))
+            .or_else(|| obj.get("output"))
+            .or_else(|| obj.get("result"))
+            .or_else(|| tc.and_then(|t| t.get("output").or_else(|| t.get("result"))))
+            .filter(|v| !v.is_null())
+            .cloned(),
         error: non_empty_str(obj.get("error")),
         reason: non_empty_str(obj.get("terminationReason")),
         agent_id: None,
         agent_type: None,
         transcript: None,
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
@@ -122,8 +131,8 @@ impl Adapter for AntigravityAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        let input = normalize(payload);
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let input = normalize(payload, env);
         let Some(session_id) = input.session_id.clone() else {
             return Vec::new();
         };

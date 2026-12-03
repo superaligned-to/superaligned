@@ -56,10 +56,10 @@ When token authentication is enabled, include `"headers": { "Authorization": "Be
 
 ### OpenClaw
 
-Install the native memory plugin (`@superaligned/openclaw-superaligned`) for exclusive memory slot ownership (`plugins.slots.memory: "superaligned"`) or companion mode alongside `memory-core`:
+Install the native memory plugin (`@superaligned/openclaw`) for exclusive memory slot ownership (`plugins.slots.memory: "superaligned"`) or companion mode alongside `memory-core`:
 
 ```bash
-openclaw plugins install @superaligned/openclaw-superaligned
+openclaw plugins install @superaligned/openclaw
 openclaw plugins enable superaligned
 openclaw config set plugins.slots.memory superaligned
 openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess true --strict-json

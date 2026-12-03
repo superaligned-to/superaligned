@@ -61,8 +61,8 @@ const CODEX_EVENTS: &[&str] = &[
 const GEMINI_HOOKS: &[HookSpec] = &[
     HookSpec::plain("SessionStart", 5_000),
     HookSpec::plain("BeforeAgent", 15_000),
-    HookSpec::plain("BeforeTool", 5_000),
-    HookSpec::plain("AfterTool", 5_000),
+    HookSpec::matched("BeforeTool", "*", 5_000),
+    HookSpec::matched("AfterTool", "*", 5_000),
     HookSpec::plain("PreCompress", 5_000),
     HookSpec::plain("AfterAgent", 10_000),
     HookSpec::plain("SessionEnd", 5_000),
@@ -251,17 +251,7 @@ fn devin_path(env: &HookEnv, opts: &PlanOptions) -> PathBuf {
 }
 
 fn droid_path(env: &HookEnv, opts: &PlanOptions) -> PathBuf {
-    let dir = scope_base(env, opts).join(".factory");
-    let standalone = dir.join("hooks.json");
-    if standalone.exists() {
-        standalone
-    } else {
-        dir.join("settings.json")
-    }
-}
-
-fn droid_root(_env: &HookEnv, path: &Path) -> Option<String> {
-    (path.file_name().and_then(|n| n.to_str()) != Some("hooks.json")).then(|| "hooks".to_owned())
+    scope_base(env, opts).join(".factory").join("settings.json")
 }
 
 fn alias_in(event: &str, allowed: &[&str]) -> Option<Canonical> {
@@ -375,7 +365,7 @@ pub static DROID: HookAdapter = HookAdapter {
     events: DROID_EVENTS,
     home: |env| env.home.join(".factory"),
     path: droid_path,
-    root: droid_root,
+    root: default_root,
     layout: HookLayout::Grouped,
     hooks: DROID_HOOKS,
     alias: |e| alias_in(e, DROID_EVENTS),
@@ -385,7 +375,7 @@ pub static DROID: HookAdapter = HookAdapter {
     usage: None,
     render_fn: render_standard,
     notes: &[
-        "Droid prefers hooks.json over the hooks key in settings.json; aclp writes to whichever one Droid reads.",
+        "Factory Droid reads hooks from ~/.factory/settings.json (user) or .factory/settings.json (project).",
     ],
 };
 

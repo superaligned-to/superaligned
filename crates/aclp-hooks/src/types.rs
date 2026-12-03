@@ -137,12 +137,21 @@ pub struct TomlEdit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YamlListEdit {
+    pub path: PathBuf,
+    pub section: String,
+    pub key: String,
+    pub item: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     Hooks(HooksEdit),
     File(FileEdit),
     Block(BlockEdit),
     Json(JsonEdit),
     Toml(TomlEdit),
+    YamlList(YamlListEdit),
 }
 
 impl Edit {
@@ -154,6 +163,7 @@ impl Edit {
             Self::Block(e) => &e.path,
             Self::Json(e) => &e.path,
             Self::Toml(e) => &e.path,
+            Self::YamlList(e) => &e.path,
         }
     }
 }

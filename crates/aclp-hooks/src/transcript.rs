@@ -165,6 +165,125 @@ pub fn codex_turn_usage(path: &Path) -> Vec<UsageRecord> {
     out
 }
 
+fn trimmed_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn transcript_content_text(value: Option<&Value>) -> Option<String> {
+    if let Some(direct) = trimmed_str(value) {
+        return Some(direct);
+    }
+    let items = value?.as_array()?;
+    let parts: Vec<&str> = items
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|part| {
+            matches!(
+                part.get("type").and_then(Value::as_str),
+                Some("text" | "output_text")
+            )
+        })
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+#[must_use]
+pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
+    let entries = read_jsonl_objects(path);
+    let mut start = 0usize;
+    for (idx, entry) in entries.iter().enumerate() {
+        if is_prompt_line(entry) {
+            start = idx + 1;
+        }
+    }
+
+    for entry in entries[start..].iter().rev() {
+        if entry.get("type").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+            continue;
+        };
+        if let Some(text) = transcript_content_text(message.get("content"))
+            .or_else(|| trimmed_str(message.get("text")))
+        {
+            return Some(text);
+        }
+    }
+
+    None
+}
+
+#[must_use]
+pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
+    let entries = read_jsonl_objects(path);
+    let mut last_text: Option<String> = None;
+
+    for entry in &entries {
+        let entry_type = entry.get("type").and_then(Value::as_str);
+        let payload = entry.get("payload").and_then(Value::as_object);
+
+        if entry_type == Some("event_msg")
+            && let Some(p) = payload
+        {
+            match p.get("type").and_then(Value::as_str) {
+                Some("user_message") => {
+                    last_text = None;
+                }
+                Some("agent_message") => {
+                    if let Some(text) = transcript_content_text(p.get("message"))
+                        .or_else(|| transcript_content_text(p.get("text")))
+                    {
+                        last_text = Some(text);
+                    }
+                }
+                Some("task_complete") => {
+                    if let Some(text) = transcript_content_text(p.get("last_agent_message"))
+                        .or_else(|| transcript_content_text(p.get("message")))
+                    {
+                        last_text = Some(text);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        if entry_type == Some("response_item")
+            && let Some(p) = payload
+            && p.get("type").and_then(Value::as_str) == Some("message")
+        {
+            match p.get("role").and_then(Value::as_str) {
+                Some("user") => {
+                    last_text = None;
+                }
+                Some("assistant") => {
+                    if let Some(text) = transcript_content_text(p.get("content"))
+                        .or_else(|| trimmed_str(p.get("text")))
+                    {
+                        last_text = Some(text);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    last_text
+}
+
+#[must_use]
+pub fn transcript_last_assistant_text(path: &Path) -> Option<String> {
+    claude_last_assistant_text(path).or_else(|| codex_last_assistant_text(path))
+}
+
 #[must_use]
 pub fn usage_messages(
     session_id: &str,

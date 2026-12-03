@@ -4,7 +4,8 @@ use serde_json::{Map, Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, HookSpec, MapOptions, claude_input, fail_open, flat, hook_line, joined,
+    Canonical, HookInput, HookSpec, MapOptions, claude_input, extract_assistant_text,
+    extract_workspace_structured, fail_open, flat, hook_line, joined, merge_structured_content,
     non_empty_str, to_messages,
 };
 use crate::paths::HookEnv;
@@ -63,11 +64,16 @@ fn copilot_error_text(value: Option<&Value>) -> Option<String> {
     })
 }
 
-fn copilot_normalize(obj: &Map<String, Value>) -> HookInput {
+fn copilot_normalize(
+    obj: &Map<String, Value>,
+    payload: &Value,
+    env: Option<&HookEnv>,
+) -> HookInput {
     let result = obj.get("toolResult").and_then(Value::as_object);
     HookInput {
         session_id: non_empty_str(obj.get("sessionId")),
-        prompt: non_empty_str(obj.get("prompt")),
+        prompt: non_empty_str(obj.get("prompt"))
+            .or_else(|| non_empty_str(obj.get("transformedPrompt"))),
         tool: non_empty_str(obj.get("toolName")),
         call_id: None,
         input: obj
@@ -84,8 +90,11 @@ fn copilot_normalize(obj: &Map<String, Value>) -> HookInput {
             .or_else(|| non_empty_str(obj.get("stopReason"))),
         agent_id: None,
         agent_type: non_empty_str(obj.get("agentName")),
-        transcript: None,
+        transcript: non_empty_str(obj.get("transcriptPath"))
+            .or_else(|| non_empty_str(obj.get("transcript_path"))),
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
@@ -138,10 +147,10 @@ impl Adapter for CopilotCliAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let canonical = match event {
             "sessionStart" => Canonical::SessionStart,
-            "userPromptTransformed" => Canonical::UserPromptSubmit,
+            "userPromptTransformed" | "userPromptSubmitted" => Canonical::UserPromptSubmit,
             "preToolUse" => Canonical::PreToolUse,
             "postToolUse" => Canonical::PostToolUse,
             "postToolUseFailure" => Canonical::PostToolUseFailure,
@@ -168,7 +177,7 @@ impl Adapter for CopilotCliAdapter {
         };
         to_messages(
             resolved,
-            copilot_normalize(obj),
+            copilot_normalize(obj, payload, env),
             MapOptions {
                 guarded: true,
                 usage: None,
@@ -193,10 +202,11 @@ impl Adapter for CopilotCliAdapter {
         if outcome.blocked.is_some() || outcome.context.is_empty() {
             return fail_open(outcome);
         }
-        let original = payload
-            .and_then(Value::as_object)
-            .and_then(|obj| non_empty_str(obj.get("transformedPrompt")))
-            .unwrap_or_default();
+        let Some(original) = payload.and_then(Value::as_object).and_then(|obj| {
+            non_empty_str(obj.get("transformedPrompt")).or_else(|| non_empty_str(obj.get("prompt")))
+        }) else {
+            return HookOutput::ok();
+        };
         let body = json!({
             "modifiedTransformedPrompt": format!("{}\n\n{original}", joined(outcome)),
         });
@@ -284,17 +294,25 @@ impl Adapter for KiroCliAdapter {
     fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         let canonical = match event {
             "SessionStart" => Canonical::SessionStart,
-            "PromptSubmit" => Canonical::UserPromptSubmit,
+            "PromptSubmit" | "UserPromptSubmit" => Canonical::UserPromptSubmit,
             "PreToolUse" => Canonical::PreToolUse,
             "PostToolUse" => Canonical::PostToolUse,
-            "AgentStop" => Canonical::Stop,
+            "AgentStop" | "Stop" => Canonical::Stop,
             "SessionEnd" => Canonical::SessionEnd,
             _ => return Vec::new(),
         };
         let mut input = claude_input(payload);
+        let env_prompt = env.and_then(|e| e.var("USER_PROMPT")).map(str::to_owned);
         if input.prompt.is_none() {
-            input.prompt = env.and_then(|e| e.var("USER_PROMPT")).map(str::to_owned);
+            input.prompt = env_prompt.clone();
         }
+        if input.session_id.is_none() && env_prompt.is_some() {
+            input.session_id = Some("kiro-session".to_owned());
+        }
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_workspace_structured(payload, env),
+        );
         to_messages(
             canonical,
             input,
@@ -312,7 +330,7 @@ impl Adapter for KiroCliAdapter {
             }
             return HookOutput::ok();
         }
-        if event != "PromptSubmit" {
+        if event != "PromptSubmit" && event != "UserPromptSubmit" {
             return HookOutput::ok();
         }
         if outcome.blocked.is_some() || outcome.context.is_empty() {

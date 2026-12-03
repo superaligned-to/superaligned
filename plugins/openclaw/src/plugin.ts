@@ -1,4 +1,3 @@
-import { type Client as AclpClient, createClient } from "@superaligned/aclp";
 import {
   type GraphDirection,
   type GraphTraverseRequest,
@@ -11,9 +10,11 @@ import {
 import { applyFact, type ContextItem, recallContext } from "@superaligned/sdk/aclp";
 import { resolveConfig } from "./config.ts";
 import type {
+  OpenClawAfterToolCallEvent,
   OpenClawAgentEndEvent,
   OpenClawCompactionEvent,
   OpenClawHookContext,
+  OpenClawLlmOutputEvent,
   OpenClawMemoryCapability,
   OpenClawMemoryCorpusSupplement,
   OpenClawMemoryFlushPlan,
@@ -25,6 +26,7 @@ import type {
   OpenClawPluginApi,
   OpenClawPluginEntry,
   OpenClawPromptBuildEvent,
+  OpenClawScopeFields,
   OpenClawSessionEndEvent,
   OpenClawToolDefinition,
   ResolvedSuperalignedConfig,
@@ -41,6 +43,22 @@ export interface CreateSuperalignedPluginOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fetch?: typeof globalThis.fetch;
 }
+
+interface ResolvedOpenClawScope {
+  readonly sessionKey?: string;
+  readonly agentId?: string;
+  readonly channel?: string;
+  readonly chatType?: string;
+  readonly isGroup?: boolean;
+  readonly isGroupChat: boolean;
+  readonly peer?: string;
+  readonly cwd?: string;
+  readonly workspace?: string;
+  readonly captureFields: Record<string, unknown>;
+}
+
+const GROUP_SESSION_RE = /(?:^|:)([^:]+):(?:group|channel):(.+)$/i;
+const GROUP_MARKER_RE = /:(?:group|channel):/i;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -76,7 +94,7 @@ const basename = (path: string | undefined): string | undefined => {
   if (path === undefined) {
     return undefined;
   }
-  const parts = path.split("/");
+  const parts = path.split(/[/\\]/);
   for (let idx = parts.length - 1; idx >= 0; idx -= 1) {
     const part = parts[idx];
     if (part !== undefined && part.length > 0) {
@@ -122,17 +140,98 @@ const lastMessageText = (messages: readonly OpenClawMessage[] | undefined, role:
   return undefined;
 };
 
-const sessionIdOf = (eventSessionId: string | undefined, ctx: OpenClawHookContext | undefined): string | undefined =>
-  trimmed(eventSessionId) ?? trimmed(ctx?.sessionId) ?? trimmed(ctx?.sessionKey);
-
-const workspaceOf = (
-  event: { readonly workspace?: string; readonly repo?: string; readonly cwd?: string },
+const sessionIdOf = (
+  eventSessionId: string | undefined,
   ctx: OpenClawHookContext | undefined,
+  eventSessionKey?: string,
 ): string | undefined =>
-  trimmed(event.workspace) ??
-  trimmed(event.repo) ??
-  trimmed(ctx?.workspace) ??
-  basename(trimmed(event.cwd ?? ctx?.cwd));
+  trimmed(eventSessionId) ?? trimmed(ctx?.sessionId) ?? trimmed(eventSessionKey) ?? trimmed(ctx?.sessionKey);
+
+const peerOf = (source: OpenClawScopeFields | undefined): string | undefined => {
+  if (source === undefined) {
+    return undefined;
+  }
+  if (typeof source.peer === "string") {
+    const direct = trimmed(source.peer);
+    if (direct !== undefined) {
+      return direct;
+    }
+  } else if (isRecord(source.peer)) {
+    const nested = trimmed(source.peer.id);
+    if (nested !== undefined) {
+      return nested;
+    }
+  }
+  return trimmed(source.peerId) ?? trimmed(source.groupId) ?? trimmed(source.conversationId);
+};
+
+const resolveScope = (
+  event: OpenClawScopeFields,
+  ctx: OpenClawHookContext | undefined,
+  fallbackSessionId: string,
+  allowDmInGroups: boolean,
+): ResolvedOpenClawScope => {
+  const sessionKey = trimmed(event.sessionKey) ?? trimmed(ctx?.sessionKey);
+  const agentId = trimmed(event.agentId) ?? trimmed(ctx?.agentId);
+  const explicitChannel =
+    trimmed(event.channel) ??
+    trimmed(ctx?.channel) ??
+    trimmed(event.channelId) ??
+    trimmed(ctx?.channelId) ??
+    trimmed(event.messageProvider) ??
+    trimmed(ctx?.messageProvider);
+  const chatType = trimmed(event.chatType) ?? trimmed(ctx?.chatType);
+  const explicitPeer = peerOf(event) ?? peerOf(ctx);
+
+  const sessionMatch = sessionKey === undefined ? null : GROUP_SESSION_RE.exec(sessionKey);
+  const hasGroupMarker = sessionKey !== undefined && GROUP_MARKER_RE.test(sessionKey);
+  const channel = explicitChannel ?? trimmed(sessionMatch?.[1]);
+  const peer = explicitPeer ?? trimmed(sessionMatch?.[2]);
+
+  const normalizedChatType = chatType?.toLowerCase();
+  const explicitIsGroup =
+    typeof event.isGroup === "boolean" ? event.isGroup : typeof ctx?.isGroup === "boolean" ? ctx.isGroup : undefined;
+  const inferredGroup =
+    normalizedChatType === "group" ||
+    normalizedChatType === "channel" ||
+    trimmed(event.groupId) !== undefined ||
+    trimmed(ctx?.groupId) !== undefined ||
+    hasGroupMarker;
+  const isGroup = explicitIsGroup ?? (inferredGroup ? true : undefined);
+  const isGroupChat = explicitIsGroup === true || (explicitIsGroup !== false && inferredGroup);
+
+  const cwd = trimmed(event.cwd) ?? trimmed(event.workspaceDir) ?? trimmed(ctx?.cwd) ?? trimmed(ctx?.workspaceDir);
+  const baseWorkspace =
+    trimmed(event.workspace) ?? trimmed(event.repo) ?? trimmed(ctx?.workspace) ?? trimmed(ctx?.repo) ?? basename(cwd);
+  const workspace =
+    isGroupChat && !allowDmInGroups
+      ? `openclaw:group:${channel ?? "unknown"}:${peer ?? sessionKey ?? fallbackSessionId}`
+      : baseWorkspace;
+
+  const captureFields: Record<string, unknown> = {
+    ...(sessionKey === undefined ? {} : { sessionKey }),
+    ...(agentId === undefined ? {} : { agentId }),
+    ...(channel === undefined ? {} : { channel }),
+    ...(chatType === undefined ? {} : { chatType }),
+    ...(isGroup === undefined ? {} : { isGroup }),
+    ...(peer === undefined ? {} : { peer }),
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(workspace === undefined ? {} : { workspace, repo: workspace }),
+  };
+
+  return {
+    ...(sessionKey === undefined ? {} : { sessionKey }),
+    ...(agentId === undefined ? {} : { agentId }),
+    ...(channel === undefined ? {} : { channel }),
+    ...(chatType === undefined ? {} : { chatType }),
+    ...(isGroup === undefined ? {} : { isGroup }),
+    isGroupChat,
+    ...(peer === undefined ? {} : { peer }),
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(workspace === undefined ? {} : { workspace }),
+    captureFields,
+  };
+};
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -169,6 +268,8 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
   kind: PLUGIN_KIND,
   register(api: OpenClawPluginApi): void {
     const cfg = resolveConfig(api.pluginConfig ?? api.config ?? options?.config, options?.env);
+    const fetchImpl = options?.fetch ?? globalThis.fetch;
+    const hookToken = cfg.aclpToken ?? cfg.token;
 
     let clientPromise: Promise<SuperalignedClient> | undefined;
     const getClient = (): Promise<SuperalignedClient> => {
@@ -185,23 +286,34 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       return clientPromise;
     };
 
-    const aclpClient: AclpClient = createClient({
-      url: cfg.aclpUrl,
-      timeoutMs: cfg.timeoutMs,
-      client: {
-        name: "openclaw-superaligned",
-        version: PLUGIN_VERSION,
-        harness: { name: "openclaw" },
-      },
-      ...(cfg.token === undefined ? {} : { authorization: `Bearer ${cfg.token}` }),
-      onError: (error) => warn(api, "aclp notification error", error),
-    });
+    const aclpHookUrl = (event: string): string => {
+      const normalized = cfg.aclpUrl.replace(/\/+$/, "");
+      const hookPath = normalized.endsWith("/hooks/openclaw")
+        ? normalized
+        : normalized.endsWith("/aclp")
+          ? `${normalized}/hooks/openclaw`
+          : `${normalized}/aclp/hooks/openclaw`;
+      return `${hookPath}?event=${encodeURIComponent(event)}&capture_only=1`;
+    };
 
-    const flushAclpSafe = async (): Promise<void> => {
+    const postCaptureHook = async (event: string, payload: Record<string, unknown>): Promise<void> => {
       try {
-        await aclpClient.flush();
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (hookToken !== undefined) {
+          headers.authorization = `Bearer ${hookToken}`;
+        }
+        const response = await fetchImpl(aclpHookUrl(event), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(cfg.timeoutMs),
+        });
+        if (!response.ok) {
+          const detail = (await response.text().catch(() => "")).trim();
+          warn(api, `aclp hook ${event} returned HTTP ${response.status}`, detail || response.statusText);
+        }
       } catch (error) {
-        warn(api, "aclp flush failed", error);
+        warn(api, `aclp hook ${event} failed`, error);
       }
     };
 
@@ -212,11 +324,13 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         readonly graph?: string;
         readonly limit?: number;
         readonly workspace?: string;
+        readonly requireWorkspace?: string;
         readonly skipFiller?: boolean;
       },
     ): Promise<readonly OpenClawMemoryItem[]> => {
       try {
         const client = await getClient();
+        const targetGraph = opts?.graph ?? cfg.graph;
         const reply = await recallContext(
           client,
           {
@@ -225,42 +339,58 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             ...(opts?.workspace === undefined ? {} : { structuredContent: { repo: opts.workspace } }),
           },
           {
-            graph: opts?.graph ?? cfg.graph,
+            graph: targetGraph,
             limit: opts?.limit ?? cfg.recallLimit,
             ...(opts?.skipFiller === undefined ? {} : { skipFiller: opts.skipFiller }),
           },
         );
-        return reply.context;
+        const required = opts?.requireWorkspace;
+        if (required === undefined || reply.context.length === 0) {
+          return reply.context;
+        }
+        const checked = await Promise.all(
+          reply.context.map(async (item) => {
+            if (item.id === undefined || item.id.trim().length === 0) {
+              return undefined;
+            }
+            try {
+              const node = await runPromise(client.graphs.nodes.get(targetGraph, item.id));
+              const ws = typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
+              return ws === required ? item : undefined;
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+        return checked.filter((item): item is OpenClawMemoryItem => item !== undefined);
       } catch (error) {
         warn(api, "recall failed", error);
         return [];
       }
     };
 
-    const emitCompactionFlush = async (sessionId: string, reason?: string): Promise<void> => {
-      try {
-        aclpClient.notify("context.compaction.requested", {
-          sessionId,
-          ...(reason === undefined ? {} : { reason }),
-        });
-      } catch (error) {
-        warn(api, "aclp compaction notify failed", error);
-        return;
-      }
-      await flushAclpSafe();
+    const emitCompactionFlush = async (
+      sessionId: string,
+      reason?: string,
+      scopeFields?: Record<string, unknown>,
+    ): Promise<void> => {
+      await postCaptureHook("before_compaction", {
+        sessionId,
+        ...(reason === undefined ? {} : { reason }),
+        ...(scopeFields ?? {}),
+      });
     };
 
-    const emitSessionEnded = async (sessionId: string, reason?: string): Promise<void> => {
-      try {
-        aclpClient.notify("session.ended", {
-          sessionId,
-          ...(reason === undefined ? {} : { reason }),
-        });
-      } catch (error) {
-        warn(api, "aclp session_end notify failed", error);
-        return;
-      }
-      await flushAclpSafe();
+    const emitSessionEnded = async (
+      sessionId: string,
+      reason?: string,
+      scopeFields?: Record<string, unknown>,
+    ): Promise<void> => {
+      await postCaptureHook("session_end", {
+        sessionId,
+        ...(reason === undefined ? {} : { reason }),
+        ...(scopeFields ?? {}),
+      });
     };
 
     const promptBuilder: OpenClawMemoryPromptBuilder = async (input?: OpenClawMemoryPromptBuilderInput) => {
@@ -376,69 +506,111 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       if (prompt === undefined) {
         return undefined;
       }
-      const sessionId = sessionIdOf(event.sessionId, ctx) ?? "openclaw-session";
-      const workspace = workspaceOf(event, ctx);
-      const items = await safeRecall(prompt, sessionId, {
-        ...(workspace === undefined ? {} : { workspace }),
-      });
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey) ?? "openclaw-session";
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
+      const [items] = await Promise.all([
+        safeRecall(prompt, sessionId, {
+          ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
+          ...(scope.isGroupChat && !cfg.allowDmInGroups && scope.workspace !== undefined
+            ? { requireWorkspace: scope.workspace }
+            : {}),
+        }),
+        postCaptureHook("before_prompt_build", {
+          sessionId,
+          prompt,
+          ...scope.captureFields,
+        }),
+      ]);
       const prependContext = formatMemoryBlock(cfg.graph, items);
       return prependContext === undefined ? undefined : { prependContext };
     });
 
-    api.on("agent_end", async (event: OpenClawAgentEndEvent, ctx?: OpenClawHookContext) => {
-      const sessionId = sessionIdOf(event.sessionId, ctx);
+    api.on("after_tool_call", async (event: OpenClawAfterToolCallEvent, ctx?: OpenClawHookContext) => {
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey);
+      const toolName = trimmed(event.toolName);
+      if (sessionId === undefined || toolName === undefined) {
+        return;
+      }
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
+      const toolCallId = trimmed(event.toolCallId);
+      const error = trimmed(event.error);
+      await postCaptureHook("after_tool_call", {
+        sessionId,
+        toolName,
+        ...(toolCallId === undefined ? {} : { toolCallId }),
+        ...(event.params === undefined ? {} : { params: event.params }),
+        ...(event.result === undefined ? {} : { result: event.result }),
+        ...(error === undefined ? {} : { error }),
+        ...(typeof event.durationMs === "number" ? { durationMs: event.durationMs } : {}),
+        ...scope.captureFields,
+      });
+    });
+
+    api.on("llm_output", async (event: OpenClawLlmOutputEvent, ctx?: OpenClawHookContext) => {
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey);
       if (sessionId === undefined) {
         return;
       }
-      const workspace = workspaceOf(event, ctx);
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
+      const response = trimmed(event.response);
+      const assistantMessage = trimmed(event.assistantMessage);
+      const assistantMessageSnake = trimmed(event.assistant_message);
+      const text = trimmed(event.text);
+      const assistantTexts = optionalStringArray(event.assistantTexts);
+      const provider = trimmed(event.provider);
+      await postCaptureHook("llm_output", {
+        sessionId,
+        ...(response === undefined ? {} : { response }),
+        ...(assistantMessage === undefined ? {} : { assistantMessage }),
+        ...(assistantMessageSnake === undefined ? {} : { assistant_message: assistantMessageSnake }),
+        ...(text === undefined ? {} : { text }),
+        ...(assistantTexts === undefined || assistantTexts.length === 0 ? {} : { assistantTexts }),
+        ...(event.output === undefined ? {} : { output: event.output }),
+        ...(event.messages === undefined ? {} : { messages: event.messages }),
+        ...(event.model === undefined ? {} : { model: event.model }),
+        ...(provider === undefined ? {} : { provider }),
+        ...(event.usage === undefined ? {} : { usage: event.usage }),
+        ...scope.captureFields,
+      });
+    });
+
+    api.on("agent_end", async (event: OpenClawAgentEndEvent, ctx?: OpenClawHookContext) => {
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey);
+      if (sessionId === undefined) {
+        return;
+      }
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
       const userText = trimmed(event.prompt) ?? trimmed(event.userMessage) ?? lastMessageText(event.messages, "user");
       const assistantText =
         trimmed(event.response) ?? trimmed(event.assistantMessage) ?? lastMessageText(event.messages, "assistant");
-
-      let queued = false;
-      try {
-        if (userText !== undefined) {
-          aclpClient.notify("input.submitted", {
-            sessionId,
-            content: [{ type: "text", text: userText }],
-            ...(workspace === undefined ? {} : { structuredContent: { repo: workspace } }),
-          });
-          queued = true;
-        }
-        if (assistantText !== undefined) {
-          aclpClient.notify("model.finished", {
-            sessionId,
-            outcome: {
-              status: "succeeded",
-              output: { content: [{ type: "text", text: assistantText }] },
-            },
-          });
-          queued = true;
-        }
-      } catch (error) {
-        warn(api, "aclp agent_end notify failed", error);
-        return;
-      }
-      if (queued) {
-        await flushAclpSafe();
-      }
+      const status = trimmed(event.status);
+      await postCaptureHook("agent_end", {
+        sessionId,
+        ...(userText === undefined ? {} : { prompt: userText }),
+        ...(assistantText === undefined ? {} : { response: assistantText }),
+        ...(event.messages === undefined ? {} : { messages: event.messages }),
+        ...(status === undefined ? {} : { status }),
+        ...scope.captureFields,
+      });
     });
 
     api.on("before_compaction", async (event: OpenClawCompactionEvent, ctx?: OpenClawHookContext) => {
-      const sessionId = sessionIdOf(event.sessionId, ctx);
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey);
       if (sessionId === undefined) {
         return;
       }
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
       const reason = trimmed(event.reason) ?? trimmed(event.trigger);
-      await emitCompactionFlush(sessionId, reason);
+      await emitCompactionFlush(sessionId, reason, scope.captureFields);
     });
 
     api.on("session_end", async (event: OpenClawSessionEndEvent, ctx?: OpenClawHookContext) => {
-      const sessionId = sessionIdOf(event.sessionId, ctx);
+      const sessionId = sessionIdOf(event.sessionId, ctx, event.sessionKey);
       if (sessionId === undefined) {
         return;
       }
-      await emitSessionEnded(sessionId, trimmed(event.reason));
+      const scope = resolveScope(event, ctx, sessionId, cfg.allowDmInGroups);
+      await emitSessionEnded(sessionId, trimmed(event.reason), scope.captureFields);
     });
 
     const tools: readonly OpenClawToolDefinition[] = [
@@ -468,7 +640,9 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           const graph = trimmed(args.graph) ?? cfg.graph;
           const limit = optionalInt(args.limit) ?? cfg.recallLimit;
           const sessionKey = trimmed(args.sessionKey) ?? sessionIdOf(undefined, ctx);
-          const workspace = trimmed(args.workspace) ?? trimmed(ctx?.workspace);
+          const scope = resolveScope({}, ctx, sessionKey ?? "openclaw-tool", cfg.allowDmInGroups);
+          const workspace =
+            scope.isGroupChat && !cfg.allowDmInGroups ? scope.workspace : (trimmed(args.workspace) ?? scope.workspace);
           const abstain = optionalBool(args.abstain);
           const request: RecallRequest = {
             prompt,
@@ -615,7 +789,9 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             throw new Error("superaligned_apply requires either operations or content");
           }
           const category = trimmed(args.category);
-          const workspace = trimmed(args.workspace) ?? trimmed(ctx?.workspace);
+          const scope = resolveScope({}, ctx, sessionKey ?? "openclaw-tool", cfg.allowDmInGroups);
+          const workspace =
+            scope.isGroupChat && !cfg.allowDmInGroups ? scope.workspace : (trimmed(args.workspace) ?? scope.workspace);
           const entityRef = trimmed(args.entityRef);
           return applyFact(client, {
             graph,

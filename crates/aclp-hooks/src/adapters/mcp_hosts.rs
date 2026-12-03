@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
-use crate::adapters::command::{Canonical, MapOptions, claude_input, quiet, to_messages};
+use crate::adapters::command::{
+    Canonical, MapOptions, claude_input, extract_workspace_structured, merge_structured_content,
+    quiet, to_messages,
+};
 use crate::paths::{HookEnv, Platform};
 use crate::types::{
     Edit, HarnessId, HookMessage, HookOutput, JsonEdit, Outcome, Plan, PlanOptions, Scope, Support,
@@ -25,16 +28,21 @@ fn mcp_server_map(opts: &PlanOptions, harness: HarnessId) -> Map<String, Value> 
     map
 }
 
-fn map_mcp(event: &str, payload: &Value) -> Vec<HookMessage> {
+fn map_mcp(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
     let canonical = match event {
         "initialize" => Canonical::SessionStart,
         "context" => Canonical::UserPromptSubmit,
         "shutdown" => Canonical::SessionEnd,
         _ => return Vec::new(),
     };
+    let mut input = claude_input(payload);
+    input.structured_content = merge_structured_content(
+        input.structured_content,
+        extract_workspace_structured(payload, env),
+    );
     to_messages(
         canonical,
-        claude_input(payload),
+        input,
         MapOptions {
             guarded: true,
             usage: None,
@@ -96,8 +104,8 @@ impl Adapter for ClaudeDesktopAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        map_mcp(event, payload)
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        map_mcp(event, payload, env)
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
@@ -160,8 +168,8 @@ impl Adapter for ChatgptDesktopAdapter {
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        map_mcp(event, payload)
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        map_mcp(event, payload, env)
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
@@ -210,13 +218,13 @@ impl Adapter for ZedAdapter {
             })],
             notes: vec![
                 MCP_COMMON_NOTE.to_owned(),
-                "Zed's agent has no lifecycle hooks. Zed settings often contain comments; if so, aclp refuses to rewrite them and you add the context_servers entry by hand. External agents in Zed (Claude Code, Codex) use their own hooks.".to_owned(),
+                "Zed's agent has no lifecycle hooks. External agents in Zed (Claude Code, Codex) use their own hooks.".to_owned(),
             ],
         }
     }
 
-    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
-        map_mcp(event, payload)
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        map_mcp(event, payload, env)
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {

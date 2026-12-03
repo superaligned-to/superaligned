@@ -3,14 +3,15 @@ use std::path::Path;
 
 use aclp::events::{
     AgentFinishedParams, AgentRef, AgentStartedParams, ContentBlock,
-    ContextCompactionRequestedParams, Failure, InputSubmittedParams, ObservedToolCall, Payload,
-    ProposedToolCall, RunCompletion, RunFinishedParams, SessionEndedParams, SessionStartedParams,
-    ToolCompletion, ToolFinishedParams, ToolRequestedParams,
+    ContextCompactionRequestedParams, Failure, InputSubmittedParams, ModelCompletion,
+    ModelFinishedParams, ModelOutput, ObservedToolCall, Payload, ProposedToolCall, RunCompletion,
+    RunFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    ToolFinishedParams, ToolRequestedParams,
 };
 use serde_json::{Map, Value, json};
 
-use crate::paths::Platform;
-use crate::transcript::{UsageRecord, usage_messages};
+use crate::paths::{HookEnv, Platform};
+use crate::transcript::{UsageRecord, transcript_last_assistant_text, usage_messages};
 use crate::types::{AclpEvent, HarnessId, HookMessage, HookRuntime};
 
 pub use crate::adapters::render::{context_hook, fail_open, joined, plugin_render, quiet};
@@ -91,6 +92,8 @@ pub struct HookInput {
     pub agent_type: Option<String>,
     pub transcript: Option<String>,
     pub agent_transcript: Option<String>,
+    pub assistant_message: Option<String>,
+    pub structured_content: Option<Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +200,240 @@ pub fn non_empty_str(value: Option<&Value>) -> Option<String> {
 }
 
 #[must_use]
+pub fn trimmed_str(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+#[must_use]
+pub fn extract_content_text(value: Option<&Value>) -> Option<String> {
+    if let Some(direct) = trimmed_str(value) {
+        return Some(direct);
+    }
+    let items = value?.as_array()?;
+    let parts: Vec<&str> = items
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|part| {
+            matches!(
+                part.get("type").and_then(Value::as_str),
+                Some("text" | "output_text")
+            )
+        })
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn extract_string_array_text(value: Option<&Value>) -> Option<String> {
+    let items = value?.as_array()?;
+    let parts: Vec<&str> = items
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn extract_output_text(value: Option<&Value>) -> Option<String> {
+    if let Some(text) = extract_content_text(value) {
+        return Some(text);
+    }
+    let obj = value?.as_object()?;
+    trimmed_str(obj.get("text"))
+        .or_else(|| extract_content_text(obj.get("content")))
+        .or_else(|| extract_content_text(obj.get("parts")))
+}
+
+fn extract_message_text(value: Option<&Value>) -> Option<String> {
+    if let Some(direct) = trimmed_str(value) {
+        return Some(direct);
+    }
+    let msg = value?.as_object()?;
+    if msg.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    extract_content_text(msg.get("content"))
+        .or_else(|| trimmed_str(msg.get("text")))
+        .or_else(|| extract_content_text(msg.get("parts")))
+}
+
+fn extract_last_assistant_message(messages: Option<&Value>) -> Option<String> {
+    let items = messages?.as_array()?;
+    for item in items.iter().rev() {
+        let Some(msg) = item.as_object() else {
+            continue;
+        };
+        if msg.get("role").and_then(Value::as_str) == Some("assistant")
+            && let Some(text) = extract_content_text(msg.get("content"))
+                .or_else(|| trimmed_str(msg.get("text")))
+                .or_else(|| extract_content_text(msg.get("parts")))
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_assistant_text(payload: &Value) -> Option<String> {
+    let obj = payload.as_object()?;
+    extract_output_text(obj.get("last_assistant_message"))
+        .or_else(|| extract_output_text(obj.get("prompt_response")))
+        .or_else(|| extract_output_text(obj.get("assistant_message")))
+        .or_else(|| extract_output_text(obj.get("assistantMessage")))
+        .or_else(|| extract_output_text(obj.get("assistant_response")))
+        .or_else(|| extract_output_text(obj.get("final_response")))
+        .or_else(|| extract_output_text(obj.get("response")))
+        .or_else(|| extract_content_text(obj.get("text")))
+        .or_else(|| extract_string_array_text(obj.get("assistantTexts")))
+        .or_else(|| extract_string_array_text(obj.get("assistant_texts")))
+        .or_else(|| {
+            obj.get("tool_info")
+                .and_then(Value::as_object)
+                .and_then(|ti| extract_output_text(ti.get("response")))
+        })
+        .or_else(|| extract_output_text(obj.get("output")))
+        .or_else(|| extract_message_text(obj.get("message")))
+        .or_else(|| extract_last_assistant_message(obj.get("messages")))
+        .or_else(|| {
+            let is_user = obj.get("role").and_then(Value::as_str) == Some("user");
+            (!is_user)
+                .then(|| extract_content_text(obj.get("parts")))
+                .flatten()
+        })
+}
+
+#[must_use]
+pub fn path_basename(raw: &str) -> Option<String> {
+    raw.split(['/', '\\'])
+        .rfind(|seg| !seg.is_empty())
+        .filter(|seg| *seg != "." && *seg != "..")
+        .map(str::to_owned)
+}
+
+#[must_use]
+pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> Option<Value> {
+    let obj = payload.as_object();
+    let mut cwd: Option<String> = None;
+    let mut repo: Option<String> = None;
+
+    if let Some(o) = obj {
+        cwd = trimmed_str(o.get("cwd"))
+            .or_else(|| trimmed_str(o.get("workspaceDir")))
+            .or_else(|| {
+                o.get("workspace_roots")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.iter().find_map(|v| trimmed_str(Some(v))))
+            })
+            .or_else(|| trimmed_str(o.get("project_dir")))
+            .or_else(|| trimmed_str(o.get("projectDir")))
+            .or_else(|| trimmed_str(o.get("directory")))
+            .or_else(|| trimmed_str(o.get("working_directory")))
+            .or_else(|| trimmed_str(o.get("workingDirectory")))
+            .or_else(|| trimmed_str(o.get("working_dir")))
+            .or_else(|| trimmed_str(o.get("workingDir")))
+            .or_else(|| {
+                o.get("tool_info")
+                    .and_then(Value::as_object)
+                    .and_then(|ti| trimmed_str(ti.get("cwd")))
+            });
+
+        repo = trimmed_str(o.get("repo"));
+
+        if let Some(ws) = o.get("workspace") {
+            if let Some(ws_str) = trimmed_str(Some(ws)) {
+                let is_path = !ws_str.starts_with("openclaw:")
+                    && (ws_str.contains('/') || ws_str.contains('\\'));
+                if is_path {
+                    if cwd.is_none() {
+                        cwd = Some(ws_str);
+                    }
+                } else if repo.is_none() {
+                    repo = Some(ws_str);
+                }
+            } else if let Some(ws_obj) = ws.as_object() {
+                if cwd.is_none() {
+                    cwd = trimmed_str(ws_obj.get("cwd"))
+                        .or_else(|| trimmed_str(ws_obj.get("path")))
+                        .or_else(|| trimmed_str(ws_obj.get("uri")));
+                }
+                if repo.is_none() {
+                    repo =
+                        trimmed_str(ws_obj.get("repo")).or_else(|| trimmed_str(ws_obj.get("name")));
+                }
+            }
+        }
+    }
+
+    if cwd.is_none() {
+        cwd = env
+            .map(|e| e.cwd.to_string_lossy().into_owned())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+    }
+
+    if repo.is_none() {
+        repo = cwd.as_deref().and_then(path_basename);
+    }
+
+    let mut map = Map::new();
+    if let Some(c) = cwd {
+        map.insert("cwd".to_owned(), Value::String(c));
+    }
+    if let Some(r) = repo {
+        map.insert("repo".to_owned(), Value::String(r));
+    }
+    (!map.is_empty()).then_some(Value::Object(map))
+}
+
+#[must_use]
+pub fn merge_structured_content(base: Option<Value>, fallback: Option<Value>) -> Option<Value> {
+    match (base, fallback) {
+        (Some(Value::Object(mut b)), Some(Value::Object(f))) => {
+            for (k, v) in f {
+                b.entry(k).or_insert(v);
+            }
+            (!b.is_empty()).then_some(Value::Object(b))
+        }
+        (Some(b), _) => Some(b),
+        (None, f) => f,
+    }
+}
+
+#[must_use]
+pub fn model_finished_text(
+    session_id: String,
+    agent_id: Option<String>,
+    text: String,
+) -> HookMessage {
+    HookMessage::new(
+        AclpEvent::ModelFinished(ModelFinishedParams {
+            session_id,
+            run_id: None,
+            agent_id,
+            model: None,
+            model_call_id: None,
+            outcome: ModelCompletion::Succeeded {
+                output: Some(ModelOutput {
+                    content: vec![ContentBlock::Text { text }],
+                    calls: None,
+                    structured_content: None,
+                }),
+            },
+            usage: None,
+        }),
+        false,
+    )
+}
+
+#[must_use]
 pub fn claude_input(payload: &Value) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
@@ -216,6 +453,8 @@ pub fn claude_input(payload: &Value) -> HookInput {
         agent_type: non_empty_str(obj.get("agent_type")),
         transcript: non_empty_str(obj.get("transcript_path")),
         agent_transcript: non_empty_str(obj.get("agent_transcript_path")),
+        assistant_message: extract_assistant_text(payload),
+        structured_content: None,
     }
 }
 
@@ -266,7 +505,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
             AclpEvent::SessionStarted(SessionStartedParams {
                 session_id,
                 run_id: None,
-                agent_id: None,
+                agent_id: h.agent_id,
                 reason: h.reason,
                 parent_session_id: None,
             }),
@@ -276,7 +515,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
             AclpEvent::SessionEnded(SessionEndedParams {
                 session_id,
                 run_id: None,
-                agent_id: None,
+                agent_id: h.agent_id,
                 reason: h.reason,
             }),
             false,
@@ -289,9 +528,9 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                 AclpEvent::InputSubmitted(InputSubmittedParams {
                     session_id,
                     run_id: None,
-                    agent_id: None,
+                    agent_id: h.agent_id,
                     content: vec![ContentBlock::Text { text: prompt }],
-                    structured_content: None,
+                    structured_content: h.structured_content,
                 }),
                 opts.guarded,
             )]
@@ -349,7 +588,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
             AclpEvent::ContextCompactionRequested(ContextCompactionRequestedParams {
                 session_id,
                 run_id: None,
-                agent_id: None,
+                agent_id: h.agent_id,
                 reason: h.reason,
             }),
             false,
@@ -396,7 +635,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                 AclpEvent::RunFinished(RunFinishedParams {
                     session_id: session_id.clone(),
                     run_id: None,
-                    agent_id: None,
+                    agent_id: h.agent_id.clone(),
                     outcome: RunCompletion::Succeeded { output: None },
                 }),
                 false,
@@ -404,6 +643,17 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
             if let (Some(path), Some(usage_fn)) = (h.transcript.as_deref(), opts.usage) {
                 let records = usage_fn(Path::new(path));
                 out.extend(usage_messages(&session_id, records, None));
+            }
+            let assistant_text = h
+                .assistant_message
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| {
+                    h.transcript
+                        .as_deref()
+                        .and_then(|path| transcript_last_assistant_text(Path::new(path)))
+                });
+            if let Some(text) = assistant_text {
+                out.push(model_finished_text(session_id, h.agent_id, text));
             }
             out
         }

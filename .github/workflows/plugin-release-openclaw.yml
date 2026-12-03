@@ -1,0 +1,109 @@
+name: Plugin release OpenClaw
+
+on:
+  push:
+    tags: ["openclaw-plugin-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: plugins/openclaw
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 10.30.3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26.11.1
+          cache: pnpm
+          cache-dependency-path: plugins/openclaw/pnpm-lock.yaml
+
+      - name: Check the tag matches the package version
+        if: startsWith(github.ref_name, 'openclaw-plugin-v')
+        run: test "${GITHUB_REF_NAME#openclaw-plugin-v}" = "$(node -p "require('./package.json').version")"
+
+      - name: Build TypeScript SDK dependency
+        working-directory: sdks/typescript
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Install plugin dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run plugin checks
+        run: pnpm run check
+
+      - name: Rewrite SDK file reference and pack tarball
+        run: |
+          pnpm run prepare:publish
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+          pnpm run prepare:publish -- --restore
+
+      - name: Upload the tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: plugin-openclaw
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/openclaw-plugin-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: plugins/openclaw
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 10.30.3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26.11.1
+          cache: pnpm
+          cache-dependency-path: plugins/openclaw/pnpm-lock.yaml
+          registry-url: https://registry.npmjs.org
+
+      - name: Build TypeScript SDK dependency
+        working-directory: sdks/typescript
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Install plugin dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build plugin
+        run: pnpm run build
+
+      - name: Rewrite SDK file reference and publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          pnpm run prepare:publish
+          pnpm publish --access public --provenance --no-git-checks

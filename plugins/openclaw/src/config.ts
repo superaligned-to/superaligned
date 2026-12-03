@@ -4,6 +4,7 @@ export const DEFAULT_URL = "http://127.0.0.1:8787";
 export const DEFAULT_ACLP_URL = "http://127.0.0.1:8788/aclp";
 export const DEFAULT_GRAPH = "default";
 export const DEFAULT_MODE: OpenClawMemoryMode = "exclusive";
+export const DEFAULT_ALLOW_DM_IN_GROUPS = false;
 export const DEFAULT_RECALL_LIMIT = 8;
 export const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -36,6 +37,31 @@ const parseMode = (raw: string | undefined): OpenClawMemoryMode => {
     return raw;
   }
   throw new Error(`mode must be "exclusive" or "companion", received "${raw}"`);
+};
+
+const parseBool = (
+  explicit: boolean | undefined,
+  envRaw: string | undefined,
+  fallback: boolean,
+  label: string,
+): boolean => {
+  if (explicit !== undefined) {
+    if (typeof explicit !== "boolean") {
+      throw new Error(`${label} must be a boolean`);
+    }
+    return explicit;
+  }
+  const trimmed = nonEmpty(envRaw)?.toLowerCase();
+  if (trimmed === undefined) {
+    return fallback;
+  }
+  if (trimmed === "true" || trimmed === "1") {
+    return true;
+  }
+  if (trimmed === "false" || trimmed === "0") {
+    return false;
+  }
+  throw new Error(`${label} must be a boolean, received "${trimmed}"`);
 };
 
 const parseBoundedInt = (
@@ -79,6 +105,17 @@ export const resolveConfig = (
   );
   const graph = nonEmpty(raw?.graph) ?? nonEmpty(env.SUPERALIGNED_GRAPH) ?? nonEmpty(env.BFM_GRAPH) ?? DEFAULT_GRAPH;
   const token = nonEmpty(raw?.token) ?? nonEmpty(env.SUPERALIGNED_TOKEN) ?? nonEmpty(env.BFM_TOKEN);
+  const aclpToken =
+    nonEmpty(raw?.aclpToken) ??
+    nonEmpty(env.SUPERALIGNED_ACLP_TOKEN) ??
+    nonEmpty(env.SUPERALIGNED_WORKER_TOKEN) ??
+    nonEmpty(env.BFM_ACLP_TOKEN);
+  const allowDmInGroups = parseBool(
+    raw?.allowDmInGroups,
+    env.SUPERALIGNED_ALLOW_DM_IN_GROUPS,
+    DEFAULT_ALLOW_DM_IN_GROUPS,
+    "allowDmInGroups",
+  );
   const mode = parseMode(nonEmpty(raw?.mode) ?? nonEmpty(env.SUPERALIGNED_OPENCLAW_MODE));
   const recallLimit = parseBoundedInt(
     raw?.recallLimit,
@@ -102,6 +139,8 @@ export const resolveConfig = (
     aclpUrl,
     graph,
     ...(token === undefined ? {} : { token }),
+    ...(aclpToken === undefined ? {} : { aclpToken }),
+    allowDmInGroups,
     mode,
     recallLimit,
     timeoutMs,

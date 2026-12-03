@@ -5,10 +5,10 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createServer as createAclpServer } from "@superaligned/aclp";
 import {
   createSuperalignedPlugin,
   DEFAULT_ACLP_URL,
+  DEFAULT_ALLOW_DM_IN_GROUPS,
   DEFAULT_GRAPH,
   DEFAULT_MODE,
   DEFAULT_RECALL_LIMIT,
@@ -32,16 +32,20 @@ interface RecordedHttpCall {
   readonly body: unknown;
 }
 
-interface RecordedAclpEvent {
-  readonly method: string;
-  readonly params: unknown;
-  readonly client: string | undefined;
+interface RecordedHookCapture {
+  readonly event: string | null;
+  readonly captureOnly: string | null;
+  readonly pathname: string;
+  readonly authorization: string | undefined;
+  readonly body: Record<string, unknown>;
 }
 
 interface MockApiHarness {
   readonly api: OpenClawPluginApi;
   readonly hooks: {
     before_prompt_build?: OpenClawHookEventMap["before_prompt_build"];
+    after_tool_call?: OpenClawHookEventMap["after_tool_call"];
+    llm_output?: OpenClawHookEventMap["llm_output"];
     agent_end?: OpenClawHookEventMap["agent_end"];
     before_compaction?: OpenClawHookEventMap["before_compaction"];
     session_end?: OpenClawHookEventMap["session_end"];
@@ -71,6 +75,10 @@ const createMockApi = (pluginConfig?: SuperalignedPluginConfig): MockApiHarness 
     on(event, handler) {
       if (event === "before_prompt_build") {
         hooks.before_prompt_build = handler as OpenClawHookEventMap["before_prompt_build"];
+      } else if (event === "after_tool_call") {
+        hooks.after_tool_call = handler as OpenClawHookEventMap["after_tool_call"];
+      } else if (event === "llm_output") {
+        hooks.llm_output = handler as OpenClawHookEventMap["llm_output"];
       } else if (event === "agent_end") {
         hooks.agent_end = handler as OpenClawHookEventMap["agent_end"];
       } else if (event === "before_compaction") {
@@ -116,7 +124,10 @@ const sendJson = (res: ServerResponse, status: number, payload: unknown): void =
   res.end(encoded);
 };
 
-const startMockSuperalignedServer = async (options?: { readonly emptyRecall?: boolean }) => {
+const startMockSuperalignedServer = async (options?: {
+  readonly emptyRecall?: boolean;
+  readonly nodeWorkspaces?: Readonly<Record<string, string>>;
+}) => {
   const calls: RecordedHttpCall[] = [];
   const server = createHttpServer(async (req, res) => {
     const path = req.url ?? "/";
@@ -198,6 +209,22 @@ const startMockSuperalignedServer = async (options?: { readonly emptyRecall?: bo
       return;
     }
 
+    if (method === "GET" && /^\/v1\/graphs\/[^/]+\/nodes\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.split("/")[5] ?? "");
+      const workspace = options?.nodeWorkspaces?.[id];
+      sendJson(res, 200, {
+        id,
+        type: "fact",
+        properties: {
+          category: "fact",
+          ...(workspace === undefined ? {} : { workspace }),
+        },
+        content: id,
+        provenance: {},
+      });
+      return;
+    }
+
     if (method === "POST" && /^\/v1\/graphs\/[^/]+\/apply$/.test(path)) {
       sendJson(res, 200, {
         revision: 4,
@@ -225,42 +252,31 @@ const startMockSuperalignedServer = async (options?: { readonly emptyRecall?: bo
   return { url, calls, close };
 };
 
-const startMockAclpServer = async (token?: string) => {
-  const events: RecordedAclpEvent[] = [];
-  const waiters: Array<() => void> = [];
+const startMockAclpHookServer = async (expectedToken?: string) => {
+  const captures: RecordedHookCapture[] = [];
+  const server = createHttpServer(async (req, res) => {
+    const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
 
-  const record = (method: string, params: unknown, client: string | undefined): void => {
-    events.push({ method, params, client });
-    for (const notify of waiters.splice(0)) {
-      notify();
+    if (expectedToken !== undefined && req.headers.authorization !== `Bearer ${expectedToken}`) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
     }
-  };
 
-  const server = createAclpServer(
-    {
-      "input.submitted": {
-        handle: (params, context) => {
-          record("input.submitted", params, context.client);
-        },
-      },
-      "model.finished": {
-        handle: (params, context) => {
-          record("model.finished", params, context.client);
-        },
-      },
-      "context.compaction.requested": {
-        handle: (params, context) => {
-          record("context.compaction.requested", params, context.client);
-        },
-      },
-      "session.ended": {
-        handle: (params, context) => {
-          record("session.ended", params, context.client);
-        },
-      },
-    },
-    token === undefined ? {} : { authorization: `Bearer ${token}` },
-  );
+    if (req.method === "POST" && parsed.pathname === "/aclp/hooks/openclaw") {
+      captures.push({
+        event: parsed.searchParams.get("event"),
+        captureOnly: parsed.searchParams.get("capture_only"),
+        pathname: parsed.pathname,
+        authorization: req.headers.authorization,
+        body: body ?? {},
+      });
+      sendJson(res, 200, {});
+      return;
+    }
+
+    sendJson(res, 404, { error: `unexpected ${req.method} ${parsed.pathname}` });
+  });
 
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -269,30 +285,12 @@ const startMockAclpServer = async (token?: string) => {
     throw new Error("expected TCP address");
   }
   const url = `http://127.0.0.1:${address.port}/aclp`;
-
-  const waitForCount = async (expected: number): Promise<void> => {
-    const deadline = Date.now() + 2000;
-    while (events.length < expected) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        throw new Error(`timed out waiting for ${expected} ACLP events (got ${events.length})`);
-      }
-      await new Promise<void>((resolveWait) => {
-        const timer = setTimeout(resolveWait, Math.min(remaining, 50));
-        waiters.push(() => {
-          clearTimeout(timer);
-          resolveWait();
-        });
-      });
-    }
-  };
-
   const close = async (): Promise<void> => {
     await new Promise<void>((resolveClose, rejectClose) => {
       server.close((error) => (error ? rejectClose(error) : resolveClose()));
     });
   };
-  return { url, events, waitForCount, close };
+  return { url, captures, close };
 };
 
 const getClosedPortUrl = async (): Promise<string> => {
@@ -310,12 +308,13 @@ const getClosedPortUrl = async (): Promise<string> => {
   return `http://127.0.0.1:${port}`;
 };
 
-describe("openclaw-superaligned config and manifest", () => {
+describe("@superaligned/openclaw config and manifest", () => {
   it("resolves defaults, env fallbacks, explicit overrides, and rejects invalid values", () => {
     assert.deepEqual(resolveConfig(undefined, {}), {
       url: DEFAULT_URL,
       aclpUrl: DEFAULT_ACLP_URL,
       graph: DEFAULT_GRAPH,
+      allowDmInGroups: DEFAULT_ALLOW_DM_IN_GROUPS,
       mode: DEFAULT_MODE,
       recallLimit: DEFAULT_RECALL_LIMIT,
       timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -327,6 +326,8 @@ describe("openclaw-superaligned config and manifest", () => {
         BFM_ACLP_URL: "http://127.0.0.1:9788/aclp/",
         BFM_GRAPH: "ops",
         BFM_TOKEN: "tok-bfm",
+        SUPERALIGNED_ACLP_TOKEN: "tok-aclp",
+        SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
         SUPERALIGNED_OPENCLAW_MODE: "companion",
         SUPERALIGNED_RECALL_LIMIT: "12",
         SUPERALIGNED_TIMEOUT_MS: "2500",
@@ -336,6 +337,8 @@ describe("openclaw-superaligned config and manifest", () => {
         aclpUrl: "http://127.0.0.1:9788/aclp",
         graph: "ops",
         token: "tok-bfm",
+        aclpToken: "tok-aclp",
+        allowDmInGroups: true,
         mode: "companion",
         recallLimit: 12,
         timeoutMs: 2500,
@@ -349,6 +352,8 @@ describe("openclaw-superaligned config and manifest", () => {
           aclpUrl: "https://aclp.example.com/aclp",
           graph: "team",
           token: "tok-explicit",
+          aclpToken: "tok-aclp-explicit",
+          allowDmInGroups: false,
           mode: "exclusive",
           recallLimit: 5,
           timeoutMs: 1200,
@@ -356,6 +361,7 @@ describe("openclaw-superaligned config and manifest", () => {
         {
           SUPERALIGNED_URL: "http://ignored.local:8787",
           SUPERALIGNED_TOKEN: "ignored",
+          SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
         },
       ),
       {
@@ -363,16 +369,28 @@ describe("openclaw-superaligned config and manifest", () => {
         aclpUrl: "https://aclp.example.com/aclp",
         graph: "team",
         token: "tok-explicit",
+        aclpToken: "tok-aclp-explicit",
+        allowDmInGroups: false,
         mode: "exclusive",
         recallLimit: 5,
         timeoutMs: 1200,
       },
     );
 
+    assert.equal(resolveConfig(undefined, { SUPERALIGNED_WORKER_TOKEN: "tok-worker" }).aclpToken, "tok-worker");
+    assert.equal(
+      resolveConfig(undefined, {
+        SUPERALIGNED_ACLP_TOKEN: "tok-aclp-primary",
+        SUPERALIGNED_WORKER_TOKEN: "tok-worker-secondary",
+      }).aclpToken,
+      "tok-aclp-primary",
+    );
+
     assert.throws(() => resolveConfig({ url: "ftp://bad" }, {}), /http or https/);
     assert.throws(() => resolveConfig({ recallLimit: 0 }, {}), /integer between 1 and 50/);
     assert.throws(() => resolveConfig({ timeoutMs: 50 }, {}), /integer between 100 and 60000/);
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_OPENCLAW_MODE: "invalid" }), /exclusive/);
+    assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_ALLOW_DM_IN_GROUPS: "maybe" }), /boolean/);
   });
 
   it("ships a valid openclaw.plugin.json manifest and default entry", () => {
@@ -390,7 +408,9 @@ describe("openclaw-superaligned config and manifest", () => {
     assert.equal(manifest.name, "Superaligned Memory");
     assert.equal(manifest.kind, "memory");
     assert.deepEqual(Object.keys(manifest.configSchema.properties).sort(), [
+      "aclpToken",
       "aclpUrl",
+      "allowDmInGroups",
       "graph",
       "mode",
       "recallLimit",
@@ -410,11 +430,12 @@ describe("openclaw-superaligned config and manifest", () => {
   });
 });
 
-describe("openclaw-superaligned dual modes, hooks, and tools", () => {
-  it("registers exclusive memory capability and executes recall, hooks, compaction flush, and tools", async () => {
+describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
+  it("registers exclusive memory capability and executes recall, capture hooks without duplicate recall, and tools", async () => {
     const token = "secret-token-1";
+    const aclpToken = "aclp-hook-secret-2";
     const engine = await startMockSuperalignedServer();
-    const aclp = await startMockAclpServer(token);
+    const aclp = await startMockAclpHookServer(aclpToken);
 
     try {
       const harness = createMockApi({
@@ -422,6 +443,7 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
         aclpUrl: aclp.url,
         graph: "engineering",
         token,
+        aclpToken,
         mode: "exclusive",
         recallLimit: 6,
         timeoutMs: 2000,
@@ -465,9 +487,20 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
       assert.equal(flushPlan.shouldFlush, true);
       await flushPlan.execute();
 
+      const recallCallsBeforeHooks = engine.calls.filter((c) => c.path.endsWith("/recalls")).length;
+
       assert.ok(harness.hooks.before_prompt_build !== undefined);
       const recalled = await harness.hooks.before_prompt_build(
-        { prompt: "How does Orbit deploy to production?", sessionId: "sess-1", repo: "orbit" },
+        {
+          prompt: "How does Orbit deploy to production?",
+          sessionId: "sess-1",
+          repo: "orbit",
+          agentId: "main",
+          channel: "whatsapp",
+          chatType: "direct",
+          peer: "+15550001",
+          sessionKey: "agent:main:whatsapp:direct:+15550001",
+        },
         { sessionId: "sess-1" },
       );
       assert.ok(recalled?.prependContext?.includes("Orbit deploys via Coolify on PostgreSQL 18."));
@@ -478,6 +511,46 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
       );
       assert.equal(skippedFiller, undefined);
 
+      assert.ok(harness.hooks.after_tool_call !== undefined);
+      await harness.hooks.after_tool_call(
+        {
+          sessionId: "sess-1",
+          toolName: "Write",
+          toolCallId: "call-1",
+          params: { file_path: "deploy.yaml" },
+          result: { ok: true },
+          durationMs: 42,
+        },
+        {
+          sessionId: "sess-1",
+          agentId: "main",
+          channel: "whatsapp",
+          chatType: "direct",
+          peer: "+15550001",
+          sessionKey: "agent:main:whatsapp:direct:+15550001",
+          workspace: "orbit",
+        },
+      );
+
+      assert.ok(harness.hooks.llm_output !== undefined);
+      await harness.hooks.llm_output(
+        {
+          sessionId: "sess-1",
+          model: "claude-sonnet-4",
+          provider: "anthropic",
+          usage: { input: 120, output: 30, cacheRead: 20 },
+          assistantTexts: ["Orbit deploys via Coolify."],
+        },
+        {
+          sessionId: "sess-1",
+          agentId: "main",
+          channel: "whatsapp",
+          chatType: "direct",
+          peer: "+15550001",
+          workspace: "orbit",
+        },
+      );
+
       assert.ok(harness.hooks.agent_end !== undefined);
       await harness.hooks.agent_end(
         {
@@ -486,7 +559,14 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
           response: "Orbit deploys through Coolify.",
           repo: "orbit",
         },
-        { sessionId: "sess-1" },
+        {
+          sessionId: "sess-1",
+          agentId: "main",
+          channel: "whatsapp",
+          chatType: "direct",
+          peer: "+15550001",
+          sessionKey: "agent:main:whatsapp:direct:+15550001",
+        },
       );
 
       assert.ok(harness.hooks.before_compaction !== undefined);
@@ -495,18 +575,46 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
       assert.ok(harness.hooks.session_end !== undefined);
       await harness.hooks.session_end({ sessionId: "sess-1", reason: "completed" }, { sessionId: "sess-1" });
 
-      await aclp.waitForCount(5);
+      const recallCallsAfterHooks = engine.calls.filter((c) => c.path.endsWith("/recalls")).length;
+      assert.equal(
+        recallCallsAfterHooks - recallCallsBeforeHooks,
+        1,
+        "only the non-filler before_prompt_build should call /recalls (no duplicate recalls from capture hooks)",
+      );
+
       assert.deepEqual(
-        aclp.events.map((event) => event.method),
+        aclp.captures.map((c) => c.event),
         [
-          "context.compaction.requested",
-          "input.submitted",
-          "model.finished",
-          "context.compaction.requested",
-          "session.ended",
+          "before_compaction",
+          "before_prompt_build",
+          "before_prompt_build",
+          "after_tool_call",
+          "llm_output",
+          "agent_end",
+          "before_compaction",
+          "session_end",
         ],
       );
-      assert.ok(aclp.events[1]?.client?.includes("openclaw-superaligned"));
+      assert.ok(aclp.captures.every((c) => c.captureOnly === "1"));
+      assert.ok(aclp.captures.every((c) => c.authorization === `Bearer ${aclpToken}`));
+
+      const toolCapture = aclp.captures[3];
+      assert.equal(toolCapture?.body.toolName, "Write");
+      assert.equal(toolCapture?.body.toolCallId, "call-1");
+      assert.equal(toolCapture?.body.agentId, "main");
+      assert.equal(toolCapture?.body.channel, "whatsapp");
+      assert.equal(toolCapture?.body.peer, "+15550001");
+      assert.equal(toolCapture?.body.workspace, "orbit");
+
+      const llmCapture = aclp.captures[4];
+      assert.deepEqual(llmCapture?.body.assistantTexts, ["Orbit deploys via Coolify."]);
+      assert.equal(llmCapture?.body.agentId, "main");
+      assert.equal(llmCapture?.body.model, "claude-sonnet-4");
+
+      const agentEndCapture = aclp.captures[5];
+      assert.equal(agentEndCapture?.body.response, "Orbit deploys through Coolify.");
+      assert.equal(agentEndCapture?.body.channel, "whatsapp");
+      assert.equal(agentEndCapture?.body.sessionKey, "agent:main:whatsapp:direct:+15550001");
 
       assert.deepEqual(
         [...harness.tools.keys()],
@@ -564,9 +672,152 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
     }
   });
 
+  it("isolates group and channel recalls from DM memories unless allowDmInGroups is enabled", async () => {
+    const engine = await startMockSuperalignedServer({
+      nodeWorkspaces: {
+        "mem-1": "openclaw:group:whatsapp:120363999@g.us",
+        "mem-2": "personal-dm",
+      },
+    });
+    const aclp = await startMockAclpHookServer();
+
+    try {
+      const isolated = createMockApi({
+        url: engine.url,
+        aclpUrl: aclp.url,
+        graph: "default",
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(isolated.api);
+
+      const groupReply = await isolated.hooks.before_prompt_build?.(
+        {
+          prompt: "What is the secret launch date for Orbit?",
+          sessionId: "sess-g1",
+          isGroup: true,
+          channel: "whatsapp",
+          peer: "120363999@g.us",
+          repo: "personal-dm",
+        },
+        { sessionId: "sess-g1" },
+      );
+      assert.ok(groupReply?.prependContext?.includes("Orbit deploys via Coolify on PostgreSQL 18."));
+      assert.ok(!groupReply?.prependContext?.includes("Use strict TypeScript with zero comments."));
+
+      await isolated.hooks.before_prompt_build?.(
+        {
+          prompt: "Where does Orbit deploy in staging?",
+          sessionId: "sess-g2",
+          chatType: "channel",
+          channel: "slack",
+          peerId: "C042ENG",
+        },
+        { sessionId: "sess-g2" },
+      );
+
+      await isolated.hooks.before_prompt_build?.(
+        {
+          prompt: "Summarize the deployment runbook for Orbit.",
+          sessionId: "sess-g3",
+          sessionKey: "agent:main:telegram:group:-1008877",
+        },
+        { sessionId: "sess-g3" },
+      );
+
+      await isolated.hooks.before_prompt_build?.(
+        {
+          prompt: "What are my private preferences for Orbit?",
+          sessionId: "sess-dm",
+          chatType: "direct",
+          channel: "whatsapp",
+          peer: "+15551234",
+          repo: "personal-dm",
+        },
+        { sessionId: "sess-dm" },
+      );
+
+      const recallBodies = engine.calls
+        .filter((call) => call.path.endsWith("/recalls"))
+        .map((call) => call.body as { workspace?: string });
+
+      assert.deepEqual(
+        recallBodies.map((b) => b.workspace),
+        [
+          "openclaw:group:whatsapp:120363999@g.us",
+          "openclaw:group:slack:C042ENG",
+          "openclaw:group:telegram:-1008877",
+          "personal-dm",
+        ],
+      );
+
+      assert.equal(aclp.captures[0]?.body.workspace, "openclaw:group:whatsapp:120363999@g.us");
+      assert.equal(aclp.captures[2]?.body.workspace, "openclaw:group:telegram:-1008877");
+      assert.equal(aclp.captures[3]?.body.workspace, "personal-dm");
+
+      const allowed = createMockApi({
+        url: engine.url,
+        aclpUrl: aclp.url,
+        graph: "default",
+        allowDmInGroups: true,
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(allowed.api);
+
+      await allowed.hooks.before_prompt_build?.(
+        {
+          prompt: "What is the shared Orbit roadmap?",
+          sessionId: "sess-g4",
+          isGroup: true,
+          channel: "slack",
+          peer: "C042ENG",
+          repo: "orbit",
+        },
+        { sessionId: "sess-g4" },
+      );
+
+      const lastRecall = engine.calls.filter((call) => call.path.endsWith("/recalls")).at(-1)?.body as {
+        workspace?: string;
+      };
+      assert.equal(lastRecall?.workspace, "orbit");
+    } finally {
+      await aclp.close();
+      await engine.close();
+    }
+  });
+
+  it("falls back to token when aclpToken is unset and supports custom injected fetch", async () => {
+    const requests: Array<{ readonly url: string; readonly authorization: string | null }> = [];
+    const customFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = new Headers(init?.headers);
+      requests.push({ url, authorization: headers.get("authorization") });
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const harness = createMockApi({
+      url: "http://127.0.0.1:8787",
+      aclpUrl: "http://127.0.0.1:8788/aclp",
+      token: "shared-fallback-token",
+    });
+    createSuperalignedPlugin({ env: {}, fetch: customFetch }).register(harness.api);
+
+    await harness.hooks.agent_end?.({
+      sessionId: "sess-fetch",
+      response: "Captured over injected fetch.",
+    });
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.url, "http://127.0.0.1:8788/aclp/hooks/openclaw?event=agent_end&capture_only=1");
+    assert.equal(requests[0]?.authorization, "Bearer shared-fallback-token");
+    assert.equal(harness.warnings.length, 0);
+  });
+
   it("registers companion mode supplements alongside memory-core", async () => {
     const engine = await startMockSuperalignedServer();
-    const aclp = await startMockAclpServer();
+    const aclp = await startMockAclpHookServer();
 
     try {
       const harness = createMockApi({
@@ -639,6 +890,15 @@ describe("openclaw-superaligned dual modes, hooks, and tools", () => {
       });
       assert.equal(recallResult, undefined);
 
+      await deadHarness.hooks.after_tool_call?.({
+        sessionId: "sess-dead",
+        toolName: "Write",
+        params: { file_path: "a.ts" },
+      });
+      await deadHarness.hooks.llm_output?.({
+        sessionId: "sess-dead",
+        response: "Graceful llm reply",
+      });
       await deadHarness.hooks.agent_end?.({
         sessionId: "sess-dead",
         messages: [

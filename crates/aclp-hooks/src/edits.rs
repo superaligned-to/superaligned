@@ -7,6 +7,7 @@ use crate::files::{
 use crate::types::{BlockEdit, FileEdit, JsonEdit};
 
 pub use crate::toml_ops::{apply_toml, remove_toml, toml_ready};
+pub use crate::yaml_ops::{apply_yaml_list, remove_yaml_list, yaml_list_ready};
 
 pub const MANAGED: &str = "Managed by aclp";
 
@@ -145,6 +146,32 @@ pub fn apply_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> {
     Ok(Change::new(edit.path.clone(), ChangeAction::Write))
 }
 
+fn is_managed_plugin_dir(dir: &std::path::Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()) == Some("aclp")
+        || dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            == Some("aclp")
+}
+
+fn prune_managed_plugin_dirs(file_path: &std::path::Path) {
+    let mut current = file_path.parent();
+    while let Some(dir) = current {
+        if !is_managed_plugin_dir(dir) {
+            break;
+        }
+        let is_aclp_root = dir.file_name().and_then(|n| n.to_str()) == Some("aclp");
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+        if is_aclp_root {
+            break;
+        }
+        current = dir.parent();
+    }
+}
+
 pub fn remove_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> {
     let Some(current) = read_text(&edit.path)? else {
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
@@ -153,6 +180,7 @@ pub fn remove_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> 
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
     }
     remove_if_exists(&edit.path)?;
+    prune_managed_plugin_dirs(&edit.path);
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
 }
 
@@ -249,25 +277,90 @@ fn read_plain_json(path: &std::path::Path) -> Result<Option<Map<String, Value>>,
     match read_json_object(path) {
         Ok(doc) => Ok(doc),
         Err(HookError::Json(_)) => Err(HookError::invalid_config(format!(
-            "{} is not plain JSON (comments or trailing commas); add the aclp entry by hand",
+            "{} is not valid JSON; fix it before installing",
             path.display()
         ))),
         Err(err) => Err(err),
     }
 }
 
+fn section_segments(section: &str) -> Vec<&str> {
+    section.split('.').filter(|s| !s.is_empty()).collect()
+}
+
+fn is_openclaw_plugin_entry(edit: &JsonEdit) -> bool {
+    edit.section == "plugins.entries" && edit.key == "aclp"
+}
+
 fn json_section(
     edit: &JsonEdit,
     doc: &Map<String, Value>,
 ) -> Result<Map<String, Value>, HookError> {
-    match doc.get(&edit.section) {
-        None => Ok(Map::new()),
-        Some(Value::Object(map)) => Ok(map.clone()),
-        Some(_) => Err(HookError::invalid_config(format!(
-            "{} has a non-object \"{}\" field; fix it before installing",
-            edit.path.display(),
-            edit.section
-        ))),
+    let segments = section_segments(&edit.section);
+    let mut cursor = doc;
+    for (idx, seg) in segments.iter().enumerate() {
+        match cursor.get(*seg) {
+            None => return Ok(Map::new()),
+            Some(Value::Object(map)) => {
+                if idx + 1 == segments.len() {
+                    return Ok(map.clone());
+                }
+                cursor = map;
+            }
+            Some(_) => {
+                let path_so_far = segments[..=idx].join(".");
+                return Err(HookError::invalid_config(format!(
+                    "{} has a non-object \"{path_so_far}\" field; fix it before installing",
+                    edit.path.display(),
+                )));
+            }
+        }
+    }
+    Ok(Map::new())
+}
+
+fn set_nested_section(doc: &mut Map<String, Value>, segments: &[&str], leaf: Map<String, Value>) {
+    let Some((first, rest)) = segments.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        if leaf.is_empty() {
+            doc.remove(*first);
+        } else {
+            doc.insert((*first).to_owned(), Value::Object(leaf));
+        }
+        return;
+    }
+    let mut child = match doc.get(*first) {
+        Some(Value::Object(map)) => map.clone(),
+        _ => Map::new(),
+    };
+    set_nested_section(&mut child, rest, leaf);
+    if child.is_empty() {
+        doc.remove(*first);
+    } else {
+        doc.insert((*first).to_owned(), Value::Object(child));
+    }
+}
+
+fn json_contains(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => e
+            .iter()
+            .all(|(k, v)| a.get(k).is_some_and(|av| json_contains(av, v))),
+        _ => actual == expected,
+    }
+}
+
+fn merge_json_object(target: &mut Map<String, Value>, patch: &Map<String, Value>) {
+    for (k, v) in patch {
+        if let Value::Object(patch_obj) = v
+            && let Some(Value::Object(target_obj)) = target.get_mut(k)
+        {
+            merge_json_object(target_obj, patch_obj);
+        } else {
+            target.insert(k.clone(), v.clone());
+        }
     }
 }
 
@@ -283,24 +376,44 @@ fn owns_mcp_json(value: &Value, harness: &str) -> bool {
     has_mcp && has_harness
 }
 
+fn owns_json_entry(edit: &JsonEdit, value: &Value, harness: &str) -> bool {
+    if owns_mcp_json(value, harness) {
+        return true;
+    }
+    harness == "openclaw" && is_openclaw_plugin_entry(edit) && value.is_object()
+}
+
 pub fn json_ready(edit: &JsonEdit) -> Result<bool, HookError> {
     let Some(doc) = read_plain_json(&edit.path)? else {
         return Ok(false);
     };
     let current = json_section(edit, &doc)?;
     let expected = Value::Object(edit.value.clone());
-    Ok(current.get(&edit.key) == Some(&expected))
+    if is_openclaw_plugin_entry(edit) {
+        Ok(current
+            .get(&edit.key)
+            .is_some_and(|existing| json_contains(existing, &expected)))
+    } else {
+        Ok(current.get(&edit.key) == Some(&expected))
+    }
 }
 
 pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
     let mut doc = read_plain_json(&edit.path)?.unwrap_or_default();
     let mut current = json_section(edit, &doc)?;
     let expected = Value::Object(edit.value.clone());
-    if current.get(&edit.key) == Some(&expected) {
+    let already_ready = if is_openclaw_plugin_entry(edit) {
+        current
+            .get(&edit.key)
+            .is_some_and(|existing| json_contains(existing, &expected))
+    } else {
+        current.get(&edit.key) == Some(&expected)
+    };
+    if already_ready {
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
     }
     if let Some(existing) = current.get(&edit.key)
-        && !owns_mcp_json(existing, harness)
+        && !owns_json_entry(edit, existing, harness)
     {
         return Err(HookError::invalid_config(format!(
             "{} already has {}.{} not managed by aclp; rename it before installing",
@@ -309,8 +422,18 @@ pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
             edit.key
         )));
     }
-    current.insert(edit.key.clone(), expected);
-    doc.insert(edit.section.clone(), Value::Object(current));
+    let next_value = if is_openclaw_plugin_entry(edit)
+        && let Some(Value::Object(existing_obj)) = current.get(&edit.key)
+    {
+        let mut merged = existing_obj.clone();
+        merge_json_object(&mut merged, &edit.value);
+        Value::Object(merged)
+    } else {
+        expected
+    };
+    current.insert(edit.key.clone(), next_value);
+    let segments = section_segments(&edit.section);
+    set_nested_section(&mut doc, &segments, current);
     write_json(&edit.path, &doc, 0o644)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
 }
@@ -322,16 +445,13 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
     let mut current = json_section(edit, &doc)?;
     let owned = current
         .get(&edit.key)
-        .is_some_and(|existing| owns_mcp_json(existing, harness));
+        .is_some_and(|existing| owns_json_entry(edit, existing, harness));
     if !owned {
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
     }
     current.remove(&edit.key);
-    if current.is_empty() {
-        doc.remove(&edit.section);
-    } else {
-        doc.insert(edit.section.clone(), Value::Object(current));
-    }
+    let segments = section_segments(&edit.section);
+    set_nested_section(&mut doc, &segments, current);
     write_json(&edit.path, &doc, 0o644)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
 }

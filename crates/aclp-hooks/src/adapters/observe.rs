@@ -2,10 +2,16 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use crate::adapters::command::{Canonical, HookInput, HookSpec, non_empty_str, quiet};
+use crate::adapters::Adapter;
+use crate::adapters::command::{
+    Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text,
+    extract_workspace_structured, flat, model_finished_text, non_empty_str, quiet, to_messages,
+};
 use crate::adapters::hook_spec::{HookAdapter, HookLayout, default_root, no_extra};
 use crate::paths::HookEnv;
-use crate::types::{HarnessId, HookOutput, Outcome, PlanOptions, Scope, Support};
+use crate::types::{
+    Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions, Scope, Support,
+};
 
 const CURSOR_HOOKS: &[HookSpec] = &[
     HookSpec::plain("sessionStart", 5),
@@ -15,6 +21,7 @@ const CURSOR_HOOKS: &[HookSpec] = &[
     HookSpec::plain("preCompact", 5),
     HookSpec::plain("subagentStart", 5),
     HookSpec::plain("subagentStop", 5),
+    HookSpec::plain("afterAgentResponse", 5),
     HookSpec::plain("stop", 5),
     HookSpec::plain("sessionEnd", 5),
 ];
@@ -27,6 +34,7 @@ const CURSOR_EVENTS: &[&str] = &[
     "preCompact",
     "subagentStart",
     "subagentStop",
+    "afterAgentResponse",
     "stop",
     "sessionEnd",
 ];
@@ -55,6 +63,7 @@ const WINDSURF_HOOKS: &[HookSpec] = &[
     HookSpec::plain("post_run_command", 0),
     HookSpec::plain("pre_mcp_tool_use", 0),
     HookSpec::plain("post_mcp_tool_use", 0),
+    HookSpec::plain("pre_write_code", 0),
     HookSpec::plain("post_write_code", 0),
     HookSpec::plain("post_cascade_response", 0),
 ];
@@ -65,20 +74,13 @@ const WINDSURF_EVENTS: &[&str] = &[
     "post_run_command",
     "pre_mcp_tool_use",
     "post_mcp_tool_use",
+    "pre_write_code",
     "post_write_code",
     "post_cascade_response",
 ];
 
 fn render_quiet(_event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
     quiet()
-}
-
-fn render_cursor(event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-    if event == "beforeSubmitPrompt" {
-        HookOutput::stdout("{\"continue\":true}\n")
-    } else {
-        HookOutput::ok()
-    }
 }
 
 fn cursor_extra() -> Map<String, Value> {
@@ -106,7 +108,7 @@ fn cursor_alias(event: &str) -> Option<Canonical> {
     }
 }
 
-fn cursor_normalize(payload: &Value) -> HookInput {
+fn cursor_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
@@ -124,8 +126,95 @@ fn cursor_normalize(payload: &Value) -> HookInput {
             .or_else(|| non_empty_str(obj.get("status"))),
         agent_id: non_empty_str(obj.get("subagent_id")),
         agent_type: non_empty_str(obj.get("subagent_type")),
-        transcript: None,
+        transcript: non_empty_str(obj.get("transcript_path")),
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
+    }
+}
+
+pub struct CursorAdapter;
+
+pub static CURSOR: CursorAdapter = CursorAdapter;
+
+impl Adapter for CursorAdapter {
+    fn id(&self) -> HarnessId {
+        HarnessId::Cursor
+    }
+
+    fn name(&self) -> &'static str {
+        "Cursor"
+    }
+
+    fn support(&self) -> Support {
+        Support::Observe
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        CURSOR_EVENTS
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        env.home.join(".cursor").exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let path = match opts.scope {
+            Scope::Project => env.cwd.join(".cursor").join("hooks.json"),
+            Scope::User => env.home.join(".cursor").join("hooks.json"),
+        };
+        let entries = flat(
+            &opts.runtime,
+            HarnessId::Cursor,
+            CURSOR_HOOKS,
+            env.platform,
+            cursor_handler,
+        );
+        Plan {
+            harness: HarnessId::Cursor,
+            scope: opts.scope,
+            edits: vec![Edit::Hooks(HooksEdit {
+                path,
+                root: Some("hooks".to_owned()),
+                entries,
+                extra: cursor_extra(),
+            })],
+            notes: vec![
+                "Cursor can add context only at session start and after tools, not before a prompt, so servers observe Cursor prompts. aclp does not hook preToolUse because a Cursor permission hook must answer allow or deny.".to_owned(),
+            ],
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        if event == "afterAgentResponse" {
+            let input = cursor_normalize(payload, env);
+            let Some(session_id) = input.session_id else {
+                return Vec::new();
+            };
+            let Some(text) = input.assistant_message else {
+                return Vec::new();
+            };
+            return vec![model_finished_text(session_id, input.agent_id, text)];
+        }
+        let Some(canonical) = cursor_alias(event) else {
+            return Vec::new();
+        };
+        to_messages(
+            canonical,
+            cursor_normalize(payload, env),
+            MapOptions {
+                guarded: false,
+                usage: None,
+            },
+        )
+    }
+
+    fn render(&self, event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        if event == "beforeSubmitPrompt" {
+            HookOutput::stdout("{\"continue\":true}\n")
+        } else {
+            HookOutput::ok()
+        }
     }
 }
 
@@ -157,8 +246,10 @@ fn auggie_normalize(payload: &Value) -> HookInput {
         reason: None,
         agent_id: None,
         agent_type: None,
-        transcript: None,
+        transcript: non_empty_str(obj.get("transcript_path")),
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: None,
     }
 }
 
@@ -180,7 +271,7 @@ fn windsurf_handler(command: &str, _timeout: u64) -> Value {
 fn windsurf_alias(event: &str) -> Option<Canonical> {
     match event {
         "pre_user_prompt" => Some(Canonical::UserPromptSubmit),
-        "pre_run_command" | "pre_mcp_tool_use" => Some(Canonical::PreToolUse),
+        "pre_run_command" | "pre_mcp_tool_use" | "pre_write_code" => Some(Canonical::PreToolUse),
         "post_run_command" | "post_mcp_tool_use" | "post_write_code" => {
             Some(Canonical::PostToolUse)
         }
@@ -193,21 +284,22 @@ fn windsurf_action_tool(action: &str) -> Option<&'static str> {
     match action {
         "pre_run_command" | "post_run_command" => Some("run_command"),
         "pre_mcp_tool_use" | "post_mcp_tool_use" => Some("mcp_tool"),
-        "post_write_code" => Some("write_code"),
+        "pre_write_code" | "post_write_code" => Some("write_code"),
         _ => None,
     }
 }
 
-fn windsurf_normalize(payload: &Value) -> HookInput {
+fn windsurf_normalize(event: &str, payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
     let info_val = obj.get("tool_info").filter(|v| v.is_object());
     let info = info_val.and_then(Value::as_object);
-    let action = non_empty_str(obj.get("agent_action_name")).unwrap_or_default();
+    let action = non_empty_str(obj.get("agent_action_name")).unwrap_or_else(|| event.to_owned());
     let tool = info
         .and_then(|i| non_empty_str(i.get("mcp_tool_name")))
-        .or_else(|| windsurf_action_tool(&action).map(str::to_owned));
+        .or_else(|| windsurf_action_tool(&action).map(str::to_owned))
+        .or_else(|| windsurf_action_tool(event).map(str::to_owned));
     let call_id = tool
         .as_ref()
         .and_then(|_| non_empty_str(obj.get("execution_id")));
@@ -216,46 +308,103 @@ fn windsurf_normalize(payload: &Value) -> HookInput {
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()))
     });
+    let output = tool.as_ref().and_then(|_| {
+        info.and_then(|i| {
+            i.get("output")
+                .or_else(|| i.get("stdout"))
+                .or_else(|| i.get("response"))
+                .filter(|v| !v.is_null())
+                .cloned()
+        })
+    });
 
     HookInput {
-        session_id: non_empty_str(obj.get("trajectory_id")),
-        prompt: info.and_then(|i| non_empty_str(i.get("user_prompt"))),
+        session_id: non_empty_str(obj.get("trajectory_id"))
+            .or_else(|| non_empty_str(obj.get("session_id"))),
+        prompt: info
+            .and_then(|i| non_empty_str(i.get("user_prompt")))
+            .or_else(|| non_empty_str(obj.get("prompt"))),
         tool,
         call_id,
         input,
-        output: None,
+        output,
         error: None,
         reason: None,
         agent_id: None,
         agent_type: None,
         transcript: None,
         agent_transcript: None,
+        assistant_message: extract_assistant_text(payload),
+        structured_content: extract_workspace_structured(payload, env),
     }
 }
 
-pub static CURSOR: HookAdapter = HookAdapter {
-    id: HarnessId::Cursor,
-    name: "Cursor",
-    support: Support::Observe,
-    events: CURSOR_EVENTS,
-    home: |env| env.home.join(".cursor"),
-    path: |env, opts| match opts.scope {
-        Scope::Project => env.cwd.join(".cursor").join("hooks.json"),
-        Scope::User => env.home.join(".cursor").join("hooks.json"),
-    },
-    root: default_root,
-    layout: HookLayout::Flat,
-    hooks: CURSOR_HOOKS,
-    alias: cursor_alias,
-    handler: Some(cursor_handler),
-    extra: cursor_extra,
-    normalize: cursor_normalize,
-    usage: None,
-    render_fn: render_cursor,
-    notes: &[
-        "Cursor can add context only at session start and after tools, not before a prompt, so servers observe Cursor prompts. aclp does not hook preToolUse because a Cursor permission hook must answer allow or deny.",
-    ],
-};
+pub struct WindsurfAdapter;
+
+pub static WINDSURF: WindsurfAdapter = WindsurfAdapter;
+
+impl Adapter for WindsurfAdapter {
+    fn id(&self) -> HarnessId {
+        HarnessId::Windsurf
+    }
+
+    fn name(&self) -> &'static str {
+        "Windsurf"
+    }
+
+    fn support(&self) -> Support {
+        Support::Observe
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        WINDSURF_EVENTS
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        windsurf_home(env).exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let entries = flat(
+            &opts.runtime,
+            HarnessId::Windsurf,
+            WINDSURF_HOOKS,
+            env.platform,
+            windsurf_handler,
+        );
+        Plan {
+            harness: HarnessId::Windsurf,
+            scope: opts.scope,
+            edits: vec![Edit::Hooks(HooksEdit {
+                path: windsurf_path(env, opts),
+                root: Some("hooks".to_owned()),
+                entries,
+                extra: Map::new(),
+            })],
+            notes: vec![
+                "Cascade hooks can block but cannot add context, so servers observe Windsurf prompts and tools. Windsurf has no session start or end hooks.".to_owned(),
+            ],
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let Some(canonical) = windsurf_alias(event) else {
+            return Vec::new();
+        };
+        to_messages(
+            canonical,
+            windsurf_normalize(event, payload, env),
+            MapOptions {
+                guarded: false,
+                usage: None,
+            },
+        )
+    }
+
+    fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        quiet()
+    }
+}
 
 pub static AUGGIE: HookAdapter = HookAdapter {
     id: HarnessId::Auggie,
@@ -278,26 +427,5 @@ pub static AUGGIE: HookAdapter = HookAdapter {
     render_fn: render_quiet,
     notes: &[
         "Auggie runs PromptSubmit and SessionStart hooks in the background and never adds their output to the agent context, so servers observe prompts but cannot add context.",
-    ],
-};
-
-pub static WINDSURF: HookAdapter = HookAdapter {
-    id: HarnessId::Windsurf,
-    name: "Windsurf",
-    support: Support::Observe,
-    events: WINDSURF_EVENTS,
-    home: windsurf_home,
-    path: windsurf_path,
-    root: default_root,
-    layout: HookLayout::Flat,
-    hooks: WINDSURF_HOOKS,
-    alias: windsurf_alias,
-    handler: Some(windsurf_handler),
-    extra: no_extra,
-    normalize: windsurf_normalize,
-    usage: None,
-    render_fn: render_quiet,
-    notes: &[
-        "Cascade hooks can block but cannot add context, so servers observe Windsurf prompts and tools. Windsurf has no session start or end hooks.",
     ],
 };

@@ -449,7 +449,8 @@ fn kiro_reads_user_prompt_from_env_when_stdin_omits_it() {
         val,
         json!({
             "sessionId": "k-1",
-            "content": [{ "type": "text", "text": "From the environment" }]
+            "content": [{ "type": "text", "text": "From the environment" }],
+            "structuredContent": { "cwd": "/tmp/c", "repo": "c" }
         })
     );
 }

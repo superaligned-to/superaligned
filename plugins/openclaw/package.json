@@ -1,5 +1,5 @@
 {
-  "name": "@superaligned/openclaw-superaligned",
+  "name": "@superaligned/openclaw",
   "version": "0.1.0",
   "description": "Native OpenClaw memory plugin backed by Superaligned knowledge graph and ACLP.",
   "license": "MIT",
@@ -13,6 +13,10 @@
     "node": ">=24"
   },
   "packageManager": "pnpm@10.30.3",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -35,7 +39,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test src/plugin.test.ts",
-    "check": "pnpm run typecheck && pnpm run build && pnpm run test"
+    "check": "pnpm run typecheck && pnpm run build && pnpm run test",
+    "prepare:publish": "node scripts/prepare-publish.mjs"
   },
   "dependencies": {
     "@superaligned/aclp": "0.1.0",

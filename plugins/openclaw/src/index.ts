@@ -2,6 +2,7 @@ import { createSuperalignedPlugin } from "./plugin.ts";
 
 export {
   DEFAULT_ACLP_URL,
+  DEFAULT_ALLOW_DM_IN_GROUPS,
   DEFAULT_GRAPH,
   DEFAULT_MODE,
   DEFAULT_RECALL_LIMIT,
@@ -18,10 +19,13 @@ export {
   PLUGIN_VERSION,
 } from "./plugin.ts";
 export type {
+  OpenClawAfterToolCallEvent,
   OpenClawAgentEndEvent,
   OpenClawCompactionEvent,
   OpenClawHookContext,
   OpenClawHookEventMap,
+  OpenClawLlmOutputEvent,
+  OpenClawLlmUsage,
   OpenClawLogger,
   OpenClawMemoryArtifact,
   OpenClawMemoryCapability,
@@ -41,6 +45,7 @@ export type {
   OpenClawPluginEntry,
   OpenClawPromptBuildEvent,
   OpenClawPromptBuildResult,
+  OpenClawScopeFields,
   OpenClawSessionEndEvent,
   OpenClawToolDefinition,
   ResolvedSuperalignedConfig,
