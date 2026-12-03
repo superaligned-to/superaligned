@@ -27,9 +27,9 @@ Each named graph in Superaligned has its own isolated PostgreSQL schema and its 
 At startup Superaligned imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
-- **4 entity prefixes:** `person`, `project`, `company`, `agent`.
+- **7 entity prefixes:** `person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`.
 - **2 auxiliary node types:** `turn`, `alias`.
-- **8 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`. The engine manages `supersedes` internally to track replacements.
+- **10 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on`. The engine manages `supersedes` internally to track replacements.
 
 No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime.
 

@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(v.names().len(), 10);
         assert_eq!(v.fallback(), "fact");
         assert_eq!(v.base_importance("decision"), 0.75);
-        assert_eq!(v.entities().len(), 4);
+        assert_eq!(v.entities().len(), 7);
         assert!(v.is_actor("person"));
         assert!(v.is_link("supports"));
         assert!(!v.is_link("about"));
@@ -489,11 +489,14 @@ mod tests {
                     "repository",
                     "service",
                     "module",
+                    "tool",
                     "adr",
                     "issue",
                     "incident",
+                    "principle",
+                    "commitment",
                 ][..],
-                &["depends_on", "owned_by", "affects"][..],
+                &["depends_on", "owned_by", "affects", "blocks"][..],
             ),
             (
                 "personal",
@@ -513,6 +516,21 @@ mod tests {
                     "decision_record",
                 ][..],
                 &["belongs_to", "owned_by", "has_milestone", "threatens"][..],
+            ),
+            (
+                "founder",
+                include_str!("../../../../docs/ontologies/founder.yaml"),
+                &[
+                    "product",
+                    "repository",
+                    "tool",
+                    "issue",
+                    "milestone",
+                    "principle",
+                    "commitment",
+                    "hypothesis",
+                ][..],
+                &["part_of", "depends_on", "owned_by", "blocks", "targets"][..],
             ),
         ];
 

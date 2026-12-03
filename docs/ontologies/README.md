@@ -4,9 +4,10 @@ Superaligned graphs pin to versioned ontology profiles stored as metamodel graph
 
 ## Included Profiles
 
-- [coding.yaml](coding.yaml): Codebase and engineering memory (repositories, services, modules, architecture decisions, issues, incidents, bugs, and patterns).
+- [coding.yaml](coding.yaml): Codebase and engineering memory (repositories, services, modules, tools, architecture decisions, issues with ticket keys, incidents, bugs, principles, commitments, and patterns).
 - [personal.yaml](personal.yaml): Personal assistant memory (people, projects, places, topics, habits, objectives, preferences, routines, and goals).
 - [team.yaml](team.yaml): Team and CRM memory (accounts, contacts, projects, milestones, risks, and decision records).
+- [founder.yaml](founder.yaml): Founder and product-builder memory (products, repositories, tools, issues, milestones, decisions, principles, commitments, risks, and hypotheses).
 
 Each starter profile includes the core memory categories (`fact` as fallback) and memory link edges (`about`, `supports`, `contradicts`, `elaborates`, `corrects`, `co_occurs`, `relation`, `source`), alongside typed domain nodes and domain/range-checked edges.
 

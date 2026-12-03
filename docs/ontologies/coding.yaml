@@ -26,6 +26,16 @@ node_types:
     kind: category
     base_importance: 0.75
     extract: true
+  - name: principle
+    description: A rule, invariant, or boundary that guides engineering work
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: commitment
+    description: A follow-up, deliverable, or agreed engineering action
+    kind: category
+    base_importance: 0.7
+    extract: true
   - name: procedure
     description: Steps for building, testing, deploying, or debugging
     kind: category
@@ -113,6 +123,25 @@ node_types:
         value_type: string
         required: false
         description: Path inside the repository
+  - name: tool
+    description: A CLI, library, framework, database, or infrastructure tool
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Tool name
+      - name: kind
+        value_type: string
+        required: false
+        description: Category such as cli, library, database, or runtime
+      - name: url
+        value_type: string
+        required: false
+        description: Documentation or homepage URL
   - name: adr
     description: An architecture decision record
     properties:
@@ -129,12 +158,16 @@ node_types:
         required: false
         description: ISO-8601 decision timestamp
   - name: issue
-    description: A tracked incident or bug record
+    description: A tracked incident, ticket, or bug record
     properties:
       - name: title
         value_type: string
         required: true
         description: Issue summary
+      - name: key
+        value_type: string
+        required: false
+        description: External ticket or issue key such as END-3844 or GH-123
       - name: severity
         value_type: string
         required: false
@@ -206,10 +239,12 @@ edge_types:
       - repository
       - service
       - module
+      - tool
     range:
       - repository
       - service
       - module
+      - tool
     weight: 0.85
     timeless: false
     role: label
@@ -250,4 +285,13 @@ edge_types:
       - person
     weight: 0.65
     timeless: true
+    role: label
+  - name: blocks
+    description: Connects a blocking issue to another issue
+    domain:
+      - issue
+    range:
+      - issue
+    weight: 0.85
+    timeless: false
     role: label

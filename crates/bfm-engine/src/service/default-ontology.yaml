@@ -75,6 +75,24 @@ node_types:
     actor: false
     dashed: true
     extract: true
+  - name: tool
+    description: A software tool, CLI, library, service, or API
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+  - name: topic
+    description: A concept, technical domain, or subject area
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+  - name: resource
+    description: A repository, document, file, URL, or artifact
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
   - name: turn
     description: One message of a conversation a memory was drawn from
     extract: false
@@ -121,3 +139,13 @@ edge_types:
     description: Connects a memory to a node it was drawn from
     weight: 0.5
     timeless: true
+  - name: part_of
+    description: Connects a component, subproject, or resource to its parent
+    weight: 0.7
+    timeless: true
+    role: label
+  - name: depends_on
+    description: Records a dependency between two entities or work items
+    weight: 0.75
+    timeless: false
+    role: label

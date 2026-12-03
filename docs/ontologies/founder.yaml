@@ -1,0 +1,262 @@
+name: founder
+node_types:
+  - name: fact
+    description: A durable product, engineering, or company fact
+    kind: category
+    base_importance: 0.4
+    extract: true
+    fallback: true
+  - name: decision
+    description: A product, architecture, hiring, or strategy choice
+    kind: category
+    base_importance: 0.8
+    extract: true
+  - name: principle
+    description: A company rule, design constraint, or operating boundary
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: commitment
+    description: A deliverable, promise, or agreed follow-up
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: risk
+    description: A technical, delivery, security, or business risk
+    kind: category
+    base_importance: 0.85
+    extract: true
+  - name: hypothesis
+    description: A product bet, experiment, or assumption being tested
+    kind: category
+    base_importance: 0.7
+    extract: true
+  - name: bug
+    description: A defect, regression, or root cause
+    kind: category
+    base_importance: 0.7
+    extract: true
+  - name: procedure
+    description: A repeatable release, ops, or verification workflow
+    kind: category
+    base_importance: 0.6
+    extract: true
+  - name: preference
+    description: A taste, copy, UX, or working preference
+    kind: category
+    base_importance: 0.6
+    extract: true
+  - name: correction
+    description: A stored correction record
+    kind: category
+    base_importance: 0.6
+    extract: false
+  - name: person
+    description: A founder, teammate, user, advisor, or investor
+    kind: entity
+    actor: true
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Person name
+      - name: role
+        value_type: string
+        required: false
+        description: Role or relationship
+  - name: company
+    description: An organization, customer, partner, or competitor
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Company name
+      - name: kind
+        value_type: string
+        required: false
+        description: Kind such as customer, partner, vendor, or competitor
+  - name: product
+    description: A product, app, or commercial surface
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Product name
+      - name: status
+        value_type: string
+        required: false
+        description: Lifecycle status such as prototype, beta, or launched
+  - name: repository
+    description: A source code repository or package
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Repository or package name
+      - name: url
+        value_type: string
+        required: false
+        description: Remote URL
+  - name: tool
+    description: A software tool, model, service, or platform
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Tool name
+      - name: kind
+        value_type: string
+        required: false
+        description: Tool category
+  - name: issue
+    description: A tracked ticket, mission, or launch blocker
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Ticket or mission summary
+      - name: key
+        value_type: string
+        required: false
+        description: Ticket or mission key such as END-3958 or PROJ-42
+      - name: status
+        value_type: string
+        required: false
+        description: Current status
+  - name: milestone
+    description: A release or launch milestone
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Milestone name
+      - name: target_date
+        value_type: timestamp
+        required: false
+        description: Target date
+      - name: status
+        value_type: string
+        required: false
+        description: Milestone status
+  - name: turn
+    description: One message of a conversation a memory was drawn from
+    extract: false
+  - name: alias
+    description: A decision that two entity names are, or are not, the same thing
+    extract: false
+edge_types:
+  - name: about
+    description: Connects a memory to its entity
+    weight: 0.7
+    timeless: true
+    role: mention
+  - name: supports
+    description: Adds evidence for a memory
+    weight: 0.8
+    timeless: true
+    role: link
+  - name: contradicts
+    description: Records that two memories disagree
+    weight: 0.85
+    timeless: true
+    role: contradiction
+  - name: elaborates
+    description: Adds detail to a memory
+    weight: 0.75
+    timeless: true
+    role: link
+  - name: corrects
+    description: Corrects an earlier memory
+    weight: 0.9
+    timeless: true
+    role: link
+  - name: co_occurs
+    description: Connects nearby memories in one thread
+    weight: 0.35
+    timeless: true
+    role: thread
+  - name: relation
+    description: A labelled relationship
+    weight: 0.5
+    timeless: false
+    role: link
+  - name: source
+    description: Connects a memory to a node it was drawn from
+    weight: 0.5
+    timeless: true
+  - name: part_of
+    description: Connects a repository, issue, or milestone to a product
+    domain:
+      - repository
+      - issue
+      - milestone
+    range:
+      - product
+      - repository
+    weight: 0.75
+    timeless: true
+    role: label
+  - name: depends_on
+    description: Records a dependency between products, repositories, tools, or issues
+    domain:
+      - product
+      - repository
+      - tool
+      - issue
+    range:
+      - product
+      - repository
+      - tool
+      - issue
+    weight: 0.85
+    timeless: false
+    role: label
+  - name: owned_by
+    description: Assigns a product, repository, issue, or milestone to a person
+    domain:
+      - product
+      - repository
+      - issue
+      - milestone
+    range:
+      - person
+    weight: 0.75
+    timeless: false
+    role: label
+  - name: blocks
+    description: Connects a blocking issue to another issue or milestone
+    domain:
+      - issue
+    range:
+      - issue
+      - milestone
+    weight: 0.85
+    timeless: false
+    role: label
+  - name: targets
+    description: Connects an issue to a target milestone
+    domain:
+      - issue
+    range:
+      - milestone
+    weight: 0.8
+    timeless: false
+    role: label
