@@ -32,6 +32,7 @@ struct Pending {
     turns: Vec<Turn>,
     seen: Instant,
     ended: bool,
+    flush: bool,
     fails: u32,
 }
 
@@ -77,6 +78,7 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
                 turns: Vec::new(),
                 seen: now,
                 ended: false,
+                flush: false,
                 fails: 0,
             })
             .turns
@@ -131,6 +133,7 @@ impl Buffer {
             turns: Vec::new(),
             seen: Instant::now(),
             ended: false,
+            flush: false,
             fails: 0,
         });
         p.turns.push(turn);
@@ -144,12 +147,18 @@ impl Buffer {
         }
     }
 
+    pub fn flush_now(&self, session: &str) {
+        if let Some(p) = self.lock().sessions.get_mut(session) {
+            p.flush = true;
+        }
+    }
+
     #[must_use]
     pub fn due(&self, idle: Duration) -> Vec<(String, Vec<Turn>)> {
         self.lock()
             .sessions
             .iter()
-            .filter(|(_, p)| p.ended || p.seen.elapsed() >= idle)
+            .filter(|(_, p)| p.ended || p.flush || p.seen.elapsed() >= idle)
             .map(|(s, p)| (s.clone(), p.turns.clone()))
             .collect()
     }
@@ -159,6 +168,7 @@ impl Buffer {
         let empty = match st.sessions.get_mut(session) {
             Some(p) => {
                 p.turns.drain(..n.min(p.turns.len()));
+                p.flush = false;
                 p.turns.is_empty()
             }
             None => return Ok(()),
@@ -176,6 +186,7 @@ impl Buffer {
         };
         p.fails += 1;
         p.ended = false;
+        p.flush = false;
         p.seen = Instant::now();
         if p.fails < MAX_TRIES {
             return Ok(false);
@@ -284,6 +295,21 @@ mod tests {
         assert!(kept.contains("\"turn 1\""), "{kept}");
         drop(b);
         assert_eq!(Buffer::open(&d).map(|b| b.pending()), Ok(0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn flush_now_makes_a_session_due_without_ending_later_turns() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(b.due(Duration::from_secs(60)).is_empty());
+        b.flush_now("s");
+        assert_eq!(b.due(Duration::from_secs(60)).len(), 1);
+        b.push("s", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        b.done("s", 1).unwrap_or_else(|e| panic!("{e}"));
+        assert!(b.due(Duration::from_secs(60)).is_empty());
+        assert_eq!(b.due(Duration::ZERO)[0].1, [turn("2")]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

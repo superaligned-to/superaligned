@@ -111,6 +111,32 @@ with Client("http://127.0.0.1:8787") as client:
 
 The client makes one request per call. It does not retry, follow redirects or log. Set `timeout=` on the client or on a call; the default is 30 seconds.
 
+## ACLP
+
+Use `superaligned.aclp` to turn ACLP `input.submitted` events into bounded context replies without adding a runtime dependency on `superaligned-aclp`:
+
+```python
+from superaligned import Client
+from superaligned.aclp import AclpMemoryConfig, recall_for_input
+
+with Client("http://127.0.0.1:8787") as client:
+    reply = recall_for_input(
+        client,
+        {
+            "sessionId": "session-1",
+            "content": [{"type": "text", "text": "Which datastore do we use?"}],
+        },
+        AclpMemoryConfig(limit=5),
+    )
+    print(reply)
+```
+
+When `superaligned-aclp` is installed, pass `make_aclp_callbacks(async_client, config, on_capture=..., on_flush=...)` directly to `aclp.create_app(...)` to serve `input.submitted`, `tool.finished`, `model.finished`, `context.compaction.requested`, and `session.ended`. For Python agent frameworks:
+
+- **Google ADK**: call `recall_for_input_async` in a `before_model_callback` to prepend retrieved context, and write durable facts with `client.graphs.apply` in `after_agent_callback`.
+- **AutoGen**: back a custom `Memory` adapter's `query()` with `recall_for_input_async` and its `add()` with `client.graphs.apply`.
+- **CrewAI**: call `recall_for_input` from a custom memory backend or task hook before execution, and persist task findings with `client.graphs.apply`.
+
 ## Versions
 
 This release matches the HTTP API recorded in `contracts/bfm.json`. It covers the routes in the table above.

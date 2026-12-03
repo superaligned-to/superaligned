@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import aclp
 from ._client_async import AsyncClient
 from ._client_sync import Client
 from ._errors import (
@@ -51,20 +52,33 @@ from ._models_graphs import (
     OntologyDocument,
     OntologyImportOutcome,
 )
+from .aclp import (
+    CONTEXT_RESULT_SCHEMA,
+    AclpMemoryConfig,
+    CapturedTurn,
+    FlushEvent,
+    make_aclp_callbacks,
+    recall_for_input,
+    recall_for_input_async,
+)
 
 __version__ = "0.2.0"
 
 __all__ = [
+    "CONTEXT_RESULT_SCHEMA",
+    "AclpMemoryConfig",
     "ApplyBatchResponse",
     "AsyncClient",
     "BfmError",
     "BfmTimeoutError",
+    "CapturedTurn",
     "Client",
     "ConfigError",
     "ConflictError",
     "CursorInvalidError",
     "DecodeError",
     "EdgeList",
+    "FlushEvent",
     "ForbiddenError",
     "GraphDeleted",
     "GraphEdgeRecord",
@@ -101,4 +115,8 @@ __all__ = [
     "UnauthenticatedError",
     "UnavailableError",
     "__version__",
+    "aclp",
+    "make_aclp_callbacks",
+    "recall_for_input",
+    "recall_for_input_async",
 ]

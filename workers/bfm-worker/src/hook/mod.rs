@@ -3,14 +3,16 @@ use std::future::Future;
 use std::sync::Arc;
 
 use aclp::events::{
-    ContentBlock, InputSubmittedParams, ModelCompletion, ModelFinishedParams, SessionEndedParams,
-    SessionStartedParams, ToolCompletion, ToolFinishedParams, WorkspaceChange,
-    WorkspaceChangedParams,
+    ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
+    ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
-use bfm::Client;
-use bfm::Recall;
-use serde::{Deserialize, Serialize};
+use bfm::aclp::{
+    CONTEXT_RESULT_SCHEMA, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items,
+    context_result_schema, prompt_text,
+};
+use bfm::{Client, Recall};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -21,10 +23,12 @@ mod session;
 
 use session::{Sessions, Workspace};
 
-pub const CONTEXT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["id","content"],"additionalProperties":false}}},"required":["context"],"additionalProperties":false}"#;
+pub use bfm::aclp::{ContextItem, ContextReply};
 
-pub const MAX_ITEMS: usize = 8;
-pub const MAX_BYTES: usize = 8192;
+pub const CONTEXT_SCHEMA: &str = CONTEXT_RESULT_SCHEMA;
+
+pub const MAX_ITEMS: usize = DEFAULT_MAX_ITEMS;
+pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
 
 const MUTATING: [&str; 10] = [
     "Write",
@@ -48,20 +52,8 @@ const SUMMARY_KEYS: [&str; 6] = [
     "pattern",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextItem {
-    pub id: String,
-    pub content: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContextReply {
-    pub context: Vec<ContextItem>,
-}
-
 pub fn context_schema() -> Result<ResultSchema<ContextReply>, String> {
-    let schema = serde_json::from_str(CONTEXT_SCHEMA).map_err(|e| e.to_string())?;
-    ResultSchema::new(schema).map_err(|e| e.to_string())
+    context_result_schema().map_err(|e| e.to_string())
 }
 
 #[must_use]
@@ -82,7 +74,7 @@ fn text_of(blocks: &[ContentBlock]) -> String {
 
 #[must_use]
 pub fn prompt(params: &InputSubmittedParams) -> String {
-    text_of(&params.content)
+    prompt_text(params)
 }
 
 #[must_use]
@@ -154,21 +146,11 @@ pub fn build_items(
     max_items: usize,
     max_bytes: usize,
 ) -> Vec<ContextItem> {
-    let mut kept: Vec<ContextItem> = Vec::new();
-    let mut bytes = 2usize;
-    for item in memories.into_iter().filter(|m| !m.id.is_empty()) {
-        if kept.len() >= max_items {
-            break;
-        }
-        let len = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
-        let len = len.saturating_add(usize::from(!kept.is_empty()));
-        if bytes.saturating_add(len) > max_bytes {
-            break;
-        }
-        bytes += len;
-        kept.push(item);
-    }
-    kept
+    let filtered = memories
+        .into_iter()
+        .filter(|m| m.id.as_deref().is_some_and(|id| !id.is_empty()))
+        .collect();
+    build_context_items(filtered, max_items, max_bytes)
 }
 
 struct Hooks {
@@ -211,17 +193,15 @@ impl Hooks {
             .memories
             .unwrap_or_default()
             .into_iter()
-            .map(|m| ContextItem {
-                id: m.id,
-                content: m.content,
-            })
+            .map(|m| ContextItem::with_id(m.id, m.content))
             .collect();
         Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
     }
 }
 
 fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbacks {
-    let (input, tool, reply, moved, end) = (
+    let (input, tool, reply, moved, compact, end) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -275,6 +255,11 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
                 };
                 moved.sessions.set_workspace(id, w);
             }
+            async { Ok::<_, Infallible>(()) }
+        })
+        .notification(move |params: ContextCompactionRequestedParams| {
+            compact.buf.flush_now(&params.session_id);
+            compact.wake.notify_one();
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: SessionEndedParams| {
@@ -332,10 +317,7 @@ mod tests {
     }
 
     fn item(id: &str, content: &str) -> ContextItem {
-        ContextItem {
-            id: id.to_owned(),
-            content: content.to_owned(),
-        }
+        ContextItem::with_id(id, content)
     }
 
     #[test]

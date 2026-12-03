@@ -77,6 +77,10 @@ prints a body, a token or a prompt.
 (`auth_mode = "tokens"`); a local server on loopback with `auth_mode = "none"` needs none.
 Calls time out after 30 seconds (`ClientBuilder::timeout`).
 
+## ACLP
+
+Enable the optional `aclp` feature (`cargo add superaligned --features aclp`) for the `superaligned::aclp` module, which provides `ContextItem`, `ContextReply`, `context_result_schema`, `RecallConfig`, `recall_for_input`, and `recall_callbacks` for wiring `Client` directly into `aclp::Server`.
+
 ## Scope
 
 Covers health, recalls, and the versioned graph API (`/v1/graphs/...`,

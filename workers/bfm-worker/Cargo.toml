@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 aclp = { version = "0.1", default-features = false }
-bfm = { package = "superaligned", path = "../../sdks/rust" }
+bfm = { package = "superaligned", path = "../../sdks/rust", features = ["aclp"] }
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 serde = { version = "1.0", features = ["derive"] }

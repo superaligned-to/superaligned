@@ -6,6 +6,7 @@ const src = (path: string): string => fileURLToPath(new URL(`./src/${path}`, imp
 export default defineConfig({
   resolve: {
     alias: [
+      { find: '@superaligned/sdk/aclp', replacement: src('aclp.ts') },
       { find: '@superaligned/sdk/schemas', replacement: src('schemas/index.ts') },
       { find: '@superaligned/sdk/errors', replacement: src('errors.ts') },
       { find: '@superaligned/sdk', replacement: src('index.ts') },

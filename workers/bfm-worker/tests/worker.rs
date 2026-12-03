@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aclp::events::{
-    InputSubmittedParams, ModelFinishedParams, SessionEndedParams, ToolFinishedParams,
+    ContextCompactionRequestedParams, InputSubmittedParams, ModelFinishedParams,
+    SessionEndedParams, ToolFinishedParams,
 };
 use aclp::{Client, ClientOptions};
 use axum::extract::{Path, State};
@@ -168,7 +169,7 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reply.context.len(), 1);
-    assert_eq!(reply.context[0].id, "mem-1");
+    assert_eq!(reply.context[0].id.as_deref(), Some("mem-1"));
     let recall = &seen(&calls, "/v1/recalls")[0];
     assert_eq!(recall["abstain"], true);
     assert_eq!(recall["sessionKey"], "s1");
@@ -212,6 +213,64 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
             .is_some_and(|ops| ops.iter().all(|op| op["workspace"] == "atlas"))
     );
     assert!(until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.is_empty())).await);
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn compaction_flushes_spooled_turns_immediately_while_keeping_session_workspace() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    let live = start(cfg(&url, &dir, Duration::from_secs(600))).await;
+    let schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let input: InputSubmittedParams = event(json!({
+        "sessionId": "s-compact",
+        "content": [{"type": "text", "text": "Where does the amber renderer deploy?"}],
+        "structuredContent": {"cwd": "/w/atlas", "repo": "atlas", "branch": "main"}
+    }));
+    let _ = live
+        .client
+        .request(&input, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let model: ModelFinishedParams = event(json!({
+        "sessionId": "s-compact",
+        "outcome": {"status": "succeeded", "output": {"content": [{"type": "text", "text": "Behind the copper gateway."}]}}
+    }));
+    live.client.notify(&model).unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+    assert!(seen(&calls, "/apply").is_empty());
+
+    let compact: ContextCompactionRequestedParams = event(json!({
+        "sessionId": "s-compact",
+        "reason": "context limit approaching"
+    }));
+    live.client
+        .notify(&compact)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+
+    assert!(until(|| seen(&calls, "/apply").len() == 1).await);
+    assert!(until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.is_empty())).await);
+    let first_apply = &seen(&calls, "/v1/graphs/default/apply")[0];
+    assert_eq!(first_apply["session_key"], "s-compact");
+    assert_eq!(writes(&calls).len(), 2);
+
+    let after: ModelFinishedParams = event(json!({
+        "sessionId": "s-compact",
+        "outcome": {"status": "succeeded", "output": {"content": [{"type": "text", "text": "Confirmed post-compaction."}]}}
+    }));
+    let end: SessionEndedParams = event(json!({"sessionId": "s-compact"}));
+    live.client.notify(&after).unwrap_or_else(|e| panic!("{e}"));
+    live.client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+
+    assert!(until(|| seen(&calls, "/apply").len() == 2).await);
+    let second_apply = &seen(&calls, "/v1/graphs/default/apply")[1];
+    assert_eq!(second_apply["operations"][0]["workspace"], "atlas");
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);

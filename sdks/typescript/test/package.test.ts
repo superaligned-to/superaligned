@@ -22,6 +22,8 @@ describe('packed package', () => {
     const files = run(out, 'tar', ['-tzf', join(out, tgz ?? '')])
     expect(files).toContain('package/dist/index.js')
     expect(files).toContain('package/dist/index.d.ts')
+    expect(files).toContain('package/dist/aclp.js')
+    expect(files).toContain('package/dist/aclp.d.ts')
     expect(files).toContain('package/dist/schemas/index.js')
     expect(files).toContain('package/dist/errors.js')
     expect(files).not.toContain('package/src/')
@@ -37,11 +39,13 @@ describe('packed package', () => {
     writeFileSync(
       join(consumer, 'check.mjs'),
       `import * as root from '@superaligned/sdk'
+import * as aclp from '@superaligned/sdk/aclp'
 import * as schemas from '@superaligned/sdk/schemas'
 import * as errors from '@superaligned/sdk/errors'
 const need = (mod, names) => names.every((n) => n in mod)
 const ok =
   need(root, ['makeSuperalignedClient', 'makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
+  need(aclp, ['CONTEXT_RESULT_SCHEMA', 'contextResult', 'recallContext', 'recallContextEffect', 'applyFact', 'applyFactEffect', 'createAclpMemoryHandler', 'createMemoryCallbacks']) &&
   need(schemas, ['RecallRequest', 'ApplyBatchRequest', 'Health']) &&
   need(errors, ['NotFound', 'RateLimited', 'TimeoutError', 'ConfigError', 'DecodeError'])
 if (!ok) throw new Error('missing export')

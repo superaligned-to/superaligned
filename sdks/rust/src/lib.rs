@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "aclp")]
+pub mod aclp;
 mod client;
 #[cfg(test)]
 mod contract;

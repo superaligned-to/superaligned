@@ -112,8 +112,54 @@ An error's message never contains the bearer token, a request body or a prompt.
 
 A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeSuperalignedClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
 
+## ACLP
+
+Pair `@superaligned/sdk/aclp` with `@superaligned/aclp` to serve ACLP `input.submitted` recalls and optional turn capture or compaction flush callbacks:
+
+```ts
+import { once } from 'node:events'
+import { createClient, createServer } from '@superaligned/aclp'
+import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
+import { contextResult, createAclpMemoryHandler } from '@superaligned/sdk/aclp'
+
+const memory = await runPromise(
+  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+)
+
+const server = createServer(createAclpMemoryHandler(memory))
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+
+const address = server.address()
+if (address === null || typeof address === 'string') {
+  throw new Error('expected a TCP listener')
+}
+
+try {
+  const aclp = createClient({ url: `http://127.0.0.1:${address.port}/aclp` })
+  const reply = await aclp.request(
+    'input.submitted',
+    {
+      sessionId: 'session-1',
+      content: [{ type: 'text', text: 'Which datastore do we use?' }],
+    },
+    contextResult,
+  )
+  console.log(reply.context.map((item) => item.content).join('\n'))
+} finally {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()))
+  })
+}
+```
+
+`@superaligned/sdk/aclp` has no required runtime dependency on `@superaligned/aclp` and exports `CONTEXT_RESULT_SCHEMA`, `contextResult`, `recallContext`, `recallContextEffect`, `applyFact`, `applyFactEffect`, and `createAclpMemoryHandler` (aliased as `createMemoryCallbacks`). For custom agent frameworks:
+
+- **Mastra**: call `recallContext(client, { sessionId, content: [{ type: 'text', text: prompt }] })` inside a Mastra input processor to inject retrieved items before generation, and call `applyFact(client, { content, sessionKey })` from an output processor or tool.
+- **ElizaOS**: wrap `recallContext` in a `Provider.get` implementation to return graph memories for the current room, and invoke `applyFact` from an `Evaluator` to persist durable facts after each turn.
+
 ## Compatibility
 
 The schemas follow the server's `docs/openapi.json`, copied into `contracts/` with the commit and hash recorded in `contracts/bfm.json` and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
 
-Exports: the client (`makeSuperalignedClient`, with `makeBfmClient` compat alias) and `runPromise` from `@superaligned/sdk`, the schemas from `@superaligned/sdk/schemas`, the error classes from `@superaligned/sdk/errors`.
+Exports: the client (`makeSuperalignedClient`, with `makeBfmClient` compat alias) and `runPromise` from `@superaligned/sdk`, ACLP helpers from `@superaligned/sdk/aclp`, the schemas from `@superaligned/sdk/schemas`, the error classes from `@superaligned/sdk/errors`.

@@ -2,7 +2,7 @@
 name = "superaligned"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.93"
 description = "Rust client for the Superaligned HTTP API"
 license = "MIT"
 repository = "https://github.com/superaligned-to/superaligned"
@@ -14,7 +14,12 @@ documentation = "https://docs.rs/superaligned"
 
 [workspace]
 
+[features]
+default = []
+aclp = ["dep:aclp"]
+
 [dependencies]
+aclp = { version = "0.1", default-features = false, optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

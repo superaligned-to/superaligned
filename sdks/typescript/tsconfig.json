@@ -17,6 +17,7 @@
     "noEmit": true,
     "paths": {
       "@superaligned/sdk": ["./src/index.ts"],
+      "@superaligned/sdk/aclp": ["./src/aclp.ts"],
       "@superaligned/sdk/schemas": ["./src/schemas/index.ts"],
       "@superaligned/sdk/errors": ["./src/errors.ts"]
     }

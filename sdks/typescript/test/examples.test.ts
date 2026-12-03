@@ -80,6 +80,11 @@ describe('examples', () => {
     recallStatus = 503
     expect(await run('failures')).toEqual(['recall is unavailable, continuing without it'])
   })
+
+  it('aclp serves input.submitted recall through @superaligned/aclp', async () => {
+    recallStatus = 200
+    expect(await run('aclp')).toEqual([context])
+  })
 })
 
 describe('README', () => {
