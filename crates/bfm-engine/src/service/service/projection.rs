@@ -579,6 +579,9 @@ mod tests {
         async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
             self.inner.memory_revision().await
         }
+        async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
+            self.inner.graph_stats().await
+        }
     }
 
     #[tokio::test]

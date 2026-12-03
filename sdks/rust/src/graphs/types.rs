@@ -150,6 +150,21 @@ pub struct GraphDeleted {
     pub deleted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct GraphStats {
+    pub graph: String,
+    pub revision: i64,
+    pub ontology: GraphOntologyBinding,
+    pub nodes: u64,
+    pub edges: u64,
+    pub untyped_nodes: u64,
+    #[serde(default)]
+    pub node_types: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub edge_types: BTreeMap<String, u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphView {
     pub(crate) revision: Option<u64>,

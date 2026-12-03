@@ -213,10 +213,10 @@ impl Adapter for MoltisAdapter {
         if let Some(reason) = &outcome.blocked {
             return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 1);
         }
-        if outcome.context.is_empty() {
+        let injected = joined(outcome);
+        if injected.is_empty() {
             return HookOutput::ok();
         }
-        let injected = joined(outcome);
         let data = match payload
             .and_then(Value::as_object)
             .and_then(|obj| obj.get("messages"))

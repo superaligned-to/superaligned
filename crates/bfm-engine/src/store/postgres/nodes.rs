@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::core::graph::types::Node;
+use crate::core::graph::types::{GraphStats, Node};
 use crate::core::types::SourceNode;
 use serde_json::Value;
 
@@ -12,6 +12,12 @@ use crate::store::port::StoreError;
 use crate::store::schema::METADATA_MISSING;
 
 const NODE_KINDS: &str = "select id, type from nodes where id = any($1) and revision_to is null";
+
+const NODE_TYPE_COUNTS: &str =
+    "select type, count(*)::bigint from nodes where revision_to is null group by type";
+
+const EDGE_TYPE_COUNTS: &str =
+    "select type, count(*)::bigint from edges where revision_to is null group by type";
 
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
@@ -179,6 +185,37 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(node_of).collect()
+    }
+
+    pub async fn graph_stats(&self) -> Result<GraphStats, StoreError> {
+        let client = self.backend.work_client().await?;
+        let node_rows = client
+            .client()
+            .query(NODE_TYPE_COUNTS, &[])
+            .await
+            .map_err(store_error)?;
+        let edge_rows = client
+            .client()
+            .query(EDGE_TYPE_COUNTS, &[])
+            .await
+            .map_err(store_error)?;
+        let mut stats = GraphStats::default();
+        for row in node_rows {
+            let kind: String = row.get(0);
+            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
+            stats.nodes = stats.nodes.saturating_add(count);
+            if kind.is_empty() {
+                stats.untyped_nodes = stats.untyped_nodes.saturating_add(count);
+            }
+            stats.node_types.insert(kind, count);
+        }
+        for row in edge_rows {
+            let kind: String = row.get(0);
+            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
+            stats.edges = stats.edges.saturating_add(count);
+            stats.edge_types.insert(kind, count);
+        }
+        Ok(stats)
     }
 
     pub async fn node_kinds(&self, ids: &[String]) -> Result<BTreeMap<String, String>, StoreError> {

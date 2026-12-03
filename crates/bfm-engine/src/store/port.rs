@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
-use crate::core::graph::types::{Edge, Node};
+use crate::core::graph::types::{Edge, GraphStats, Node};
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use serde_json::Value;
 
@@ -255,6 +255,24 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
         let _ = rev;
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn graph_stats(&self) -> impl Future<Output = Result<GraphStats, StoreError>> + Send {
+        async move {
+            let mut stats = GraphStats::default();
+            for node in self.nodes_at(None).await? {
+                stats.nodes = stats.nodes.saturating_add(1);
+                if node.kind.is_empty() {
+                    stats.untyped_nodes = stats.untyped_nodes.saturating_add(1);
+                }
+                *stats.node_types.entry(node.kind).or_insert(0) += 1;
+            }
+            for edge in self.edges_at(None).await? {
+                stats.edges = stats.edges.saturating_add(1);
+                *stats.edge_types.entry(edge.kind).or_insert(0) += 1;
+            }
+            Ok(stats)
+        }
     }
 
     fn node_kinds(

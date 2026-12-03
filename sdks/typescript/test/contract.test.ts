@@ -44,6 +44,7 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['health', S.Health, S.Health],
   ['recalls.run', S.RecallRequest, S.RecallResult],
   ['graphs.recall', S.RecallRequest, S.RecallResult],
+  ['graphs.stats', S.GraphStats, S.GraphStats],
   ['graphs.ontology.bind', S.BindGraphOntologyRequest, S.GraphInfo],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
 ]

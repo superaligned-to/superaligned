@@ -322,6 +322,11 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "GET /v1/graphs/{graph}/stats",
+        call(port, "GET", "/v1/graphs/data_oapi/stats", None).await,
+        &d,
+    );
+    run(
         "GET /v1/graphs/{graph}/nodes/{id}",
         call(
             port,

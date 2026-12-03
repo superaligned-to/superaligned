@@ -513,6 +513,41 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
+        "GET /v1/graphs/{graph}/stats" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let meta = b
+                    .graphs
+                    .graphs()
+                    .get(graph_name)
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                let stats = svc
+                    .storage()
+                    .graph_stats()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?;
+                Ok(Out::Json(json!({
+                    "graph": graph_name,
+                    "revision": rev,
+                    "ontology": ontology_binding_json(&meta.ontology_ref),
+                    "nodes": stats.nodes,
+                    "edges": stats.edges,
+                    "untyped_nodes": stats.untyped_nodes,
+                    "node_types": stats.node_types,
+                    "edge_types": stats.edge_types,
+                })))
+            }
+            .await
+        }
         "GET /v1/graphs/{graph}/nodes" => {
             async {
                 let _read = c.permit::<Read>()?;

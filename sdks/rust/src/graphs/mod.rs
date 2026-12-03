@@ -15,8 +15,9 @@ pub use links::{Link, LinkKind, Source};
 pub use types::{
     BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord,
     GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit,
-    GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphView, LexicalSearch, NodeErased,
-    NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder,
+    GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphStats, GraphView, LexicalSearch,
+    NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome,
+    QueryOrder,
 };
 
 use crate::client::Client;
@@ -69,6 +70,12 @@ impl Graphs<'_> {
     pub async fn delete(&self, graph: &str) -> Result<GraphDeleted, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_DELETE).param(graph))
+            .await
+    }
+
+    pub async fn stats(&self, graph: &str) -> Result<GraphStats, Error> {
+        self.client
+            .send(Call::new(ops::GRAPHS_STATS).param(graph))
             .await
     }
 

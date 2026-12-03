@@ -218,10 +218,14 @@ mod tests {
         assert!(res.err.is_empty());
         assert_eq!(res.out.len(), 1);
         let parsed: Value = serde_json::from_str(&res.out[0]).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            parsed["hookSpecificOutput"]["additionalContext"],
-            "Recall from local worker."
-        );
+        let ctx = parsed["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(ctx.starts_with("<superaligned-memory>\n"), "{ctx}");
+        assert!(ctx.contains("- Recall from local worker."), "{ctx}");
+        assert!(ctx.contains("recall_run"), "{ctx}");
+        assert!(ctx.contains("graph_apply"), "{ctx}");
+        assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 
         let deny_url = start_stub_aclp_server(json!({
             "decision": "deny",

@@ -286,6 +286,71 @@
         "x-coverage": "full"
       }
     },
+    "/v1/graphs/{graph}/stats": {
+      "get": {
+        "operationId": "graphs.stats",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Read exact live node and edge counts grouped by type for a graph",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphStats"
+                },
+                "example": {
+                  "graph": "default",
+                  "revision": 42,
+                  "ontology": {
+                    "mode": "pinned",
+                    "graph": "ontology_default",
+                    "revision": 3
+                  },
+                  "nodes": 105,
+                  "edges": 340,
+                  "untyped_nodes": 5,
+                  "node_types": {
+                    "": 5,
+                    "decision": 20,
+                    "fact": 80
+                  },
+                  "edge_types": {
+                    "about": 200,
+                    "co_occurs": 140
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
     "/v1/graphs/{graph}/nodes": {
       "get": {
         "operationId": "graphs.nodes.list",
@@ -1711,6 +1776,58 @@
           },
           "deleted": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphStats": {
+        "type": "object",
+        "required": [
+          "graph",
+          "revision",
+          "ontology",
+          "nodes",
+          "edges",
+          "untyped_nodes",
+          "node_types",
+          "edge_types"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ontology": {
+            "$ref": "#/components/schemas/GraphOntologyBinding"
+          },
+          "nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "untyped_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "node_types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "edge_types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         },
         "additionalProperties": false

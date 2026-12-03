@@ -1272,8 +1272,12 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
                     )
                 });
                 assert!(
-                    checker(&body, &expected_ctx),
-                    "Lifecycle harness {} did not return recall context {expected_ctx:?} in {body}",
+                    checker(&body, &expected_ctx)
+                        && checker(&body, "<superaligned-memory>")
+                        && checker(&body, "recall_run")
+                        && checker(&body, "graph_apply")
+                        && checker(&body, "</superaligned-memory>"),
+                    "Lifecycle harness {} did not return framed recall context {expected_ctx:?} in {body}",
                     case.id.as_str()
                 );
             } else if let Some(checker) = case.prompt_check {
@@ -1284,10 +1288,17 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
                 );
             }
             let recall_path = format!("/v1/graphs/{}/recalls", case.graph);
+            let recalls = seen(&calls, &recall_path);
             assert_eq!(
-                seen(&calls, &recall_path).len(),
+                recalls.len(),
                 1,
                 "expected recall on {recall_path} for {}",
+                case.id.as_str()
+            );
+            assert_eq!(
+                recalls[0]["includeSource"],
+                false,
+                "expected includeSource=false on {recall_path} for {}",
                 case.id.as_str()
             );
         }

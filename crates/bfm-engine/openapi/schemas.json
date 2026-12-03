@@ -386,6 +386,58 @@
     },
     "additionalProperties": false
   },
+  "GraphStats": {
+    "type": "object",
+    "required": [
+      "graph",
+      "revision",
+      "ontology",
+      "nodes",
+      "edges",
+      "untyped_nodes",
+      "node_types",
+      "edge_types"
+    ],
+    "properties": {
+      "graph": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "ontology": {
+        "$ref": "#/components/schemas/GraphOntologyBinding"
+      },
+      "nodes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "edges": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "untyped_nodes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "node_types": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "edge_types": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "additionalProperties": false
+  },
   "GraphNodeRecord": {
     "type": "object",
     "required": ["id", "type", "properties", "provenance"],

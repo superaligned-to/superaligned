@@ -8,6 +8,7 @@ use aclp::events::{
     ContextCompactionRequestedParams, InputSubmittedParams, SessionEndedParams, ToolRequestedParams,
 };
 use aclp::{CallContext, Callbacks, Server, ServerOptions};
+use aclp_hooks::adapters::command::LIVE_LOOP_GUIDANCE;
 use aclp_hooks::{
     ContextItem, ContextReply, Credential, DispatchOptions, HarnessId, HarnessScope, HookEnv,
     OnError, RunOptions, ServerAuth, ServerEntry, ToolDecision, ToolGuardReply, VERSION,
@@ -171,7 +172,9 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
         json!({
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": "Server one memory.\n\nServer two memory."
+                "additionalContext": format!(
+                    "<superaligned-memory>\n- Server one memory.\n- Server two memory.\n\n{LIVE_LOOP_GUIDANCE}\n</superaligned-memory>"
+                )
             }
         })
     );
@@ -681,7 +684,12 @@ async fn live_context_cap_and_harness_event_filtering() {
     let injected = parsed["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap_or_default();
-    assert_eq!(injected, format!("{big_a}\n\ntail"));
+    assert_eq!(
+        injected,
+        format!(
+            "<superaligned-memory>\n- {big_a}\n- tail\n\n{LIVE_LOOP_GUIDANCE}\n</superaligned-memory>"
+        )
+    );
     assert_eq!(codex_hits.lock().map(|g| *g).unwrap_or(99), 0);
 
     cap_srv.shutdown().await;

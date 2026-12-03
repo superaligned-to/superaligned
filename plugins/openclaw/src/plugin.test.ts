@@ -469,12 +469,24 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       const systemPrompt = await capability.promptBuilder();
       assert.ok(systemPrompt?.includes('graph "engineering"'));
 
+      const expectedGuidance =
+        "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
       const queryContext = await capability.promptBuilder({
         query: "How does Orbit deploy?",
         sessionId: "sess-cap",
         workspace: "orbit",
       });
-      assert.ok(queryContext?.includes("Coolify"));
+      assert.equal(
+        queryContext,
+        [
+          '<superaligned-memory graph="engineering">',
+          "- Orbit deploys via Coolify on PostgreSQL 18.",
+          "- Use strict TypeScript with zero comments.",
+          "",
+          expectedGuidance,
+          "</superaligned-memory>",
+        ].join("\n"),
+      );
 
       assert.equal(await capability.runtime.health(), true);
       const runtimeRecall = await capability.runtime.recall("Orbit deploy", { sessionId: "sess-cap" });
@@ -503,7 +515,17 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         },
         { sessionId: "sess-1" },
       );
-      assert.ok(recalled?.prependContext?.includes("Orbit deploys via Coolify on PostgreSQL 18."));
+      assert.equal(
+        recalled?.prependContext,
+        [
+          '<superaligned-memory graph="engineering">',
+          "- Orbit deploys via Coolify on PostgreSQL 18.",
+          "- Use strict TypeScript with zero comments.",
+          "",
+          expectedGuidance,
+          "</superaligned-memory>",
+        ].join("\n"),
+      );
 
       const skippedFiller = await harness.hooks.before_prompt_build(
         { prompt: "okay thanks", sessionId: "sess-1" },

@@ -113,6 +113,22 @@
     }
   },
   {
+    "name": "graph_stats",
+    "scope": "read",
+    "description": "Read exact live node and edge counts grouped by type for one graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        }
+      }
+    }
+  },
+  {
     "name": "graph_ontology_get",
     "scope": "read",
     "description": "Inspect the effective node and edge type definitions of a graph's ontology.",

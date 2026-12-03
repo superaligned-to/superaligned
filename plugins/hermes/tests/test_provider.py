@@ -30,7 +30,7 @@ from superaligned_hermes import (
     register,
     resolve_config,
 )
-from superaligned_hermes.provider import _resolve_memory_provider_base
+from superaligned_hermes.provider import _format_memory_block, _resolve_memory_provider_base
 
 
 @pytest.fixture(autouse=True)
@@ -446,8 +446,18 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         provider.initialize("sess-hermes-1", cwd=r"C:\Users\alice\work\orbit\\")
         assert 'graph "engineering"' in provider.system_prompt_block()
 
+        expected_guidance = (
+            "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
+            "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work."
+        )
         recalled = provider.prefetch("How does Orbit deploy?", session_id="sess-hermes-1")
-        assert "Orbit deploys via Coolify on PostgreSQL 18." in recalled
+        assert recalled == (
+            '<superaligned-memory graph="engineering">\n'
+            "- Orbit deploys via Coolify on PostgreSQL 18.\n"
+            "- Prefer deterministic graph retrieval.\n\n"
+            f"{expected_guidance}\n"
+            "</superaligned-memory>"
+        )
 
         filler = provider.prefetch("okay thanks", session_id="sess-hermes-1")
         assert filler == ""
@@ -456,6 +466,7 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         provider.queue_prefetch("Where does Orbit run PostgreSQL?", session_id="sess-hermes-1")
         queued_result = provider.prefetch("Where does Orbit run PostgreSQL?", session_id="sess-hermes-1")
         assert "Coolify" in queued_result
+        assert expected_guidance in queued_result
         recall_count_after = sum(1 for c in engine_state.calls if c.path.endswith("/recalls"))
         assert recall_count_after == recall_count_before + 1
 
@@ -569,3 +580,27 @@ def test_graceful_failure_when_servers_are_unreachable() -> None:
     assert "error" in err_reply
 
     provider.shutdown()
+
+
+def test_format_memory_block_frames_bullets_and_live_loop_guidance() -> None:
+    assert _format_memory_block("default", []) == ""
+    assert _format_memory_block("default", [{"content": "   "}]) == ""
+
+    formatted = _format_memory_block(
+        "ops",
+        [
+            {"content": "  Use Postgres 18.  "},
+            {"content": "- Already bulleted."},
+            {"content": "* Star bulleted."},
+            {"content": "   "},
+        ],
+    )
+    assert formatted == (
+        '<superaligned-memory graph="ops">\n'
+        "- Use Postgres 18.\n"
+        "- Already bulleted.\n"
+        "* Star bulleted.\n\n"
+        "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
+        "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.\n"
+        "</superaligned-memory>"
+    )

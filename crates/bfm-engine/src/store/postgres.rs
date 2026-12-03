@@ -994,6 +994,10 @@ impl StorageLike for PostgresStorage {
         self.edges_at(rev).await
     }
 
+    async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
+        self.graph_stats().await
+    }
+
     async fn node_kinds(
         &self,
         ids: &[String],

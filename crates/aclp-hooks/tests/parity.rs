@@ -10,7 +10,7 @@ use aclp::events::{
     SessionEndedParams, SessionStartedParams, ToolFinishedParams, ToolRequestedParams,
 };
 use aclp::{Callbacks, Client, ClientOptions, Server, ServerOptions};
-use aclp_hooks::adapters::command::MAX_OUTPUT_BYTES;
+use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, MAX_OUTPUT_BYTES, format_context};
 use aclp_hooks::{
     ALL_HARNESSES, AclpEvent, HarnessId, HookEnv, HookOutput, Outcome, Support, adapter_for,
     all_adapters,
@@ -222,89 +222,102 @@ fn prompt_hooks_render_context_and_blocks_natively() {
         context: vec!["Remembered: small PRs.".to_owned()],
         blocked: None,
     };
+    let expected_context = format_context(&context);
+    assert_eq!(
+        expected_context,
+        format!(
+            "<superaligned-memory>\n- Remembered: small PRs.\n\n{LIVE_LOOP_GUIDANCE}\n</superaligned-memory>"
+        )
+    );
+    let expected_context_json = match serde_json::to_string(&expected_context) {
+        Ok(s) => s,
+        Err(err) => panic!("serialize expected context failed: {err}"),
+    };
     let blocked = Outcome {
         context: Vec::new(),
         blocked: Some("memory: timeout".to_owned()),
     };
     let payload = json!({ "transformedPrompt": "Fix CI" });
 
-    let cases: &[(HarnessId, &str, &str, i32)] = &[
+    let cases: &[(HarnessId, &str, String, i32)] = &[
         (
             HarnessId::ClaudeCode,
             "UserPromptSubmit",
-            "\"hookEventName\":\"UserPromptSubmit\"",
+            "\"hookEventName\":\"UserPromptSubmit\"".to_owned(),
             2,
         ),
         (
             HarnessId::Codex,
             "UserPromptSubmit",
-            "\"additionalContext\":\"Remembered: small PRs.\"",
+            format!("\"additionalContext\":{expected_context_json}"),
             2,
         ),
         (
             HarnessId::GeminiCli,
             "BeforeAgent",
-            "\"hookEventName\":\"BeforeAgent\"",
+            "\"hookEventName\":\"BeforeAgent\"".to_owned(),
             2,
         ),
         (
             HarnessId::QwenCode,
             "UserPromptSubmit",
-            "\"additionalContext\"",
+            "\"additionalContext\"".to_owned(),
             2,
         ),
         (
             HarnessId::Droid,
             "UserPromptSubmit",
-            "\"additionalContext\"",
+            "\"additionalContext\"".to_owned(),
             2,
         ),
         (
             HarnessId::DevinCli,
             "UserPromptSubmit",
-            "\"additionalContext\"",
+            "\"additionalContext\"".to_owned(),
             2,
         ),
         (
             HarnessId::Openhands,
             "UserPromptSubmit",
-            "\"additionalContext\"",
+            "\"additionalContext\"".to_owned(),
             2,
         ),
         (
             HarnessId::Continue,
             "UserPromptSubmit",
-            "\"additionalContext\"",
+            "\"additionalContext\"".to_owned(),
             2,
         ),
         (
             HarnessId::Antigravity,
             "PreInvocation",
-            "\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"Remembered: small PRs.\"}}]",
+            format!(
+                "\"injectSteps\":[{{\"systemMessage\":{{\"systemMessage\":{expected_context_json}}}}}]"
+            ),
             0,
         ),
         (
             HarnessId::Moltis,
             "BeforeLLMCall",
-            "\"action\":\"modify\"",
+            "\"action\":\"modify\"".to_owned(),
             1,
         ),
         (
             HarnessId::KiroCli,
             "PromptSubmit",
-            "Remembered: small PRs.\n",
+            format!("{expected_context}\n"),
             0,
         ),
         (
             HarnessId::CopilotCli,
             "userPromptTransformed",
-            "\"modifiedTransformedPrompt\"",
+            "\"modifiedTransformedPrompt\"".to_owned(),
             0,
         ),
         (
             HarnessId::Hermes,
             "pre_llm_call",
-            "{\"context\":\"Remembered: small PRs.\"}\n",
+            format!("{{\"context\":{expected_context_json}}}\n"),
             0,
         ),
     ];
@@ -315,8 +328,15 @@ fn prompt_hooks_render_context_and_blocks_natively() {
         assert_eq!(rendered_ctx.exit_code, 0, "{harness}");
         let stdout = rendered_ctx.stdout.unwrap_or_default();
         assert!(
-            stdout.contains(needle),
+            stdout.contains(needle.as_str()),
             "{harness} stdout {stdout:?} missing {needle:?}"
+        );
+        assert!(
+            stdout.contains("<superaligned-memory>")
+                && stdout.contains("Remembered: small PRs.")
+                && stdout.contains("recall_run")
+                && stdout.contains("graph_apply"),
+            "{harness} stdout {stdout:?} missing framed live-loop memory block"
         );
         let rendered_block = adapter.render(event, &blocked, Some(&payload));
         assert_eq!(rendered_block.exit_code, *blocked_exit, "{harness}");
@@ -331,7 +351,13 @@ fn prompt_hooks_render_context_and_blocks_natively() {
         .render("userPromptTransformed", &context, Some(&payload))
         .stdout
         .unwrap_or_default();
-    assert!(copilot_out.contains("Remembered: small PRs.\\n\\nFix CI"));
+    let copilot_val: Value = parse_json(&copilot_out);
+    assert_eq!(
+        copilot_val,
+        json!({
+            "modifiedTransformedPrompt": format!("{expected_context}\n\nFix CI")
+        })
+    );
 
     let hermes_block = adapter_for(HarnessId::Hermes).render("pre_llm_call", &blocked, None);
     assert_eq!(
@@ -379,7 +405,7 @@ fn prompt_hooks_render_context_and_blocks_natively() {
             "action": "modify",
             "data": {
                 "messages": [
-                    { "role": "system", "content": "Remembered: small PRs." },
+                    { "role": "system", "content": expected_context },
                     { "role": "user", "content": "Ship it" }
                 ]
             }

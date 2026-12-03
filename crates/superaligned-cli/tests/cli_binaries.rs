@@ -612,8 +612,12 @@ fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node()
     assert!(out.status.success(), "{}", stderr_str(&out));
     let parsed: Value = serde_json::from_str(&stdout_str(&out))
         .unwrap_or_else(|e| panic!("bad JSON {}: {e}", stdout_str(&out)));
-    assert_eq!(
-        parsed["hookSpecificOutput"]["additionalContext"],
-        "Native Rust hook context."
-    );
+    let ctx = parsed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.starts_with("<superaligned-memory>\n"), "{ctx}");
+    assert!(ctx.contains("- Native Rust hook context."), "{ctx}");
+    assert!(ctx.contains("recall_run"), "{ctx}");
+    assert!(ctx.contains("graph_apply"), "{ctx}");
+    assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 }

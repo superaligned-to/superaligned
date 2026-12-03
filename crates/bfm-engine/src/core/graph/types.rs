@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 
 use crate::core::types::MemoryFrontmatter;
@@ -128,6 +130,15 @@ pub struct Edge {
     pub valid_at: Option<String>,
     pub invalid_at: Option<String>,
     pub provenance: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphStats {
+    pub nodes: u64,
+    pub edges: u64,
+    pub untyped_nodes: u64,
+    pub node_types: BTreeMap<String, u64>,
+    pub edge_types: BTreeMap<String, u64>,
 }
 
 pub const ENTITY_PREFIX: &str = "entity:";

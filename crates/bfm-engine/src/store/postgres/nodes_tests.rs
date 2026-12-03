@@ -324,3 +324,64 @@ async fn two_graphs_keep_their_own_nodes_and_revisions() {
     assert_eq!(graphs.drop_graph("other").await.ok(), Some(true));
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn graph_stats_aggregates_live_nodes_and_edges_only() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+
+    let empty = ok(storage.graph_stats().await);
+    assert_eq!(empty.nodes, 0);
+    assert_eq!(empty.edges, 0);
+    assert_eq!(empty.untyped_nodes, 0);
+    assert!(empty.node_types.is_empty());
+    assert!(empty.edge_types.is_empty());
+
+    let ann = ok(storage.add_node(entity("person", "ann")).await);
+    let bob = ok(storage.add_node(entity("person", "bob")).await);
+    let orbit = ok(storage.add_node(entity("project", "orbit")).await);
+    let untyped = ok(storage.add_node(entity("", "mystery")).await);
+    let mut renamed = ann.clone();
+    renamed
+        .properties
+        .insert("name".to_owned(), Value::from("Ann B"));
+    assert!(ok(storage.set_node(&renamed).await));
+
+    let e1 = ok(storage.add_edge(edge("works_on", &ann.id, &orbit.id)).await);
+    let e2 = ok(storage.add_edge(edge("works_on", &bob.id, &orbit.id)).await);
+    let e3 = ok(storage.add_edge(edge("knows", &ann.id, &bob.id)).await);
+    let mut e1_updated = e1.clone();
+    e1_updated
+        .properties
+        .insert("role".to_owned(), json!("lead"));
+    assert!(ok(storage.set_edge(&e1_updated).await));
+
+    let stats = ok(storage.graph_stats().await);
+    assert_eq!(stats.nodes, 4);
+    assert_eq!(stats.untyped_nodes, 1);
+    assert_eq!(stats.edges, 3);
+    assert_eq!(stats.node_types.get("person"), Some(&2));
+    assert_eq!(stats.node_types.get("project"), Some(&1));
+    assert_eq!(stats.node_types.get(""), Some(&1));
+    assert_eq!(stats.edge_types.get("works_on"), Some(&2));
+    assert_eq!(stats.edge_types.get("knows"), Some(&1));
+
+    assert!(ok(storage.close_edge(&e2.id).await));
+    assert!(ok(storage.close_node(&untyped.id).await));
+    let _ = e3;
+
+    let after = ok(storage.graph_stats().await);
+    assert_eq!(after.nodes, 3);
+    assert_eq!(after.untyped_nodes, 0);
+    assert_eq!(after.edges, 2);
+    assert_eq!(after.node_types.get(""), None);
+    assert_eq!(after.node_types.get("person"), Some(&2));
+    assert_eq!(after.node_types.get("project"), Some(&1));
+    assert_eq!(after.edge_types.get("works_on"), Some(&1));
+    assert_eq!(after.edge_types.get("knows"), Some(&1));
+
+    finish(&url, &schema, store).await;
+}

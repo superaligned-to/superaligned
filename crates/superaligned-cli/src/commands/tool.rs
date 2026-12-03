@@ -6,6 +6,7 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 use serde_json::{Map, Value, json};
 
 use super::ontology::{self, SCHEMA_FLAG, parse_ontology_value};
+use super::stats;
 use crate::args::{has, last_of, parse_long};
 use crate::graph_state::{
     DEFAULT_GRAPH, active_graph, clear_saved_graph_if_matches, parse_graph_name, write_saved_graph,
@@ -60,7 +61,7 @@ fn required(tool: &Value) -> Vec<&str> {
 }
 
 fn slots(tool: &Value) -> Vec<&str> {
-    let include_graph = matches!(name_of(tool), "graph_get" | "graph_delete");
+    let include_graph = matches!(name_of(tool), "graph_get" | "graph_delete" | "graph_stats");
     required(tool)
         .into_iter()
         .filter(|k| include_graph || *k != "graph")
@@ -344,7 +345,12 @@ fn graph_help() -> Vec<String> {
         }
         let desc = text_at(t, "description");
         let first = desc.split_once(". ").map_or(desc, |(a, _)| a);
-        out.push(row(&cmd, first.trim_end_matches('.')));
+        let left = if cmd == "graph stats" {
+            "graph stats [graph]"
+        } else {
+            cmd.as_str()
+        };
+        out.push(row(left, first.trim_end_matches('.')));
     }
     out
 }
@@ -689,6 +695,9 @@ pub async fn run(
             }
             Some("create") => {
                 return Some(ontology::run_graph_create(&argv[2..], explicit_config, sys).await);
+            }
+            Some("stats") => {
+                return Some(stats::run(&argv[2..], explicit_config, sys).await);
             }
             _ => {}
         }

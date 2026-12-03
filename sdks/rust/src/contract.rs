@@ -164,4 +164,13 @@ fn response_examples_decode_into_the_result_types() {
         serde_json::from_value(response_example("graphs.traverse", "200")).unwrap();
     assert_eq!(traverse.graph, "team_graph");
     assert_eq!(traverse.hits.len(), 2);
+
+    let stats: crate::GraphStats =
+        serde_json::from_value(response_example("graphs.stats", "200")).unwrap();
+    assert_eq!(stats.graph, "default");
+    assert_eq!(stats.nodes, 105);
+    assert_eq!(stats.edges, 340);
+    assert_eq!(stats.untyped_nodes, 5);
+    assert_eq!(stats.node_types.get("fact"), Some(&80));
+    assert_eq!(stats.edge_types.get("about"), Some(&200));
 }

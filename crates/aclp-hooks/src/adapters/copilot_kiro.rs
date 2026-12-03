@@ -199,8 +199,12 @@ impl Adapter for CopilotCliAdapter {
         if event != "userPromptTransformed" {
             return HookOutput::ok();
         }
-        if outcome.blocked.is_some() || outcome.context.is_empty() {
+        if outcome.blocked.is_some() {
             return fail_open(outcome);
+        }
+        let context = joined(outcome);
+        if context.is_empty() {
+            return HookOutput::ok();
         }
         let Some(original) = payload.and_then(Value::as_object).and_then(|obj| {
             non_empty_str(obj.get("transformedPrompt")).or_else(|| non_empty_str(obj.get("prompt")))
@@ -208,7 +212,7 @@ impl Adapter for CopilotCliAdapter {
             return HookOutput::ok();
         };
         let body = json!({
-            "modifiedTransformedPrompt": format!("{}\n\n{original}", joined(outcome)),
+            "modifiedTransformedPrompt": format!("{context}\n\n{original}"),
         });
         HookOutput::stdout(format!("{body}\n"))
     }
@@ -333,9 +337,13 @@ impl Adapter for KiroCliAdapter {
         if event != "PromptSubmit" && event != "UserPromptSubmit" {
             return HookOutput::ok();
         }
-        if outcome.blocked.is_some() || outcome.context.is_empty() {
+        if outcome.blocked.is_some() {
             return fail_open(outcome);
         }
-        HookOutput::stdout(format!("{}\n", joined(outcome)))
+        let context = joined(outcome);
+        if context.is_empty() {
+            return HookOutput::ok();
+        }
+        HookOutput::stdout(format!("{context}\n"))
     }
 }

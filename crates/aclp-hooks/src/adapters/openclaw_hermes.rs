@@ -529,10 +529,13 @@ impl Adapter for HermesAdapter {
         }
         let body = if let Some(reason) = &outcome.blocked {
             json!({ "blocked": reason })
-        } else if outcome.context.is_empty() {
-            json!({})
         } else {
-            json!({ "context": joined(outcome) })
+            let context = joined(outcome);
+            if context.is_empty() {
+                json!({})
+            } else {
+                json!({ "context": context })
+            }
         };
         HookOutput::stdout(format!("{body}\n"))
     }

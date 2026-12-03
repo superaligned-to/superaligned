@@ -466,6 +466,9 @@ impl StorageLike for Counted {
         self.full.fetch_add(1, Ordering::SeqCst);
         self.inner.edges_at(rev).await
     }
+    async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
+        self.inner.graph_stats().await
+    }
     async fn node_kinds(&self, ids: &[String]) -> Result<BTreeMap<String, String>, StoreError> {
         self.inner.node_kinds(ids).await
     }

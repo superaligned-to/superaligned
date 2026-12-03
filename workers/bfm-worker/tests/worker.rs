@@ -217,6 +217,7 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     assert_eq!(recall["abstain"], true);
     assert_eq!(recall["sessionKey"], "s1");
     assert_eq!(recall["workspace"], "atlas");
+    assert_eq!(recall["includeSource"], false);
     assert_eq!(recall["withMemories"], true);
 
     let tool: ToolFinishedParams = event(json!({
@@ -450,7 +451,11 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
     assert!(
         body["hookSpecificOutput"]["additionalContext"]
             .as_str()
-            .is_some_and(|s| s.contains("Graph work:")),
+            .is_some_and(|s| s.contains("<superaligned-memory>")
+                && s.contains("Graph work:")
+                && s.contains("recall_run")
+                && s.contains("graph_apply")
+                && s.contains("</superaligned-memory>")),
         "{body}"
     );
     assert_eq!(seen(&calls, "/v1/graphs/work/recalls").len(), 1);
@@ -560,7 +565,11 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
     assert!(
         body["hookSpecificOutput"]["additionalContext"]
             .as_str()
-            .is_some_and(|s| s.contains("Graph work:")),
+            .is_some_and(|s| s.contains("<superaligned-memory>")
+                && s.contains("Graph work:")
+                && s.contains("recall_run")
+                && s.contains("graph_apply")
+                && s.contains("</superaligned-memory>")),
         "{body}"
     );
 
@@ -581,10 +590,11 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
     assert_eq!(resp.status(), reqwest::StatusCode::OK);
     let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        body["modifiedTransformedPrompt"]
-            .as_str()
-            .is_some_and(|s| s.contains("Graph work:")
-                && s.contains("Where does the amber renderer deploy?")),
+        body["modifiedTransformedPrompt"].as_str().is_some_and(|s| s
+            .contains("<superaligned-memory>")
+            && s.contains("Graph work:")
+            && s.contains("graph_apply")
+            && s.contains("</superaligned-memory>\n\nWhere does the amber renderer deploy?")),
         "{body}"
     );
 

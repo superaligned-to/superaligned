@@ -19,6 +19,7 @@ from ._models_graphs import (
     GraphOntologyRef,
     GraphSearchResponse,
     GraphSeedWeighted,
+    GraphStats,
     GraphTraverseResponse,
     NodeErased,
     NodeList,
@@ -115,6 +116,21 @@ class Graphs:
             "DELETE",
             _graph_path(graph),
             GraphDeleted.model_validate_json,
+            on_behalf_of=on_behalf_of,
+        )
+        return self._c.call(call, timeout=timeout)
+
+    def stats(
+        self,
+        graph: str,
+        *,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> GraphStats:
+        call = build_call(
+            "GET",
+            _graph_path(graph, "/stats"),
+            GraphStats.model_validate_json,
             on_behalf_of=on_behalf_of,
         )
         return self._c.call(call, timeout=timeout)

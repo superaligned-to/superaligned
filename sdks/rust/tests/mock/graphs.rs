@@ -454,3 +454,39 @@ async fn graph_recall_posts_to_named_graph_and_decodes_result() {
         })
     );
 }
+
+#[tokio::test]
+async fn graph_stats_gets_named_graph_and_decodes_counts() {
+    let mock = Mock::start(vec![Reply::json(
+        200,
+        &json!({
+            "graph": "team/a",
+            "revision": 42,
+            "ontology": {"mode": "pinned", "graph": "ontology_default", "revision": 3},
+            "nodes": 105,
+            "edges": 340,
+            "untyped_nodes": 5,
+            "node_types": {"": 5, "decision": 20, "fact": 80},
+            "edge_types": {"about": 200, "co_occurs": 140}
+        }),
+    )])
+    .await;
+    let c = client(&mock);
+
+    let stats = c.graphs().stats("team/a").await.unwrap();
+    assert_eq!(stats.graph, "team/a");
+    assert_eq!(stats.revision, 42);
+    assert_eq!(stats.ontology.mode, "pinned");
+    assert_eq!(stats.ontology.graph.as_deref(), Some("ontology_default"));
+    assert_eq!(stats.ontology.revision, Some(3));
+    assert_eq!(stats.nodes, 105);
+    assert_eq!(stats.edges, 340);
+    assert_eq!(stats.untyped_nodes, 5);
+    assert_eq!(stats.node_types.get(""), Some(&5));
+    assert_eq!(stats.node_types.get("fact"), Some(&80));
+    assert_eq!(stats.edge_types.get("about"), Some(&200));
+
+    let seen = mock.only();
+    assert_eq!(seen.method, "GET");
+    assert_eq!(seen.path, "/v1/graphs/team%2Fa/stats");
+}

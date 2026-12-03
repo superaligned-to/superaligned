@@ -11,6 +11,7 @@ const timeoutBounded = Schema.Int.check(
   Schema.isLessThanOrEqualTo(30000),
 )
 const jsonObject = Schema.Record(Schema.String, Schema.Unknown)
+const countMap = Schema.Record(Schema.String, nonNegative)
 
 export const GraphOntologyInit = Schema.Union([
   Schema.Literals(['default', 'none', 'metamodel']),
@@ -65,6 +66,18 @@ export const GraphDeleted = Schema.Struct({
   deleted: Schema.Boolean,
 })
 export type GraphDeleted = typeof GraphDeleted.Type
+
+export const GraphStats = Schema.Struct({
+  graph: Schema.String,
+  revision: nonNegative,
+  ontology: GraphOntologyBinding,
+  nodes: nonNegative,
+  edges: nonNegative,
+  untyped_nodes: nonNegative,
+  node_types: countMap,
+  edge_types: countMap,
+})
+export type GraphStats = typeof GraphStats.Type
 
 export const GraphNodeRecord = Schema.Struct({
   id: Schema.String,

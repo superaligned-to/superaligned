@@ -17,6 +17,7 @@ export const OPERATIONS = {
   graphsCreate: op('graphs.create', 'POST', '/v1/graphs'),
   graphsGet: op('graphs.get', 'GET', '/v1/graphs/{graph}'),
   graphsDelete: op('graphs.delete', 'DELETE', '/v1/graphs/{graph}'),
+  graphsStats: op('graphs.stats', 'GET', '/v1/graphs/{graph}/stats'),
   graphsNodesList: op('graphs.nodes.list', 'GET', '/v1/graphs/{graph}/nodes'),
   graphsNodesGet: op('graphs.nodes.get', 'GET', '/v1/graphs/{graph}/nodes/{id}'),
   graphsNodesErase: op('graphs.nodes.erase', 'DELETE', '/v1/graphs/{graph}/nodes/{id}'),

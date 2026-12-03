@@ -300,6 +300,7 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["graph", "ontology", "import", "--help"],
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
+        &["graph", "stats", "--help"],
         &["init", "--help"],
         &["hook", "--help"],
         &["hook", "-h"],
@@ -706,6 +707,25 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     assert_eq!(crm_doc["ontology"]["graph"], "crm_app_ontology");
     assert_eq!(crm_doc["ontology"]["revision"], 1);
     assert_eq!(ws.run(&["graph", "current"]).await.out, ["crm_app"]);
+
+    let stats_human = ws.run(&["graph", "stats", "--url", &url]).await;
+    assert_eq!(stats_human.exit_code, 0, "{:?}", stats_human.err);
+    assert!(
+        stats_human.out[0].contains("graph: crm_app (rev 0, ontology: crm_app_ontology@1)"),
+        "{:?}",
+        stats_human.out
+    );
+    assert_eq!(stats_human.out[1], "nodes: 0 (0 untyped)  edges: 0");
+
+    let stats_json = ws
+        .run(&["graph", "stats", "default", "--json", "--url", &url])
+        .await;
+    assert_eq!(stats_json.exit_code, 0, "{:?}", stats_json.err);
+    let stats_val: Value = serde_json::from_str(&stats_json.out[0]).unwrap_or(Value::Null);
+    assert_eq!(stats_val["graph"], "default");
+    assert_eq!(stats_val["nodes"], 0);
+    assert_eq!(stats_val["edges"], 0);
+    assert_eq!(stats_val["untyped_nodes"], 0);
 
     live.stop().await;
 }

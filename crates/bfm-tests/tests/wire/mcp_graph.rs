@@ -323,6 +323,22 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     .await;
     assert_eq!(nodes["nodes"].as_array().map(Vec::len), Some(2), "{nodes}");
 
+    let stats_alpha = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_stats",
+        json!({"graph": "alpha"}),
+    )
+    .await;
+    assert_eq!(stats_alpha["graph"], "alpha", "{stats_alpha}");
+    assert_eq!(stats_alpha["nodes"], 3, "{stats_alpha}");
+    assert_eq!(stats_alpha["edges"], 2, "{stats_alpha}");
+    assert_eq!(stats_alpha["untyped_nodes"], 0, "{stats_alpha}");
+    assert_eq!(stats_alpha["node_types"]["service"], 2, "{stats_alpha}");
+    assert_eq!(stats_alpha["node_types"]["owner"], 1, "{stats_alpha}");
+    assert_eq!(stats_alpha["edge_types"]["depends_on"], 1, "{stats_alpha}");
+    assert_eq!(stats_alpha["edge_types"]["owned_by"], 1, "{stats_alpha}");
+
     let node_api = call_ok(
         port,
         ALPHA_READ_TOK,
@@ -458,6 +474,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert!(names_alpha.contains(&"recall_run"));
+    assert!(names_alpha.contains(&"graph_stats"));
     assert!(names_alpha.contains(&"graph_nodes_list"));
     assert!(names_alpha.contains(&"graph_search_lexical"));
     assert!(names_alpha.contains(&"graph_traverse"));

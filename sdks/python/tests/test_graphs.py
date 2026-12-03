@@ -345,3 +345,34 @@ def test_graphs_recall(kind):
     assert out.included_memories[0].id == "mem-1"
     assert out.memories is not None
     assert out.memories[0].content == "Use PG18."
+
+
+def test_graphs_stats(kind):
+    stats, seen = run(
+        kind,
+        json_reply(
+            {
+                "graph": "my graph/1",
+                "revision": 42,
+                "ontology": {"mode": "pinned", "graph": "ontology_default", "revision": 3},
+                "nodes": 105,
+                "edges": 340,
+                "untyped_nodes": 5,
+                "node_types": {"": 5, "decision": 20, "fact": 80},
+                "edge_types": {"about": 200, "co_occurs": 140},
+            }
+        ),
+        lambda c: c.graphs.stats("my graph/1"),
+    )
+    assert seen.last.method == "GET"
+    assert seen.last.url.raw_path == b"/v1/graphs/my%20graph%2F1/stats"
+    assert stats.graph == "my graph/1"
+    assert stats.revision == 42
+    assert stats.ontology.mode == "pinned"
+    assert stats.ontology.graph == "ontology_default"
+    assert stats.ontology.revision == 3
+    assert stats.nodes == 105
+    assert stats.edges == 340
+    assert stats.untyped_nodes == 5
+    assert stats.node_types == {"": 5, "decision": 20, "fact": 80}
+    assert stats.edge_types == {"about": 200, "co_occurs": 140}

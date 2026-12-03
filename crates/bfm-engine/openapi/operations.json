@@ -110,6 +110,39 @@
     },
     "errors": [400, 401, 403, 404]
   },
+  "GET /v1/graphs/{graph}/stats": {
+    "operationId": "graphs.stats",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Read exact live node and edge counts grouped by type for a graph",
+    "responses": {
+      "200": {
+        "ref": "GraphStats",
+        "example": {
+          "graph": "default",
+          "revision": 42,
+          "ontology": {
+            "mode": "pinned",
+            "graph": "ontology_default",
+            "revision": 3
+          },
+          "nodes": 105,
+          "edges": 340,
+          "untyped_nodes": 5,
+          "node_types": {
+            "": 5,
+            "decision": 20,
+            "fact": 80
+          },
+          "edge_types": {
+            "about": 200,
+            "co_occurs": 140
+          }
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404]
+  },
   "GET /v1/graphs/{graph}/nodes": {
     "operationId": "graphs.nodes.list",
     "tag": "graphs",

@@ -32,7 +32,22 @@ async fn status_handles_missing_config_and_live_healthz_with_spool_counts() {
     assert_eq!(missing.exit_code, 0, "{:?}", missing.err);
     let text = missing.out.join("\n");
     assert!(text.contains("(missing)"), "{text}");
-    assert!(text.contains(PASSTHROUGH_WARNING), "{text}");
+    assert!(
+        text.contains(PASSTHROUGH_WARNING) || text.contains("daemon: running"),
+        "{text}"
+    );
+
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\ndefault_graph = \"default\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let passthrough = run_worker(&strs(&["status"]), None, &sys).await;
+    assert_eq!(passthrough.exit_code, 0, "{:?}", passthrough.err);
+    let pt_text = passthrough.out.join("\n");
+    assert!(pt_text.contains(PASSTHROUGH_WARNING), "{pt_text}");
 
     let worker_srv = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {

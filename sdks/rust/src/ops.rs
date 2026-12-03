@@ -34,6 +34,7 @@ pub(crate) const GRAPHS_LIST: Op = op("graphs.list", Verb::Get, "/v1/graphs");
 pub(crate) const GRAPHS_CREATE: Op = op("graphs.create", Verb::Post, "/v1/graphs");
 pub(crate) const GRAPHS_GET: Op = op("graphs.get", Verb::Get, "/v1/graphs/{graph}");
 pub(crate) const GRAPHS_DELETE: Op = op("graphs.delete", Verb::Delete, "/v1/graphs/{graph}");
+pub(crate) const GRAPHS_STATS: Op = op("graphs.stats", Verb::Get, "/v1/graphs/{graph}/stats");
 pub(crate) const GRAPHS_NODES_LIST: Op =
     op("graphs.nodes.list", Verb::Get, "/v1/graphs/{graph}/nodes");
 pub(crate) const GRAPHS_NODES_GET: Op = op(
@@ -87,6 +88,7 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_CREATE,
     GRAPHS_GET,
     GRAPHS_DELETE,
+    GRAPHS_STATS,
     GRAPHS_NODES_LIST,
     GRAPHS_NODES_GET,
     GRAPHS_NODES_ERASE,

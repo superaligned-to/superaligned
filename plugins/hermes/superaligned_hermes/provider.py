@@ -167,14 +167,33 @@ def _last_message_by_role(
     return None
 
 
+_LIVE_LOOP_GUIDANCE = (
+    "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
+    "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work."
+)
+
+
 def _format_memory_block(graph: str, items: Sequence[Mapping[str, str]]) -> str:
     if not items:
         return ""
-    lines = [f"- {item['content']}" for item in items if item.get("content")]
+    lines: list[str] = []
+    for item in items:
+        raw = item.get("content")
+        if not raw:
+            continue
+        text = raw.strip()
+        if not text:
+            continue
+        lines.append(text if text.startswith(("- ", "* ")) else f"- {text}")
     if not lines:
         return ""
     body = "\n".join(lines)
-    return f'<superaligned-memory graph="{graph}">\n{body}\n</superaligned-memory>'
+    return (
+        f'<superaligned-memory graph="{graph}">\n'
+        f"{body}\n\n"
+        f"{_LIVE_LOOP_GUIDANCE}\n"
+        "</superaligned-memory>"
+    )
 
 
 def _parse_direction(value: object) -> Literal["outgoing", "incoming", "both"] | None:

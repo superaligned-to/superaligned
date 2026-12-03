@@ -275,6 +275,20 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(st, 200, "{n_cur}");
     assert_eq!(n_cur["properties"]["name"], "Ada Lovelace");
 
+    let (st, stats, _) = req(port, "GET", "/v1/graphs/team_graph/stats", None, None).await;
+    assert_eq!(st, 200, "{stats}");
+    assert_eq!(stats["graph"], "team_graph");
+    assert_eq!(stats["revision"], rev2);
+    assert_eq!(stats["ontology"]["mode"], "pinned");
+    assert_eq!(stats["ontology"]["graph"], "onto_app");
+    assert_eq!(stats["ontology"]["revision"], 1);
+    assert_eq!(stats["nodes"], 2);
+    assert_eq!(stats["edges"], 1);
+    assert_eq!(stats["untyped_nodes"], 0);
+    assert_eq!(stats["node_types"]["person"], 1);
+    assert_eq!(stats["node_types"]["project"], 1);
+    assert_eq!(stats["edge_types"]["works_on"], 1);
+
     let (st, n_old, _) = req(
         port,
         "GET",
@@ -369,6 +383,8 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(del["deleted"], true);
 
     let (st, _, _) = req(port, "GET", "/v1/graphs/team_graph", None, None).await;
+    assert_eq!(st, 404);
+    let (st, _, _) = req(port, "GET", "/v1/graphs/team_graph/stats", None, None).await;
     assert_eq!(st, 404);
 
     let (st, _, _) = req(port, "DELETE", "/v1/graphs/onto_app", None, None).await;
@@ -495,6 +511,15 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     assert_eq!(st, 403);
     let (st, _, _) = req(
         port,
+        "GET",
+        "/v1/graphs/graph_y/stats",
+        None,
+        Some(graph_x_tok),
+    )
+    .await;
+    assert_eq!(st, 403);
+    let (st, _, _) = req(
+        port,
         "POST",
         "/v1/graphs/graph_y/recalls",
         Some(&json!({"prompt": "sapphire shards"})),
@@ -530,6 +555,19 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     )
     .await;
     assert_eq!(st, 200);
+    let (st, stats_x, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/graph_x/stats",
+        None,
+        Some(read_only_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{stats_x}");
+    assert_eq!(stats_x["graph"], "graph_x");
+    assert_eq!(stats_x["nodes"], 2);
+    assert_eq!(stats_x["node_types"]["note"], 1);
+    assert_eq!(stats_x["node_types"]["fact"], 1);
     let (st, rec_x, _) = req(
         port,
         "POST",

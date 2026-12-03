@@ -239,12 +239,22 @@ const warn = (api: OpenClawPluginApi, context: string, error: unknown): void => 
   api.logger?.warn?.(`[superaligned] ${context}: ${errorText(error)}`);
 };
 
+const LIVE_LOOP_GUIDANCE =
+  "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
+
 const formatMemoryBlock = (graph: string, items: readonly ContextItem[]): string | undefined => {
-  if (items.length === 0) {
+  const lines: string[] = [];
+  for (const item of items) {
+    const text = item.content.trim();
+    if (text.length === 0) {
+      continue;
+    }
+    lines.push(text.startsWith("- ") || text.startsWith("* ") ? text : `- ${text}`);
+  }
+  if (lines.length === 0) {
     return undefined;
   }
-  const lines = items.map((item) => `- ${item.content}`);
-  return `<superaligned-memory graph="${graph}">\n${lines.join("\n")}\n</superaligned-memory>`;
+  return `<superaligned-memory graph="${graph}">\n${lines.join("\n")}\n\n${LIVE_LOOP_GUIDANCE}\n</superaligned-memory>`;
 };
 
 const systemGuidanceFor = (cfg: ResolvedSuperalignedConfig): string =>

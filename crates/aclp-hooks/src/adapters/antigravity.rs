@@ -203,9 +203,10 @@ impl Adapter for AntigravityAdapter {
                 });
                 return HookOutput::stdout(format!("{body}\n"));
             }
-            if !outcome.context.is_empty() {
+            let context = joined(outcome);
+            if !context.is_empty() {
                 let body = json!({
-                    "injectSteps": [{ "systemMessage": { "systemMessage": joined(outcome) } }]
+                    "injectSteps": [{ "systemMessage": { "systemMessage": context } }]
                 });
                 return HookOutput::stdout(format!("{body}\n"));
             }

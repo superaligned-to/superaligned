@@ -14,6 +14,7 @@ import {
   GraphList,
   GraphNodeRecord,
   GraphSearchResponse,
+  GraphStats,
   GraphTraverseRequest,
   GraphTraverseResponse,
   LexicalSearchRequest,
@@ -148,6 +149,17 @@ export const graphs = (settings: Settings) => {
           op: OPERATIONS.graphsDelete,
           path: graphPathOf(OPERATIONS.graphsDelete, graph),
           response: GraphDeleted,
+        },
+        opts,
+      ),
+
+    stats: (graph: string, opts?: RequestOptions): Effect.Effect<GraphStats, BfmError> =>
+      call(
+        settings,
+        {
+          op: OPERATIONS.graphsStats,
+          path: graphPathOf(OPERATIONS.graphsStats, graph),
+          response: GraphStats,
         },
         opts,
       ),

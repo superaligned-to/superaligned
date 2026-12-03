@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aclp::events::{ContentBlock, ModelCompletion};
+use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, format_context};
 use aclp_hooks::adapters::openclaw_hermes::openclaw_assistant_text;
 use aclp_hooks::adapters::plugins::{
     amp_plugin_file, cline_plugin_file, hermes_python_module, openclaw_plugin_file,
@@ -272,6 +273,15 @@ fn all_27_harnesses_install_with_jsonc_reinstall_status_uninstall_and_dir_prunin
     }
 }
 
+enum RenderExpectation {
+    HookSpecific(&'static str),
+    PluginContext,
+    CopilotPrompt(&'static str),
+    KiroPlain,
+    AntigravitySystem,
+    MoltisModify,
+}
+
 struct HarnessScenario {
     harness: HarnessId,
     prompt: Option<(&'static str, Value, &'static str)>,
@@ -279,7 +289,7 @@ struct HarnessScenario {
     assistant_reply: (&'static str, Value, &'static str),
     session_end: Option<(&'static str, Value)>,
     compaction: Option<(&'static str, Value)>,
-    expected_render_needle: Option<&'static str>,
+    expected_render: Option<RenderExpectation>,
 }
 
 fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
@@ -331,7 +341,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("cc-1"),
             session_end: Some(std_end("cc-1")),
             compaction: Some(std_compact("cc-1")),
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Codex,
@@ -340,7 +350,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("cx-1"),
             session_end: Some(std_end("cx-1")),
             compaction: Some(std_compact("cx-1")),
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Opencode,
@@ -375,7 +385,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "session.compacting",
                 json!({ "sessionID": "oc-1", "reason": "threshold" }),
             )),
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::Pi,
@@ -410,7 +420,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "session_before_compact",
                 json!({ "sessionId": "pi-1", "reason": "threshold" }),
             )),
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::Omp,
@@ -445,7 +455,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "session_before_compact",
                 json!({ "sessionId": "omp-1", "reason": "threshold" }),
             )),
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::Openclaw,
@@ -488,7 +498,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "before_compaction",
                 json!({ "sessionId": "claw-1", "reason": "threshold" }),
             )),
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::Hermes,
@@ -520,7 +530,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 json!({ "session_id": "hm-1", "reason": "completed" }),
             )),
             compaction: None,
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::Cursor,
@@ -560,7 +570,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "preCompact",
                 json!({ "conversation_id": "cur-1", "trigger": "auto" }),
             )),
-            expected_render_needle: None,
+            expected_render: None,
         },
         HarnessScenario {
             harness: HarnessId::GeminiCli,
@@ -592,7 +602,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "PreCompress",
                 json!({ "session_id": "gem-1", "trigger": "auto" }),
             )),
-            expected_render_needle: Some("\"hookEventName\":\"BeforeAgent\""),
+            expected_render: Some(RenderExpectation::HookSpecific("BeforeAgent")),
         },
         HarnessScenario {
             harness: HarnessId::CopilotCli,
@@ -630,9 +640,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 json!({ "sessionId": "cop-1", "reason": "exit" }),
             )),
             compaction: None,
-            expected_render_needle: Some(
-                "\"modifiedTransformedPrompt\":\"Recalled: use Postgres 18.\\n\\nHow is Orbit deployed?\"",
-            ),
+            expected_render: Some(RenderExpectation::CopilotPrompt("How is Orbit deployed?")),
         },
         HarnessScenario {
             harness: HarnessId::KiroCli,
@@ -661,7 +669,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: Some(std_end("kr-1")),
             compaction: None,
-            expected_render_needle: Some("Recalled: use Postgres 18.\n"),
+            expected_render: Some(RenderExpectation::KiroPlain),
         },
         HarnessScenario {
             harness: HarnessId::Amp,
@@ -691,7 +699,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: Some(("session.end", json!({ "threadId": "amp-1" }))),
             compaction: None,
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::ClineCli,
@@ -727,7 +735,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "context.compact",
                 json!({ "sessionId": "cl-1", "reason": "threshold" }),
             )),
-            expected_render_needle: Some("{\"context\":\"Recalled: use Postgres 18.\"}"),
+            expected_render: Some(RenderExpectation::PluginContext),
         },
         HarnessScenario {
             harness: HarnessId::DevinCli,
@@ -736,7 +744,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("dv-1"),
             session_end: Some(std_end("dv-1")),
             compaction: None,
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::QwenCode,
@@ -745,7 +753,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("qw-1"),
             session_end: Some(std_end("qw-1")),
             compaction: None,
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Droid,
@@ -754,7 +762,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("dr-1"),
             session_end: Some(std_end("dr-1")),
             compaction: Some(std_compact("dr-1")),
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Antigravity,
@@ -787,9 +795,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: None,
             compaction: None,
-            expected_render_needle: Some(
-                "\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"Recalled: use Postgres 18.\"}}]",
-            ),
+            expected_render: Some(RenderExpectation::AntigravitySystem),
         },
         HarnessScenario {
             harness: HarnessId::Openhands,
@@ -798,7 +804,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("oh-1"),
             session_end: Some(std_end("oh-1")),
             compaction: Some(std_compact("oh-1")),
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Moltis,
@@ -838,7 +844,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 "BeforeCompaction",
                 json!({ "event": "BeforeCompaction", "session_key": "ml-1", "trigger": "auto" }),
             )),
-            expected_render_needle: Some("\"action\":\"modify\""),
+            expected_render: Some(RenderExpectation::MoltisModify),
         },
         HarnessScenario {
             harness: HarnessId::Continue,
@@ -847,7 +853,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             assistant_reply: std_stop("cn-1"),
             session_end: Some(std_end("cn-1")),
             compaction: Some(std_compact("cn-1")),
-            expected_render_needle: Some("\"additionalContext\":\"Recalled: use Postgres 18.\""),
+            expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
         },
         HarnessScenario {
             harness: HarnessId::Auggie,
@@ -883,7 +889,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
                 json!({ "conversation_id": "au-1", "reason": "exit" }),
             )),
             compaction: None,
-            expected_render_needle: None,
+            expected_render: None,
         },
         HarnessScenario {
             harness: HarnessId::Goose,
@@ -916,7 +922,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: Some(std_end("go-1")),
             compaction: None,
-            expected_render_needle: None,
+            expected_render: None,
         },
         HarnessScenario {
             harness: HarnessId::Windsurf,
@@ -948,7 +954,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: None,
             compaction: None,
-            expected_render_needle: None,
+            expected_render: None,
         },
         HarnessScenario {
             harness: HarnessId::Crush,
@@ -975,7 +981,7 @@ fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             ),
             session_end: Some(std_end("cr-1")),
             compaction: None,
-            expected_render_needle: None,
+            expected_render: None,
         },
     ]
 }
@@ -991,6 +997,13 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
         context: vec!["Recalled: use Postgres 18.".to_owned()],
         blocked: None,
     };
+    let expected_framed = format_context(&outcome);
+    assert_eq!(
+        expected_framed,
+        format!(
+            "<superaligned-memory>\n- Recalled: use Postgres 18.\n\n{LIVE_LOOP_GUIDANCE}\n</superaligned-memory>"
+        )
+    );
 
     let mut covered_non_mcp = 0usize;
     let mut covered_mcp = 0usize;
@@ -1075,12 +1088,92 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
             let rendered = adapter.render(event, &outcome, Some(payload));
             assert_eq!(rendered.exit_code, 0, "{harness} render exit code");
             if adapter.support() == Support::Lifecycle {
-                let needle = sc.expected_render_needle.unwrap_or_default();
                 let stdout = rendered.stdout.unwrap_or_default();
-                assert!(
-                    stdout.contains(needle),
-                    "{harness} render stdout {stdout:?} missing {needle:?}"
-                );
+                let Some(expectation) = &sc.expected_render else {
+                    panic!("{harness} missing RenderExpectation");
+                };
+                match expectation {
+                    RenderExpectation::HookSpecific(hook_event) => {
+                        let parsed: Value = match serde_json::from_str(&stdout) {
+                            Ok(v) => v,
+                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
+                        };
+                        assert_eq!(
+                            parsed,
+                            json!({
+                                "hookSpecificOutput": {
+                                    "hookEventName": hook_event,
+                                    "additionalContext": expected_framed,
+                                }
+                            }),
+                            "{harness} HookSpecific render mismatch"
+                        );
+                    }
+                    RenderExpectation::PluginContext => {
+                        let parsed: Value = match serde_json::from_str(&stdout) {
+                            Ok(v) => v,
+                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
+                        };
+                        assert_eq!(
+                            parsed,
+                            json!({ "context": expected_framed }),
+                            "{harness} PluginContext render mismatch"
+                        );
+                    }
+                    RenderExpectation::CopilotPrompt(orig) => {
+                        let parsed: Value = match serde_json::from_str(&stdout) {
+                            Ok(v) => v,
+                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
+                        };
+                        assert_eq!(
+                            parsed,
+                            json!({
+                                "modifiedTransformedPrompt": format!("{expected_framed}\n\n{orig}")
+                            }),
+                            "{harness} CopilotPrompt render mismatch"
+                        );
+                    }
+                    RenderExpectation::KiroPlain => {
+                        assert_eq!(
+                            stdout,
+                            format!("{expected_framed}\n"),
+                            "{harness} KiroPlain render mismatch"
+                        );
+                    }
+                    RenderExpectation::AntigravitySystem => {
+                        let parsed: Value = match serde_json::from_str(&stdout) {
+                            Ok(v) => v,
+                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
+                        };
+                        assert_eq!(
+                            parsed,
+                            json!({
+                                "injectSteps": [{
+                                    "systemMessage": {
+                                        "systemMessage": expected_framed,
+                                    }
+                                }]
+                            }),
+                            "{harness} AntigravitySystem render mismatch"
+                        );
+                    }
+                    RenderExpectation::MoltisModify => {
+                        let parsed: Value = match serde_json::from_str(&stdout) {
+                            Ok(v) => v,
+                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
+                        };
+                        assert_eq!(
+                            parsed["action"],
+                            json!("modify"),
+                            "{harness} MoltisModify action mismatch"
+                        );
+                        assert_eq!(
+                            parsed["data"]["messages"][0],
+                            json!({ "role": "system", "content": expected_framed }),
+                            "{harness} MoltisModify system message mismatch"
+                        );
+                    }
+                }
             } else {
                 assert!(
                     !rendered
@@ -1270,19 +1363,27 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     );
     assert_eq!(cop_submitted.len(), 1);
     assert_eq!(cop_submitted[0].method(), "input.submitted");
+    let cop_outcome = Outcome {
+        context: vec!["Memory note".to_owned()],
+        blocked: None,
+    };
     let cop_rendered = copilot.render(
         "userPromptTransformed",
-        &Outcome {
-            context: vec!["Memory note".to_owned()],
-            blocked: None,
-        },
+        &cop_outcome,
         Some(&json!({ "prompt": "Keep original prompt" })),
     );
-    assert!(
-        cop_rendered
-            .stdout
-            .unwrap_or_default()
-            .contains("Memory note\\n\\nKeep original prompt")
+    let cop_parsed: Value = match serde_json::from_str(&cop_rendered.stdout.unwrap_or_default()) {
+        Ok(v) => v,
+        Err(err) => panic!("invalid copilot stdout JSON: {err}"),
+    };
+    assert_eq!(
+        cop_parsed,
+        json!({
+            "modifiedTransformedPrompt": format!(
+                "{}\n\nKeep original prompt",
+                format_context(&cop_outcome)
+            )
+        })
     );
 
     let kiro = adapter_for(HarnessId::KiroCli);

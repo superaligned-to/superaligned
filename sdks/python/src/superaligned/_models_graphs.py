@@ -19,6 +19,7 @@ __all__ = [
     "GraphSearchHit",
     "GraphSearchResponse",
     "GraphSeedWeighted",
+    "GraphStats",
     "GraphTraversalHit",
     "GraphTraversalTelemetry",
     "GraphTraverseResponse",
@@ -53,6 +54,17 @@ class GraphList(GraphModel):
 class GraphDeleted(GraphModel):
     name: str
     deleted: bool
+
+
+class GraphStats(GraphModel):
+    graph: str
+    revision: int = Field(ge=0)
+    ontology: GraphOntologyBinding
+    nodes: int = Field(ge=0)
+    edges: int = Field(ge=0)
+    untyped_nodes: int = Field(ge=0)
+    node_types: dict[str, int]
+    edge_types: dict[str, int]
 
 
 class GraphNodeRecord(GraphModel):

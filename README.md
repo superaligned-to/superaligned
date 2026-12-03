@@ -45,38 +45,16 @@ superaligned init --yes && superaligned service install && superaligned connect 
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). Building from source (Rust 1.98+): `git clone git@github.com:superaligned-to/superaligned.git && cd superaligned && cargo build --release --locked -p superaligned-cli`, then add `target/release` to `PATH`. See [docs/quickstart.md](docs/quickstart.md).
 
-## Agent setup prompt (copy and paste)
+## Agent setup prompt
 
-Paste this into Claude Code, Codex, OpenCode, Cursor, Gemini CLI, OpenClaw, Hermes, Antigravity, or any agent with a shell:
+Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, Hermes, OpenCode, Gemini CLI, etc.):
 
 ```text
-Install and connect Superaligned as my local persistent memory graph:
+Install and set up Superaligned as my local persistent memory graph:
 
-1. Install the binary non-interactively:
-   curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
-   export PATH="$HOME/.local/bin:$PATH"
-   Verify `superaligned --version` works. If `~/.local/bin` is not in the shell profile (`~/.zshrc` or `~/.bashrc`), add `export PATH="$HOME/.local/bin:$PATH"`.
-   If a release binary is unavailable (unsupported platform or private checkout), clone the repo, run `cargo build --release --locked -p superaligned-cli`, and add `target/release` to PATH.
-
-2. Initialize local PostgreSQL 18 (Docker-free, idempotent) and install the background service:
-   superaligned init --yes
-   superaligned service install
-
-3. Verify the local engine is healthy:
-   curl -fsS http://127.0.0.1:8787/healthz
-   curl -fsS http://127.0.0.1:8787/readyz
-
-4. Connect every detected agent harness (Streamable HTTP MCP + zero-Node ACLP hooks):
-   superaligned connect --all
-   If your own harness was not auto-detected, configure a Streamable HTTP MCP server named `superaligned` at `http://127.0.0.1:8787/mcp` (or load `skills/superaligned/SKILL.md`).
-
-5. Verify CLI and recall work end to end:
-   superaligned graph list
-   superaligned recall "sanity check"
-
-6. Optionally add a short note to your instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or local skills) reminding yourself to call `recall_run` (or `superaligned recall`) before answering project/history questions and `graph_apply` (or `superaligned graph apply`) when recording durable decisions, facts, preferences, or corrections.
-
-Report back: installed version, `/healthz` and `/readyz` status, which harnesses were connected, and whether a restart is needed to load the MCP server or hooks.
+1. Run `curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh` and make sure `~/.local/bin` is on `PATH`.
+2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML ontology preset if relevant.
+3. Verify with `superaligned doctor`, `superaligned worker status`, and `superaligned graph stats`, then report what was configured and whether any harness needs a restart.
 ```
 
 ## Features

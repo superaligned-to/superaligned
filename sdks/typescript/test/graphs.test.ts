@@ -248,4 +248,31 @@ describe('graphs API', () => {
       limit: 5,
     })
   })
+
+  it('fetches graph stats with encoded graph name', async () => {
+    const m = mockFetch(() =>
+      json({
+        graph: 'team/a',
+        revision: 42,
+        ontology: { mode: 'pinned', graph: 'ontology_default', revision: 3 },
+        nodes: 105,
+        edges: 340,
+        untyped_nodes: 5,
+        node_types: { '': 5, decision: 20, fact: 80 },
+        edge_types: { about: 200, co_occurs: 140 },
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const res = await Effect.runPromise(c.graphs.stats('team/a'))
+    expect(res.graph).toBe('team/a')
+    expect(res.revision).toBe(42)
+    expect(res.ontology).toEqual({ mode: 'pinned', graph: 'ontology_default', revision: 3 })
+    expect(res.nodes).toBe(105)
+    expect(res.edges).toBe(340)
+    expect(res.untyped_nodes).toBe(5)
+    expect(res.node_types).toEqual({ '': 5, decision: 20, fact: 80 })
+    expect(res.edge_types).toEqual({ about: 200, co_occurs: 140 })
+    expect(m.calls[0]?.method).toBe('GET')
+    expect(m.calls[0]?.url.pathname).toBe('/v1/graphs/team%2Fa/stats')
+  })
 })
