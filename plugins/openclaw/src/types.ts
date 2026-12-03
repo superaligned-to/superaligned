@@ -1,0 +1,217 @@
+export type OpenClawMemoryMode = "exclusive" | "companion";
+
+export interface SuperalignedPluginConfig {
+  readonly url?: string;
+  readonly aclpUrl?: string;
+  readonly graph?: string;
+  readonly token?: string;
+  readonly mode?: OpenClawMemoryMode;
+  readonly recallLimit?: number;
+  readonly timeoutMs?: number;
+}
+
+export interface ResolvedSuperalignedConfig {
+  readonly url: string;
+  readonly aclpUrl: string;
+  readonly graph: string;
+  readonly token?: string;
+  readonly mode: OpenClawMemoryMode;
+  readonly recallLimit: number;
+  readonly timeoutMs: number;
+}
+
+export interface OpenClawHookContext {
+  readonly sessionId?: string;
+  readonly sessionKey?: string;
+  readonly agentId?: string;
+  readonly workspace?: string;
+  readonly cwd?: string;
+}
+
+export interface OpenClawPromptBuildEvent {
+  readonly prompt?: string;
+  readonly sessionId?: string;
+  readonly workspace?: string;
+  readonly repo?: string;
+  readonly cwd?: string;
+}
+
+export interface OpenClawPromptBuildResult {
+  readonly prependContext?: string;
+  readonly appendSystemContext?: string;
+}
+
+export interface OpenClawMessage {
+  readonly role?: string;
+  readonly content?: unknown;
+}
+
+export interface OpenClawAgentEndEvent {
+  readonly sessionId?: string;
+  readonly prompt?: string;
+  readonly userMessage?: string;
+  readonly response?: string;
+  readonly assistantMessage?: string;
+  readonly messages?: readonly OpenClawMessage[];
+  readonly workspace?: string;
+  readonly repo?: string;
+  readonly cwd?: string;
+  readonly status?: string;
+}
+
+export interface OpenClawCompactionEvent {
+  readonly sessionId?: string;
+  readonly reason?: string;
+  readonly trigger?: string;
+}
+
+export interface OpenClawSessionEndEvent {
+  readonly sessionId?: string;
+  readonly reason?: string;
+}
+
+export interface OpenClawHookEventMap {
+  readonly before_prompt_build: (
+    event: OpenClawPromptBuildEvent,
+    ctx?: OpenClawHookContext,
+  ) => Promise<OpenClawPromptBuildResult | undefined> | OpenClawPromptBuildResult | undefined;
+  readonly agent_end: (event: OpenClawAgentEndEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
+  readonly before_compaction: (event: OpenClawCompactionEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
+  readonly session_end: (event: OpenClawSessionEndEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
+}
+
+export interface OpenClawMemoryPromptBuilderInput {
+  readonly query?: string;
+  readonly prompt?: string;
+  readonly sessionId?: string;
+  readonly workspace?: string;
+}
+
+export type OpenClawMemoryPromptBuilder = (
+  input?: OpenClawMemoryPromptBuilderInput,
+) => Promise<string | undefined> | string | undefined;
+
+export interface OpenClawMemoryFlushPlanInput {
+  readonly sessionId?: string;
+  readonly reason?: string;
+}
+
+export interface OpenClawMemoryFlushPlan {
+  readonly shouldFlush: boolean;
+  readonly reason: string;
+  readonly sessionId?: string;
+  readonly execute: () => Promise<void>;
+}
+
+export type OpenClawMemoryFlushPlanResolver = (
+  input: OpenClawMemoryFlushPlanInput,
+) => Promise<OpenClawMemoryFlushPlan> | OpenClawMemoryFlushPlan;
+
+export interface OpenClawMemoryItem {
+  readonly id?: string;
+  readonly content: string;
+}
+
+export interface OpenClawMemoryRuntime {
+  readonly recall: (
+    query: string,
+    opts?: {
+      readonly sessionId?: string;
+      readonly limit?: number;
+      readonly graph?: string;
+      readonly workspace?: string;
+    },
+  ) => Promise<readonly OpenClawMemoryItem[]>;
+  readonly search: (
+    text: string,
+    opts?: {
+      readonly limit?: number;
+      readonly graph?: string;
+    },
+  ) => Promise<unknown>;
+  readonly flush: (sessionId: string, reason?: string) => Promise<void>;
+  readonly health: () => Promise<boolean>;
+}
+
+export interface OpenClawMemoryArtifact {
+  readonly name: string;
+  readonly kind: string;
+  readonly uri: string;
+}
+
+export interface OpenClawMemoryPublicArtifacts {
+  readonly provider: string;
+  readonly graph: string;
+  readonly url: string;
+  readonly aclpUrl: string;
+  readonly mode: OpenClawMemoryMode;
+  readonly listArtifacts: () => Promise<readonly OpenClawMemoryArtifact[]>;
+}
+
+export interface OpenClawMemoryCapability {
+  readonly id: string;
+  readonly promptBuilder: OpenClawMemoryPromptBuilder;
+  readonly flushPlanResolver: OpenClawMemoryFlushPlanResolver;
+  readonly runtime: OpenClawMemoryRuntime;
+  readonly publicArtifacts: OpenClawMemoryPublicArtifacts;
+}
+
+export interface OpenClawMemoryCorpusHit {
+  readonly id?: string;
+  readonly content: string;
+  readonly source: string;
+}
+
+export interface OpenClawMemoryCorpusSupplement {
+  readonly id: string;
+  readonly search: (
+    query: string,
+    opts?: {
+      readonly limit?: number;
+      readonly sessionId?: string;
+      readonly workspace?: string;
+    },
+  ) => Promise<readonly OpenClawMemoryCorpusHit[]>;
+  readonly write: (
+    content: string,
+    opts?: {
+      readonly category?: string;
+      readonly sessionId?: string;
+      readonly workspace?: string;
+      readonly entityRef?: string;
+    },
+  ) => Promise<unknown>;
+}
+
+export interface OpenClawToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly promptGuidance: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly execute: (args: Readonly<Record<string, unknown>>, ctx?: OpenClawHookContext) => Promise<unknown>;
+}
+
+export interface OpenClawLogger {
+  readonly debug?: (message: string) => void;
+  readonly info?: (message: string) => void;
+  readonly warn?: (message: string) => void;
+  readonly error?: (message: string) => void;
+}
+
+export interface OpenClawPluginApi {
+  readonly config?: SuperalignedPluginConfig;
+  readonly pluginConfig?: SuperalignedPluginConfig;
+  readonly logger?: OpenClawLogger;
+  on<K extends keyof OpenClawHookEventMap>(event: K, handler: OpenClawHookEventMap[K]): void;
+  registerTool?(tool: OpenClawToolDefinition): void;
+  registerMemoryCapability?(capability: OpenClawMemoryCapability): void;
+  registerMemoryPromptSupplement?(builder: OpenClawMemoryPromptBuilder): void;
+  registerMemoryCorpusSupplement?(adapter: OpenClawMemoryCorpusSupplement): void;
+}
+
+export interface OpenClawPluginEntry {
+  readonly id: "superaligned";
+  readonly name: "Superaligned Memory";
+  readonly kind: "memory";
+  register(api: OpenClawPluginApi): void;
+}

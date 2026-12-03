@@ -1,0 +1,7 @@
+name: superaligned
+version: "0.1.0"
+description: "Superaligned deterministic bitemporal knowledge graph MemoryProvider for Hermes Agent."
+entry_point: superaligned_hermes
+category: memory
+author: Superaligned
+license: MIT

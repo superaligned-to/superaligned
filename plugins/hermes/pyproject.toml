@@ -1,0 +1,58 @@
+[build-system]
+requires = ["uv_build>=0.10.9,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "superaligned-hermes"
+version = "0.1.0"
+description = "Hermes Agent MemoryProvider plugin backed by Superaligned and superaligned-aclp"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+  "superaligned>=0.2.0",
+  "superaligned-aclp>=0.1.0",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+  "httpx>=0.28",
+  "mypy>=1.14",
+  "pytest>=8.3",
+  "ruff>=0.8",
+  "uvicorn>=0.34",
+]
+
+[tool.uv.build-backend]
+module-name = "superaligned_hermes"
+module-root = ""
+
+[tool.uv.sources]
+superaligned = { path = "../../sdks/python", editable = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["superaligned_hermes", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "C4", "PIE", "PT", "RET"]
+ignore = ["E501"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["superaligned_hermes", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:cacheprovider"
