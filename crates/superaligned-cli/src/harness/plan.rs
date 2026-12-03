@@ -26,7 +26,6 @@ pub fn is_toml_harness(harness: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merge {
-    Settings,
     Json(&'static [&'static str]),
     Toml(&'static [&'static str]),
 }
@@ -35,7 +34,6 @@ impl Merge {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Merge::Settings => "settings",
             Merge::Json(_) => "json-merge-mcp",
             Merge::Toml(_) => "toml-merge-mcp",
         }
@@ -62,9 +60,7 @@ pub struct InstallOpts {
     pub harness: String,
     pub url: String,
     pub token: Option<String>,
-    pub existing_token: Option<String>,
     pub home: String,
-    pub settings_file: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,9 +188,6 @@ fn validate(opts: &InstallOpts) -> Result<String, InstallError> {
         ));
     }
     require_absolute("home", &opts.home)?;
-    if let Some(sf) = &opts.settings_file {
-        require_absolute("settings file", sf)?;
-    }
     if let Some(token) = &opts.token
         && token.trim().is_empty()
     {
@@ -220,30 +213,6 @@ pub fn obj(entries: Vec<(&str, Value)>) -> Value {
 
 fn pretty(v: &Value) -> String {
     format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
-}
-
-#[must_use]
-pub fn secret_target(opts: &InstallOpts) -> InstallTarget {
-    let mut entries = vec![("version", Value::from(2_i64)), ("url", s(&opts.url))];
-    if let Some(token) = opts
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        entries.push(("token", s(token)));
-    }
-    InstallTarget {
-        path: opts.settings_file.clone().unwrap_or_else(|| {
-            path_join(&[
-                &bfm_engine::core::compat::state_dir(&opts.home),
-                "harness.toml",
-            ])
-        }),
-        contents: bfm_engine::core::toml_json::to_string(&obj(entries)),
-        mode: 0o600,
-        merge: Merge::Settings,
-    }
 }
 
 pub const MCP_NAME: &str = "superaligned";
@@ -339,17 +308,8 @@ pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
 }
 
 pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> {
-    let mut resolved = opts.clone();
-    resolved.settings_file = Some(
-        opts.settings_file
-            .clone()
-            .unwrap_or_else(|| super::settings::settings_path(env, &opts.home)),
-    );
-    let mcp_url = validate(&resolved)?;
-    let header_token = resolved
-        .token
-        .as_deref()
-        .or(resolved.existing_token.as_deref());
+    let mcp_url = validate(opts)?;
+    let header_token = opts.token.as_deref();
     let mut notes = vec![format!(
         "{} connects to Superaligned over HTTP MCP at {mcp_url}; restart it after installation.",
         opts.harness
@@ -375,15 +335,12 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
     };
     Ok(InstallPlan {
         harness: opts.harness.clone(),
-        targets: vec![
-            secret_target(&resolved),
-            target(
-                mcp_config_path_in(&opts.harness, &opts.home, env),
-                contents,
-                0o600,
-                merge,
-            ),
-        ],
+        targets: vec![target(
+            mcp_config_path_in(&opts.harness, &opts.home, env),
+            contents,
+            0o600,
+            merge,
+        )],
         notes,
     })
 }
@@ -402,9 +359,7 @@ mod tests {
             harness: h.to_owned(),
             url: "http://127.0.0.1:8787".to_owned(),
             token: token.map(str::to_owned),
-            existing_token: None,
             home: "/home/test".to_owned(),
-            settings_file: None,
         })
         .unwrap_or_else(|e| panic!("{e}"))
     }
@@ -431,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn every_json_mcp_servers_harness_gets_native_http_entry_and_settings_file() {
+    fn every_json_mcp_servers_harness_gets_only_its_native_http_entry() {
         for (h, file, expected) in [
             (
                 "claude-code",
@@ -455,21 +410,11 @@ mod tests {
             ),
         ] {
             let plan = plan_of(h);
-            assert_eq!(plan.targets.len(), 2, "{h}");
-            let settings = bfm_engine::core::toml_json::parse(&plan.targets[0].contents)
-                .unwrap_or_else(|e| panic!("{e}"));
-            assert_eq!(
-                settings,
-                obj(vec![
-                    ("version", Value::from(2_i64)),
-                    ("url", s("http://127.0.0.1:8787"))
-                ])
-            );
-            assert_eq!(plan.targets[0].merge, Merge::Settings);
-            assert_eq!(plan.targets[1].path, file);
-            assert_eq!(plan.targets[1].merge, Merge::Json(&["mcpServers"]));
+            assert_eq!(plan.targets.len(), 1, "{h}");
+            assert_eq!(plan.targets[0].path, file);
+            assert_eq!(plan.targets[0].merge, Merge::Json(&["mcpServers"]));
             let doc: Value =
-                serde_json::from_str(&plan.targets[1].contents).unwrap_or_else(|e| panic!("{e}"));
+                serde_json::from_str(&plan.targets[0].contents).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(doc, expected, "{h}");
         }
     }
@@ -477,7 +422,8 @@ mod tests {
     #[test]
     fn codex_and_plasma_get_http_url_tables_in_config_toml() {
         let codex = plan_of_with_token("codex", Some("tok_1"));
-        let ct = &codex.targets[1];
+        assert_eq!(codex.targets.len(), 1);
+        let ct = &codex.targets[0];
         assert_eq!(ct.path, "/home/test/.codex/config.toml");
         assert_eq!(ct.merge, Merge::Toml(&["mcp_servers"]));
         let cdoc =
@@ -495,7 +441,8 @@ mod tests {
         );
 
         let plasma = plan_of_with_token("plasma", Some("tok_2"));
-        let pt = &plasma.targets[1];
+        assert_eq!(plasma.targets.len(), 1);
+        let pt = &plasma.targets[0];
         assert_eq!(pt.path, "/home/test/.plasma/config.toml");
         assert_eq!(pt.merge, Merge::Toml(&["mcp"]));
         let pdoc =
@@ -516,7 +463,8 @@ mod tests {
     #[test]
     fn opencode_and_openclaw_get_http_entries_under_mcp_servers() {
         let plan = plan_of("opencode");
-        let t = &plan.targets[1];
+        assert_eq!(plan.targets.len(), 1);
+        let t = &plan.targets[0];
         assert_eq!(t.path, "/home/test/.config/opencode/opencode.json");
         assert_eq!(t.merge, Merge::Json(&["mcp", "servers"]));
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
@@ -526,7 +474,8 @@ mod tests {
         );
 
         let claw = plan_of("openclaw");
-        let ct = &claw.targets[1];
+        assert_eq!(claw.targets.len(), 1);
+        let ct = &claw.targets[0];
         assert_eq!(ct.path, "/home/test/.openclaw/openclaw.json");
         assert_eq!(ct.merge, Merge::Json(&["mcp", "servers"]));
         let doc: Value = serde_json::from_str(&ct.contents).unwrap_or_else(|e| panic!("{e}"));

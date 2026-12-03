@@ -10,11 +10,11 @@ listen_port = 8787
 
 ```bash
 superaligned init               # interactive setup -> ~/.superaligned/bfm.toml (--yes for defaults)
-superaligned serve              # run the engine
-superaligned doctor             # check config, storage, MCP registration
+superaligned serve              # run the local server
+superaligned doctor             # check local setup
 ```
 
-Every config file of a local install is TOML: `bfm.toml` (the install, default `./bfm.toml` or `~/.superaligned/bfm.toml`), and `~/.superaligned/harness.toml` (where agent hosts reach the daemon). Settings live in `bfm.toml` and the environment only.
+Every config file of a local install is TOML: `bfm.toml` (default `./bfm.toml` or `~/.superaligned/bfm.toml`, override with `--config <path>` on any command). The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` (fallback `BFM_URL`) and `SUPERALIGNED_TOKEN` (fallback `BFM_TOKEN`) from the environment. Settings live in `bfm.toml` and the environment only.
 
 ## Diagnostics (`superaligned doctor`)
 

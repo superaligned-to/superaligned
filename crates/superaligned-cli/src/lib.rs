@@ -5,6 +5,7 @@ pub mod args;
 pub mod commands;
 pub mod daemon;
 pub mod dispatch;
+pub mod graph_state;
 pub mod harness;
 pub mod http;
 pub mod install_paths;

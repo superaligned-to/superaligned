@@ -2,10 +2,13 @@ use std::io::Read as _;
 use std::time::Duration;
 
 use bfm_engine::server::mcp::tools::{find_tool, tools};
-use bfm_engine::service::config::{load_config_file, read_config_path};
+use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 use serde_json::{Map, Value, json};
 
-use crate::args::{last_of, parse_long};
+use crate::args::{has, last_of, parse_long};
+use crate::graph_state::{
+    DEFAULT_GRAPH, active_graph, clear_saved_graph_if_matches, parse_graph_name, write_saved_graph,
+};
 use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
 use crate::result::CommandResult;
@@ -13,12 +16,25 @@ use crate::sys::Sys;
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_URL: &str = "http://127.0.0.1:8787";
-const DEFAULT_GRAPH: &str = "default";
-const VALUED_RESERVED: [&str; 4] = ["--url", "--token", "--input", "--config"];
+const VALUED_RESERVED: [&str; 2] = ["--url", "--input"];
 const HELP: &str = "--help";
 const JSON_OUT: &str = "--json";
-const BARE_RESERVED: [&str; 2] = [HELP, JSON_OUT];
+const USE_FLAG: &str = "--use";
+const BARE_RESERVED: [&str; 1] = [HELP];
 const WIDTH: usize = 30;
+
+enum McpCallError {
+    NotFound(String),
+    Other(String),
+}
+
+impl McpCallError {
+    fn into_message(self) -> String {
+        match self {
+            Self::NotFound(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
 
 fn name_of(tool: &Value) -> &str {
     tool.get("name").and_then(Value::as_str).unwrap_or_default()
@@ -43,9 +59,10 @@ fn required(tool: &Value) -> Vec<&str> {
 }
 
 fn slots(tool: &Value) -> Vec<&str> {
+    let include_graph = matches!(name_of(tool), "graph_get" | "graph_delete");
     required(tool)
         .into_iter()
-        .filter(|k| *k != "graph")
+        .filter(|k| include_graph || *k != "graph")
         .collect()
 }
 
@@ -133,6 +150,7 @@ fn args_of(
     tool: &Value,
     pos: &[String],
     parsed: &[(String, String)],
+    sys: &Sys,
 ) -> Result<Map<String, Value>, String> {
     let ps = props(tool);
     let schema = |key: &str| ps.iter().find(|(k, _)| *k == key).map(|(_, s)| *s);
@@ -144,7 +162,9 @@ fn args_of(
         },
     };
     let slots = slots(tool);
-    let one_text = slots.len() == 1 && schema(slots[0]).is_some_and(|s| kind(s) == "string");
+    let one_text = slots.len() == 1
+        && slots[0] != "graph"
+        && schema(slots[0]).is_some_and(|s| kind(s) == "string");
     let joined = [pos.join(" ")];
     let pos = if one_text && pos.len() > 1 {
         &joined[..]
@@ -174,8 +194,16 @@ fn args_of(
             args.insert((*key).to_owned(), coerce(key, s, raw)?);
         }
     }
-    if required(tool).contains(&"graph") && !args.contains_key("graph") {
-        args.insert("graph".to_owned(), json!(DEFAULT_GRAPH));
+    if !args.contains_key("graph") {
+        if required(tool).contains(&"graph") {
+            let active = active_graph(sys)?;
+            args.insert("graph".to_owned(), json!(active));
+        } else if name_of(tool) == "recall_run" {
+            let active = active_graph(sys)?;
+            if active != DEFAULT_GRAPH {
+                args.insert("graph".to_owned(), json!(active));
+            }
+        }
     }
     if name_of(tool) == "recall_run" && !args.contains_key("withMemories") {
         args.insert("withMemories".to_owned(), Value::Bool(true));
@@ -201,7 +229,16 @@ fn row(left: &str, right: &str) -> String {
 }
 
 fn help(tool: &Value) -> Vec<String> {
-    let pos: String = slots(tool).iter().map(|s| format!(" <{s}>")).collect();
+    let pos: String = slots(tool)
+        .iter()
+        .map(|s| {
+            if *s == "graph" {
+                " [graph]".to_owned()
+            } else {
+                format!(" <{s}>")
+            }
+        })
+        .collect();
     let mut out = vec![
         format!("usage: superaligned {}{pos} [options]", command(tool)),
         String::new(),
@@ -216,30 +253,27 @@ fn help(tool: &Value) -> Vec<String> {
         };
         let mut right = text_at(schema, "description").to_owned();
         if key == "graph" {
-            right = format!("graph name (default: {DEFAULT_GRAPH})");
+            right = "graph name (default: active graph)".to_owned();
         } else if req.contains(&key) {
             right = format!("required. {right}").trim_end().to_owned();
         }
         out.push(row(&left, &right));
     }
     if name_of(tool) == "recall_run" {
-        out.push(row(
-            "--json",
-            "print the full JSON response instead of formatted memories",
-        ));
+        out.push(row("--json", "print the full JSON response"));
+    }
+    if name_of(tool) == "graph_create" {
+        out.push(row("--use", "set the new graph as the active graph"));
     }
     out.push(row(
         "--input <object|@file|->",
-        "every argument as one JSON object; flags override it",
+        "pass all arguments as one JSON object",
     ));
     out.push(row(
         "--url <base>",
-        "server address (default: BFM_URL, ~/.superaligned/harness.toml, bfm.toml, then http://127.0.0.1:8787)",
+        "server base URL (default: SUPERALIGNED_URL, bfm.toml, or http://127.0.0.1:8787)",
     ));
-    out.push(row(
-        "--token <token>",
-        "bearer token (default: BFM_TOKEN, ~/.superaligned/harness.toml)",
-    ));
+    out.push(row("--config <path>", "config file path"));
     out.push(String::new());
     out.push(
         "array and object values take JSON, @file, or - for stdin; an array also takes a,b,c"
@@ -248,12 +282,36 @@ fn help(tool: &Value) -> Vec<String> {
     out
 }
 
+fn graph_use_help() -> Vec<String> {
+    vec![
+        "usage: superaligned graph use [name] [options]".to_owned(),
+        String::new(),
+        "Set the active graph, or print it when no name is given.".to_owned(),
+        String::new(),
+        row(
+            "--url <base>",
+            "server base URL (default: SUPERALIGNED_URL, bfm.toml, or http://127.0.0.1:8787)",
+        ),
+        row("--config <path>", "config file path"),
+    ]
+}
+
+fn graph_current_help() -> Vec<String> {
+    vec![
+        "usage: superaligned graph current".to_owned(),
+        String::new(),
+        "Print the active graph name.".to_owned(),
+    ]
+}
+
 fn graph_help() -> Vec<String> {
     let mut out = vec![
         "usage: superaligned graph <action> [arguments] [options]".to_owned(),
         String::new(),
-        "Each command calls one graph tool on the running server and prints its JSON result. `superaligned graph <action> --help` lists its arguments.".to_owned(),
+        "Run `superaligned graph <action> --help` for action options.".to_owned(),
         String::new(),
+        row("graph use [name]", "Set or show the active graph"),
+        row("graph current", "Print the active graph name"),
     ];
     for t in tools() {
         let cmd = command(t);
@@ -311,34 +369,55 @@ fn format_recall(body: &str) -> String {
     out
 }
 
-fn base_of(flags: &[String], given: Option<&str>, sys: &Sys) -> String {
-    let url = given
-        .map(str::to_owned)
-        .or_else(|| read_settings(&sys.env, &sys.home).url)
-        .or_else(|| {
-            let path = read_config_path(flags, &sys.cwd, &sys.home).ok()?;
-            let cfg = load_config_file(&path, &sys.env, false).ok()?;
-            let host = match cfg.listen_address.as_str() {
-                "0.0.0.0" | "::" | "" => "127.0.0.1",
-                other => other,
-            };
-            Some(format!("http://{host}:{}", cfg.listen_port))
-        })
-        .unwrap_or_else(|| DEFAULT_URL.to_owned());
-    url.trim_end_matches('/').to_owned()
+fn config_base_url(cfg: &Config) -> String {
+    let host = match cfg.listen_address.as_str() {
+        "0.0.0.0" | "::" | "" => "127.0.0.1",
+        other => other,
+    };
+    let bracketed = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    format!("http://{bracketed}:{}", cfg.listen_port)
 }
 
-async fn call(
+fn base_of(
+    explicit_config: Option<&str>,
+    given: Option<&str>,
+    sys: &Sys,
+) -> Result<String, String> {
+    if let Some(u) = given {
+        return Ok(u.trim_end_matches('/').to_owned());
+    }
+    if let Some(u) = read_settings(&sys.env).url {
+        return Ok(u.trim_end_matches('/').to_owned());
+    }
+    if let Some(path) = explicit_config {
+        let cfg = load_config_file(path, &sys.env, false).map_err(|e| e.text().to_owned())?;
+        return Ok(config_base_url(&cfg));
+    }
+    let from_cfg = read_config_path(&[], &sys.cwd, &sys.home)
+        .ok()
+        .and_then(|path| load_config_file(&path, &sys.env, false).ok())
+        .map(|cfg| config_base_url(&cfg));
+    Ok(from_cfg.unwrap_or_else(|| DEFAULT_URL.to_owned()))
+}
+
+fn pretty_body(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| body.to_owned())
+}
+
+async fn call_mcp_raw(
     base: &str,
     token: Option<&str>,
     name: &str,
     args: Map<String, Value>,
-    pretty_json: bool,
-) -> CommandResult {
-    let http = match client() {
-        Ok(c) => c,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
+) -> Result<String, McpCallError> {
+    let http = client().map_err(McpCallError::Other)?;
     let rpc = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -353,48 +432,166 @@ async fn call(
     if let Some(t) = token {
         req = req.bearer_auth(t);
     }
-    let res = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return CommandResult::fail(vec![format!(
-                "{base}: {}; is `superaligned serve` running there?",
-                failure_text(&e)
-            )]);
-        }
-    };
+    let res = req.send().await.map_err(|e| {
+        McpCallError::Other(format!(
+            "{base}: {}; is `superaligned serve` running there?",
+            failure_text(&e)
+        ))
+    })?;
     let status = res.status().as_u16();
     let text = res.text().await.unwrap_or_default();
     let doc = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     if let Some(msg) = doc.pointer("/error/message").and_then(Value::as_str) {
-        return CommandResult::fail(vec![msg.to_owned()]);
+        let is_not_found = status == 404
+            || doc.pointer("/error/data/code").and_then(Value::as_str) == Some("not_found")
+            || msg.to_ascii_lowercase().contains("does not exist")
+            || msg.to_ascii_lowercase().contains("not found");
+        return if is_not_found {
+            Err(McpCallError::NotFound(msg.to_owned()))
+        } else {
+            Err(McpCallError::Other(msg.to_owned()))
+        };
     }
     let Some(body) = doc
         .pointer("/result/content/0/text")
         .and_then(Value::as_str)
     else {
-        return CommandResult::fail(vec![format!("HTTP {status}: {text}")]);
-    };
-    let pretty = || {
-        serde_json::from_str::<Value>(body)
-            .ok()
-            .and_then(|v| serde_json::to_string_pretty(&v).ok())
-            .unwrap_or_else(|| body.to_owned())
+        return Err(McpCallError::Other(format!("HTTP {status}: {text}")));
     };
     if doc.pointer("/result/isError") == Some(&Value::Bool(true)) {
-        return CommandResult::fail(vec![pretty()]);
+        return Err(McpCallError::Other(pretty_body(body)));
     }
-    let shown = if pretty_json {
-        pretty()
-    } else {
-        format_recall(body)
-    };
-    CommandResult::ok(vec![shown])
+    Ok(body.to_owned())
 }
 
-async fn run_tool(tool: &Value, pos: &[String], flags: &[String], sys: &Sys) -> CommandResult {
+async fn call(
+    base: &str,
+    token: Option<&str>,
+    name: &str,
+    args: Map<String, Value>,
+    pretty_json: bool,
+) -> CommandResult {
+    match call_mcp_raw(base, token, name, args).await {
+        Ok(body) => {
+            let shown = if pretty_json {
+                pretty_body(&body)
+            } else {
+                format_recall(&body)
+            };
+            CommandResult::ok(vec![shown])
+        }
+        Err(err) => CommandResult::fail(vec![err.into_message()]),
+    }
+}
+
+fn run_graph_current(rest: &[String], sys: &Sys) -> CommandResult {
+    if has(rest, "--help") || has(rest, "-h") {
+        return CommandResult::ok(graph_current_help());
+    }
+    if let Err(e) = parse_long(rest, &[], &[]) {
+        return CommandResult::fail(vec![e, "see superaligned graph current --help".to_owned()]);
+    }
+    match active_graph(sys) {
+        Ok(name) => CommandResult::ok(vec![name]),
+        Err(e) => CommandResult::fail(vec![e]),
+    }
+}
+
+fn parse_graph_use(rest: &[String]) -> Result<(Option<String>, Option<String>), String> {
+    let mut name: Option<String> = None;
+    let mut url: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let tok = rest[i].as_str();
+        i += 1;
+        if tok == "--url" {
+            match rest.get(i) {
+                Some(v) if !v.is_empty() && !v.starts_with("--") => {
+                    url = Some(v.clone());
+                    i += 1;
+                }
+                _ => return Err("--url requires a value".to_owned()),
+            }
+            continue;
+        }
+        if let Some(v) = tok.strip_prefix("--url=") {
+            if v.is_empty() {
+                return Err("--url requires a value".to_owned());
+            }
+            url = Some(v.to_owned());
+            continue;
+        }
+        if tok.starts_with("--") {
+            let flag_name = tok.split('=').next().unwrap_or(tok);
+            return Err(format!("unknown flag: {flag_name}"));
+        }
+        if name.is_some() {
+            return Err("superaligned graph use takes at most <name>".to_owned());
+        }
+        name = Some(tok.to_owned());
+    }
+    Ok((name, url))
+}
+
+async fn run_graph_use(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    if has(rest, "--help") || has(rest, "-h") {
+        return CommandResult::ok(graph_use_help());
+    }
+    let (target, url) = match parse_graph_use(rest) {
+        Ok(v) => v,
+        Err(e) => {
+            return CommandResult::fail(vec![e, "see superaligned graph use --help".to_owned()]);
+        }
+    };
+    let Some(name) = target else {
+        return match active_graph(sys) {
+            Ok(active) => CommandResult::ok(vec![active]),
+            Err(e) => CommandResult::fail(vec![e]),
+        };
+    };
+    let parsed = match parse_graph_name(&name) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, url.as_deref(), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = read_settings(&sys.env).token;
+    let mut args = Map::new();
+    args.insert("graph".to_owned(), json!(parsed.as_str()));
+    match call_mcp_raw(&base, token.as_deref(), "graph_get", args).await {
+        Ok(_) => {
+            if let Err(e) = write_saved_graph(&sys.home, parsed.as_str()) {
+                return CommandResult::fail(vec![e]);
+            }
+            CommandResult::ok(vec![format!("using graph {}", parsed.as_str())])
+        }
+        Err(McpCallError::NotFound(_)) => CommandResult::fail(vec![format!(
+            "graph '{}' does not exist; run: superaligned graph create {}",
+            parsed.as_str(),
+            parsed.as_str()
+        )]),
+        Err(McpCallError::Other(msg)) => CommandResult::fail(vec![msg]),
+    }
+}
+
+async fn run_tool(
+    tool: &Value,
+    pos: &[String],
+    flags: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
     let ps = props(tool);
     let mut valued = VALUED_RESERVED.map(str::to_owned).to_vec();
     let mut bare = BARE_RESERVED.map(str::to_owned).to_vec();
+    if name_of(tool) == "recall_run" {
+        bare.push(JSON_OUT.to_owned());
+    }
+    if name_of(tool) == "graph_create" {
+        bare.push(USE_FLAG.to_owned());
+    }
     for (key, schema) in &ps {
         if kind(schema) == "boolean" {
             bare.push(flag(key));
@@ -409,23 +606,48 @@ async fn run_tool(tool: &Value, pos: &[String], flags: &[String], sys: &Sys) -> 
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    if parsed.iter().any(|(k, _)| k == HELP) || pos == ["-h"] {
+    if parsed.iter().any(|(k, _)| k == HELP) || pos.iter().any(|p| p == "-h") {
         return CommandResult::ok(help(tool));
     }
-    let args = match args_of(tool, pos, &parsed) {
+    let args = match args_of(tool, pos, &parsed, sys) {
         Ok(a) => a,
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let want_json = parsed.iter().any(|(k, _)| k == JSON_OUT);
+    let use_after = parsed.iter().any(|(k, _)| k == USE_FLAG);
     let pretty_json = name_of(tool) != "recall_run" || want_json;
-    let base = base_of(flags, last_of(&parsed, "--url"), sys);
-    let token = last_of(&parsed, "--token")
-        .map(str::to_owned)
-        .or_else(|| read_settings(&sys.env, &sys.home).token);
-    call(&base, token.as_deref(), name_of(tool), args, pretty_json).await
+    let base = match base_of(explicit_config, last_of(&parsed, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = read_settings(&sys.env).token;
+    let created_name = (name_of(tool) == "graph_create" && use_after)
+        .then(|| args.get("name").and_then(Value::as_str).map(str::to_owned))
+        .flatten();
+    let deleted_name = (name_of(tool) == "graph_delete")
+        .then(|| args.get("graph").and_then(Value::as_str).map(str::to_owned))
+        .flatten();
+    let res = call(&base, token.as_deref(), name_of(tool), args, pretty_json).await;
+    if res.exit_code == 0 {
+        if let Some(name) = created_name
+            && let Err(e) = write_saved_graph(&sys.home, &name)
+        {
+            return CommandResult::fail(vec![e]);
+        }
+        if let Some(name) = deleted_name
+            && let Err(e) = clear_saved_graph_if_matches(&sys.home, &name)
+        {
+            return CommandResult::fail(vec![e]);
+        }
+    }
+    res
 }
 
-pub async fn run(argv: &[String], sys: &Sys) -> Option<CommandResult> {
+pub async fn run(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Option<CommandResult> {
     if argv.first().map(String::as_str) == Some("graph") {
         match argv.get(1).map(String::as_str) {
             None => {
@@ -436,12 +658,31 @@ pub async fn run(argv: &[String], sys: &Sys) -> Option<CommandResult> {
                 });
             }
             Some("--help" | "-h") => return Some(CommandResult::ok(graph_help())),
+            Some("use") => return Some(run_graph_use(&argv[2..], explicit_config, sys).await),
+            Some("current") => return Some(run_graph_current(&argv[2..], sys)),
             _ => {}
         }
     }
     let words = argv.iter().take_while(|a| !a.starts_with("--")).count();
-    let (tool, used) = resolve(&argv[..words])?;
-    Some(run_tool(tool, &argv[used..words], &argv[words..], sys).await)
+    let Some((tool, used)) = resolve(&argv[..words]) else {
+        if argv.first().map(String::as_str) == Some("graph") {
+            let bad = argv.get(1).map_or("", String::as_str);
+            let mut err = vec![format!("unknown graph command: {bad}")];
+            err.extend(graph_help());
+            return Some(CommandResult::fail(err));
+        }
+        return None;
+    };
+    Some(
+        run_tool(
+            tool,
+            &argv[used..words],
+            &argv[words..],
+            explicit_config,
+            sys,
+        )
+        .await,
+    )
 }
 
 #[cfg(test)]
@@ -450,23 +691,48 @@ mod tests {
 
     use super::*;
     use crate::args::strs;
+    use crate::graph_state::{graph_file_path, read_saved_graph};
 
     fn tool(name: &str) -> &'static Value {
         find_tool(name).unwrap_or_else(|| panic!("no tool {name}"))
     }
 
     fn build(name: &str, pos: &[&str], flags: &[(&str, &str)]) -> Result<Value, String> {
+        build_with(name, pos, flags, &sys())
+    }
+
+    fn build_with(
+        name: &str,
+        pos: &[&str],
+        flags: &[(&str, &str)],
+        s: &Sys,
+    ) -> Result<Value, String> {
         let parsed: Vec<(String, String)> = flags
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        args_of(tool(name), &strs(pos), &parsed).map(Value::Object)
+        args_of(tool(name), &strs(pos), &parsed, s).map(Value::Object)
     }
 
     fn sys() -> Sys {
         Sys {
             home: "/nonexistent-home".to_owned(),
             cwd: "/nonexistent-cwd".to_owned(),
+            env: Env::new(),
+        }
+    }
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-tool-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            home: h.clone(),
+            cwd: h,
             env: Env::new(),
         }
     }
@@ -499,6 +765,12 @@ mod tests {
             );
             let mut seen = VALUED_RESERVED.map(str::to_owned).to_vec();
             seen.extend(BARE_RESERVED.map(str::to_owned));
+            if name_of(t) == "recall_run" {
+                seen.push(JSON_OUT.to_owned());
+            }
+            if name_of(t) == "graph_create" {
+                seen.push(USE_FLAG.to_owned());
+            }
             for (key, _) in props(t) {
                 let f = flag(key);
                 assert!(!seen.contains(&f), "{}: {f}", name_of(t));
@@ -583,6 +855,46 @@ mod tests {
             ),
             Ok(json!({"type": "project", "limit": 9, "graph": "default"}))
         );
+        assert_eq!(
+            build("graph_delete", &["ops"], &[]),
+            Ok(json!({"graph": "ops"}))
+        );
+        assert_eq!(
+            build("graph_get", &["ops"], &[]),
+            Ok(json!({"graph": "ops"}))
+        );
+    }
+
+    #[test]
+    fn active_graph_is_injected_for_recall_and_graph_commands_and_overridden_by_flag() {
+        let mut s = temp_sys("active-args");
+        write_saved_graph(&s.home, "ops").unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            build_with("recall_run", &["ship"], &[], &s),
+            Ok(json!({"prompt": "ship", "graph": "ops", "withMemories": true}))
+        );
+        assert_eq!(
+            build_with("graph_query", &[], &[], &s),
+            Ok(json!({"graph": "ops"}))
+        );
+
+        s.env
+            .insert("SUPERALIGNED_GRAPH".to_owned(), "eng".to_owned());
+        assert_eq!(
+            build_with("recall_run", &["ship"], &[], &s),
+            Ok(json!({"prompt": "ship", "graph": "eng", "withMemories": true}))
+        );
+        assert_eq!(
+            build_with("graph_nodes_list", &[], &[], &s),
+            Ok(json!({"graph": "eng"}))
+        );
+        assert_eq!(
+            build_with("recall_run", &["ship"], &[("--graph", "default")], &s),
+            Ok(json!({"prompt": "ship", "graph": "default", "withMemories": true}))
+        );
+
+        let _ = std::fs::remove_dir_all(&s.home);
     }
 
     #[test]
@@ -612,7 +924,18 @@ mod tests {
         assert!(text.contains("--json"), "{text}");
         assert!(text.contains("--input <object|@file|->"), "{text}");
         assert!(text.contains("--limit <integer>"), "{text}");
+        assert!(!text.contains("--token"), "{text}");
+        assert!(!text.contains("harness.toml"), "{text}");
+        assert!(!text.contains("BFM_URL"), "{text}");
+        assert!(!text.contains("BFM_TOKEN"), "{text}");
+
+        let create_help = help(tool("graph_create")).join("\n");
+        assert!(create_help.contains("--use"), "{create_help}");
+        assert!(!create_help.contains("--json"), "{create_help}");
+
         let listed = graph_help().join("\n");
+        assert!(listed.contains("  graph use [name]"), "{listed}");
+        assert!(listed.contains("  graph current"), "{listed}");
         for t in tools() {
             let cmd = command(t);
             if cmd.starts_with("graph ") {
@@ -699,15 +1022,13 @@ mod tests {
             )
         })
         .await;
-        let argv = strs(&[
-            "recall",
-            "which datastore",
-            "--url",
-            &stub.url,
-            "--token",
-            "t0k",
-        ]);
-        let r = run(&argv, &sys()).await.unwrap_or_else(|| panic!("a tool"));
+        let mut s = sys();
+        s.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "t0k".to_owned());
+        let argv = strs(&["recall", "which datastore", "--url", &stub.url]);
+        let r = run(&argv, None, &s)
+            .await
+            .unwrap_or_else(|| panic!("a tool"));
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         assert_eq!(r.out, ["## Relevant memories\n\n- Postgres"]);
         let req = stub.requests().join("\n");
@@ -730,34 +1051,201 @@ mod tests {
             }))
         );
 
-        let argv_json = strs(&[
-            "recall",
-            "which datastore",
-            "--json",
-            "--url",
-            &stub.url,
-            "--token",
-            "t0k",
-        ]);
-        let rj = run(&argv_json, &sys())
+        let argv_json = strs(&["recall", "which datastore", "--json", "--url", &stub.url]);
+        let rj = run(&argv_json, None, &s)
             .await
             .unwrap_or_else(|| panic!("a tool"));
         assert_eq!(rj.exit_code, 0, "{:?}", rj.err);
         let parsed: Value = serde_json::from_str(&rj.out[0]).unwrap_or(Value::Null);
         assert_eq!(parsed["memories"][0]["content"], "Postgres");
 
+        let bad_token = run(
+            &strs(&["recall", "hi", "--token", "secret", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("a tool"));
+        assert_eq!(bad_token.exit_code, 1);
+        assert!(bad_token.err[0].contains("unknown flag: --token"));
+
+        let bad_json = run(
+            &strs(&["graph", "list", "--json", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("a tool"));
+        assert_eq!(bad_json.exit_code, 1);
+        assert!(bad_json.err[0].contains("unknown flag: --json"));
+
         let argv = strs(&["graph", "delete", "--graph", "ops", "--url", &stub.url]);
-        let r = run(&argv, &sys()).await.unwrap_or_else(|| panic!("a tool"));
+        let r = run(&argv, None, &s)
+            .await
+            .unwrap_or_else(|| panic!("a tool"));
         assert_eq!(r.exit_code, 1);
         assert_eq!(r.err, ["forbidden: graph_delete needs admin"]);
 
-        assert!(run(&strs(&["serve"]), &sys()).await.is_none());
-        assert!(run(&strs(&["tools"]), &sys()).await.is_none());
-        let ghelp = run(&strs(&["graph", "--help"]), &sys()).await;
+        assert!(run(&strs(&["serve"]), None, &s).await.is_none());
+        assert!(run(&strs(&["tools"]), None, &s).await.is_none());
+        let ghelp = run(&strs(&["graph", "--help"]), None, &s).await;
         assert!(ghelp.is_some_and(|h| h.exit_code == 0 && h.out[0].contains("superaligned graph")));
-        let gbare = run(&strs(&["graph"]), &sys()).await;
+        let gbare = run(&strs(&["graph"]), None, &s).await;
         assert!(gbare.is_some_and(|h| h.exit_code == 1 && h.out[0].contains("superaligned graph")));
-        let helped = run(&strs(&["recall", "--help"]), &sys()).await;
+        let helped = run(&strs(&["recall", "--help"]), None, &s).await;
         assert!(helped.is_some_and(|h| h.exit_code == 0 && stub.requests().len() == 3));
+    }
+
+    #[tokio::test]
+    async fn graph_use_current_create_use_and_delete_manage_active_graph() {
+        let stub = super::super::test_http::serve(|req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let doc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let tool = doc
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let args = doc
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if tool == "graph_get" {
+                let g = args["graph"].as_str().unwrap_or_default();
+                if g == "missing" {
+                    return (
+                        200,
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "error": {
+                                "code": -32000,
+                                "message": "graph missing does not exist",
+                                "data": {"code": "not_found"}
+                            }
+                        })
+                        .to_string(),
+                    );
+                }
+                let payload = json!({"name": g, "revision": 0}).to_string();
+                return (
+                    200,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "result": {"content": [{"type": "text", "text": payload}], "isError": false}
+                    })
+                    .to_string(),
+                );
+            }
+            let payload = json!({"ok": true, "tool": tool, "args": args}).to_string();
+            (
+                200,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {"content": [{"type": "text", "text": payload}], "isError": false}
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let mut s = temp_sys("multigraph");
+
+        let cur0 = run(&strs(&["graph", "current"]), None, &s)
+            .await
+            .unwrap_or_else(|| panic!("graph current"));
+        assert_eq!(cur0.exit_code, 0);
+        assert_eq!(cur0.out, ["default"]);
+
+        let use_empty = run(&strs(&["graph", "use"]), None, &s)
+            .await
+            .unwrap_or_else(|| panic!("graph use"));
+        assert_eq!(use_empty.exit_code, 0);
+        assert_eq!(use_empty.out, ["default"]);
+
+        let bad_name = run(
+            &strs(&["graph", "use", "BAD-NAME", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph use bad"));
+        assert_eq!(bad_name.exit_code, 1);
+        assert!(bad_name.err[0].contains("invalid graph name"));
+
+        let missing = run(
+            &strs(&["graph", "use", "missing", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph use missing"));
+        assert_eq!(missing.exit_code, 1);
+        assert_eq!(
+            missing.err,
+            ["graph 'missing' does not exist; run: superaligned graph create missing"]
+        );
+        assert_eq!(read_saved_graph(&s.home), None);
+
+        let used = run(
+            &strs(&["graph", "use", "ops", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph use ops"));
+        assert_eq!(used.exit_code, 0, "{:?}", used.err);
+        assert_eq!(used.out, ["using graph ops"]);
+        assert_eq!(read_saved_graph(&s.home).as_deref(), Some("ops"));
+
+        let cur1 = run(&strs(&["graph", "current"]), None, &s)
+            .await
+            .unwrap_or_else(|| panic!("graph current"));
+        assert_eq!(cur1.out, ["ops"]);
+
+        s.env
+            .insert("SUPERALIGNED_GRAPH".to_owned(), "env_graph".to_owned());
+        let cur_env = run(&strs(&["graph", "current"]), None, &s)
+            .await
+            .unwrap_or_else(|| panic!("graph current env"));
+        assert_eq!(cur_env.out, ["env_graph"]);
+        s.env.remove("SUPERALIGNED_GRAPH");
+
+        let created = run(
+            &strs(&["graph", "create", "eng", "--use", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph create --use"));
+        assert_eq!(created.exit_code, 0, "{:?}", created.err);
+        assert_eq!(read_saved_graph(&s.home).as_deref(), Some("eng"));
+
+        let del_other = run(
+            &strs(&["graph", "delete", "ops", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph delete ops"));
+        assert_eq!(del_other.exit_code, 0, "{:?}", del_other.err);
+        assert_eq!(read_saved_graph(&s.home).as_deref(), Some("eng"));
+
+        let del_active = run(
+            &strs(&["graph", "delete", "eng", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await
+        .unwrap_or_else(|| panic!("graph delete eng"));
+        assert_eq!(del_active.exit_code, 0, "{:?}", del_active.err);
+        assert!(!std::path::Path::new(&graph_file_path(&s.home)).exists());
+        let cur_after = run(&strs(&["graph", "current"]), None, &s)
+            .await
+            .unwrap_or_else(|| panic!("graph current after"));
+        assert_eq!(cur_after.out, ["default"]);
+
+        let _ = std::fs::remove_dir_all(&s.home);
     }
 }

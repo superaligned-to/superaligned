@@ -54,7 +54,7 @@ impl TempHome {
         }
     }
 
-    fn run(&self, bin: &str, args: &[&str]) -> Output {
+    fn run_with_env(&self, bin: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
         self.prepare();
         let mut cmd = Command::new(bin);
         cmd.args(args)
@@ -63,13 +63,22 @@ impl TempHome {
             .env("CODEX_HOME", self.codex_home())
             .env("XDG_CONFIG_HOME", self.xdg_config_home())
             .env("APPDATA", self.appdata())
+            .env("SUPERALIGNED_NO_PROMPT", "1")
             .env("BFM_NO_PROMPT", "1")
+            .env_remove("SUPERALIGNED_URL")
+            .env_remove("SUPERALIGNED_TOKEN")
+            .env_remove("SUPERALIGNED_GRAPH")
             .env_remove("BFM_URL")
-            .env_remove("BFM_TOKEN")
-            .env_remove("BFM_CONFIG")
-            .env_remove("BFM_HARNESS_CONFIG");
+            .env_remove("BFM_TOKEN");
+        for (k, v) in extra {
+            cmd.env(k, v);
+        }
         cmd.output()
             .unwrap_or_else(|e| panic!("spawn {bin} {args:?}: {e}"))
+    }
+
+    fn run(&self, bin: &str, args: &[&str]) -> Output {
+        self.run_with_env(bin, args, &[])
     }
 
     fn env_map(&self) -> bfm_engine::core::compat::Env {
@@ -125,6 +134,8 @@ fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
             help_text.contains("usage: superaligned <command> [options]"),
             "{help_text}"
         );
+        assert!(help_text.contains("set up local storage and config"));
+        assert!(!help_text.contains("PG18"));
     }
 }
 
@@ -197,11 +208,16 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
 
     assert_eq!(HARNESS_IDS.len(), 8);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
-        let mut args = vec!["install", h, "--url", "http://127.0.0.1:8787"];
-        if idx == 0 {
-            args.extend(["--token", token]);
-        }
-        let out = t.run(sa, &args);
+        let extra = if idx == 0 {
+            vec![("SUPERALIGNED_TOKEN", token)]
+        } else {
+            Vec::new()
+        };
+        let out = t.run_with_env(
+            sa,
+            &["install", h, "--url", "http://127.0.0.1:8787"],
+            &extra,
+        );
         assert!(out.status.success(), "{h}: {}", stderr_str(&out));
         assert!(!stdout_str(&out).contains(token));
         assert!(!stderr_str(&out).contains(token));
@@ -209,22 +225,15 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         let path = t.config_path(h);
         let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_single_superaligned_entry(h, &raw);
+        if idx == 0 {
+            assert!(raw.contains(&format!("Bearer {token}")), "{raw}");
+        }
     }
 
-    let settings_path = t.home().join(".superaligned").join("harness.toml");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&settings_path)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
-    let settings_before = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
-    assert!(settings_before.contains("http://127.0.0.1:8787"));
-    assert!(settings_before.contains(token));
+    assert!(
+        !t.home().join(".superaligned").join("harness.toml").exists(),
+        "harness.toml must not be created"
+    );
 
     for &h in &HARNESS_IDS {
         let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
@@ -236,11 +245,6 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_single_superaligned_entry(h, &raw);
     }
-    let settings_after = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        settings_after.contains(token),
-        "reinstall dropped token: {settings_after}"
-    );
 
     for bin in [sa, bfm] {
         let doc = t.run(bin, &["doctor"]);
@@ -254,11 +258,20 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         }
     }
 
-    for (idx, &h) in HARNESS_IDS.iter().enumerate() {
-        let bin = if idx % 2 == 0 { sa } else { bfm };
-        let off = t.run(bin, &["uninstall", h]);
-        assert!(off.status.success(), "{h}: {}", stderr_str(&off));
+    let dry_all = t.run(sa, &["disconnect", "--all", "--dry-run"]);
+    assert!(dry_all.status.success(), "{}", stderr_str(&dry_all));
+    for &h in &HARNESS_IDS {
+        assert!(
+            stdout_str(&dry_all).contains(&format!("would disconnect {h}")),
+            "{h}: {}",
+            stdout_str(&dry_all)
+        );
     }
+
+    let off_one = t.run(bfm, &["uninstall", "claude-code"]);
+    assert!(off_one.status.success(), "{}", stderr_str(&off_one));
+    let off_all = t.run(sa, &["disconnect", "--all"]);
+    assert!(off_all.status.success(), "{}", stderr_str(&off_all));
 
     let doc_after = t.run(sa, &["doctor"]);
     assert!(!doc_after.status.success());
@@ -267,6 +280,67 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         "{}",
         stderr_str(&doc_after)
     );
+}
+
+#[test]
+fn removed_flags_are_rejected_and_unified_config_and_graph_current_work() {
+    let t = TempHome::new("flags");
+    let sa = env!("CARGO_BIN_EXE_superaligned");
+
+    for bad in [
+        &[
+            "connect",
+            "cursor",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--token",
+            "x",
+        ][..],
+        &[
+            "connect",
+            "cursor",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--settings-file",
+            "/tmp/h.toml",
+        ],
+        &["init", "--path", "/tmp/x.toml"],
+        &["serve", "--bogus"],
+        &["doctor", "--bogus"],
+        &["graph", "list", "--json"],
+        &["recall", "hello", "--token", "x"],
+    ] {
+        let out = t.run(sa, bad);
+        assert!(!out.status.success(), "{bad:?} should fail");
+        assert!(
+            stderr_str(&out).contains("unknown flag:"),
+            "{bad:?}: {}",
+            stderr_str(&out)
+        );
+    }
+
+    let cfg = t.root.join("custom.toml");
+    let cfg_s = cfg.to_string_lossy().into_owned();
+    let init = t.run(
+        sa,
+        &[
+            "--config",
+            &cfg_s,
+            "init",
+            "--database-url",
+            "postgres://u@127.0.0.1:5432/bfm",
+        ],
+    );
+    assert!(init.status.success(), "{}", stderr_str(&init));
+    assert!(cfg.exists());
+
+    let cur_default = t.run(sa, &["graph", "current"]);
+    assert!(cur_default.status.success(), "{}", stderr_str(&cur_default));
+    assert_eq!(stdout_str(&cur_default), "default\n");
+
+    let cur_env = t.run_with_env(sa, &["graph", "current"], &[("SUPERALIGNED_GRAPH", "ops")]);
+    assert!(cur_env.status.success(), "{}", stderr_str(&cur_env));
+    assert_eq!(stdout_str(&cur_env), "ops\n");
 }
 
 #[test]

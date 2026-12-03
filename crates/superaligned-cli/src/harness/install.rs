@@ -9,7 +9,6 @@ use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
     mcp_config_path_in, mcp_key, path_dirname, plan_for_env,
 };
-use super::settings::parse_settings_with;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyResult {
@@ -387,43 +386,6 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
     Ok(doc.to_string())
 }
 
-fn merge_settings_toml(path: &str, incoming: &str) -> Result<String, InstallError> {
-    let raw = match fs::read_to_string(path) {
-        Ok(raw) => Some(raw),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return fail(format!("{path} exists but cannot be read ({e})")),
-    };
-    let mut doc: toml_edit::DocumentMut = match raw.as_deref() {
-        None => toml_edit::DocumentMut::new(),
-        Some(r) if r.trim().is_empty() => toml_edit::DocumentMut::new(),
-        Some(r) if r.trim_start().starts_with('{') => {
-            let legacy = parse_settings_with(&Env::new(), Some(r));
-            let mut fresh = toml_edit::DocumentMut::new();
-            if let Some(tok) = legacy.token {
-                fresh["token"] = toml_edit::value(tok);
-            }
-            fresh
-        }
-        Some(r) => r.parse().map_err(|e: toml_edit::TomlError| {
-            InstallError(format!(
-                "{path} exists but is not valid TOML ({e}). Fix or move it before installing."
-            ))
-        })?,
-    };
-    let inc: toml_edit::DocumentMut = incoming
-        .parse()
-        .map_err(|e: toml_edit::TomlError| InstallError(e.to_string()))?;
-    for key in ["version", "url"] {
-        if let Some(item) = inc.get(key) {
-            doc[key] = item.clone();
-        }
-    }
-    if let Some(tok) = inc.get("token") {
-        doc["token"] = tok.clone();
-    }
-    Ok(doc.to_string())
-}
-
 fn io_err(target: &str, e: std::io::Error) -> InstallError {
     InstallError(format!("{target}: {e}"))
 }
@@ -462,11 +424,6 @@ fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallErro
     let existed = fs::symlink_metadata(&t.path).is_ok();
     let created = !existed;
     let key = match t.merge {
-        Merge::Settings => {
-            let out = merge_settings_toml(&t.path, &t.contents)?;
-            write_atomic(&t.path, &out, t.mode)?;
-            return Ok((created, None));
-        }
         Merge::Toml(key) => {
             let out = merge_toml_mcp(&t.path, &t.contents, key)?;
             write_atomic(&t.path, &out, t.mode)?;
@@ -845,9 +802,7 @@ mod tests {
                 harness: "plasma".to_owned(),
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
-                existing_token: None,
                 home: h.s(),
-                settings_file: None,
             },
             &env,
         )
@@ -880,30 +835,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_settings_toml_preserves_existing_token_and_timeout_when_omitted() {
-        let h = Home::new();
-        let p = format!("{}/harness.toml", h.s());
-        let first = "version = 2\nurl = \"http://127.0.0.1:8787\"\ntoken = \"mn_keep\"\ntimeout_ms = 12000\n";
-        let _ = fs::write(&p, first);
-        let merged = merge_settings_toml(&p, "version = 2\nurl = \"http://127.0.0.1:8788\"\n")
-            .unwrap_or_else(|e| panic!("{e}"));
-        let doc = bfm_engine::core::toml_json::parse(&merged).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(doc["url"], "http://127.0.0.1:8788");
-        assert_eq!(doc["token"], "mn_keep");
-        assert_eq!(doc["timeout_ms"], 12000);
-
-        let _ = fs::write(&p, &merged);
-        let updated = merge_settings_toml(
-            &p,
-            "version = 2\nurl = \"http://127.0.0.1:8788\"\ntoken = \"mn_new\"\n",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        let doc = bfm_engine::core::toml_json::parse(&updated).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(doc["token"], "mn_new");
-        assert_eq!(doc["timeout_ms"], 12000);
-    }
-
-    #[test]
     fn connect_and_disconnect_preserve_unrelated_keys_and_prune_empty_parents() {
         let h = Home::new();
         let env = Env::default();
@@ -921,18 +852,16 @@ mod tests {
                     harness: harness.to_owned(),
                     url: "http://127.0.0.1:8787".to_owned(),
                     token: Some("tok_1".to_owned()),
-                    existing_token: None,
                     home: h.s(),
-                    settings_file: None,
                 },
                 &env,
             )
             .unwrap_or_else(|e| panic!("{harness}: {e}"));
-            assert!(res.written.iter().any(|p| p.ends_with("harness.toml")));
-            #[cfg(unix)]
-            assert_eq!(
-                crate::platform::mode(Path::new(&format!("{}/.superaligned/harness.toml", h.s()))),
-                Some(0o600)
+            assert_eq!(res.written.len(), 1, "{harness}: {:?}", res.written);
+            assert!(!res.written.iter().any(|p| p.ends_with("harness.toml")));
+            assert!(
+                !Path::new(&format!("{}/.superaligned/harness.toml", h.s())).exists(),
+                "harness.toml must not be created"
             );
         }
 
@@ -991,9 +920,7 @@ mod tests {
                 harness: "codex".to_owned(),
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
-                existing_token: None,
                 home: h.s(),
-                settings_file: None,
             },
             &env,
         )

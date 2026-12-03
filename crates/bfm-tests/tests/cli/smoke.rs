@@ -124,9 +124,7 @@ async fn the_command_table_returns_expected_exit_codes() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
-    use std::os::unix::fs::PermissionsExt as _;
-
+async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
     let ws = workspace();
     let url = mode_server("none").await;
     let cwd = temp_dir("cli-install-cwd-");
@@ -140,12 +138,11 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     let _ = std::fs::create_dir_all(openclaw_path.parent().unwrap_or(Path::new(".")));
     let _ = std::fs::write(&openclaw_path, "{\n  \"gateway\": {\"port\": 3000}\n}\n");
 
-    let first = cli(
-        &["connect", "claude-code", "--url", &url, "--token", secret],
-        ws.home.path(),
-        cwd.path(),
-    )
-    .await;
+    let mut env_sys = sys_in(ws.home.path(), cwd.path());
+    env_sys
+        .env
+        .insert("SUPERALIGNED_TOKEN".to_owned(), secret.to_owned());
+    let first = main_fn(&args(&["connect", "claude-code", "--url", &url]), &env_sys).await;
     assert_eq!(first.exit_code, 0, "{:?}", first.err);
     assert!(!joined(&first.out).contains(secret));
     assert!(!joined(&first.err).contains(secret));
@@ -166,21 +163,20 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
         assert!(!joined(&r.err).contains(secret));
     }
 
-    let harness = ws.home.path().join(".superaligned").join("harness.toml");
-    let mode = std::fs::metadata(&harness)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(mode, 0o600);
-    let body = std::fs::read_to_string(&harness).unwrap_or_default();
     assert!(
-        body.contains("version = 2")
-            && body.contains(&url)
-            && body.contains(secret)
-            && !body.contains("clientId")
-            && !body.contains("scope"),
-        "{body}"
+        !ws.home
+            .path()
+            .join(".superaligned")
+            .join("harness.toml")
+            .exists(),
+        "harness.toml must not be written"
+    );
+
+    let claude_raw =
+        std::fs::read_to_string(ws.home.path().join(".claude.json")).unwrap_or_default();
+    assert!(
+        claude_raw.contains(&format!("Bearer {secret}")),
+        "{claude_raw}"
     );
 
     let claw_raw = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
@@ -190,18 +186,9 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
     );
     assert!(!claw_raw.contains("mcp-bridge"), "{claw_raw}");
 
-    let dry = cli(
-        &[
-            "install",
-            "cursor",
-            "--url",
-            &url,
-            "--token",
-            secret,
-            "--dry-run",
-        ],
-        ws.home.path(),
-        cwd.path(),
+    let dry = main_fn(
+        &args(&["install", "cursor", "--url", &url, "--dry-run"]),
+        &env_sys,
     )
     .await;
     assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
@@ -217,15 +204,11 @@ async fn install_writes_all_seven_harnesses_preserves_token_and_uninstalls() {
         );
     }
 
-    for h in superaligned_cli::harness::HARNESS_IDS {
-        let cmd = if h == "cursor" {
-            "uninstall"
-        } else {
-            "disconnect"
-        };
-        let off = cli(&[cmd, h], ws.home.path(), cwd.path()).await;
-        assert_eq!(off.exit_code, 0, "{h}: {:?}", off.err);
-    }
+    let off_one = cli(&["uninstall", "cursor"], ws.home.path(), cwd.path()).await;
+    assert_eq!(off_one.exit_code, 0, "{:?}", off_one.err);
+
+    let off_all = cli(&["disconnect", "--all"], ws.home.path(), cwd.path()).await;
+    assert_eq!(off_all.exit_code, 0, "{:?}", off_all.err);
 
     let claw_after = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
     assert!(claw_after.contains("\"gateway\"") && !claw_after.contains("superaligned"));
@@ -244,7 +227,7 @@ async fn init_writes_config_for_a_given_database() {
     let init = ws
         .run(&[
             "init",
-            "--path",
+            "--config",
             &init_cfg.to_string_lossy(),
             "--database-url",
             "postgres://bfm@127.0.0.1:5432/bfm",
@@ -252,6 +235,18 @@ async fn init_writes_config_for_a_given_database() {
         .await;
     assert_eq!(init.exit_code, 0, "{:?}", init.err);
     assert!(init_cfg.exists());
+
+    let bad_path = ws
+        .run(&[
+            "init",
+            "--path",
+            &init_cfg.to_string_lossy(),
+            "--database-url",
+            "postgres://bfm@127.0.0.1:5432/bfm",
+        ])
+        .await;
+    assert_eq!(bad_path.exit_code, 1);
+    assert!(joined(&bad_path.err).contains("unknown flag: --path"));
 }
 
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -293,8 +288,14 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["connect", "-h"],
         &["connect"],
         &["connect", "nope"],
+        &["disconnect", "--help"],
         &["install", "--help"],
+        &["serve", "--help"],
+        &["service", "--help"],
+        &["doctor", "--help"],
         &["graph", "--help"],
+        &["graph", "use", "--help"],
+        &["graph", "current", "--help"],
         &["init", "--help"],
         &["frobnicate"],
     ] {
@@ -390,5 +391,132 @@ async fn serve_refuses_duplicate_daemon_and_missing_local_pg() {
         joined(&miss.err).contains("not installed"),
         "{:?}",
         miss.err
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn multi_graph_use_current_create_and_delete_work_end_to_end() {
+    use std::sync::{Arc, Mutex};
+
+    let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let seen_srv = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                continue;
+            };
+            let seen_req = Arc::clone(&seen_srv);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let body_in = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+                let rpc: serde_json::Value =
+                    serde_json::from_str(body_in).unwrap_or(serde_json::Value::Null);
+                if let Ok(mut guard) = seen_req.lock() {
+                    guard.push(rpc.clone());
+                }
+                let tool = rpc
+                    .pointer("/params/name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let arguments = rpc
+                    .pointer("/params/arguments")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let body = if tool == "graph_get" && arguments["graph"] == "ghost" {
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "error": {
+                            "code": -32000,
+                            "message": "graph ghost does not exist",
+                            "data": {"code": "not_found"}
+                        }
+                    })
+                    .to_string()
+                } else {
+                    let payload = serde_json::json!({
+                        "context": "## Relevant memories\n\n- ok",
+                        "memories": [{"id": "m1", "content": "ok"}],
+                        "ok": true
+                    })
+                    .to_string();
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "result": {
+                            "content": [{"type": "text", "text": payload}],
+                            "isError": false
+                        }
+                    })
+                    .to_string()
+                };
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let ws = workspace_with_port(port);
+    let url = format!("http://127.0.0.1:{port}");
+
+    let cur = ws.run(&["graph", "current"]).await;
+    assert_eq!(cur.exit_code, 0, "{:?}", cur.err);
+    assert_eq!(cur.out, ["default"]);
+
+    let ghost = ws.run(&["graph", "use", "ghost", "--url", &url]).await;
+    assert_eq!(ghost.exit_code, 1);
+    assert_eq!(
+        ghost.err,
+        ["graph 'ghost' does not exist; run: superaligned graph create ghost"]
+    );
+
+    let created = ws
+        .run(&["graph", "create", "ops", "--use", "--url", &url])
+        .await;
+    assert_eq!(created.exit_code, 0, "{:?}", created.err);
+    assert_eq!(ws.run(&["graph", "current"]).await.out, ["ops"]);
+    assert_eq!(ws.run(&["graph", "use"]).await.out, ["ops"]);
+
+    let rec = ws.run(&["recall", "deploy", "--url", &url]).await;
+    assert_eq!(rec.exit_code, 0, "{:?}", rec.err);
+
+    let rec_override = ws
+        .run(&["recall", "deploy", "--graph", "default", "--url", &url])
+        .await;
+    assert_eq!(rec_override.exit_code, 0, "{:?}", rec_override.err);
+
+    let deleted = ws.run(&["graph", "delete", "ops", "--url", &url]).await;
+    assert_eq!(deleted.exit_code, 0, "{:?}", deleted.err);
+    assert_eq!(ws.run(&["graph", "current"]).await.out, ["default"]);
+    assert!(!ws.home.path().join(".superaligned").join("graph").exists());
+
+    let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+    let recall_graphs: Vec<Option<String>> = calls
+        .iter()
+        .filter(|c| {
+            c.pointer("/params/name")
+                .and_then(serde_json::Value::as_str)
+                == Some("recall_run")
+        })
+        .map(|c| {
+            c.pointer("/params/arguments/graph")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(
+        recall_graphs,
+        vec![Some("ops".to_owned()), Some("default".to_owned())]
     );
 }

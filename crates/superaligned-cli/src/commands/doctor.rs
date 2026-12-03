@@ -1,12 +1,33 @@
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::Config;
 
-use crate::args::has;
+use crate::args::{has, parse_long, strs};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub mod harness;
 pub mod storage;
+
+pub fn doctor_usage() -> Vec<String> {
+    strs(&[
+        "usage: superaligned doctor [options]",
+        "",
+        "  --fix                 install missing local PostgreSQL binaries",
+        "  --config <path>       config file path",
+    ])
+}
+
+pub fn check_args(argv: &[String]) -> Option<CommandResult> {
+    if has(argv, "--help") || has(argv, "-h") {
+        return Some(CommandResult::ok(doctor_usage()));
+    }
+    if let Err(e) = parse_long(argv, &[], &["--fix"]) {
+        let mut err = vec![e];
+        err.extend(doctor_usage());
+        return Some(CommandResult::fail(err));
+    }
+    None
+}
 
 type Reader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
@@ -44,6 +65,9 @@ pub fn run_harness_doctor(sys: &Sys) -> CommandResult {
 }
 
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
+    if let Some(early) = check_args(argv) {
+        return early;
+    }
     let fix = has(argv, "--fix");
     let mut res = run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env));
     let r = storage::report(cfg, &sys.home, fix).await;

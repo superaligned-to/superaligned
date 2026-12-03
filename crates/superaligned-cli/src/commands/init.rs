@@ -6,13 +6,22 @@ use bfm_engine::core::compat::state_dir;
 use bfm_engine::service::config::read_config_path;
 use tokio::process::Command;
 
-use crate::args::{has, last_of, parse_long};
+use crate::args::{has, last_of, parse_long, strs};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-const USAGE: &str =
-    "usage: superaligned init [--yes] [--path <file>] [--force] [--docker] [--database-url <url>]";
+pub fn init_usage() -> Vec<String> {
+    strs(&[
+        "usage: superaligned init [options]",
+        "",
+        "  --yes                 use defaults without prompting",
+        "  --force               overwrite an existing config file",
+        "  --docker              provision PostgreSQL in a Docker container",
+        "  --database-url <url>  connect to an existing PostgreSQL database",
+        "  --config <path>       config file path to write",
+    ])
+}
 
 const CONTAINER: &str = "bfm-postgres";
 const IMAGE: &str =
@@ -162,9 +171,9 @@ pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Resu
     Ok(dsn)
 }
 
-pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
+pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
-        return CommandResult::ok(vec![USAGE.to_owned()]);
+        return CommandResult::ok(init_usage());
     }
     let normalized: Vec<String> = argv
         .iter()
@@ -178,26 +187,28 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
         .collect();
     let parsed = match parse_long(
         &normalized,
-        &["--path", "--database-url"],
+        &["--database-url"],
         &["--force", "--docker", "--yes"],
     ) {
         Ok(p) => p,
-        Err(e) => return CommandResult::fail(vec![e, USAGE.to_owned()]),
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(init_usage());
+            return CommandResult::fail(err);
+        }
     };
     let yes = parsed.iter().any(|(k, _)| k == "--yes");
     let force = parsed.iter().any(|(k, _)| k == "--force");
     let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
-    let path = last_of(&parsed, "--path").map(str::to_owned);
     let given = last_of(&parsed, "--database-url").map(str::to_owned);
     if use_docker && given.is_some() {
-        return CommandResult::fail(vec![
-            "--docker and --database-url cannot be used together".to_owned(),
-            USAGE.to_owned(),
-        ]);
+        let mut err = vec!["--docker and --database-url cannot be used together".to_owned()];
+        err.extend(init_usage());
+        return CommandResult::fail(err);
     }
-    let target = match path {
-        Some(p) => p,
-        None => match read_config_path(&normalized, &sys.cwd, &sys.home) {
+    let target = match config_path {
+        Some(p) => p.to_owned(),
+        None => match read_config_path(&[], &sys.cwd, &sys.home) {
             Ok(p) => p,
             Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
         },
@@ -277,7 +288,7 @@ mod tests {
             "--database-url".to_owned(),
             "postgres://u@127.0.0.1:5432/bfm".to_owned(),
         ];
-        let res = run_init(&argv, &sys).await;
+        let res = run_init(&argv, None, &sys).await;
         assert_eq!(res.exit_code, 1);
         assert!(
             res.err
@@ -289,7 +300,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn init_yes_keeps_existing_config_while_plain_init_refuses() {
+    async fn init_yes_keeps_existing_config_and_refuses_removed_path_flag() {
         let dir = std::env::temp_dir().join(format!(
             "sa-init-idempotent-{}-{}",
             std::process::id(),
@@ -306,11 +317,7 @@ mod tests {
             env: bfm_engine::core::compat::Env::new(),
         };
 
-        let kept = run_init(
-            &["--yes".to_owned(), "--path".to_owned(), target.clone()],
-            &sys,
-        )
-        .await;
+        let kept = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
         assert_eq!(kept.exit_code, 0, "{:?}", kept.err);
         assert_eq!(kept.out, vec![format!("keeping existing {target}")]);
         assert_eq!(
@@ -318,7 +325,7 @@ mod tests {
             original
         );
 
-        let refused = run_init(&["--path".to_owned(), target], &sys).await;
+        let refused = run_init(&[], Some(&target), &sys).await;
         assert_eq!(refused.exit_code, 1);
         assert!(
             refused
@@ -327,6 +334,17 @@ mod tests {
                 .any(|l| l.contains("already exists; pass --force to overwrite")),
             "{:?}",
             refused.err
+        );
+
+        let removed = run_init(&["--path".to_owned(), target], None, &sys).await;
+        assert_eq!(removed.exit_code, 1);
+        assert!(
+            removed
+                .err
+                .iter()
+                .any(|l| l.contains("unknown flag: --path")),
+            "{:?}",
+            removed.err
         );
 
         let _ = std::fs::remove_dir_all(&dir);

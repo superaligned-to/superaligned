@@ -62,6 +62,36 @@ pub fn last_of<'a>(parsed: &'a [(String, String)], name: &str) -> Option<&'a str
         .map(|(_, v)| v.as_str())
 }
 
+pub fn strip_config(argv: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let mut config: Option<String> = None;
+    let mut rest = Vec::with_capacity(argv.len());
+    let mut i = 0;
+    while i < argv.len() {
+        let arg = argv[i].as_str();
+        if arg == "--config" {
+            match argv.get(i + 1) {
+                Some(v) if !v.is_empty() && !v.starts_with("--") => {
+                    config = Some(v.clone());
+                    i += 2;
+                    continue;
+                }
+                _ => return Err("--config requires a path".to_owned()),
+            }
+        }
+        if let Some(v) = arg.strip_prefix("--config=") {
+            if v.is_empty() {
+                return Err("--config requires a path".to_owned());
+            }
+            config = Some(v.to_owned());
+            i += 1;
+            continue;
+        }
+        rest.push(argv[i].clone());
+        i += 1;
+    }
+    Ok((config, rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +138,40 @@ mod tests {
         assert_eq!(
             parse_long(&v(&["--bare=1"]), &[], &["--bare"]),
             Err("--bare takes no value".to_owned())
+        );
+    }
+
+    #[test]
+    fn strip_config_extracts_both_spellings_anywhere_and_rejects_empty() {
+        assert_eq!(
+            strip_config(&v(&["--config", "/a.toml", "serve"])),
+            Ok((Some("/a.toml".to_owned()), v(&["serve"])))
+        );
+        assert_eq!(
+            strip_config(&v(&["serve", "--config=/b.toml"])),
+            Ok((Some("/b.toml".to_owned()), v(&["serve"])))
+        );
+        assert_eq!(
+            strip_config(&v(&[
+                "--config",
+                "/a.toml",
+                "init",
+                "--config=/b.toml",
+                "--yes"
+            ])),
+            Ok((Some("/b.toml".to_owned()), v(&["init", "--yes"])))
+        );
+        assert_eq!(
+            strip_config(&v(&["serve", "--config"])),
+            Err("--config requires a path".to_owned())
+        );
+        assert_eq!(
+            strip_config(&v(&["serve", "--config="])),
+            Err("--config requires a path".to_owned())
+        );
+        assert_eq!(
+            strip_config(&v(&["--config", "--help"])),
+            Err("--config requires a path".to_owned())
         );
     }
 }

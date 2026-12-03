@@ -194,11 +194,30 @@ pub fn home_config_path(home: &str) -> String {
 }
 
 pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String, ConfigError> {
-    if let Some(index) = argv.iter().position(|argument| argument == "--config") {
-        return match argv.get(index + 1) {
-            Some(value) if !value.starts_with("--") => Ok(value.clone()),
-            _ => Err(ConfigError::message("--config requires a path")),
-        };
+    let mut explicit: Option<String> = None;
+    let mut i = 0;
+    while i < argv.len() {
+        let arg = argv[i].as_str();
+        if arg == "--config" {
+            match argv.get(i + 1) {
+                Some(value) if !value.is_empty() && !value.starts_with("--") => {
+                    explicit = Some(value.clone());
+                    i += 2;
+                    continue;
+                }
+                _ => return Err(ConfigError::message("--config requires a path")),
+            }
+        }
+        if let Some(value) = arg.strip_prefix("--config=") {
+            if value.is_empty() {
+                return Err(ConfigError::message("--config requires a path"));
+            }
+            explicit = Some(value.to_owned());
+        }
+        i += 1;
+    }
+    if let Some(path) = explicit {
+        return Ok(path);
     }
     if Path::new(&join_path(cwd, "bfm.toml")).exists() {
         return Ok("bfm.toml".to_owned());
@@ -649,6 +668,16 @@ mod tests {
         let cwd = dir.to_string_lossy().into_owned();
         let found = |a: &[String]| read_config_path(a, &cwd, "/no-home").unwrap_or_default();
         assert_eq!(found(&[]), "/no-home/.superaligned/bfm.toml");
+        assert_eq!(
+            found(&["--config".to_owned(), "/custom/a.toml".to_owned()]),
+            "/custom/a.toml"
+        );
+        assert_eq!(
+            found(&["--config=/custom/b.toml".to_owned()]),
+            "/custom/b.toml"
+        );
+        assert!(read_config_path(&["--config".to_owned()], &cwd, "/no-home").is_err());
+        assert!(read_config_path(&["--config=".to_owned()], &cwd, "/no-home").is_err());
         assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
         assert_eq!(found(&[]), "bfm.toml");
         let _ = std::fs::remove_dir_all(&dir);

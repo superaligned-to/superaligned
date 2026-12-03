@@ -59,7 +59,7 @@ curl -fsS http://127.0.0.1:8787/v1/recalls \
   -d '{"prompt": "How do we ship Orbit?"}'
 ```
 
-For named graphs, ontologies, and traversals, see [api.md](api.md) and [sdks.md](sdks.md).
+For named graphs, ontologies, and traversals, see [api.md](api.md), [tools.md](tools.md), and [sdks.md](sdks.md). From the CLI, switch active graphs with `superaligned graph create <name> --use`, `superaligned graph use <name>`, and `superaligned graph current`.
 
 ## Connect an agent harness
 

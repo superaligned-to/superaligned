@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use bfm_engine::core::compat::env_value;
 use bfm_engine::service::config::Config;
 
-use crate::args::{last_of, parse_long};
+use crate::args::{has, last_of, parse_long};
 use crate::harness::detect::{detect_harness, path_with};
 use crate::harness::install::apply;
 use crate::harness::plan::{
-    HARNESS_IDS, InstallOpts, is_absolute, is_harness_id, mcp_endpoint_url, plan_for_env,
+    HARNESS_IDS, InstallOpts, is_harness_id, mcp_endpoint_url, plan_for_env,
 };
-use crate::harness::settings::{parse_settings_with, read_settings};
+use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
@@ -21,18 +21,17 @@ pub fn install_usage() -> Vec<String> {
             HARNESS_IDS.join("|")
         ),
         String::new(),
-        "  --all                   connect every detected agent harness".to_owned(),
-        "  --url <url>             local service base URL".to_owned(),
-        "  --token <token>         bearer token for authenticated servers".to_owned(),
-        "  --settings-file <path>  settings path for the harness login".to_owned(),
-        "  --dry-run               print what would be written and change nothing".to_owned(),
-        String::new(),
-        "Registers Superaligned as the harness's `superaligned` MCP server. Settings paths must be absolute."
-            .to_owned(),
+        "  --all                 connect every detected agent harness".to_owned(),
+        "  --url <url>           server base URL".to_owned(),
+        "  --dry-run             preview changes without writing files".to_owned(),
+        "  --config <path>       config file path".to_owned(),
     ]
 }
 
 pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return ok(install_usage());
+    }
     let Some(first) = argv.first().map(String::as_str) else {
         return CommandResult {
             exit_code: 1,
@@ -40,9 +39,6 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             err: Vec::new(),
         };
     };
-    if first == "--help" || first == "-h" {
-        return ok(install_usage());
-    }
     if first == "--all" || (first.starts_with('-') && argv.iter().any(|a| a == "--all")) {
         let rest: Vec<String> = argv
             .iter()
@@ -69,10 +65,8 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
 }
 
 struct ConnectArgs {
-    settings_file: String,
     server: Option<String>,
     token: Option<String>,
-    file_token: Option<String>,
     dry: bool,
 }
 
@@ -81,56 +75,20 @@ fn resolve_connect_args(
     rest: &[String],
     sys: &Sys,
 ) -> Result<ConnectArgs, String> {
-    let parsed = parse_long(
-        rest,
-        &["--url", "--settings-file", "--token"],
-        &["--dry-run"],
-    )?;
-    let requested_settings = last_of(&parsed, "--settings-file").map(str::to_owned);
-    let custom_settings = requested_settings.is_some()
-        || sys
-            .env
-            .get("BFM_HARNESS_CONFIG")
-            .is_some_and(|path| !path.is_empty());
-    let settings_file = requested_settings
-        .unwrap_or_else(|| crate::harness::settings::settings_path(&sys.env, &sys.home));
-    if !is_absolute(&settings_file) {
-        return Err(format!(
-            "--settings-file must be an absolute path: {settings_file}"
-        ));
-    }
-    let mut settings_env = sys.env.clone();
-    settings_env.insert("BFM_HARNESS_CONFIG".into(), settings_file.clone());
-    let settings = read_settings(&settings_env, &sys.home);
+    let parsed = parse_long(rest, &["--url"], &["--dry-run"])?;
+    let env_settings = read_settings(&sys.env);
     let url = last_of(&parsed, "--url")
         .map(str::to_owned)
-        .or_else(|| custom_settings.then(|| settings.url.clone()).flatten())
-        .or_else(|| cfg.map(default_url))
-        .or_else(|| {
-            Path::new(&settings_file)
-                .exists()
-                .then_some(settings.url)
-                .flatten()
-        });
+        .or(env_settings.url)
+        .or_else(|| cfg.map(default_url));
     let server = match url {
         Some(u) => Some(normalize_server_url(&u)?),
         None => None,
     };
-    let token = last_of(&parsed, "--token").map(|t| t.trim().to_owned());
-    if token.as_deref().is_some_and(str::is_empty) {
-        return Err("--token requires a non-empty value".to_owned());
-    }
-    let file_token = std::fs::read_to_string(&settings_file)
-        .ok()
-        .and_then(|raw| {
-            parse_settings_with(&bfm_engine::core::compat::Env::new(), Some(&raw)).token
-        });
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
     Ok(ConnectArgs {
-        settings_file,
         server,
-        token,
-        file_token,
+        token: env_settings.token,
         dry,
     })
 }
@@ -189,9 +147,7 @@ fn install_all_with(
                 harness: harness.to_owned(),
                 url: server.clone(),
                 token: args.token.clone(),
-                existing_token: args.file_token.clone(),
                 home: sys.home.clone(),
-                settings_file: Some(args.settings_file.clone()),
             },
             &sys.env,
         )
@@ -248,9 +204,7 @@ fn install_inner(
             harness: harness.to_owned(),
             url: server.clone(),
             token: args.token,
-            existing_token: args.file_token,
             home: sys.home.clone(),
-            settings_file: Some(args.settings_file),
         },
         &sys.env,
     )
@@ -304,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn install_writes_the_settings_and_the_mcp_server_only() {
+    fn install_writes_only_the_harness_mcp_config() {
         let sys = home("real");
         let r = run_install(
             None,
@@ -312,11 +266,9 @@ mod tests {
             &sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        let settings = std::fs::read_to_string(format!("{}/.superaligned/harness.toml", sys.home))
-            .unwrap_or_default();
         assert!(
-            settings.contains("url = \"http://127.0.0.1:8787\""),
-            "{settings}"
+            !Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists(),
+            "harness.toml must not be written"
         );
         let mcp =
             std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
@@ -326,13 +278,37 @@ mod tests {
     }
 
     #[test]
-    fn install_writes_token_privately_never_prints_it_and_preserves_it_on_reinstall() {
+    fn install_reads_env_token_without_printing_it_and_rejects_removed_flags() {
         let mut sys = home("token");
-        let secret = "mn_super_secret_token_42";
+        let secret = "sa_env_secret_token_42";
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), secret.to_owned());
+
         let r = run_install(
             None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert!(!r.out.join("\n").contains(secret));
+        assert!(!r.err.join("\n").contains(secret));
+        assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
+        let claude =
+            std::fs::read_to_string(format!("{}/.claude.json", sys.home)).unwrap_or_default();
+        assert!(claude.contains(&format!("Bearer {secret}")), "{claude}");
+
+        let dry = run_install(
+            None,
+            &args(&["cursor", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        );
+        assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+        assert!(!dry.out.join("\n").contains(secret));
+
+        let bad_token = run_install(
+            None,
             &args(&[
-                "claude-code",
+                "cursor",
                 "--url",
                 "http://127.0.0.1:8787",
                 "--token",
@@ -340,38 +316,22 @@ mod tests {
             ]),
             &sys,
         );
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert!(!r.out.join("\n").contains(secret));
-        assert!(!r.err.join("\n").contains(secret));
-        let settings_path = format!("{}/.superaligned/harness.toml", sys.home);
-        #[cfg(unix)]
-        assert_eq!(
-            crate::platform::mode(Path::new(&settings_path)),
-            Some(0o600)
-        );
-        let settings = std::fs::read_to_string(&settings_path).unwrap_or_default();
-        assert!(settings.contains(secret), "{settings}");
+        assert_eq!(bad_token.exit_code, 1);
+        assert!(bad_token.err[0].contains("unknown flag: --token"));
 
-        sys.env
-            .insert("BFM_TOKEN".to_owned(), "transient_env_tok".to_owned());
-        let dry = run_install(
+        let bad_settings = run_install(
             None,
-            &args(&["cursor", "--token", secret, "--dry-run"]),
+            &args(&[
+                "cursor",
+                "--url",
+                "http://127.0.0.1:8787",
+                "--settings-file",
+                "/tmp/x.toml",
+            ]),
             &sys,
         );
-        assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
-        assert!(!dry.out.join("\n").contains(secret));
-
-        let r2 = run_install(
-            None,
-            &args(&["openclaw", "--url", "http://127.0.0.1:8788"]),
-            &sys,
-        );
-        assert_eq!(r2.exit_code, 0, "{:?}", r2.err);
-        let settings2 = std::fs::read_to_string(&settings_path).unwrap_or_default();
-        assert!(settings2.contains("http://127.0.0.1:8788"), "{settings2}");
-        assert!(settings2.contains(secret), "{settings2}");
-        assert!(!settings2.contains("transient_env_tok"), "{settings2}");
+        assert_eq!(bad_settings.exit_code, 1);
+        assert!(bad_settings.err[0].contains("unknown flag: --settings-file"));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -387,6 +347,7 @@ mod tests {
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
         assert!(text.contains(".claude.json"), "{text}");
+        assert!(!Path::new(&format!("{}/.claude.json", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -419,7 +380,7 @@ mod tests {
     fn connect_all_connects_every_detected_harness_with_options() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let sys = home("all-some");
+        let mut sys = home("all-some");
         let apps = Path::new(&sys.home).join("apps");
         let bin = Path::new(&sys.home).join("bin");
         std::fs::create_dir_all(apps.join("Cursor.app")).unwrap_or_else(|e| panic!("{e}"));
@@ -428,20 +389,13 @@ mod tests {
         std::fs::write(&claude, "#!/bin/sh\necho 2.0.0\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
             .unwrap_or_else(|e| panic!("{e}"));
-        let custom_settings = format!("{}/custom-harness.toml", sys.home);
         let secret = "sa_all_secret_99";
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), secret.to_owned());
 
         let dry = install_all_with(
             None,
-            &args(&[
-                "--url",
-                "http://127.0.0.1:8787",
-                "--token",
-                secret,
-                "--settings-file",
-                &custom_settings,
-                "--dry-run",
-            ]),
+            &args(&["--url", "http://127.0.0.1:8787", "--dry-run"]),
             &sys,
             std::slice::from_ref(&apps),
             &bin.to_string_lossy(),
@@ -452,18 +406,10 @@ mod tests {
         assert!(dry_text.contains("would connect claude-code"), "{dry_text}");
         assert!(dry_text.contains("would connect cursor"), "{dry_text}");
         assert!(!dry_text.contains(secret));
-        assert!(!Path::new(&custom_settings).exists());
 
         let r = install_all_with(
             None,
-            &args(&[
-                "--url",
-                "http://127.0.0.1:8787",
-                "--token",
-                secret,
-                "--settings-file",
-                &custom_settings,
-            ]),
+            &args(&["--url", "http://127.0.0.1:8787"]),
             &sys,
             &[apps],
             &bin.to_string_lossy(),
@@ -477,8 +423,10 @@ mod tests {
         assert!(Path::new(&format!("{}/.claude.json", sys.home)).exists());
         assert!(Path::new(&format!("{}/.cursor/mcp.json", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.codex/config.toml", sys.home)).exists());
-        let saved = std::fs::read_to_string(&custom_settings).unwrap_or_default();
-        assert!(saved.contains(secret), "{saved}");
+        assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
+        let saved =
+            std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
+        assert!(saved.contains(&format!("Bearer {secret}")), "{saved}");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

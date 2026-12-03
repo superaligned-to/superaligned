@@ -13,15 +13,41 @@ const POLL_MS: u64 = 100;
 const START_TIMEOUT_MS: f64 = 30_000.0;
 const UNLOAD_TIMEOUT_MS: f64 = 10_000.0;
 
-fn usage() -> Vec<String> {
+pub fn usage() -> Vec<String> {
     crate::args::strs(&[
-        "usage: superaligned service <install|uninstall|restart|status>",
+        "usage: superaligned service <install|uninstall|restart|status> [options]",
         "",
-        "  install         run `superaligned serve` at login and after crashes (launchd agent or systemd user unit)",
-        "  uninstall       stop it and remove the agent or unit",
-        "  restart         stop the server and start it again, so it rereads the config",
-        "  status          is the service loaded, and is the server answering",
+        "  install               install and start the background service",
+        "  uninstall             stop and remove the background service",
+        "  restart               restart the background service",
+        "  status                show background service status",
+        "",
+        "  --config <path>       config file path",
     ])
+}
+
+pub fn check_args(argv: &[String]) -> Option<CommandResult> {
+    if crate::args::has(argv, "--help") || crate::args::has(argv, "-h") {
+        return Some(CommandResult::ok(usage()));
+    }
+    let Some(sub) = argv.first().map(String::as_str) else {
+        return Some(CommandResult {
+            exit_code: 1,
+            out: usage(),
+            err: Vec::new(),
+        });
+    };
+    if !matches!(sub, "install" | "uninstall" | "restart" | "status") {
+        let mut e = vec![format!("unknown service command: {sub}")];
+        e.extend(usage());
+        return Some(CommandResult::fail(e));
+    }
+    if let Err(err) = crate::args::parse_long(&argv[1..], &[], &[]) {
+        let mut e = vec![err];
+        e.extend(usage());
+        return Some(CommandResult::fail(e));
+    }
+    None
 }
 
 pub struct Exec {
@@ -492,11 +518,10 @@ pub async fn run_service_with<O: Ops>(
     config_path: &str,
     c: &SvcCtx<'_, O>,
 ) -> CommandResult {
-    let sub = argv.first().map(String::as_str);
-    if sub == Some("--help") || sub == Some("-h") {
-        return CommandResult::ok(usage());
+    if let Some(early) = check_args(argv) {
+        return early;
     }
-    match sub {
+    match argv.first().map(String::as_str) {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c).await,
         Some("restart") => restart(cfg, c).await,
@@ -539,12 +564,12 @@ pub async fn run_service(
     config_path: &str,
     sys: &Sys,
 ) -> CommandResult {
+    if let Some(early) = check_args(argv) {
+        return early;
+    }
     let env_path = sys.env.get("PATH").cloned().unwrap_or_default();
     if !cfg!(target_os = "macos") {
         let sub = argv.first().map(String::as_str);
-        if sub == Some("--help") || sub == Some("-h") {
-            return CommandResult::ok(usage());
-        }
         let linux = super::systemd::Linux {
             home: sys.home.clone(),
             user: current_user(sys),

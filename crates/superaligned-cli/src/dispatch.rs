@@ -2,6 +2,7 @@ use std::path::Path;
 
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
+use crate::args::{has, strip_config};
 use crate::commands::{doctor, init, install, serve, service, tool, uninstall};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -10,16 +11,16 @@ pub fn usage() -> Vec<String> {
     [
         "usage: superaligned <command> [options]",
         "",
-        "  init                  interactive setup wizard (PG18, background service, agents; --yes for defaults)",
-        "  serve                 run the server in the foreground",
-        "  service <action>      manage launchd/systemd agent (install|uninstall|restart|status)",
-        "  connect <harness>     register the Superaligned MCP server with an agent harness (--all)",
-        "  disconnect <harness>  remove the Superaligned MCP server from an agent harness",
-        "  doctor                check config, storage, and MCP registration (--fix)",
-        "  recall <prompt>       recall relevant memories for a prompt (--json, --trace)",
-        "  graph <action>        apply, search, query, traverse, and read a graph (`graph --help`)",
+        "  init                  set up local storage and config",
+        "  serve                 run the local server",
+        "  service <action>      manage the background service",
+        "  connect <harness>     connect agent harnesses",
+        "  disconnect <harness>  disconnect agent harnesses",
+        "  doctor                check local setup",
+        "  recall <prompt>       recall memories for a prompt",
+        "  graph <action>        manage and query knowledge graphs",
         "",
-        "  --config <path>       config file (default ./bfm.toml, ~/.superaligned/bfm.toml)",
+        "  --config <path>       config file path",
         "  --version             print superaligned version",
     ]
     .iter()
@@ -47,7 +48,11 @@ fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
 }
 
 pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
-    let Some(command) = argv.first().map(String::as_str) else {
+    let (explicit_config, stripped) = match strip_config(argv) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let Some(command) = stripped.first().map(String::as_str) else {
         return CommandResult {
             exit_code: 1,
             out: usage(),
@@ -60,26 +65,49 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "--version" {
         return CommandResult::ok(vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]);
     }
+    let rest = &stripped[1..];
     if command == "init" {
-        return init::run_init(&argv[1..], sys).await;
+        return init::run_init(rest, explicit_config.as_deref(), sys).await;
     }
     if !BOUND.contains(&command)
-        && let Some(res) = tool::run(argv, sys).await
+        && let Some(res) = tool::run(&stripped, explicit_config.as_deref(), sys).await
     {
         return res;
     }
-    let rest: Vec<String> = argv[1..].to_vec();
     if command == "disconnect" || command == "uninstall" {
-        return uninstall::run_uninstall(&rest, sys);
+        return uninstall::run_uninstall(rest, sys);
     }
-    let explicit = argv.iter().any(|a| a == "--config");
-    let config_path = match read_config_path(argv, &sys.cwd, &sys.home) {
-        Ok(p) => p,
-        Err(err) => return CommandResult::fail(vec![err.text().to_owned()]),
+    if (command == "connect" || command == "install")
+        && (rest.is_empty() || has(rest, "--help") || has(rest, "-h"))
+    {
+        return install::run_install(None, rest, sys);
+    }
+    if command == "serve"
+        && let Some(early) = serve::check_args(rest)
+    {
+        return early;
+    }
+    if command == "service"
+        && let Some(early) = service::check_args(rest)
+    {
+        return early;
+    }
+    if command == "doctor"
+        && let Some(early) = doctor::check_args(rest)
+    {
+        return early;
+    }
+    let explicit = explicit_config.is_some();
+    let config_path = match explicit_config {
+        Some(p) => p,
+        None => match read_config_path(&[], &sys.cwd, &sys.home) {
+            Ok(p) => p,
+            Err(err) => return CommandResult::fail(vec![err.text().to_owned()]),
+        },
     };
     if !explicit && !resolved(&sys.cwd, &config_path).exists() {
         if command == "connect" || command == "install" {
-            return install::run_install(None, &rest, sys);
+            return install::run_install(None, rest, sys);
         }
         if command == "doctor" {
             return doctor::run_harness_doctor(sys);
@@ -95,7 +123,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             return CommandResult::fail(e);
         }
     };
-    run_bound(command, &rest, &cfg, &config_path, sys).await
+    run_bound(command, rest, &cfg, &config_path, sys).await
 }
 
 async fn run_bound(
@@ -108,7 +136,7 @@ async fn run_bound(
     match command {
         "connect" | "install" => install::run_install(Some(cfg), rest, sys),
         "disconnect" | "uninstall" => uninstall::run_uninstall(rest, sys),
-        "serve" => serve::run_serve(cfg, &sys.home).await,
+        "serve" => serve::run_serve(cfg, rest, &sys.home).await,
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, sys).await,
         _ => {
@@ -126,6 +154,22 @@ async fn run_bound(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::strs;
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-dispatch-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            home: h.clone(),
+            cwd: h,
+            env: bfm_engine::core::compat::Env::new(),
+        }
+    }
 
     #[tokio::test]
     async fn version_flag_prints_the_crate_version() {
@@ -140,11 +184,72 @@ mod tests {
     #[test]
     fn usage_shows_public_commands_and_hides_internal_plumbing() {
         let text = usage().join("\n");
-        assert!(text.contains("  connect <harness>"), "{text}");
-        assert!(text.contains("  disconnect <harness>"), "{text}");
-        assert!(text.contains("  recall <prompt>"), "{text}");
-        assert!(text.contains("  graph <action>"), "{text}");
+        assert!(text.contains("  init                  set up local storage and config"));
+        assert!(text.contains("  serve                 run the local server"));
+        assert!(text.contains("  service <action>      manage the background service"));
+        assert!(text.contains("  connect <harness>     connect agent harnesses"));
+        assert!(text.contains("  disconnect <harness>  disconnect agent harnesses"));
+        assert!(text.contains("  doctor                check local setup"));
+        assert!(text.contains("  recall <prompt>       recall memories for a prompt"));
+        assert!(text.contains("  graph <action>        manage and query knowledge graphs"));
         assert!(!text.contains("mcp-bridge"), "{text}");
         assert!(!text.contains("  tools "), "{text}");
+    }
+
+    #[tokio::test]
+    async fn unified_config_flag_works_before_or_after_command_and_help_needs_no_config() {
+        let sys = temp_sys("cfg");
+        let target = format!("{}/custom.toml", sys.home);
+
+        let init = main_fn(
+            &strs(&[
+                "--config",
+                &target,
+                "init",
+                "--database-url",
+                "postgres://u@127.0.0.1:5432/bfm",
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(init.exit_code, 0, "{:?}", init.err);
+        assert!(Path::new(&target).exists());
+
+        let connect = main_fn(
+            &strs(&["connect", "cursor", &format!("--config={target}")]),
+            &sys,
+        )
+        .await;
+        assert_eq!(connect.exit_code, 0, "{:?}", connect.err);
+        assert!(Path::new(&format!("{}/.cursor/mcp.json", sys.home)).exists());
+
+        for cmd in [
+            &["serve", "--help"][..],
+            &["doctor", "--help"],
+            &["service", "--help"],
+            &["connect", "--help"],
+            &["disconnect", "--help"],
+            &["init", "--help"],
+        ] {
+            let res = main_fn(&strs(cmd), &sys).await;
+            assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
+        }
+
+        for bad in [
+            &["serve", "--bogus"][..],
+            &["doctor", "--bogus"],
+            &["service", "status", "--bogus"],
+            &["init", "--path", &target],
+        ] {
+            let res = main_fn(&strs(bad), &sys).await;
+            assert_eq!(res.exit_code, 1, "{bad:?}");
+            assert!(
+                res.err[0].contains("unknown flag:"),
+                "{bad:?}: {:?}",
+                res.err
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 }
