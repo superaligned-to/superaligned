@@ -856,6 +856,65 @@
           }
         },
         "x-coverage": "full"
+      },
+      "put": {
+        "operationId": "graphs.ontology.bind",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Bind or rebind a graph to an ontology profile or schemaless mode",
+        "description": "Validates live nodes and edges against the target ontology before updating the graph's ontology binding.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindGraphOntologyRequest"
+              },
+              "example": {
+                "ontology": {
+                  "graph": "onto_team",
+                  "revision": 2
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
       }
     },
     "/v1/graphs/{graph}/ontology/import": {
@@ -1587,11 +1646,7 @@
             "oneOf": [
               {
                 "type": "string",
-                "enum": [
-                  "default",
-                  "none",
-                  "metamodel"
-                ]
+                "description": "default, none, metamodel, <profile>, or <profile>@<rev>"
               },
               {
                 "type": "object",
@@ -1603,13 +1658,46 @@
                     "type": "string"
                   },
                   "revision": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0
                   }
                 }
               }
             ]
           }
         }
+      },
+      "BindGraphOntologyRequest": {
+        "type": "object",
+        "required": [
+          "ontology"
+        ],
+        "properties": {
+          "ontology": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "default, none, <profile>, or <profile>@<rev>"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "graph"
+                ],
+                "properties": {
+                  "graph": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "GraphDeleted": {
         "type": "object",

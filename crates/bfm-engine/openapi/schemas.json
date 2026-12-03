@@ -326,7 +326,7 @@
         "oneOf": [
           {
             "type": "string",
-            "enum": ["default", "none", "metamodel"]
+            "description": "default, none, metamodel, <profile>, or <profile>@<rev>"
           },
           {
             "type": "object",
@@ -336,13 +336,42 @@
                 "type": "string"
               },
               "revision": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0
               }
             }
           }
         ]
       }
     }
+  },
+  "BindGraphOntologyRequest": {
+    "type": "object",
+    "required": ["ontology"],
+    "properties": {
+      "ontology": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "default, none, <profile>, or <profile>@<rev>"
+          },
+          {
+            "type": "object",
+            "required": ["graph"],
+            "properties": {
+              "graph": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      }
+    },
+    "additionalProperties": false
   },
   "GraphDeleted": {
     "type": "object",

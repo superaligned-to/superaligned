@@ -282,6 +282,17 @@ async fn real_responses_match_their_documented_schemas() {
         call(port, "GET", "/v1/graphs/data_oapi", None).await,
         &d,
     );
+    run(
+        "PUT /v1/graphs/{graph}/ontology",
+        call(
+            port,
+            "PUT",
+            "/v1/graphs/data_oapi/ontology",
+            Some(&json!({"ontology": {"graph": "onto_oapi"}})),
+        )
+        .await,
+        &d,
+    );
     let applied = call(
         port,
         "POST",

@@ -2,6 +2,7 @@ pub mod doctor;
 pub mod init;
 pub mod init_wizard;
 pub mod install;
+pub mod ontology;
 pub mod serve;
 pub mod service;
 pub mod systemd;

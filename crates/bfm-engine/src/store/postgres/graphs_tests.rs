@@ -315,3 +315,62 @@ async fn each_graph_counts_its_own_revisions() {
     assert_eq!(graphs.drop_graph("other").await.ok(), Some(true));
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn set_graph_ontology_updates_existing_rows_and_reports_missing() {
+    use crate::core::ontology::{GraphOntology, OntologyRef};
+
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let graphs = Graphs::new(store.clone());
+    graphs
+        .create_graph("rebind_me")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let pinned = GraphOntology::Pinned(OntologyRef {
+        graph: "onto_v1".to_owned(),
+        revision: 3,
+    });
+    assert_eq!(
+        graphs.set_graph_ontology("rebind_me", &pinned).await.ok(),
+        Some(true)
+    );
+    assert_eq!(
+        graphs
+            .get("rebind_me")
+            .await
+            .ok()
+            .flatten()
+            .map(|g| g.ontology_ref),
+        Some(pinned)
+    );
+    assert_eq!(
+        graphs
+            .set_graph_ontology("rebind_me", &GraphOntology::None)
+            .await
+            .ok(),
+        Some(true)
+    );
+    assert_eq!(
+        graphs
+            .get("rebind_me")
+            .await
+            .ok()
+            .flatten()
+            .map(|g| g.ontology_ref),
+        Some(GraphOntology::None)
+    );
+    assert_eq!(
+        graphs
+            .set_graph_ontology("absent", &GraphOntology::None)
+            .await
+            .ok(),
+        Some(false)
+    );
+
+    assert_eq!(graphs.drop_graph("rebind_me").await.ok(), Some(true));
+    finish(&url, &schema, store).await;
+}

@@ -5,13 +5,15 @@ use crate::core::access::{
     Access, Actor, CatalogScopes, Grants, GraphName, LOCAL, OntologyAdmin, Permit, Scope, Scopes,
     Write,
 };
+use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{
     CompiledOntology, CreateGraphOntology, GraphOntology, OntologyDocument, OntologyRef,
     compile_ontology,
 };
-use crate::store::postgres::{Graph, Graphs, PostgresStorage};
+use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage};
 use crate::store::schema::DEFAULT_GRAPH;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::batch::ApplyRequest;
@@ -128,6 +130,59 @@ impl GraphServices {
     pub async fn create_ontology_graph(&self, name: &str) -> Result<Graph, Fault> {
         self.create_graph(name, CreateGraphOntology::Metamodel)
             .await
+    }
+
+    pub async fn bind_ontology(
+        &self,
+        graph: &str,
+        ontology: CreateGraphOntology,
+    ) -> Result<Graph, Fault> {
+        if GraphName::parse(graph).is_none() {
+            return Err(Fault::bad_request(format!("Invalid graph name: {graph}")));
+        }
+        if matches!(ontology, CreateGraphOntology::Metamodel) {
+            return Err(Fault::bad_request(
+                "cannot convert an existing graph into a metamodel ontology graph",
+            ));
+        }
+        let _one = self.opening.lock().await;
+        let meta = self
+            .graphs
+            .get(graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))?;
+        if meta.ontology_ref.is_metamodel() {
+            return Err(Fault::bad_request(format!(
+                "graph {graph} is an ontology graph and cannot be rebound"
+            )));
+        }
+        let binding = self.resolve_create_ontology(ontology).await?;
+        if let GraphOntology::Pinned(ref ont_ref) = binding {
+            let compiled = self
+                .compiled_ontology(&ont_ref.graph, ont_ref.revision)
+                .await?;
+            let store = self
+                .graphs
+                .open_graph(graph)
+                .await?
+                .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))?;
+            let storage = store.storage();
+            let nodes = storage.nodes_at(None).await?;
+            let edges = storage.edges_at(None).await?;
+            validate_graph_against_ontology(&nodes, &edges, &compiled)?;
+        }
+        let updated = self.graphs.set_graph_ontology(graph, &binding).await?;
+        if !updated {
+            return Err(Fault::not_found(format!("graph {graph} does not exist")));
+        }
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(graph);
+        self.graphs
+            .get(graph)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))
     }
 
     pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
@@ -393,6 +448,70 @@ impl GraphServices {
             .get(name)
             .map(Arc::clone)
     }
+}
+
+fn validate_graph_against_ontology(
+    nodes: &[Node],
+    edges: &[Edge],
+    compiled: &CompiledOntology,
+) -> Result<(), Fault> {
+    let mut node_kinds: HashMap<&str, &str> = HashMap::with_capacity(nodes.len());
+    for node in nodes {
+        node_kinds.insert(node.id.as_str(), node.kind.as_str());
+    }
+    for node in nodes {
+        if node.provenance.contains_key(DERIVED) {
+            continue;
+        }
+        if node.content.is_some() {
+            if !compiled.vocab.accepts_category(&node.kind) {
+                return Err(Fault::bad_request(format!(
+                    "memory {} has category {:?}, which is not allowed by target ontology",
+                    node.id, node.kind
+                )));
+            }
+            continue;
+        }
+        compiled
+            .schema
+            .validate_node(&node.kind, &node.properties)
+            .map_err(|err| {
+                Fault::bad_request(format!("node {} fails target ontology: {err}", node.id))
+            })?;
+    }
+    for edge in edges {
+        if edge.provenance.contains_key(DERIVED) {
+            continue;
+        }
+        if edge.provenance.get("field").and_then(Value::as_str) == Some("links") {
+            if !compiled.vocab.is_link(&edge.kind) {
+                return Err(Fault::bad_request(format!(
+                    "edge {} has link type {:?}, which is not allowed by target ontology",
+                    edge.id, edge.kind
+                )));
+            }
+            continue;
+        }
+        let Some(&from_kind) = node_kinds.get(edge.from.as_str()) else {
+            return Err(Fault::bad_request(format!(
+                "edge {} source node {} is not an open node",
+                edge.id, edge.from
+            )));
+        };
+        let Some(&to_kind) = node_kinds.get(edge.to.as_str()) else {
+            return Err(Fault::bad_request(format!(
+                "edge {} target node {} is not an open node",
+                edge.id, edge.to
+            )));
+        };
+        compiled
+            .schema
+            .validate_edge(&edge.kind, from_kind, to_kind, &edge.properties)
+            .map_err(|err| {
+                Fault::bad_request(format!("edge {} fails target ontology: {err}", edge.id))
+            })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -301,6 +301,29 @@
     },
     "errors": [400, 401, 403, 404]
   },
+  "PUT /v1/graphs/{graph}/ontology": {
+    "operationId": "graphs.ontology.bind",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Bind or rebind a graph to an ontology profile or schemaless mode",
+    "description": "Validates live nodes and edges against the target ontology before updating the graph's ontology binding.",
+    "body": {
+      "ref": "BindGraphOntologyRequest",
+      "required": true,
+      "example": {
+        "ontology": {
+          "graph": "onto_team",
+          "revision": 2
+        }
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphInfo"
+      }
+    },
+    "errors": [400, 401, 403, 404]
+  },
   "POST /v1/graphs/{graph}/ontology/import": {
     "operationId": "graphs.ontology.import",
     "tag": "graphs",

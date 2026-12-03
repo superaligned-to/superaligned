@@ -210,6 +210,27 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     .await;
     assert_eq!(created_beta["name"], "beta");
 
+    let bound_beta = call_ok(
+        port,
+        ADMIN_TOK,
+        "graph_ontology_bind",
+        json!({"graph": "beta", "ontology": "onto_svc@1"}),
+    )
+    .await;
+    assert_eq!(bound_beta["name"], "beta");
+    assert_eq!(bound_beta["ontology"]["mode"], "pinned");
+    assert_eq!(bound_beta["ontology"]["graph"], "onto_svc");
+    assert_eq!(bound_beta["ontology"]["revision"], 1);
+
+    let unbound_beta = call_ok(
+        port,
+        ADMIN_TOK,
+        "graph_ontology_bind",
+        json!({"graph": "beta", "ontology": "none"}),
+    )
+    .await;
+    assert_eq!(unbound_beta["ontology"]["mode"], "none");
+
     let listed_graphs = call_ok(port, ADMIN_TOK, "graph_list", json!({})).await;
     let names: Vec<&str> = listed_graphs["graphs"]
         .as_array()
@@ -442,6 +463,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     assert!(names_alpha.contains(&"graph_traverse"));
     assert!(!names_alpha.contains(&"memory_list"));
     assert!(!names_alpha.contains(&"graph_apply"));
+    assert!(!names_alpha.contains(&"graph_ontology_bind"));
     assert!(!names_alpha.contains(&"graph_ontology_import"));
     assert!(!names_alpha.contains(&"graph_node_erase"));
     assert!(!names_alpha.contains(&"graph_list"));
@@ -581,6 +603,15 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     )
     .await;
     assert_eq!(err_write["error"]["data"]["code"], "forbidden");
+
+    let err_bind = call_err(
+        port,
+        ALPHA_READ_TOK,
+        "graph_ontology_bind",
+        json!({"graph": "alpha", "ontology": "none"}),
+    )
+    .await;
+    assert_eq!(err_bind["error"]["data"]["code"], "forbidden");
 
     let err_erase = call_err(
         port,

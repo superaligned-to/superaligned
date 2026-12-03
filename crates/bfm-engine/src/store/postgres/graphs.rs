@@ -19,6 +19,7 @@ const INSERT_GRAPH: &str = "insert into graphs(name, ontology_graph, ontology_re
 const DELETE_GRAPH: &str = "delete from graphs where name = $1";
 const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
 const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
+const UPDATE_GRAPH_ONTOLOGY: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
 
 fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
     match binding {
@@ -241,6 +242,28 @@ impl Graphs {
                 Ok(true)
             })
             .await
+    }
+
+    pub async fn set_graph_ontology(
+        &self,
+        name: &str,
+        binding: &GraphOntology,
+    ) -> Result<bool, StoreError> {
+        let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
+        let onto_graph = onto_graph.map(str::to_owned);
+        let updated = self
+            .default
+            .backend()
+            .work_client()
+            .await?
+            .client()
+            .execute(
+                UPDATE_GRAPH_ONTOLOGY,
+                &[&name, &onto_graph, &onto_rev, &schemaless],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(updated > 0)
     }
 
     pub async fn record_default_ontology_binding(

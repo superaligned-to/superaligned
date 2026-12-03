@@ -114,7 +114,7 @@ const fn opt_graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 16] = [
+const ROUTE_TOOLS: [RouteTool; 17] = [
     opt_graph_route(
         "recall_run",
         "POST /v1/graphs/{graph}/recalls",
@@ -148,6 +148,13 @@ const ROUTE_TOOLS: [RouteTool; 16] = [
         None,
         &["revision"],
         &[],
+    ),
+    graph_route(
+        "graph_ontology_bind",
+        "PUT /v1/graphs/{graph}/ontology",
+        None,
+        &[],
+        &["ontology"],
     ),
     graph_route(
         "graph_ontology_import",

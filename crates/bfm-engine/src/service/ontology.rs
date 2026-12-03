@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::core::access::GraphName;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{
-    CompiledOntology, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES, META_DOMAIN, META_EDGE_TYPE,
-    META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE, META_PROPERTY_DEF, META_RANGE,
-    OntologyDocument, compile_ontology,
+    CompiledOntology, CreateGraphOntology, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES,
+    META_DOMAIN, META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE,
+    META_PROPERTY_DEF, META_RANGE, OntologyDocument, compile_ontology,
 };
 use serde_json::{Map, Value};
 
@@ -14,6 +15,43 @@ use crate::service::service::{
 };
 
 pub const DEFAULT_ONTOLOGY_GRAPH: &str = "ontology_default";
+
+pub fn parse_ontology_spec(raw: &str) -> Result<CreateGraphOntology, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("ontology must not be empty".to_owned());
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "default" => return Ok(CreateGraphOntology::Default),
+        "none" => return Ok(CreateGraphOntology::None),
+        "metamodel" => return Ok(CreateGraphOntology::Metamodel),
+        _ => {}
+    }
+    if let Some((graph, rev_raw)) = trimmed.split_once('@') {
+        if GraphName::parse(graph).is_none() {
+            return Err(format!("invalid ontology profile name: {graph:?}"));
+        }
+        let rev = rev_raw.parse::<i64>().map_err(|_| {
+            format!("invalid ontology revision {rev_raw:?}; expected a non-negative integer")
+        })?;
+        if rev < 0 {
+            return Err(format!("ontology revision must be non-negative, got {rev}"));
+        }
+        return Ok(CreateGraphOntology::Ref {
+            graph: graph.to_owned(),
+            revision: Some(rev),
+        });
+    }
+    if GraphName::parse(trimmed).is_none() {
+        return Err(format!(
+            "invalid ontology {trimmed:?}; expected \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or {{\"graph\", \"revision\"?}}"
+        ));
+    }
+    Ok(CreateGraphOntology::Ref {
+        graph: trimmed.to_owned(),
+        revision: None,
+    })
+}
 
 #[must_use]
 pub fn default_document() -> OntologyDocument {
@@ -393,5 +431,110 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("expected max properties error"));
         assert!(err.contains("max properties"), "{err}");
+    }
+
+    #[test]
+    fn parse_ontology_spec_handles_modes_shorthand_and_errors() {
+        assert_eq!(
+            parse_ontology_spec("default"),
+            Ok(CreateGraphOntology::Default)
+        );
+        assert_eq!(parse_ontology_spec("NONE"), Ok(CreateGraphOntology::None));
+        assert_eq!(
+            parse_ontology_spec("metamodel"),
+            Ok(CreateGraphOntology::Metamodel)
+        );
+        assert_eq!(
+            parse_ontology_spec("coding"),
+            Ok(CreateGraphOntology::Ref {
+                graph: "coding".to_owned(),
+                revision: None,
+            })
+        );
+        assert_eq!(
+            parse_ontology_spec("coding@0"),
+            Ok(CreateGraphOntology::Ref {
+                graph: "coding".to_owned(),
+                revision: Some(0),
+            })
+        );
+        assert_eq!(
+            parse_ontology_spec("onto_team@12"),
+            Ok(CreateGraphOntology::Ref {
+                graph: "onto_team".to_owned(),
+                revision: Some(12),
+            })
+        );
+        for bad in [
+            "",
+            "   ",
+            "Bad-Name",
+            "coding@-1",
+            "coding@abc",
+            "coding@",
+            "@1",
+            "coding@1@2",
+        ] {
+            assert!(parse_ontology_spec(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn starter_ontology_profiles_compile_cleanly() {
+        let profiles = [
+            (
+                "coding",
+                include_str!("../../../../docs/ontologies/coding.json"),
+                &[
+                    "repository",
+                    "service",
+                    "module",
+                    "adr",
+                    "issue",
+                    "incident",
+                ][..],
+                &["depends_on", "owned_by", "affects"][..],
+            ),
+            (
+                "personal",
+                include_str!("../../../../docs/ontologies/personal.json"),
+                &["person", "project", "place", "habit", "objective", "goal"][..],
+                &["knows", "works_on", "tracks"][..],
+            ),
+            (
+                "team",
+                include_str!("../../../../docs/ontologies/team.json"),
+                &[
+                    "account",
+                    "contact",
+                    "project",
+                    "milestone",
+                    "risk_item",
+                    "decision_record",
+                ][..],
+                &["belongs_to", "owned_by", "has_milestone", "threatens"][..],
+            ),
+        ];
+
+        for (expected_name, raw, req_nodes, req_edges) in profiles {
+            let doc: OntologyDocument = serde_json::from_str(raw)
+                .unwrap_or_else(|e| panic!("{expected_name}.json parse failed: {e}"));
+            assert_eq!(doc.name.as_deref(), Some(expected_name));
+            let compiled = compile_document(&doc)
+                .unwrap_or_else(|e| panic!("{expected_name}.json compile failed: {e}"));
+            assert_eq!(compiled.vocab.fallback(), "fact", "{expected_name}");
+            for nt in req_nodes {
+                assert!(
+                    compiled.schema.node_types().contains_key(*nt),
+                    "{expected_name} missing node type {nt}"
+                );
+            }
+            for et in req_edges {
+                assert!(
+                    compiled.schema.edge_types().contains_key(*et),
+                    "{expected_name} missing edge type {et}"
+                );
+            }
+        }
     }
 }

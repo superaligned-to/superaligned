@@ -64,7 +64,7 @@
   {
     "name": "graph_create",
     "scope": "graph-create",
-    "description": "Create a new named graph, optionally binding it to a default, none, metamodel, or pinned ontology.",
+    "description": "Create a named graph with an optional ontology binding.",
     "inputSchema": {
       "type": "object",
       "required": ["name"],
@@ -75,7 +75,7 @@
           "description": "graph name"
         },
         "ontology": {
-          "description": "ontology binding: \"default\", \"none\", \"metamodel\", or {\"graph\": \"<name>\", \"revision\"?: <integer>}"
+          "description": "ontology binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
         }
       }
     }
@@ -129,6 +129,25 @@
           "type": "integer",
           "minimum": 0,
           "description": "optional non-negative ontology revision"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_ontology_bind",
+    "scope": "ontology-admin",
+    "description": "Bind a graph to an ontology profile or schemaless mode.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "ontology"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "ontology": {
+          "description": "target ontology: default, none, <profile>, <profile>@<rev>, or JSON object"
         }
       }
     }

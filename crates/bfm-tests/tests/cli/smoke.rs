@@ -294,6 +294,11 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["service", "--help"],
         &["doctor", "--help"],
         &["graph", "--help"],
+        &["graph", "create", "--help"],
+        &["graph", "ontology", "--help"],
+        &["graph", "ontology", "list", "--help"],
+        &["graph", "ontology", "create", "--help"],
+        &["graph", "ontology", "bind", "--help"],
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
         &["init", "--help"],
@@ -519,4 +524,145 @@ async fn multi_graph_use_current_create_and_delete_work_end_to_end() {
         recall_graphs,
         vec![Some("ops".to_owned()), Some("default".to_owned())]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server() {
+    use bfm_engine::server::boot::{BootOpts, boot};
+    use bfm_engine::service::config::parse_config;
+    use serde_json::{Value, json};
+
+    let ws = workspace();
+    let cfg = parse_config(
+        &json!({
+            "database_url": ws.dir.database_url(),
+            "listen_address": "127.0.0.1",
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let live = boot(
+        cfg,
+        BootOpts {
+            port: Some(0),
+            env: Some(Env::new()),
+            ..BootOpts::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://127.0.0.1:{}", live.port());
+
+    let listed = ws
+        .run(&["graph", "ontology", "list", "--json", "--url", &url])
+        .await;
+    assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
+    let list_doc: Value = serde_json::from_str(&listed.out[0]).unwrap_or(Value::Null);
+    assert!(
+        list_doc["ontologies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|o| o["name"] == "ontology_default"
+                && o["revision"].as_i64().is_some_and(|r| r >= 1)),
+        "{list_doc}"
+    );
+
+    let coding_path = format!(
+        "{}/../../docs/ontologies/coding.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let created_prof = ws
+        .run(&[
+            "graph",
+            "ontology",
+            "create",
+            "coding_prof",
+            "--file",
+            &coding_path,
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(created_prof.exit_code, 0, "{:?}", created_prof.err);
+    assert!(
+        created_prof.out[0].contains("created ontology profile coding_prof at rev 1"),
+        "{:?}",
+        created_prof.out
+    );
+
+    let cloned = ws
+        .run(&[
+            "graph",
+            "ontology",
+            "create",
+            "cloned_def",
+            "--from",
+            "default",
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(cloned.exit_code, 0, "{:?}", cloned.err);
+    assert!(
+        cloned.out[0].contains("created ontology profile cloned_def at rev 1"),
+        "{:?}",
+        cloned.out
+    );
+
+    let created_shorthand = ws
+        .run(&[
+            "graph",
+            "create",
+            "eng_app",
+            "--ontology",
+            "coding_prof@1",
+            "--use",
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(
+        created_shorthand.exit_code, 0,
+        "{:?}",
+        created_shorthand.err
+    );
+    let eng_doc: Value = serde_json::from_str(&created_shorthand.out[0]).unwrap_or(Value::Null);
+    assert_eq!(eng_doc["ontology"]["mode"], "pinned");
+    assert_eq!(eng_doc["ontology"]["graph"], "coding_prof");
+    assert_eq!(eng_doc["ontology"]["revision"], 1);
+    assert_eq!(ws.run(&["graph", "current"]).await.out, ["eng_app"]);
+
+    let rebound = ws
+        .run(&[
+            "graph",
+            "ontology",
+            "bind",
+            "--ontology",
+            "cloned_def",
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(rebound.exit_code, 0, "{:?}", rebound.err);
+    assert_eq!(rebound.out, ["bound graph eng_app to cloned_def@1"]);
+
+    let team_path = format!(
+        "{}/../../docs/ontologies/team.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let created_schema = ws
+        .run(&[
+            "graph", "create", "crm_app", "--schema", &team_path, "--use", "--url", &url,
+        ])
+        .await;
+    assert_eq!(created_schema.exit_code, 0, "{:?}", created_schema.err);
+    let crm_doc: Value = serde_json::from_str(&created_schema.out[0]).unwrap_or(Value::Null);
+    assert_eq!(crm_doc["name"], "crm_app");
+    assert_eq!(crm_doc["ontology"]["mode"], "pinned");
+    assert_eq!(crm_doc["ontology"]["graph"], "crm_app_ontology");
+    assert_eq!(crm_doc["ontology"]["revision"], 1);
+    assert_eq!(ws.run(&["graph", "current"]).await.out, ["crm_app"]);
+
+    live.stop().await;
 }

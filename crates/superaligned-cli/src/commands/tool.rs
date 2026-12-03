@@ -5,6 +5,7 @@ use bfm_engine::server::mcp::tools::{find_tool, tools};
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 use serde_json::{Map, Value, json};
 
+use super::ontology::{self, SCHEMA_FLAG, parse_ontology_value};
 use crate::args::{has, last_of, parse_long};
 use crate::graph_state::{
     DEFAULT_GRAPH, active_graph, clear_saved_graph_if_matches, parse_graph_name, write_saved_graph,
@@ -17,19 +18,19 @@ use crate::sys::Sys;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_URL: &str = "http://127.0.0.1:8787";
 const VALUED_RESERVED: [&str; 2] = ["--url", "--input"];
-const HELP: &str = "--help";
-const JSON_OUT: &str = "--json";
-const USE_FLAG: &str = "--use";
+pub(crate) const HELP: &str = "--help";
+pub(crate) const JSON_OUT: &str = "--json";
+pub(crate) const USE_FLAG: &str = "--use";
 const BARE_RESERVED: [&str; 1] = [HELP];
 const WIDTH: usize = 30;
 
-enum McpCallError {
+pub(crate) enum McpCallError {
     NotFound(String),
     Other(String),
 }
 
 impl McpCallError {
-    fn into_message(self) -> String {
+    pub(crate) fn into_message(self) -> String {
         match self {
             Self::NotFound(msg) | Self::Other(msg) => msg,
         }
@@ -104,7 +105,7 @@ fn resolve(words: &[String]) -> Option<(&'static Value, usize)> {
     })
 }
 
-fn text_of(raw: &str) -> Result<String, String> {
+pub(crate) fn text_of(raw: &str) -> Result<String, String> {
     if raw == "-" {
         let mut s = String::new();
         std::io::stdin()
@@ -119,6 +120,9 @@ fn text_of(raw: &str) -> Result<String, String> {
 }
 
 fn coerce(key: &str, schema: &Value, raw: &str) -> Result<Value, String> {
+    if key == "ontology" {
+        return parse_ontology_value(raw, true);
+    }
     let f = flag(key);
     match kind(schema) {
         "string" => Ok(json!(raw)),
@@ -224,8 +228,15 @@ fn args_of(
     Ok(args)
 }
 
-fn row(left: &str, right: &str) -> String {
+pub(crate) fn row(left: &str, right: &str) -> String {
     format!("  {left:<WIDTH$} {right}").trim_end().to_owned()
+}
+
+pub(crate) fn graph_create_help() -> Vec<String> {
+    match find_tool("graph_create") {
+        Some(t) => help(t),
+        None => vec!["usage: superaligned graph create <name> [options]".to_owned()],
+    }
 }
 
 fn help(tool: &Value) -> Vec<String> {
@@ -247,9 +258,13 @@ fn help(tool: &Value) -> Vec<String> {
     ];
     let req = required(tool);
     for (key, schema) in props(tool) {
-        let left = match kind(schema) {
-            "boolean" => flag(key),
-            k => format!("{} <{k}>", flag(key)),
+        let left = if key == "ontology" {
+            format!("{} <spec>", flag(key))
+        } else {
+            match kind(schema) {
+                "boolean" => flag(key),
+                k => format!("{} <{k}>", flag(key)),
+            }
         };
         let mut right = text_at(schema, "description").to_owned();
         if key == "graph" {
@@ -263,6 +278,10 @@ fn help(tool: &Value) -> Vec<String> {
         out.push(row("--json", "print the full JSON response"));
     }
     if name_of(tool) == "graph_create" {
+        out.push(row(
+            &format!("{SCHEMA_FLAG} <file>"),
+            "create a paired ontology profile from a schema JSON file",
+        ));
         out.push(row("--use", "set the new graph as the active graph"));
     }
     out.push(row(
@@ -312,6 +331,11 @@ fn graph_help() -> Vec<String> {
         String::new(),
         row("graph use [name]", "Set or show the active graph"),
         row("graph current", "Print the active graph name"),
+        row(
+            "graph ontology list",
+            "List ontology profiles and revisions",
+        ),
+        row("graph ontology create", "Create an ontology profile"),
     ];
     for t in tools() {
         let cmd = command(t);
@@ -382,7 +406,7 @@ fn config_base_url(cfg: &Config) -> String {
     format!("http://{bracketed}:{}", cfg.listen_port)
 }
 
-fn base_of(
+pub(crate) fn base_of(
     explicit_config: Option<&str>,
     given: Option<&str>,
     sys: &Sys,
@@ -404,14 +428,14 @@ fn base_of(
     Ok(from_cfg.unwrap_or_else(|| DEFAULT_URL.to_owned()))
 }
 
-fn pretty_body(body: &str) -> String {
+pub(crate) fn pretty_body(body: &str) -> String {
     serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| serde_json::to_string_pretty(&v).ok())
         .unwrap_or_else(|| body.to_owned())
 }
 
-async fn call_mcp_raw(
+pub(crate) async fn call_mcp_raw(
     base: &str,
     token: Option<&str>,
     name: &str,
@@ -660,6 +684,14 @@ pub async fn run(
             Some("--help" | "-h") => return Some(CommandResult::ok(graph_help())),
             Some("use") => return Some(run_graph_use(&argv[2..], explicit_config, sys).await),
             Some("current") => return Some(run_graph_current(&argv[2..], sys)),
+            Some("ontology") => {
+                if let Some(res) = ontology::run(&argv[2..], explicit_config, sys).await {
+                    return Some(res);
+                }
+            }
+            Some("create") => {
+                return Some(ontology::run_graph_create(&argv[2..], explicit_config, sys).await);
+            }
             _ => {}
         }
     }
@@ -770,6 +802,7 @@ mod tests {
             }
             if name_of(t) == "graph_create" {
                 seen.push(USE_FLAG.to_owned());
+                seen.push(SCHEMA_FLAG.to_owned());
             }
             for (key, _) in props(t) {
                 let f = flag(key);

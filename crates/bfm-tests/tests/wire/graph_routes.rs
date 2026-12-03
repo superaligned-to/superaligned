@@ -804,3 +804,224 @@ async fn post_graphs_accepts_graph_create_or_admin_scope() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
+    let admin_tok = "adm-bind-111111111111111111111111111111111111";
+    let write_only_tok = "wro-bind-222222222222222222222222222222222222";
+    let admin_no_ont_read = "anr-bind-333333333333333333333333333333333333";
+    let admin_with_ont_read = "awr-bind-444444444444444444444444444444444444";
+
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [{"id": "u1", "kind": "user", "name": "U1"}],
+        "tokens": [
+            {
+                "id": "t-adm",
+                "user": "u1",
+                "hash": token_hash(admin_tok),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+            },
+            {
+                "id": "t-write-only",
+                "user": "u1",
+                "hash": token_hash(write_only_tok),
+                "grants": {"work_g": ["read", "write"], "onto_bind": ["read"]}
+            },
+            {
+                "id": "t-no-ont-read",
+                "user": "u1",
+                "hash": token_hash(admin_no_ont_read),
+                "grants": {"work_g": ["read", "write", "ontology-admin"]}
+            },
+            {
+                "id": "t-with-ont-read",
+                "user": "u1",
+                "hash": token_hash(admin_with_ont_read),
+                "grants": {
+                    "work_g": ["read", "write", "ontology-admin"],
+                    "onto_bind": ["read"]
+                }
+            }
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "onto_bind", "ontology": "metamodel"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+
+    let (st, r1, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/onto_bind/ontology/import",
+        Some(&json!({
+            "node_types": [
+                {"name": "item", "properties": [{"name": "name", "value_type": "string", "required": true}]}
+            ],
+            "edge_types": []
+        })),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{r1}");
+    let rev1 = r1["revision"].as_i64().unwrap_or(0);
+
+    let (st, r2, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/onto_bind/ontology/import",
+        Some(&json!({
+            "node_types": [
+                {
+                    "name": "item",
+                    "properties": [
+                        {"name": "name", "value_type": "string", "required": true},
+                        {"name": "tag", "value_type": "string", "required": false}
+                    ]
+                },
+                {"name": "note", "properties": [{"name": "text", "value_type": "string", "required": true}]}
+            ],
+            "edge_types": []
+        })),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{r2}");
+    let rev2 = r2["revision"].as_i64().unwrap_or(0);
+
+    let (st, r3, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/onto_bind/ontology/import",
+        Some(&json!({
+            "node_types": [
+                {
+                    "name": "item",
+                    "properties": [
+                        {"name": "name", "value_type": "string", "required": true},
+                        {"name": "code", "value_type": "integer", "required": true}
+                    ]
+                }
+            ],
+            "edge_types": []
+        })),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{r3}");
+    let rev3 = r3["revision"].as_i64().unwrap_or(0);
+
+    let (st, created, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "work_g", "ontology": format!("onto_bind@{rev1}")})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{created}");
+    assert_eq!(created["ontology"]["mode"], "pinned");
+    assert_eq!(created["ontology"]["graph"], "onto_bind");
+    assert_eq!(created["ontology"]["revision"], rev1);
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/work_g/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "type": "item", "properties": {"name": "widget"}}
+            ]
+        })),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    let (st, _, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        Some(write_only_tok),
+    )
+    .await;
+    assert_eq!(st, 403);
+
+    let (st, _, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        Some(admin_no_ont_read),
+    )
+    .await;
+    assert_eq!(st, 403);
+
+    let (st, _, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({})),
+        Some(admin_with_ont_read),
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    let (st, _, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": "metamodel"})),
+        Some(admin_with_ont_read),
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    let (st, bad, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": format!("onto_bind@{rev3}")})),
+        Some(admin_with_ont_read),
+    )
+    .await;
+    assert_eq!(st, 400, "{bad}");
+
+    let (st, ok_v2, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        Some(admin_with_ont_read),
+    )
+    .await;
+    assert_eq!(st, 200, "{ok_v2}");
+    assert_eq!(ok_v2["name"], "work_g");
+    assert_eq!(ok_v2["ontology"]["mode"], "pinned");
+    assert_eq!(ok_v2["ontology"]["graph"], "onto_bind");
+    assert_eq!(ok_v2["ontology"]["revision"], rev2);
+    assert!(ok_v2["revision"].is_i64());
+
+    let (st, ok_none, _) = req(
+        port,
+        "PUT",
+        "/v1/graphs/work_g/ontology",
+        Some(&json!({"ontology": "none"})),
+        Some(admin_no_ont_read),
+    )
+    .await;
+    assert_eq!(st, 200, "{ok_none}");
+    assert_eq!(ok_none["ontology"]["mode"], "none");
+
+    live.stop().await;
+}

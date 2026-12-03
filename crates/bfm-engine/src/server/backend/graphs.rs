@@ -4,6 +4,7 @@ use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument
 use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
 use crate::core::types::SupersessionCause;
 use crate::service::fault::Fault;
+use crate::service::ontology::parse_ontology_spec;
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
@@ -126,25 +127,19 @@ fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
     Ok(Some(limit))
 }
 
-fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
-    match body.get("ontology") {
-        None | Some(Value::Null) => Ok(CreateGraphOntology::Default),
-        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "default" => Ok(CreateGraphOntology::Default),
-            "none" => Ok(CreateGraphOntology::None),
-            "metamodel" => Ok(CreateGraphOntology::Metamodel),
-            other => Err(Fail::range(format!(
-                "invalid ontology mode {other:?}; expected \"default\", \"none\", \"metamodel\", or {{\"graph\", \"revision\"?}}"
-            ))),
-        },
-        Some(Value::Object(map)) => {
+fn parse_ontology_value(val: &Value, allow_metamodel: bool) -> Result<CreateGraphOntology, Fail> {
+    let parsed = match val {
+        Value::String(s) => parse_ontology_spec(s).map_err(Fail::range)?,
+        Value::Object(map) => {
             let graph = map
                 .get("graph")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| Fail::range("ontology.graph must be a non-empty string"))?
-                .to_owned();
+                .ok_or_else(|| Fail::range("ontology.graph must be a non-empty string"))?;
+            if GraphName::parse(graph).is_none() {
+                return Err(Fail::range(format!("invalid ontology graph name: {graph}")));
+            }
             let revision = match map.get("revision") {
                 None | Some(Value::Null) => None,
                 Some(v) => {
@@ -157,11 +152,39 @@ fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
                     Some(rev)
                 }
             };
-            Ok(CreateGraphOntology::Ref { graph, revision })
+            CreateGraphOntology::Ref {
+                graph: graph.to_owned(),
+                revision,
+            }
         }
-        Some(_) => Err(Fail::range(
-            "ontology must be \"default\", \"none\", \"metamodel\", or an object {\"graph\", \"revision\"?}",
-        )),
+        _ => {
+            let msg = if allow_metamodel {
+                "ontology must be \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
+            } else {
+                "ontology must be \"default\", \"none\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
+            };
+            return Err(Fail::range(msg));
+        }
+    };
+    if !allow_metamodel && matches!(parsed, CreateGraphOntology::Metamodel) {
+        return Err(Fail::range(
+            "cannot convert an existing graph into a metamodel ontology graph",
+        ));
+    }
+    Ok(parsed)
+}
+
+fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
+    match body.get("ontology") {
+        None | Some(Value::Null) => Ok(CreateGraphOntology::Default),
+        Some(v) => parse_ontology_value(v, true),
+    }
+}
+
+fn parse_bind_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
+    match body.get("ontology") {
+        None | Some(Value::Null) => Err(Fail::range("ontology is required")),
+        Some(v) => parse_ontology_value(v, false),
     }
 }
 
@@ -714,6 +737,36 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let val = serde_json::to_value(&doc)
                     .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
                 Ok(Out::Json(val))
+            }
+            .await
+        }
+        "PUT /v1/graphs/{graph}/ontology" => {
+            async {
+                let _admin = c.permit::<OntologyAdmin>()?;
+                let ontology = parse_bind_ontology(c.body)?;
+                if let CreateGraphOntology::Ref {
+                    graph: ref ont_name,
+                    ..
+                } = ontology
+                {
+                    let ont_graph = GraphName::parse(ont_name).ok_or_else(|| {
+                        Fail::range(format!("invalid ontology graph name: {ont_name}"))
+                    })?;
+                    let _ont_read = c.access.permit::<Read>(&ont_graph)?;
+                }
+                let updated = b
+                    .graphs
+                    .bind_ontology(graph_name, ontology)
+                    .await
+                    .map_err(fault)?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                Ok(Out::Json(graph_json(&updated, Some(rev))))
             }
             .await
         }

@@ -12,8 +12,8 @@ use bfm_engine::core::ontology::{
 use bfm_engine::service::config::parse_config;
 use bfm_engine::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 use bfm_engine::service::service::{
-    ApplyRequest, BatchAddEdgeOp, BatchAddNodeOp, BatchOp, BatchOpResult, BatchWriteOp,
-    GraphServices, ServiceDeps,
+    ApplyRequest, BatchAddEdgeOp, BatchAddNodeOp, BatchCloseNodeOp, BatchOp, BatchOpResult,
+    BatchWriteOp, GraphServices, ServiceDeps,
 };
 use bfm_engine::store::postgres::Graphs;
 use bfm_tests::temp_dir;
@@ -669,4 +669,389 @@ async fn import_ontology_rejects_limit_violations_before_mutating() {
         .map(|n| n.name.as_str())
         .collect();
     assert_eq!(names, vec!["existing_type"]);
+}
+
+#[tokio::test]
+async fn bind_ontology_validates_live_graph_evicts_cache_and_guards_modes() {
+    let dir = temp_dir("bfm-ontology-rebind-");
+    let graphs = Arc::new(Graphs::new(dir.store().clone()));
+    let cfg = parse_config(&json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+    let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    let services = GraphServices::new(Arc::clone(&graphs), deps);
+
+    services
+        .ensure_default_ontology()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    services
+        .create_ontology_graph("onto_evo")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (onto_acc, onto_gn) = access_for("onto_evo");
+
+    let v1 = services
+        .import_ontology(
+            "onto_evo",
+            &doc(json!({
+                "name": "evo",
+                "node_types": [
+                    {
+                        "name": "fact",
+                        "kind": "category",
+                        "base_importance": 0.4,
+                        "fallback": true
+                    },
+                    {
+                        "name": "moment",
+                        "kind": "category",
+                        "base_importance": 0.35
+                    },
+                    {
+                        "name": "person",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true}
+                        ]
+                    },
+                    {
+                        "name": "company",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true}
+                        ]
+                    }
+                ],
+                "edge_types": [
+                    {
+                        "name": "works_at",
+                        "domain": ["person"],
+                        "range": ["company"],
+                        "role": "label"
+                    }
+                ]
+            })),
+            onto_acc
+                .permit::<Write>(&onto_gn)
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    services
+        .create_graph(
+            "app_g",
+            CreateGraphOntology::Ref {
+                graph: "onto_evo".to_owned(),
+                revision: Some(v1.revision),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let svc_v1 = services
+        .get("app_g")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (app_acc, app_gn) = access_for("app_g");
+    let seeded = svc_v1
+        .apply_batch(
+            Some(
+                app_acc
+                    .permit::<Write>(&app_gn)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("ada".to_owned()),
+                        kind: "person".to_owned(),
+                        properties: props(json!({"name": "Ada"})),
+                        ..BatchAddNodeOp::default()
+                    }),
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("acme".to_owned()),
+                        kind: "company".to_owned(),
+                        properties: props(json!({"name": "Acme"})),
+                        ..BatchAddNodeOp::default()
+                    }),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "works_at".to_owned(),
+                        from: "ada".to_owned(),
+                        to: "acme".to_owned(),
+                        ..BatchAddEdgeOp::default()
+                    }),
+                    BatchOp::Write(BatchWriteOp::new("Ada joined Acme.", "fact")),
+                ],
+                ..ApplyRequest::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ada_id = match &seeded.results[0] {
+        BatchOpResult::NodeAdded { id, .. } => id.clone(),
+        other => panic!("unexpected result: {other:?}"),
+    };
+
+    assert!(
+        services
+            .bind_ontology("missing", CreateGraphOntology::None)
+            .await
+            .is_err()
+    );
+    assert!(
+        services
+            .bind_ontology("onto_evo", CreateGraphOntology::None)
+            .await
+            .is_err()
+    );
+    assert!(
+        services
+            .bind_ontology("app_g", CreateGraphOntology::Metamodel)
+            .await
+            .is_err()
+    );
+
+    let v2 = services
+        .import_ontology(
+            "onto_evo",
+            &doc(json!({
+                "name": "evo",
+                "node_types": [
+                    {
+                        "name": "fact",
+                        "kind": "category",
+                        "base_importance": 0.4,
+                        "fallback": true
+                    },
+                    {
+                        "name": "person",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true},
+                            {"name": "title", "value_type": "string", "required": false}
+                        ]
+                    },
+                    {
+                        "name": "company",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true}
+                        ]
+                    },
+                    {
+                        "name": "project",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true}
+                        ]
+                    }
+                ],
+                "edge_types": [
+                    {
+                        "name": "works_at",
+                        "domain": ["person"],
+                        "range": ["company"],
+                        "role": "label"
+                    }
+                ]
+            })),
+            onto_acc
+                .permit::<Write>(&onto_gn)
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let bound_v2 = services
+        .bind_ontology(
+            "app_g",
+            CreateGraphOntology::Ref {
+                graph: "onto_evo".to_owned(),
+                revision: Some(v2.revision),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        bound_v2.ontology_ref,
+        GraphOntology::Pinned(OntologyRef {
+            graph: "onto_evo".to_owned(),
+            revision: v2.revision,
+        })
+    );
+    let svc_v2 = services
+        .get("app_g")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !Arc::ptr_eq(&svc_v1, &svc_v2),
+        "rebinding must evict stale MemoryService"
+    );
+    svc_v2
+        .apply_batch(
+            Some(
+                app_acc
+                    .permit::<Write>(&app_gn)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "project".to_owned(),
+                    properties: props(json!({"name": "Apollo"})),
+                    ..BatchAddNodeOp::default()
+                })],
+                ..ApplyRequest::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let v3_required_email = services
+        .import_ontology(
+            "onto_evo",
+            &doc(json!({
+                "name": "evo",
+                "node_types": [
+                    {"name": "fact", "kind": "category", "base_importance": 0.4, "fallback": true},
+                    {
+                        "name": "person",
+                        "kind": "entity",
+                        "properties": [
+                            {"name": "name", "value_type": "string", "required": true},
+                            {"name": "email", "value_type": "string", "required": true}
+                        ]
+                    },
+                    {"name": "company", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]},
+                    {"name": "project", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]}
+                ],
+                "edge_types": [
+                    {"name": "works_at", "domain": ["person"], "range": ["company"], "role": "label"}
+                ]
+            })),
+            onto_acc
+                .permit::<Write>(&onto_gn)
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let req_err = services
+        .bind_ontology(
+            "app_g",
+            CreateGraphOntology::Ref {
+                graph: "onto_evo".to_owned(),
+                revision: Some(v3_required_email.revision),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        req_err.to_string().contains("missing required property"),
+        "{req_err}"
+    );
+
+    let v4_bad_range = services
+        .import_ontology(
+            "onto_evo",
+            &doc(json!({
+                "name": "evo",
+                "node_types": [
+                    {"name": "fact", "kind": "category", "base_importance": 0.4, "fallback": true},
+                    {"name": "person", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]},
+                    {"name": "company", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]},
+                    {"name": "project", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]}
+                ],
+                "edge_types": [
+                    {"name": "works_at", "domain": ["person"], "range": ["project"], "role": "label"}
+                ]
+            })),
+            onto_acc
+                .permit::<Write>(&onto_gn)
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let edge_err = services
+        .bind_ontology(
+            "app_g",
+            CreateGraphOntology::Ref {
+                graph: "onto_evo".to_owned(),
+                revision: Some(v4_bad_range.revision),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(edge_err.to_string().contains("not in range"), "{edge_err}");
+
+    svc_v2
+        .apply_batch(
+            Some(
+                app_acc
+                    .permit::<Write>(&app_gn)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::CloseNode(BatchCloseNodeOp { id: ada_id })],
+                ..ApplyRequest::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let bound_v3 = services
+        .bind_ontology(
+            "app_g",
+            CreateGraphOntology::Ref {
+                graph: "onto_evo".to_owned(),
+                revision: Some(v3_required_email.revision),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        bound_v3.ontology_ref,
+        GraphOntology::Pinned(OntologyRef {
+            graph: "onto_evo".to_owned(),
+            revision: v3_required_email.revision,
+        })
+    );
+
+    let bound_none = services
+        .bind_ontology("app_g", CreateGraphOntology::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(bound_none.ontology_ref, GraphOntology::None);
+    let svc_none = services
+        .get("app_g")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    svc_none
+        .apply_batch(
+            Some(
+                app_acc
+                    .permit::<Write>(&app_gn)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "custom_untyped".to_owned(),
+                    properties: props(json!({"anything": true})),
+                    ..BatchAddNodeOp::default()
+                })],
+                ..ApplyRequest::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    drop(services);
+    for name in ["app_g", "onto_evo", DEFAULT_ONTOLOGY_GRAPH] {
+        graphs
+            .drop_graph(name)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
