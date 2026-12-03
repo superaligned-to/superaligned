@@ -26,6 +26,7 @@ export const OPERATIONS = {
   graphsSearchLexical: op('graphs.search.lexical', 'POST', '/v1/graphs/{graph}/search/lexical'),
   graphsQuery: op('graphs.query', 'POST', '/v1/graphs/{graph}/query'),
   graphsOntologyExport: op('graphs.ontology.export', 'GET', '/v1/graphs/{graph}/ontology'),
+  graphsOntologyBind: op('graphs.ontology.bind', 'PUT', '/v1/graphs/{graph}/ontology'),
   graphsOntologyImport: op('graphs.ontology.import', 'POST', '/v1/graphs/{graph}/ontology/import'),
   graphsTraverse: op('graphs.traverse', 'POST', '/v1/graphs/{graph}/traverse'),
   graphsRecall: op('graphs.recall', 'POST', '/v1/graphs/{graph}/recalls'),

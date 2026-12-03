@@ -296,6 +296,8 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["graph", "ontology", "list", "--help"],
         &["graph", "ontology", "create", "--help"],
         &["graph", "ontology", "bind", "--help"],
+        &["graph", "ontology", "get", "--help"],
+        &["graph", "ontology", "import", "--help"],
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
         &["init", "--help"],
@@ -569,7 +571,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     );
 
     let coding_path = format!(
-        "{}/../../docs/ontologies/coding.json",
+        "{}/../../docs/ontologies/coding.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let created_prof = ws
@@ -647,8 +649,49 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     assert_eq!(rebound.exit_code, 0, "{:?}", rebound.err);
     assert_eq!(rebound.out, ["bound graph eng_app to cloned_def@1"]);
 
+    let exported = ws
+        .run(&[
+            "graph", "ontology", "get", "--graph", "default", "--url", &url,
+        ])
+        .await;
+    assert_eq!(exported.exit_code, 0, "{:?}", exported.err);
+    assert!(
+        exported.out[0].contains("node_types:") && !exported.out[0].trim_start().starts_with('{'),
+        "{}",
+        exported.out[0]
+    );
+    let exported_yaml_path = ws.dir.path().join("exported.yaml");
+    std::fs::write(&exported_yaml_path, &exported.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    let reimported = ws
+        .run(&[
+            "graph",
+            "ontology",
+            "import",
+            "--graph",
+            "cloned_def",
+            "--file",
+            &exported_yaml_path.to_string_lossy(),
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(reimported.exit_code, 0, "{:?}", reimported.err);
+    assert!(
+        reimported.out[0].contains("imported ontology into cloned_def at rev 2"),
+        "{:?}",
+        reimported.out
+    );
+    let exported_json = ws
+        .run(&[
+            "graph", "ontology", "get", "--graph", "default", "--json", "--url", &url,
+        ])
+        .await;
+    assert_eq!(exported_json.exit_code, 0, "{:?}", exported_json.err);
+    let exported_val: Value = serde_json::from_str(&exported_json.out[0]).unwrap_or(Value::Null);
+    assert!(exported_val["node_types"].is_array(), "{exported_val}");
+
     let team_path = format!(
-        "{}/../../docs/ontologies/team.json",
+        "{}/../../docs/ontologies/team.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let created_schema = ws

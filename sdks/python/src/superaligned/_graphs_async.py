@@ -28,6 +28,7 @@ from ._models_graphs import (
 from ._requests import RecallRequest, body
 from ._requests_graphs import (
     ApplyBatchRequest,
+    BindGraphOntologyRequest,
     CreateGraphRequest,
     GraphTraverseRequest,
     LexicalSearchRequest,
@@ -322,6 +323,27 @@ class AsyncGraphs:
             _graph_path(graph, "/ontology"),
             OntologyDocument.model_validate_json,
             query=query_of(revision=revision),
+            on_behalf_of=on_behalf_of,
+        )
+        return await self._c.call(call, timeout=timeout)
+
+    async def bind_ontology(
+        self,
+        graph: str,
+        ontology: str | GraphOntologyRef | Mapping[str, JsonValue],
+        *,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> GraphInfo:
+        payload = body(
+            BindGraphOntologyRequest,
+            ontology=dict(ontology) if isinstance(ontology, Mapping) else ontology,
+        )
+        call = build_call(
+            "PUT",
+            _graph_path(graph, "/ontology"),
+            GraphInfo.model_validate_json,
+            body=payload,
             on_behalf_of=on_behalf_of,
         )
         return await self._c.call(call, timeout=timeout)

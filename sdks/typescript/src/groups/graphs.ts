@@ -5,6 +5,7 @@ import { OPERATIONS } from '../operations.ts'
 import {
   ApplyBatchRequest,
   ApplyBatchResponse,
+  BindGraphOntologyRequest,
   CreateGraphRequest,
   EdgeList,
   GraphDeleted,
@@ -49,6 +50,11 @@ export interface OntologyExportOptions extends RequestOptions {
 
 export interface OntologyGroup {
   export(graph: string, opts?: OntologyExportOptions): Effect.Effect<OntologyDocument, BfmError>
+  bind(
+    graph: string,
+    input: BindGraphOntologyRequest,
+    opts?: RequestOptions,
+  ): Effect.Effect<GraphInfo, BfmError>
   import(
     graph: string,
     input: OntologyDocument,
@@ -68,6 +74,21 @@ export const graphs = (settings: Settings) => {
           response: OntologyDocument,
         },
         opts,
+      ),
+    bind: (graph, input, opts) =>
+      validated(BindGraphOntologyRequest, input, 'ontology bind').pipe(
+        Effect.flatMap((body) =>
+          call(
+            settings,
+            {
+              op: OPERATIONS.graphsOntologyBind,
+              path: graphPathOf(OPERATIONS.graphsOntologyBind, graph),
+              body,
+              response: GraphInfo,
+            },
+            opts,
+          ),
+        ),
       ),
     import: (graph, input, opts) =>
       validated(OntologyDocument, input, 'ontology import').pipe(

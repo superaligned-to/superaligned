@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MAX_RUNTIME_CRATES = 19;
+export const MAX_RUNTIME_CRATES = 20;
 
-export const MAX_LOCK_CRATES = 260;
+export const MAX_LOCK_CRATES = 263;
 
 export const MAX_BUILD_SCRIPT_CRATES = 43;
 

@@ -13,10 +13,10 @@ pub use apply::{
 };
 pub use links::{Link, LinkKind, Source};
 pub use types::{
-    CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord, GraphInfo, GraphList,
-    GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
-    GraphView, LexicalSearch, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
-    OntologyImportOutcome, QueryOrder,
+    BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord,
+    GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit,
+    GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphView, LexicalSearch, NodeErased,
+    NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder,
 };
 
 use crate::client::Client;
@@ -192,6 +192,20 @@ impl Graphs<'_> {
                 Call::new(ops::GRAPHS_ONTOLOGY_EXPORT)
                     .param(graph)
                     .query(query),
+            )
+            .await
+    }
+
+    pub async fn bind_ontology(
+        &self,
+        graph: &str,
+        req: &BindGraphOntology,
+    ) -> Result<GraphInfo, Error> {
+        self.client
+            .send(
+                Call::new(ops::GRAPHS_ONTOLOGY_BIND)
+                    .param(graph)
+                    .json(req)?,
             )
             .await
     }

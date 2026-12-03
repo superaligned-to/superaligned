@@ -153,6 +153,21 @@ describe('graphs API', () => {
   it('covers ontology and traverse', async () => {
     const m = mockFetch((s) => {
       const p = s.url.pathname
+      if (p.endsWith('/ontology') && s.method === 'PUT') {
+        const body = s.body as { ontology: string | { graph: string; revision?: number } }
+        if (typeof body.ontology === 'string') {
+          return json({ name: 'g', ontology: { mode: body.ontology }, revision: 2 })
+        }
+        return json({
+          name: 'g',
+          ontology: {
+            mode: 'pinned',
+            graph: body.ontology.graph,
+            revision: body.ontology.revision,
+          },
+          revision: 2,
+        })
+      }
       if (p.endsWith('/ontology')) {
         return json({ name: 'onto', node_types: [], edge_types: [] })
       }
@@ -182,6 +197,18 @@ describe('graphs API', () => {
     expect((await Effect.runPromise(c.graphs.ontology.export('onto', { revision: 1 }))).name).toBe(
       'onto',
     )
+    const bound = await Effect.runPromise(
+      c.graphs.ontology.bind('g/1', { ontology: { graph: 'onto_team', revision: 2 } }),
+    )
+    expect(bound.ontology).toEqual({ mode: 'pinned', graph: 'onto_team', revision: 2 })
+    expect(m.calls[1]?.method).toBe('PUT')
+    expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/g%2F1/ontology')
+    expect(m.calls[1]?.body).toEqual({ ontology: { graph: 'onto_team', revision: 2 } })
+
+    const unbound = await Effect.runPromise(c.graphs.ontology.bind('g', { ontology: 'none' }))
+    expect(unbound.ontology.mode).toBe('none')
+    expect(m.calls[2]?.body).toEqual({ ontology: 'none' })
+
     expect(
       (
         await Effect.runPromise(

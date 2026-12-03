@@ -48,20 +48,99 @@ const FILLER_WORDS = new Set([
 ])
 
 const MUTATING_TOOLS = new Set([
-  'Write',
-  'Edit',
-  'MultiEdit',
-  'Bash',
+  'write',
+  'edit',
+  'multiedit',
+  'bash',
   'apply_patch',
   'exec_command',
-  'edit',
   'patch',
-  'write',
   'shell',
+  'exec',
+  'process',
+  'message',
+  'browser',
+  'memory_write',
+  'memory_set',
+  'canvas',
+  'cron',
+  'nodes',
+  'gateway',
+  'sessions_send',
+  'sessions_spawn',
+  'run_shell_command',
+  'write_file',
+  'replace',
+  'run_command',
+  'write_code',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'send_command_input',
+  'execute_command',
+  'replace_in_file',
+  'run_commands',
+  'apply_diff',
+  'insert_content',
+  'search_and_replace',
+  'fs_write',
+  'execute_bash',
+  'str_replace',
+  'str_replace_editor',
+  'file_editor',
+  'terminal',
+  'execute_ipython_cell',
+  'execute_code',
+  'create_new_file',
+  'edit_existing_file',
+  'single_find_and_replace',
+  'multi_edit',
+  'run_terminal_command',
+  'run_terminal_cmd',
+  'str-replace-editor',
+  'save-file',
+  'remove-files',
+  'launch-process',
+  'write-process',
+  'notebookedit',
+  'strreplace',
+  'delete',
+  'delete_file',
+  'edit_file',
+  'create_file',
+  'create',
+  'execute',
+  'applypatch',
+  'shell_command',
+  'local_shell',
+  'write_stdin',
+  'replace_string_in_file',
+  'insert_edit_into_file',
+  'run_in_terminal',
+  'powershell',
+  'developer__text_editor',
+  'developer__shell',
+  'text_editor',
 ])
 
-const SUMMARY_KEYS = ['file_path', 'filePath', 'path', 'command', 'description', 'pattern'] as const
-const PATH_KEYS = new Set<string>(['path', 'file_path', 'filePath'])
+const SUMMARY_KEYS = [
+  'file_path',
+  'filePath',
+  'path',
+  'command',
+  'description',
+  'pattern',
+  'action',
+  'url',
+  'channel',
+  'cmd',
+  'command_line',
+  'CommandLine',
+  'TargetFile',
+  'filepath',
+  'file_paths',
+] as const
+const PATH_KEYS = new Set<string>(['path', 'file_path', 'filePath', 'file_paths'])
 
 export interface AclpTextContent {
   readonly type: 'text'
@@ -324,7 +403,7 @@ export const isFillerPrompt = (prompt: string): boolean => {
 
 export const summarizeToolFinished = (params: AclpToolFinishedParams): string | undefined => {
   const name = params.call.name
-  if (!MUTATING_TOOLS.has(name) || params.outcome.status === 'denied') {
+  if (!MUTATING_TOOLS.has(name.trim().toLowerCase()) || params.outcome.status === 'denied') {
     return undefined
   }
   const statusMap: Record<Exclude<AclpToolCompletion['status'], 'denied'>, string | undefined> = {

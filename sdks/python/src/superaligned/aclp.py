@@ -78,21 +78,100 @@ _FILLER_WORDS = frozenset(
 
 _MUTATING_TOOLS = frozenset(
     {
-        "Write",
-        "Edit",
-        "MultiEdit",
-        "Bash",
+        "write",
+        "edit",
+        "multiedit",
+        "bash",
         "apply_patch",
         "exec_command",
-        "edit",
         "patch",
-        "write",
         "shell",
+        "exec",
+        "process",
+        "message",
+        "browser",
+        "memory_write",
+        "memory_set",
+        "canvas",
+        "cron",
+        "nodes",
+        "gateway",
+        "sessions_send",
+        "sessions_spawn",
+        "run_shell_command",
+        "write_file",
+        "replace",
+        "run_command",
+        "write_code",
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "send_command_input",
+        "execute_command",
+        "replace_in_file",
+        "run_commands",
+        "apply_diff",
+        "insert_content",
+        "search_and_replace",
+        "fs_write",
+        "execute_bash",
+        "str_replace",
+        "str_replace_editor",
+        "file_editor",
+        "terminal",
+        "execute_ipython_cell",
+        "execute_code",
+        "create_new_file",
+        "edit_existing_file",
+        "single_find_and_replace",
+        "multi_edit",
+        "run_terminal_command",
+        "run_terminal_cmd",
+        "str-replace-editor",
+        "save-file",
+        "remove-files",
+        "launch-process",
+        "write-process",
+        "notebookedit",
+        "strreplace",
+        "delete",
+        "delete_file",
+        "edit_file",
+        "create_file",
+        "create",
+        "execute",
+        "applypatch",
+        "shell_command",
+        "local_shell",
+        "write_stdin",
+        "replace_string_in_file",
+        "insert_edit_into_file",
+        "run_in_terminal",
+        "powershell",
+        "developer__text_editor",
+        "developer__shell",
+        "text_editor",
     }
 )
 
-_SUMMARY_KEYS = ("file_path", "filePath", "path", "command", "description", "pattern")
-_PATH_KEYS = frozenset({"path", "file_path", "filePath"})
+_SUMMARY_KEYS = (
+    "file_path",
+    "filePath",
+    "path",
+    "command",
+    "description",
+    "pattern",
+    "action",
+    "url",
+    "channel",
+    "cmd",
+    "command_line",
+    "CommandLine",
+    "TargetFile",
+    "filepath",
+    "file_paths",
+)
+_PATH_KEYS = frozenset({"path", "file_path", "filePath", "file_paths"})
 
 CONTEXT_RESULT_SCHEMA: dict[str, object] = {
     "type": "object",
@@ -204,7 +283,7 @@ def summarize_tool_finished(params: Mapping[str, object]) -> str | None:
     call = cast(Mapping[str, object], call_raw)
     outcome = cast(Mapping[str, object], outcome_raw)
     name = call.get("name")
-    if not isinstance(name, str) or name not in _MUTATING_TOOLS:
+    if not isinstance(name, str) or name.strip().lower() not in _MUTATING_TOOLS:
         return None
     raw_status = outcome.get("status")
     if raw_status == "denied":

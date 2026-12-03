@@ -55,7 +55,7 @@ pub fn parse_ontology_spec(raw: &str) -> Result<CreateGraphOntology, String> {
 
 #[must_use]
 pub fn default_document() -> OntologyDocument {
-    serde_json::from_str(include_str!("default-ontology.json")).unwrap_or_else(|e| panic!("{e}"))
+    serde_yaml_ng::from_str(include_str!("default-ontology.yaml")).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[must_use]
@@ -484,7 +484,7 @@ mod tests {
         let profiles = [
             (
                 "coding",
-                include_str!("../../../../docs/ontologies/coding.json"),
+                include_str!("../../../../docs/ontologies/coding.yaml"),
                 &[
                     "repository",
                     "service",
@@ -497,13 +497,13 @@ mod tests {
             ),
             (
                 "personal",
-                include_str!("../../../../docs/ontologies/personal.json"),
+                include_str!("../../../../docs/ontologies/personal.yaml"),
                 &["person", "project", "place", "habit", "objective", "goal"][..],
                 &["knows", "works_on", "tracks"][..],
             ),
             (
                 "team",
-                include_str!("../../../../docs/ontologies/team.json"),
+                include_str!("../../../../docs/ontologies/team.yaml"),
                 &[
                     "account",
                     "contact",
@@ -517,11 +517,16 @@ mod tests {
         ];
 
         for (expected_name, raw, req_nodes, req_edges) in profiles {
-            let doc: OntologyDocument = serde_json::from_str(raw)
-                .unwrap_or_else(|e| panic!("{expected_name}.json parse failed: {e}"));
+            let doc: OntologyDocument = serde_yaml_ng::from_str(raw)
+                .unwrap_or_else(|e| panic!("{expected_name}.yaml parse failed: {e}"));
             assert_eq!(doc.name.as_deref(), Some(expected_name));
+            let rendered = serde_yaml_ng::to_string(&doc)
+                .unwrap_or_else(|e| panic!("{expected_name}.yaml serialize failed: {e}"));
+            let round_tripped: OntologyDocument = serde_yaml_ng::from_str(&rendered)
+                .unwrap_or_else(|e| panic!("{expected_name}.yaml round-trip failed: {e}"));
+            assert_eq!(round_tripped, doc, "{expected_name}");
             let compiled = compile_document(&doc)
-                .unwrap_or_else(|e| panic!("{expected_name}.json compile failed: {e}"));
+                .unwrap_or_else(|e| panic!("{expected_name}.yaml compile failed: {e}"));
             assert_eq!(compiled.vocab.fallback(), "fact", "{expected_name}");
             for nt in req_nodes {
                 assert!(
@@ -536,5 +541,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn default_ontology_round_trips_through_yaml() {
+        let doc = default_document();
+        let rendered = serde_yaml_ng::to_string(&doc)
+            .unwrap_or_else(|e| panic!("default-ontology.yaml serialize failed: {e}"));
+        let round_tripped: OntologyDocument = serde_yaml_ng::from_str(&rendered)
+            .unwrap_or_else(|e| panic!("default-ontology.yaml round-trip failed: {e}"));
+        assert_eq!(round_tripped, doc);
     }
 }

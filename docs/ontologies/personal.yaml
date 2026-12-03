@@ -1,0 +1,240 @@
+name: personal
+node_types:
+  - name: fact
+    description: A durable personal fact
+    kind: category
+    base_importance: 0.4
+    extract: true
+    fallback: true
+  - name: preference
+    description: A stable like, dislike, or preferred way of doing things
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: goal
+    description: A personal target or desired outcome
+    kind: category
+    base_importance: 0.8
+    extract: true
+  - name: routine
+    description: A recurring habit, schedule, or cadence
+    kind: category
+    base_importance: 0.65
+    extract: true
+  - name: commitment
+    description: A promise or planned action
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: decision
+    description: A personal choice that has been made
+    kind: category
+    base_importance: 0.7
+    extract: true
+  - name: note
+    description: A reference note, idea, or takeaway
+    kind: category
+    base_importance: 0.45
+    extract: true
+  - name: moment
+    description: A noteworthy event or experience
+    kind: category
+    base_importance: 0.4
+    extract: true
+  - name: correction
+    description: A stored correction record
+    kind: category
+    base_importance: 0.6
+    extract: false
+  - name: person
+    description: A friend, family member, or contact
+    kind: entity
+    actor: true
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Person name
+      - name: relation
+        value_type: string
+        required: false
+        description: Relationship label
+      - name: email
+        value_type: string
+        required: false
+        description: Contact email
+  - name: project
+    description: A personal or side project
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Project name
+      - name: status
+        value_type: string
+        required: false
+        description: Current status
+  - name: place
+    description: A city, venue, or location
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Place name
+      - name: city
+        value_type: string
+        required: false
+        description: City or region
+  - name: topic
+    description: A subject, interest, or area of study
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Topic name
+  - name: habit
+    description: A tracked personal routine
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Habit name
+      - name: cadence
+        value_type: string
+        required: false
+        description: Expected frequency such as daily or weekly
+      - name: active
+        value_type: boolean
+        required: false
+        description: Whether the habit is currently active
+  - name: objective
+    description: A structured personal goal with target timing
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Goal title
+      - name: target_date
+        value_type: timestamp
+        required: false
+        description: Target completion timestamp
+      - name: status
+        value_type: string
+        required: false
+        description: Progress status
+  - name: turn
+    description: One message of a conversation a memory was drawn from
+    extract: false
+  - name: alias
+    description: A decision that two entity names are, or are not, the same thing
+    extract: false
+edge_types:
+  - name: about
+    description: Connects a memory to its entity
+    weight: 0.7
+    timeless: true
+    role: mention
+  - name: supports
+    description: Adds evidence for a memory
+    weight: 0.8
+    timeless: true
+    role: link
+  - name: contradicts
+    description: Records that two memories disagree
+    weight: 0.85
+    timeless: true
+    role: contradiction
+  - name: elaborates
+    description: Adds detail to a memory
+    weight: 0.75
+    timeless: true
+    role: link
+  - name: corrects
+    description: Corrects an earlier memory
+    weight: 0.9
+    timeless: true
+    role: link
+  - name: co_occurs
+    description: Connects nearby memories in one thread
+    weight: 0.35
+    timeless: true
+    role: thread
+  - name: relation
+    description: A labelled relationship
+    weight: 0.5
+    timeless: false
+    role: link
+  - name: source
+    description: Connects a memory to a node it was drawn from
+    weight: 0.5
+    timeless: true
+  - name: knows
+    description: Connects two people who know each other
+    domain:
+      - person
+    range:
+      - person
+    weight: 0.7
+    timeless: false
+    role: label
+    properties:
+      - name: context
+        value_type: string
+        required: false
+        description: How they know each other
+  - name: works_on
+    description: Connects a person to a project or objective
+    domain:
+      - person
+    range:
+      - project
+      - objective
+    weight: 0.8
+    timeless: false
+    role: label
+  - name: located_at
+    description: Associates a person or project with a place
+    domain:
+      - person
+      - project
+    range:
+      - place
+    weight: 0.6
+    timeless: false
+    role: label
+  - name: tracks
+    description: Connects an objective or project to a habit or topic
+    domain:
+      - objective
+      - project
+    range:
+      - habit
+      - topic
+    weight: 0.7
+    timeless: false
+    role: label
+  - name: tagged_with
+    description: Categorizes a project, objective, or habit under a topic
+    domain:
+      - project
+      - objective
+      - habit
+    range:
+      - topic
+    weight: 0.55
+    timeless: true
+    role: label

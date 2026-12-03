@@ -1,0 +1,271 @@
+name: team
+node_types:
+  - name: fact
+    description: A durable business or team fact
+    kind: category
+    base_importance: 0.4
+    extract: true
+    fallback: true
+  - name: decision
+    description: A product, account, or team decision
+    kind: category
+    base_importance: 0.8
+    extract: true
+  - name: risk
+    description: An account, delivery, or operational risk
+    kind: category
+    base_importance: 0.85
+    extract: true
+  - name: commitment
+    description: A deliverable, follow-up, or customer commitment
+    kind: category
+    base_importance: 0.75
+    extract: true
+  - name: milestone_update
+    description: A progress checkpoint on a project or account milestone
+    kind: category
+    base_importance: 0.7
+    extract: true
+  - name: relationship
+    description: A relationship between contacts, accounts, and teammates
+    kind: category
+    base_importance: 0.55
+    extract: true
+  - name: procedure
+    description: A repeatable team or customer process
+    kind: category
+    base_importance: 0.6
+    extract: true
+  - name: correction
+    description: A stored correction record
+    kind: category
+    base_importance: 0.6
+    extract: false
+  - name: account
+    description: A customer, partner, or prospect organization
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Account name
+      - name: tier
+        value_type: string
+        required: false
+        description: Account tier
+      - name: status
+        value_type: string
+        required: false
+        description: Lifecycle status such as prospect, active, or churned
+  - name: contact
+    description: An external stakeholder at an account
+    kind: entity
+    actor: true
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Contact name
+      - name: email
+        value_type: string
+        required: false
+        description: Email address
+      - name: title
+        value_type: string
+        required: false
+        description: Job title
+  - name: person
+    description: An internal teammate
+    kind: entity
+    actor: true
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Teammate name
+      - name: role
+        value_type: string
+        required: false
+        description: Internal role
+  - name: project
+    description: A team initiative or customer engagement
+    kind: entity
+    actor: false
+    dashed: true
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Project name
+      - name: status
+        value_type: string
+        required: false
+        description: Current status
+  - name: milestone
+    description: A scheduled deliverable or checkpoint
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Milestone title
+      - name: due_at
+        value_type: timestamp
+        required: false
+        description: ISO-8601 due date
+      - name: status
+        value_type: string
+        required: false
+        description: Completion status
+  - name: risk_item
+    description: A tracked project or account risk
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Risk summary
+      - name: severity
+        value_type: string
+        required: false
+        description: Severity level
+      - name: mitigation
+        value_type: string
+        required: false
+        description: Mitigation plan
+  - name: decision_record
+    description: A formal team decision record
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Decision title
+      - name: decided_at
+        value_type: timestamp
+        required: false
+        description: ISO-8601 decision timestamp
+      - name: status
+        value_type: string
+        required: false
+        description: Decision status
+  - name: turn
+    description: One message of a conversation a memory was drawn from
+    extract: false
+  - name: alias
+    description: A decision that two entity names are, or are not, the same thing
+    extract: false
+edge_types:
+  - name: about
+    description: Connects a memory to its entity
+    weight: 0.7
+    timeless: true
+    role: mention
+  - name: supports
+    description: Adds evidence for a memory
+    weight: 0.8
+    timeless: true
+    role: link
+  - name: contradicts
+    description: Records that two memories disagree
+    weight: 0.85
+    timeless: true
+    role: contradiction
+  - name: elaborates
+    description: Adds detail to a memory
+    weight: 0.75
+    timeless: true
+    role: link
+  - name: corrects
+    description: Corrects an earlier memory
+    weight: 0.9
+    timeless: true
+    role: link
+  - name: co_occurs
+    description: Connects nearby memories in one thread
+    weight: 0.35
+    timeless: true
+    role: thread
+  - name: relation
+    description: A labelled relationship
+    weight: 0.5
+    timeless: false
+    role: link
+  - name: source
+    description: Connects a memory to a node it was drawn from
+    weight: 0.5
+    timeless: true
+  - name: belongs_to
+    description: Connects a contact or project to its account
+    domain:
+      - contact
+      - project
+    range:
+      - account
+    weight: 0.85
+    timeless: false
+    role: label
+  - name: owned_by
+    description: Assigns an account, project, milestone, or risk to an internal owner
+    domain:
+      - account
+      - project
+      - milestone
+      - risk_item
+    range:
+      - person
+    weight: 0.8
+    timeless: false
+    role: label
+  - name: has_milestone
+    description: Connects a project to a milestone
+    domain:
+      - project
+    range:
+      - milestone
+    weight: 0.75
+    timeless: true
+    role: label
+  - name: threatens
+    description: Connects a risk to an impacted account, project, or milestone
+    domain:
+      - risk_item
+    range:
+      - account
+      - project
+      - milestone
+    weight: 0.85
+    timeless: false
+    role: label
+  - name: impacts
+    description: Connects a decision record to an account, project, or milestone
+    domain:
+      - decision_record
+    range:
+      - account
+      - project
+      - milestone
+    weight: 0.75
+    timeless: true
+    role: label
+  - name: stakeholder_of
+    description: Connects a contact or teammate to a project or account
+    domain:
+      - contact
+      - person
+    range:
+      - project
+      - account
+    weight: 0.7
+    timeless: false
+    role: label
+    properties:
+      - name: role
+        value_type: string
+        required: false
+        description: Stakeholder role such as sponsor, champion, or reviewer

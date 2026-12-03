@@ -97,9 +97,9 @@ fn load_ontology_doc(path: &str) -> Result<OntologyDocument, String> {
 
 fn parse_and_validate_doc(raw: &str, label: &str) -> Result<OntologyDocument, String> {
     let val: Value =
-        serde_json::from_str(raw).map_err(|e| format!("{label}: invalid ontology JSON: {e}"))?;
+        serde_yaml_ng::from_str(raw).map_err(|e| format!("{label}: invalid ontology YAML: {e}"))?;
     let Some(obj) = val.as_object() else {
-        return Err(format!("{label}: ontology document must be a JSON object"));
+        return Err(format!("{label}: ontology document must be a YAML mapping"));
     };
     if !obj.contains_key("node_types") && !obj.contains_key("edge_types") {
         return Err(format!(
@@ -169,8 +169,8 @@ pub(crate) fn ontology_help() -> Vec<String> {
         row("list", "list ontology profiles and revisions"),
         row("create <profile>", "create an ontology profile"),
         row("bind [graph] <ontology>", "bind a graph to an ontology"),
-        row("get", "inspect a graph's ontology"),
-        row("import", "import an ontology document into a profile"),
+        row("get", "inspect a graph's ontology as YAML or JSON"),
+        row("import", "import a YAML ontology document into a profile"),
     ]
 }
 
@@ -192,8 +192,46 @@ fn create_help() -> Vec<String> {
         String::new(),
         "Create an ontology profile, optionally seeded from a file or graph.".to_owned(),
         String::new(),
-        row("--file <path>", "import ontology JSON from a file or -"),
+        row("--file <path>", "import ontology YAML from a file or -"),
         row("--from <graph>", "clone the ontology of an existing graph"),
+        row("--json", "print JSON output"),
+        row("--url <base>", "server base URL"),
+        row("--config <path>", "config file path"),
+    ]
+}
+
+fn get_help() -> Vec<String> {
+    vec![
+        "usage: superaligned graph ontology get [graph] [options]".to_owned(),
+        String::new(),
+        "Inspect the effective node and edge type definitions of a graph's ontology.".to_owned(),
+        String::new(),
+        row("--graph <name>", "graph name (default: active graph)"),
+        row(
+            "--revision <integer>",
+            "optional non-negative ontology revision",
+        ),
+        row("--json", "print JSON output instead of YAML"),
+        row("--url <base>", "server base URL"),
+        row("--config <path>", "config file path"),
+    ]
+}
+
+fn import_help() -> Vec<String> {
+    vec![
+        "usage: superaligned graph ontology import [graph] [options]".to_owned(),
+        String::new(),
+        "Import a YAML ontology document into an ontology profile.".to_owned(),
+        String::new(),
+        row(
+            "--graph <name>",
+            "target ontology graph name (default: active graph)",
+        ),
+        row("--file <path>", "import ontology YAML from a file or -"),
+        row(
+            "--input <@file|yaml|->",
+            "pass ontology YAML or JSON as @file, inline text, or -",
+        ),
         row("--json", "print JSON output"),
         row("--url <base>", "server base URL"),
         row("--config <path>", "config file path"),
@@ -239,6 +277,30 @@ async fn import_doc_to_profile(
     call_mcp_raw(base, token, "graph_ontology_import", args)
         .await
         .map_err(|e| e.into_message())
+}
+
+fn format_import_result(
+    prefix: &str,
+    graph: &str,
+    import_body: &str,
+    want_json: bool,
+) -> CommandResult {
+    if want_json {
+        return CommandResult::ok(vec![pretty_body(import_body)]);
+    }
+    let parsed: Value = serde_json::from_str(import_body).unwrap_or(Value::Null);
+    let rev = parsed.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    let nt = parsed
+        .get("node_types")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let et = parsed
+        .get("edge_types")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    CommandResult::ok(vec![format!(
+        "{prefix} {graph} at rev {rev} ({nt} node types, {et} edge types)"
+    )])
 }
 
 async fn delete_graph_quietly(base: &str, token: Option<&str>, graph: &str) {
@@ -429,22 +491,12 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
                 return CommandResult::fail(vec![e]);
             }
         };
-        if want_json {
-            return CommandResult::ok(vec![pretty_body(&import_body)]);
-        }
-        let parsed: Value = serde_json::from_str(&import_body).unwrap_or(Value::Null);
-        let rev = parsed.get("revision").and_then(Value::as_i64).unwrap_or(0);
-        let nt = parsed
-            .get("node_types")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let et = parsed
-            .get("edge_types")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        return CommandResult::ok(vec![format!(
-            "created ontology profile {profile} at rev {rev} ({nt} node types, {et} edge types)"
-        )]);
+        return format_import_result(
+            "created ontology profile",
+            &profile,
+            &import_body,
+            want_json,
+        );
     }
 
     if want_json {
@@ -551,26 +603,199 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     CommandResult::ok(vec![line])
 }
 
-pub async fn run(
-    rest: &[String],
-    explicit_config: Option<&str>,
-    sys: &Sys,
-) -> Option<CommandResult> {
+async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let (pos, flags) =
+        match parse_mixed(rest, &["--graph", "--revision", "--url"], &[JSON_OUT, HELP]) {
+            Ok(v) => v,
+            Err(e) => {
+                return CommandResult::fail(vec![
+                    e,
+                    "see superaligned graph ontology get --help".to_owned(),
+                ]);
+            }
+        };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(get_help());
+    }
+    let flag_graph = last_of(&flags, "--graph");
+    let graph_raw = match (pos.as_slice(), flag_graph) {
+        ([], Some(g)) => g.to_owned(),
+        ([], None) => match active_graph(sys) {
+            Ok(g) => g,
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
+        ([p], None) => p.clone(),
+        ([_], Some(_)) => {
+            return CommandResult::fail(vec![
+                "graph specified both positionally and with --graph".to_owned(),
+            ]);
+        }
+        _ => {
+            return CommandResult::fail(vec![
+                "superaligned graph ontology get takes at most [graph]".to_owned(),
+                "see superaligned graph ontology get --help".to_owned(),
+            ]);
+        }
+    };
+    let graph = match parse_graph_name(&graph_raw) {
+        Ok(g) => g.as_str().to_owned(),
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let revision = match last_of(&flags, "--revision") {
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(rev) if rev >= 0 => Some(rev),
+            _ => {
+                return CommandResult::fail(vec![
+                    "--revision takes a non-negative integer".to_owned(),
+                ]);
+            }
+        },
+        None => None,
+    };
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = read_settings(&sys.env).token;
+
+    let mut args = Map::new();
+    args.insert("graph".to_owned(), Value::String(graph));
+    if let Some(rev) = revision {
+        args.insert("revision".to_owned(), Value::from(rev));
+    }
+    let body = match call_mcp_raw(&base, token.as_deref(), "graph_ontology_get", args).await {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e.into_message()]),
+    };
+    if want_json {
+        return CommandResult::ok(vec![pretty_body(&body)]);
+    }
+    let parsed: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return CommandResult::fail(vec![format!("invalid graph_ontology_get response: {e}")]);
+        }
+    };
+    let rendered = match serde_yaml_ng::to_string(&parsed) {
+        Ok(y) => y.trim_end_matches('\n').to_owned(),
+        Err(e) => {
+            return CommandResult::fail(vec![format!("failed to render ontology YAML: {e}")]);
+        }
+    };
+    CommandResult::ok(vec![rendered])
+}
+
+async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--graph", "--file", "--input", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            return CommandResult::fail(vec![
+                e,
+                "see superaligned graph ontology import --help".to_owned(),
+            ]);
+        }
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(import_help());
+    }
+    let flag_graph = last_of(&flags, "--graph");
+    let explicit_graph = match (pos.as_slice(), flag_graph) {
+        ([], Some(g)) => Some(g.to_owned()),
+        ([], None) => None,
+        ([p], None) => Some(p.clone()),
+        ([_], Some(_)) => {
+            return CommandResult::fail(vec![
+                "graph specified both positionally and with --graph".to_owned(),
+            ]);
+        }
+        _ => {
+            return CommandResult::fail(vec![
+                "superaligned graph ontology import takes at most [graph]".to_owned(),
+                "see superaligned graph ontology import --help".to_owned(),
+            ]);
+        }
+    };
+    let file_path = last_of(&flags, "--file");
+    let input_raw = last_of(&flags, "--input");
+    let (raw, label) = match (file_path, input_raw) {
+        (Some(_), Some(_)) => {
+            return CommandResult::fail(vec!["cannot use both --file and --input".to_owned()]);
+        }
+        (Some(path), None) => match read_text_source(path) {
+            Ok(text) => (text, path.to_owned()),
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
+        (None, Some(raw_arg)) => match text_of(raw_arg) {
+            Ok(text) => (
+                text,
+                raw_arg.strip_prefix('@').unwrap_or("--input").to_owned(),
+            ),
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
+        (None, None) => {
+            return CommandResult::fail(vec![
+                "superaligned graph ontology import requires --file or --input".to_owned(),
+                "see superaligned graph ontology import --help".to_owned(),
+            ]);
+        }
+    };
+    let doc = match parse_and_validate_doc(&raw, &label) {
+        Ok(d) => d,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let inline_graph = if explicit_graph.is_none() && input_raw.is_some() {
+        serde_yaml_ng::from_str::<Value>(&raw)
+            .ok()
+            .and_then(|v| v.get("graph").and_then(Value::as_str).map(str::to_owned))
+    } else {
+        None
+    };
+    let graph_raw = match explicit_graph.or(inline_graph) {
+        Some(g) => g,
+        None => match active_graph(sys) {
+            Ok(g) => g,
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
+    };
+    let graph = match parse_graph_name(&graph_raw) {
+        Ok(g) => g.as_str().to_owned(),
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = read_settings(&sys.env).token;
+    let import_body = match import_doc_to_profile(&base, token.as_deref(), &graph, &doc).await {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    format_import_result("imported ontology into", &graph, &import_body, want_json)
+}
+
+pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     match rest.first().map(String::as_str) {
-        None => Some(CommandResult {
+        None => CommandResult {
             exit_code: 1,
             out: ontology_help(),
             err: Vec::new(),
-        }),
-        Some("--help" | "-h") => Some(CommandResult::ok(ontology_help())),
-        Some("list") => Some(run_list(&rest[1..], explicit_config, sys).await),
-        Some("create") => Some(run_create(&rest[1..], explicit_config, sys).await),
-        Some("bind") => Some(run_bind(&rest[1..], explicit_config, sys).await),
-        Some("get" | "import") => None,
+        },
+        Some("--help" | "-h") => CommandResult::ok(ontology_help()),
+        Some("list") => run_list(&rest[1..], explicit_config, sys).await,
+        Some("create") => run_create(&rest[1..], explicit_config, sys).await,
+        Some("bind") => run_bind(&rest[1..], explicit_config, sys).await,
+        Some("get") => run_get(&rest[1..], explicit_config, sys).await,
+        Some("import") => run_import(&rest[1..], explicit_config, sys).await,
         Some(other) => {
             let mut err = vec![format!("unknown graph ontology command: {other}")];
             err.extend(ontology_help());
-            Some(CommandResult::fail(err))
+            CommandResult::fail(err)
         }
     }
 }
@@ -739,6 +964,12 @@ mod tests {
         }
     }
 
+    async fn cli(argv: &[&str], s: &Sys) -> CommandResult {
+        run_tool_cli(&strs(argv), None, s)
+            .await
+            .unwrap_or_else(|| panic!("{argv:?} should resolve"))
+    }
+
     fn ok_rpc(payload: Value) -> (u16, String) {
         (
             200,
@@ -779,6 +1010,69 @@ mod tests {
         assert!(parse_ontology_value("coding@abc", true).is_err());
     }
 
+    #[test]
+    fn parse_and_validate_doc_accepts_yaml_and_json_and_rejects_invalid() {
+        let yaml_doc = "name: sample\nnode_types:\n  - name: fact\n    kind: category\n    fallback: true\n  - name: service\n    properties:\n      - name: name\n        value_type: string\n        required: true\nedge_types:\n  - name: depends_on\n    domain:\n      - service\n    range:\n      - service\n";
+        let parsed_yaml =
+            parse_and_validate_doc(yaml_doc, "sample.yaml").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed_yaml.name.as_deref(), Some("sample"));
+        assert_eq!(parsed_yaml.node_types.len(), 2);
+        assert_eq!(parsed_yaml.edge_types.len(), 1);
+
+        let json_doc = json!({
+            "name": "compat",
+            "node_types": [{"name": "fact", "kind": "category", "fallback": true}],
+            "edge_types": []
+        })
+        .to_string();
+        let parsed_json =
+            parse_and_validate_doc(&json_doc, "compat.json").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed_json.name.as_deref(), Some("compat"));
+
+        for (label, raw) in [
+            (
+                "default-ontology.yaml",
+                include_str!("../../../bfm-engine/src/service/default-ontology.yaml"),
+            ),
+            (
+                "coding.yaml",
+                include_str!("../../../../docs/ontologies/coding.yaml"),
+            ),
+            (
+                "personal.yaml",
+                include_str!("../../../../docs/ontologies/personal.yaml"),
+            ),
+            (
+                "team.yaml",
+                include_str!("../../../../docs/ontologies/team.yaml"),
+            ),
+        ] {
+            let doc = parse_and_validate_doc(raw, label).unwrap_or_else(|e| panic!("{e}"));
+            let rendered = serde_yaml_ng::to_string(&doc).unwrap_or_else(|e| panic!("{e}"));
+            let reparsed =
+                parse_and_validate_doc(&rendered, label).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(reparsed, doc, "{label}");
+        }
+
+        let bad_syntax = parse_and_validate_doc("node_types: [", "bad.yaml")
+            .err()
+            .unwrap_or_default();
+        assert!(bad_syntax.contains("invalid ontology YAML"), "{bad_syntax}");
+        for non_map in ["", "- item\n", "42\n"] {
+            let err = parse_and_validate_doc(non_map, "nonmap.yaml")
+                .err()
+                .unwrap_or_default();
+            assert!(err.contains("must be a YAML mapping"), "{non_map:?}: {err}");
+        }
+        let missing = parse_and_validate_doc("name: empty\n", "empty.yaml")
+            .err()
+            .unwrap_or_default();
+        assert!(
+            missing.contains("must include node_types or edge_types"),
+            "{missing}"
+        );
+    }
+
     #[tokio::test]
     async fn help_commands_succeed_without_network() {
         let s = temp_sys("help");
@@ -787,6 +1081,8 @@ mod tests {
             &["graph", "ontology", "list", "--help"],
             &["graph", "ontology", "create", "--help"],
             &["graph", "ontology", "bind", "--help"],
+            &["graph", "ontology", "get", "--help"],
+            &["graph", "ontology", "import", "--help"],
             &["graph", "create", "--help"],
         ] {
             let res = run_tool_cli(&strs(argv), None, &s)
@@ -807,6 +1103,7 @@ mod tests {
             .out
             .join("\n");
         assert!(create_help.contains("--schema <file>"), "{create_help}");
+        assert!(create_help.contains("YAML"), "{create_help}");
         assert!(create_help.contains("--ontology <spec>"), "{create_help}");
         assert!(create_help.contains("--use"), "{create_help}");
 
@@ -921,18 +1218,19 @@ mod tests {
         let parsed: Value = serde_json::from_str(&listed_json.out[0]).unwrap_or(Value::Null);
         assert_eq!(parsed["ontologies"].as_array().map(Vec::len), Some(2));
 
-        let schema_path = format!("{}/schema.json", s.home);
+        let schema_path = format!("{}/schema.yaml", s.home);
         std::fs::write(
             &schema_path,
+            "name: custom\nnode_types:\n  - name: fact\n    kind: category\n    fallback: true\n  - name: service\n    properties:\n      - name: name\n        value_type: string\n        required: true\nedge_types:\n  - name: depends_on\n    domain:\n      - service\n    range:\n      - service\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let json_schema_path = format!("{}/schema.json", s.home);
+        std::fs::write(
+            &json_schema_path,
             json!({
-                "name": "custom",
-                "node_types": [
-                    {"name": "fact", "kind": "category", "fallback": true},
-                    {"name": "service", "properties": [{"name": "name", "value_type": "string", "required": true}]}
-                ],
-                "edge_types": [
-                    {"name": "depends_on", "domain": ["service"], "range": ["service"]}
-                ]
+                "name": "legacy_json",
+                "node_types": [{"name": "fact", "kind": "category", "fallback": true}],
+                "edge_types": []
             })
             .to_string(),
         )
@@ -1093,7 +1391,147 @@ mod tests {
         assert_eq!(created_schema.exit_code, 0, "{:?}", created_schema.err);
         assert_eq!(read_saved_graph(&s.home).as_deref(), Some("crm"));
 
+        let got_yaml = cli(
+            &[
+                "graph", "ontology", "get", "--graph", "default", "--url", &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(got_yaml.exit_code, 0, "{:?}", got_yaml.err);
+        assert!(
+            !got_yaml.out[0].trim_start().starts_with('{'),
+            "{}",
+            got_yaml.out[0]
+        );
+        let exported_path = format!("{}/exported.yaml", s.home);
+        std::fs::write(&exported_path, &got_yaml.out[0]).unwrap_or_else(|e| panic!("{e}"));
+        let roundtrip_create = cli(
+            &[
+                "graph",
+                "ontology",
+                "create",
+                "rt_onto",
+                "--file",
+                &exported_path,
+                "--url",
+                &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(roundtrip_create.exit_code, 0, "{:?}", roundtrip_create.err);
+
+        let got_json = cli(
+            &[
+                "graph",
+                "ontology",
+                "get",
+                "default",
+                "--revision",
+                "2",
+                "--json",
+                "--url",
+                &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(got_json.exit_code, 0, "{:?}", got_json.err);
+        let got_parsed: Value = serde_json::from_str(&got_json.out[0]).unwrap_or(Value::Null);
+        assert_eq!(got_parsed["name"], "default");
+
+        let bad_rev = cli(&["graph", "ontology", "get", "--revision", "-1"], &s).await;
+        assert_eq!(bad_rev.exit_code, 1);
+
+        let imported_yaml = cli(
+            &[
+                "graph",
+                "ontology",
+                "import",
+                "--graph",
+                "coding",
+                "--file",
+                &schema_path,
+                "--url",
+                &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(imported_yaml.exit_code, 0, "{:?}", imported_yaml.err);
+        assert!(
+            imported_yaml.out[0].contains("imported ontology into coding at rev 1"),
+            "{:?}",
+            imported_yaml.out
+        );
+
+        let at_json = format!("@{json_schema_path}");
+        let imported_json_input = cli(
+            &[
+                "graph", "ontology", "import", "--graph", "coding", "--input", &at_json, "--json",
+                "--url", &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(
+            imported_json_input.exit_code, 0,
+            "{:?}",
+            imported_json_input.err
+        );
+        let imp_parsed: Value =
+            serde_json::from_str(&imported_json_input.out[0]).unwrap_or(Value::Null);
+        assert_eq!(imp_parsed["graph"], "coding");
+
+        let inline_yaml = "name: inline\nnode_types:\n  - name: fact\n    kind: category\n    fallback: true\nedge_types: []\n";
+        let imported_inline = cli(
+            &[
+                "graph",
+                "ontology",
+                "import",
+                "coding",
+                "--input",
+                inline_yaml,
+                "--url",
+                &stub.url,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(imported_inline.exit_code, 0, "{:?}", imported_inline.err);
+
+        let import_conflict = cli(
+            &[
+                "graph",
+                "ontology",
+                "import",
+                "--graph",
+                "coding",
+                "--file",
+                &schema_path,
+                "--input",
+                &at_json,
+            ],
+            &s,
+        )
+        .await;
+        assert_eq!(import_conflict.exit_code, 1);
+        assert!(import_conflict.err[0].contains("cannot use both --file and --input"));
+
+        let import_missing = cli(&["graph", "ontology", "import", "--graph", "coding"], &s).await;
+        assert_eq!(import_missing.exit_code, 1);
+        assert!(import_missing.err[0].contains("requires --file or --input"));
+
         let recorded = calls.lock().map(|g| g.clone()).unwrap_or_default();
+        assert!(recorded.iter().any(|(name, args)| {
+            name == "graph_ontology_get" && args["graph"] == "default" && args["revision"] == 2
+        }));
+        assert!(
+            recorded.iter().any(|(name, args)| {
+                name == "graph_ontology_import" && args["graph"] == "coding"
+            })
+        );
         assert!(recorded.iter().any(|(name, args)| {
             name == "graph_create"
                 && args["name"] == "svc_graph"

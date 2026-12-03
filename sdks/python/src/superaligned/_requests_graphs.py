@@ -16,6 +16,10 @@ class CreateGraphRequest(GraphModel):
     ontology: Literal["default", "none", "metamodel"] | GraphOntologyRef | None = None
 
 
+class BindGraphOntologyRequest(GraphModel):
+    ontology: str | GraphOntologyRef
+
+
 class ApplyBatchRequest(GraphModel):
     idempotency_key: str | None = None
     session_key: str | None = None

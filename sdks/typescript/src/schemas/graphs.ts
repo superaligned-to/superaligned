@@ -27,6 +27,20 @@ export const CreateGraphRequest = Schema.Struct({
 })
 export type CreateGraphRequest = typeof CreateGraphRequest.Type
 
+export const GraphOntologyTarget = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    graph: Schema.String,
+    revision: Schema.optionalKey(nonNegative),
+  }),
+])
+export type GraphOntologyTarget = typeof GraphOntologyTarget.Type
+
+export const BindGraphOntologyRequest = Schema.Struct({
+  ontology: GraphOntologyTarget,
+})
+export type BindGraphOntologyRequest = typeof BindGraphOntologyRequest.Type
+
 export const GraphOntologyBinding = Schema.Struct({
   mode: Schema.Literals(['unset', 'none', 'metamodel', 'pinned']),
   graph: Schema.optionalKey(Schema.String),

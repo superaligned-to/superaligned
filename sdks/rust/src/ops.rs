@@ -2,6 +2,7 @@
 pub(crate) enum Verb {
     Get,
     Post,
+    Put,
     Delete,
 }
 
@@ -10,6 +11,7 @@ impl Verb {
         match self {
             Self::Get => reqwest::Method::GET,
             Self::Post => reqwest::Method::POST,
+            Self::Put => reqwest::Method::PUT,
             Self::Delete => reqwest::Method::DELETE,
         }
     }
@@ -63,6 +65,11 @@ pub(crate) const GRAPHS_ONTOLOGY_EXPORT: Op = op(
     Verb::Get,
     "/v1/graphs/{graph}/ontology",
 );
+pub(crate) const GRAPHS_ONTOLOGY_BIND: Op = op(
+    "graphs.ontology.bind",
+    Verb::Put,
+    "/v1/graphs/{graph}/ontology",
+);
 pub(crate) const GRAPHS_ONTOLOGY_IMPORT: Op = op(
     "graphs.ontology.import",
     Verb::Post,
@@ -89,6 +96,7 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_SEARCH_LEXICAL,
     GRAPHS_QUERY,
     GRAPHS_ONTOLOGY_EXPORT,
+    GRAPHS_ONTOLOGY_BIND,
     GRAPHS_ONTOLOGY_IMPORT,
     GRAPHS_TRAVERSE,
     GRAPHS_RECALL,

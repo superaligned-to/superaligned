@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
-    BatchSetNode, BatchWrite, BatchWriteCondition, Client, CreateGraph, EdgeListQuery,
-    GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView, LexicalSearch, Link,
-    LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall, Source,
-    SupersessionCause,
+    BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology, Client, CreateGraph,
+    EdgeListQuery, GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView,
+    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall,
+    Source, SupersessionCause,
 };
 
 use crate::support::{Mock, Reply, client};
@@ -318,8 +318,22 @@ async fn lexical_search_and_structured_query_routes() {
 #[tokio::test]
 async fn ontology_and_traverse_routes() {
     let mock = Mock::start(vec![
-        Reply::json(200, &json!({"name": "onto", "node_types": [], "edge_types": []})),
-        Reply::json(200, &json!({"graph": "onto", "revision": 1, "node_types": 1, "edge_types": 1})),
+        Reply::json(
+            200,
+            &json!({"name": "onto", "node_types": [], "edge_types": []}),
+        ),
+        Reply::json(
+            200,
+            &json!({"name": "g", "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 3}),
+        ),
+        Reply::json(
+            200,
+            &json!({"name": "g", "ontology": {"mode": "none"}, "revision": 3}),
+        ),
+        Reply::json(
+            200,
+            &json!({"graph": "onto", "revision": 1, "node_types": 1, "edge_types": 1}),
+        ),
         Reply::json(
             200,
             &json!({
@@ -341,6 +355,22 @@ async fn ontology_and_traverse_routes() {
     let doc = c.graphs().export_ontology("onto", Some(1)).await.unwrap();
     assert_eq!(doc.name.as_deref(), Some("onto"));
 
+    let bound = c
+        .graphs()
+        .bind_ontology("g/1", &BindGraphOntology::pinned("onto_team", Some(2)))
+        .await
+        .unwrap();
+    assert_eq!(bound.ontology.mode, "pinned");
+    assert_eq!(bound.ontology.graph.as_deref(), Some("onto_team"));
+    assert_eq!(bound.ontology.revision, Some(2));
+
+    let unbound = c
+        .graphs()
+        .bind_ontology("g", &BindGraphOntology::none())
+        .await
+        .unwrap();
+    assert_eq!(unbound.ontology.mode, "none");
+
     let imp = c
         .graphs()
         .import_ontology(
@@ -357,7 +387,16 @@ async fn ontology_and_traverse_routes() {
     assert_eq!(imp.node_types, 1);
     let seen = mock.seen();
     assert_eq!(seen[0].query, "revision=1");
-    assert_eq!(seen[1].json(), json!({"node_types": [], "edge_types": []}));
+    assert_eq!(
+        (seen[1].method.as_str(), seen[1].path.as_str()),
+        ("PUT", "/v1/graphs/g%2F1/ontology")
+    );
+    assert_eq!(
+        seen[1].json(),
+        json!({"ontology": {"graph": "onto_team", "revision": 2}})
+    );
+    assert_eq!(seen[2].json(), json!({"ontology": "none"}));
+    assert_eq!(seen[3].json(), json!({"node_types": [], "edge_types": []}));
 
     let trav = c
         .graphs()

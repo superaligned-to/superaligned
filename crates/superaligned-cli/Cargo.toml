@@ -28,6 +28,7 @@ aclp-hooks = { workspace = true }
 bfm-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }

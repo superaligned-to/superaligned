@@ -25,6 +25,7 @@ OPERATIONS: dict[str, str] = {
     "graphs.search_lexical": "graphs.search.lexical",
     "graphs.query": "graphs.query",
     "graphs.export_ontology": "graphs.ontology.export",
+    "graphs.bind_ontology": "graphs.ontology.bind",
     "graphs.import_ontology": "graphs.ontology.import",
     "graphs.traverse": "graphs.traverse",
     "graphs.recall": "graphs.recall",
@@ -48,6 +49,9 @@ CALLS = {
     "graphs.search_lexical": lambda c: c.graphs.search_lexical("team", "alice", limit=5),
     "graphs.query": lambda c: c.graphs.query("team", node_type="person", limit=5),
     "graphs.export_ontology": lambda c: c.graphs.export_ontology("team"),
+    "graphs.bind_ontology": lambda c: c.graphs.bind_ontology(
+        "team", superaligned.GraphOntologyRef(graph="onto_team", revision=2)
+    ),
     "graphs.import_ontology": lambda c: c.graphs.import_ontology(
         "team", superaligned.OntologyDocument(node_types=[{"name": "person"}])
     ),
@@ -71,6 +75,7 @@ MODELS = {
     "graphs.search_lexical": superaligned.GraphSearchResponse,
     "graphs.query": superaligned.NodeList,
     "graphs.export_ontology": superaligned.OntologyDocument,
+    "graphs.bind_ontology": superaligned.GraphInfo,
     "graphs.import_ontology": superaligned.OntologyImportOutcome,
     "graphs.traverse": superaligned.GraphTraverseResponse,
     "graphs.recall": superaligned.RecallResult,
@@ -145,6 +150,7 @@ REPLIES = {
     "graphs.search_lexical": {"graph": "team", "revision": 1, "hits": []},
     "graphs.query": {"graph": "team", "revision": 1, "nodes": [NODE_REC]},
     "graphs.export_ontology": {"name": "team", "node_types": [], "edge_types": []},
+    "graphs.bind_ontology": GRAPH_INFO,
     "graphs.import_ontology": {"graph": "team", "revision": 1, "node_types": 1, "edge_types": 0},
     "graphs.traverse": {
         "graph": "team",

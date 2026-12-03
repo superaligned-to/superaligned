@@ -3,6 +3,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
+#[derive(Serialize)]
+struct PinnedRef<'a> {
+    graph: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum GraphOntologyInit {
@@ -18,12 +25,6 @@ pub enum GraphOntologyInit {
 
 impl Serialize for GraphOntologyInit {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct PinnedRef<'a> {
-            graph: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            revision: Option<u64>,
-        }
         match self {
             Self::Default => serializer.serialize_str("default"),
             Self::None => serializer.serialize_str("none"),
@@ -34,6 +35,64 @@ impl Serialize for GraphOntologyInit {
             }
             .serialize(serializer),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum GraphOntologyTarget {
+    #[default]
+    Default,
+    None,
+    Profile(String),
+    Pinned {
+        graph: String,
+        revision: Option<u64>,
+    },
+}
+
+impl Serialize for GraphOntologyTarget {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Default => serializer.serialize_str("default"),
+            Self::None => serializer.serialize_str("none"),
+            Self::Profile(spec) => serializer.serialize_str(spec),
+            Self::Pinned { graph, revision } => PinnedRef {
+                graph,
+                revision: *revision,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BindGraphOntology {
+    ontology: GraphOntologyTarget,
+}
+
+impl BindGraphOntology {
+    pub fn new(ontology: GraphOntologyTarget) -> Self {
+        Self { ontology }
+    }
+
+    pub fn default_ontology() -> Self {
+        Self::new(GraphOntologyTarget::Default)
+    }
+
+    pub fn none() -> Self {
+        Self::new(GraphOntologyTarget::None)
+    }
+
+    pub fn profile(spec: impl Into<String>) -> Self {
+        Self::new(GraphOntologyTarget::Profile(spec.into()))
+    }
+
+    pub fn pinned(graph: impl Into<String>, revision: Option<u64>) -> Self {
+        Self::new(GraphOntologyTarget::Pinned {
+            graph: graph.into(),
+            revision,
+        })
     }
 }
 

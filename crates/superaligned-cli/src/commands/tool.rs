@@ -280,7 +280,7 @@ fn help(tool: &Value) -> Vec<String> {
     if name_of(tool) == "graph_create" {
         out.push(row(
             &format!("{SCHEMA_FLAG} <file>"),
-            "create a paired ontology profile from a schema JSON file",
+            "create a paired ontology profile from a schema YAML file",
         ));
         out.push(row("--use", "set the new graph as the active graph"));
     }
@@ -685,9 +685,7 @@ pub async fn run(
             Some("use") => return Some(run_graph_use(&argv[2..], explicit_config, sys).await),
             Some("current") => return Some(run_graph_current(&argv[2..], sys)),
             Some("ontology") => {
-                if let Some(res) = ontology::run(&argv[2..], explicit_config, sys).await {
-                    return Some(res);
-                }
+                return Some(ontology::run(&argv[2..], explicit_config, sys).await);
             }
             Some("create") => {
                 return Some(ontology::run_graph_create(&argv[2..], explicit_config, sys).await);

@@ -16,12 +16,13 @@ pub use client::{Client, ClientBuilder};
 pub use error::{Error, ErrorKind};
 pub use graphs::{
     ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,
-    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, CreateGraph,
-    EdgeList, EdgeListQuery, GraphDeleted, GraphDirection, GraphEdgeRecord, GraphInfo, GraphList,
-    GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphSearchHit, GraphSearchResponse,
-    GraphSeed, GraphTraversalHit, GraphTraversalTelemetry, GraphTraverse, GraphTraverseResponse,
-    GraphView, Graphs, LexicalSearch, Link, LinkKind, NodeErased, NodeList, NodeListQuery,
-    NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder, Source, SupersessionCause,
+    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology,
+    CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphDirection, GraphEdgeRecord, GraphInfo,
+    GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    GraphSearchHit, GraphSearchResponse, GraphSeed, GraphTraversalHit, GraphTraversalTelemetry,
+    GraphTraverse, GraphTraverseResponse, GraphView, Graphs, LexicalSearch, Link, LinkKind,
+    NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome,
+    QueryOrder, Source, SupersessionCause,
 };
 pub use health::Health;
 pub use recalls::{

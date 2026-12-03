@@ -232,6 +232,42 @@ def test_ontology_export_and_import_json(kind):
     assert body_of(seen_imp.last) == onto
     assert imp.revision == 5
 
+    bound, seen_bind = run(
+        kind,
+        json_reply(
+            {
+                "name": "team",
+                "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2},
+                "revision": 5,
+            }
+        ),
+        lambda c: c.graphs.bind_ontology(
+            "team/a", superaligned.GraphOntologyRef(graph="onto_team", revision=2)
+        ),
+    )
+    assert seen_bind.last.method == "PUT"
+    assert seen_bind.last.url.raw_path == b"/v1/graphs/team%2Fa/ontology"
+    assert body_of(seen_bind.last) == {"ontology": {"graph": "onto_team", "revision": 2}}
+    assert bound.ontology.mode == "pinned"
+    assert bound.ontology.graph == "onto_team"
+    assert bound.ontology.revision == 2
+
+    unbound, seen_unbind = run(
+        kind,
+        json_reply({"name": "team", "ontology": {"mode": "none"}, "revision": 5}),
+        lambda c: c.graphs.bind_ontology("team", "none"),
+    )
+    assert seen_unbind.last.method == "PUT"
+    assert body_of(seen_unbind.last) == {"ontology": "none"}
+    assert unbound.ontology.mode == "none"
+
+    with pytest.raises(superaligned.InvalidRequestError):
+        run(
+            kind,
+            json_reply({}),
+            lambda c: c.graphs.bind_ontology("team", {"graph": "o", "revision": -1}),
+        )
+
 
 def test_traverse(kind):
     trav, seen_trav = run(
