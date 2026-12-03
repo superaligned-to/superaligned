@@ -1,0 +1,38 @@
+[package]
+name = "aclp-hooks"
+version = "0.2.1"
+edition = "2024"
+rust-version = "1.88"
+description = "Rust ACLP hook installer, registry, health store, and runner across 27 agent harnesses."
+license = "MIT"
+repository = "https://github.com/superaligned-to/superaligned"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+tls = ["aclp/tls"]
+
+[dependencies]
+aclp = { version = "0.1", default-features = false }
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+toml_edit = "0.25"
+url = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.dev]
+debug = 0
+incremental = false
+opt-level = "s"
+codegen-units = 1

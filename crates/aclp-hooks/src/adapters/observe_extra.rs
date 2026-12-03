@@ -1,0 +1,234 @@
+use serde_json::{Value, json};
+
+use crate::adapters::Adapter;
+use crate::adapters::command::{
+    Canonical, HookSpec, MapOptions, claude_input, grouped, hook_line, non_empty_str, quiet,
+    quote_unix, to_messages,
+};
+use crate::edits::MANAGED;
+use crate::paths::HookEnv;
+use crate::run::VERSION;
+use crate::types::{
+    BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput, Outcome, Plan, PlanOptions,
+    Scope, Support,
+};
+
+const GOOSE_HOOKS: &[HookSpec] = &[
+    HookSpec::plain("SessionStart", 5),
+    HookSpec::plain("UserPromptSubmit", 5),
+    HookSpec::plain("PreToolUse", 5),
+    HookSpec::plain("PostToolUse", 5),
+    HookSpec::plain("PostToolUseFailure", 5),
+    HookSpec::plain("Stop", 10),
+    HookSpec::plain("SessionEnd", 5),
+];
+
+const GOOSE_EVENTS: &[&str] = &[
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "SessionEnd",
+];
+
+const CRUSH_HOOKS: &[HookSpec] = &[
+    HookSpec::plain("SessionStart", 5),
+    HookSpec::plain("PreToolUse", 5),
+    HookSpec::plain("PostToolUse", 5),
+    HookSpec::plain("PostToolUseFailure", 5),
+    HookSpec::plain("TurnEnd", 10),
+    HookSpec::plain("SessionEnd", 2),
+];
+
+const CRUSH_EVENTS: &[&str] = &[
+    "SessionStart",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "TurnEnd",
+    "SessionEnd",
+];
+
+pub struct GooseAdapter;
+
+pub static GOOSE: GooseAdapter = GooseAdapter;
+
+fn goose_handler(command: &str, _timeout: u64) -> Value {
+    json!({ "type": "command", "command": command })
+}
+
+impl Adapter for GooseAdapter {
+    fn id(&self) -> HarnessId {
+        HarnessId::Goose
+    }
+
+    fn name(&self) -> &'static str {
+        "Goose"
+    }
+
+    fn support(&self) -> Support {
+        Support::Observe
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        GOOSE_EVENTS
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        env.home.join(".config").join("goose").exists()
+            || env.xdg_config_dir().join("goose").exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let base = match opts.scope {
+            Scope::Project => &env.cwd,
+            Scope::User => &env.home,
+        };
+        let dir = base.join(".agents").join("plugins").join("aclp");
+        let plugin_json = serde_json::to_string_pretty(&json!({
+            "name": "aclp",
+            "version": VERSION,
+            "description": format!("Reports goose events to ACLP servers. {MANAGED}."),
+        }))
+        .unwrap_or_default();
+        let hooks_map = grouped(
+            &opts.runtime,
+            HarnessId::Goose,
+            GOOSE_HOOKS,
+            env.platform,
+            goose_handler,
+        );
+        let hooks_json =
+            serde_json::to_string_pretty(&json!({ "hooks": hooks_map })).unwrap_or_default();
+        Plan {
+            harness: HarnessId::Goose,
+            scope: opts.scope,
+            edits: vec![
+                Edit::File(FileEdit {
+                    path: dir.join("plugin.json"),
+                    content: format!("{plugin_json}\n"),
+                    executable: false,
+                }),
+                Edit::File(FileEdit {
+                    path: dir.join("hooks").join("hooks.json"),
+                    content: format!("{hooks_json}\n"),
+                    executable: false,
+                }),
+            ],
+            notes: vec![
+                "Goose hooks can block or observe but cannot add context, so servers observe goose prompts and tools.".to_owned(),
+            ],
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let Some(canonical) = GOOSE_EVENTS
+            .contains(&event)
+            .then(|| Canonical::parse(event))
+            .flatten()
+        else {
+            return Vec::new();
+        };
+        let mut input = claude_input(payload);
+        if input.session_id.is_none()
+            && let Some(obj) = payload.as_object()
+        {
+            input.session_id = non_empty_str(obj.get("sessionId"));
+        }
+        to_messages(
+            canonical,
+            input,
+            MapOptions {
+                guarded: false,
+                usage: None,
+            },
+        )
+    }
+
+    fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        quiet()
+    }
+}
+
+pub struct CrushAdapter;
+
+pub static CRUSH: CrushAdapter = CrushAdapter;
+
+impl Adapter for CrushAdapter {
+    fn id(&self) -> HarnessId {
+        HarnessId::Crush
+    }
+
+    fn name(&self) -> &'static str {
+        "Crush"
+    }
+
+    fn support(&self) -> Support {
+        Support::Observe
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        CRUSH_EVENTS
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        env.xdg_config_dir().join("crush").exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let path = match opts.scope {
+            Scope::Project => env.cwd.join(".crushrc"),
+            Scope::User => env.xdg_config_dir().join("crush").join("crushrc"),
+        };
+        let lines: Vec<String> = CRUSH_HOOKS
+            .iter()
+            .map(|h| {
+                let cmd = hook_line(&opts.runtime, HarnessId::Crush, h.event, env.platform);
+                format!(
+                    "hook add {} --name aclp --command {} --timeout {}",
+                    h.event,
+                    quote_unix(&cmd),
+                    h.timeout
+                )
+            })
+            .collect();
+        Plan {
+            harness: HarnessId::Crush,
+            scope: opts.scope,
+            edits: vec![Edit::Block(BlockEdit {
+                path,
+                comment: "#".to_owned(),
+                content: lines.join("\n"),
+            })],
+            notes: vec![
+                "Crush's TurnStart hook carries no prompt text, so servers do not receive Crush prompts; tools, turn ends and sessions are reported.".to_owned(),
+            ],
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let canonical = match event {
+            "SessionStart" => Canonical::SessionStart,
+            "PreToolUse" => Canonical::PreToolUse,
+            "PostToolUse" => Canonical::PostToolUse,
+            "PostToolUseFailure" => Canonical::PostToolUseFailure,
+            "TurnEnd" => Canonical::Stop,
+            "SessionEnd" => Canonical::SessionEnd,
+            _ => return Vec::new(),
+        };
+        to_messages(
+            canonical,
+            claude_input(payload),
+            MapOptions {
+                guarded: false,
+                usage: None,
+            },
+        )
+    }
+
+    fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        quiet()
+    }
+}

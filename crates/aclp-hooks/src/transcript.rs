@@ -1,0 +1,198 @@
+use std::fs;
+use std::path::Path;
+
+use aclp::events::{ModelCompletion, ModelFinishedParams, ModelRef, Usage};
+use serde_json::{Map, Number, Value};
+
+use crate::types::{AclpEvent, HookMessage};
+
+const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageRecord {
+    pub id: Option<String>,
+    pub model: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_input_tokens: u64,
+}
+
+#[must_use]
+pub fn non_neg_u64(value: Option<&Value>) -> u64 {
+    value.and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn read_jsonl_objects(path: &Path) -> Vec<Map<String, Value>> {
+    let Ok(meta) = fs::metadata(path) else {
+        return Vec::new();
+    };
+    if meta.len() > MAX_TRANSCRIPT_BYTES {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|val| match val {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_prompt_line(entry: &Map<String, Value>) -> bool {
+    if entry.get("type").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let Some(message) = entry.get("message").and_then(Value::as_object) else {
+        return false;
+    };
+    match message.get("content") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(items)) => items.iter().any(|item| {
+            item.as_object()
+                .and_then(|obj| obj.get("type"))
+                .and_then(Value::as_str)
+                == Some("text")
+        }),
+        _ => false,
+    }
+}
+
+#[must_use]
+pub fn claude_turn_usage(path: &Path) -> Vec<UsageRecord> {
+    let entries = read_jsonl_objects(path);
+    let mut start = 0usize;
+    for (idx, entry) in entries.iter().enumerate() {
+        if is_prompt_line(entry) {
+            start = idx + 1;
+        }
+    }
+
+    let mut ordered: Vec<(String, UsageRecord)> = Vec::new();
+    for entry in &entries[start..] {
+        if entry.get("type").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(usage) = message.get("usage").and_then(Value::as_object) else {
+            continue;
+        };
+        let id = message
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("line-{}", ordered.len()));
+        let model = message
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let cached = non_neg_u64(usage.get("cache_read_input_tokens"));
+        let input_tokens = non_neg_u64(usage.get("input_tokens"))
+            + non_neg_u64(usage.get("cache_creation_input_tokens"))
+            + cached;
+        let output_tokens = non_neg_u64(usage.get("output_tokens"));
+        let record = UsageRecord {
+            id: Some(id.clone()),
+            model,
+            input_tokens,
+            output_tokens,
+            cached_input_tokens: cached,
+        };
+        if let Some((_, slot)) = ordered.iter_mut().find(|(k, _)| k == &id) {
+            *slot = record;
+        } else {
+            ordered.push((id, record));
+        }
+    }
+
+    ordered.into_iter().map(|(_, r)| r).collect()
+}
+
+#[must_use]
+pub fn codex_turn_usage(path: &Path) -> Vec<UsageRecord> {
+    let entries = read_jsonl_objects(path);
+    let mut out = Vec::new();
+    let mut model: Option<String> = None;
+
+    for entry in &entries {
+        let payload = entry.get("payload").and_then(Value::as_object);
+        let entry_type = entry.get("type").and_then(Value::as_str);
+
+        if entry_type == Some("turn_context")
+            && let Some(m) = payload.and_then(|p| p.get("model")).and_then(Value::as_str)
+        {
+            model = Some(m.to_owned());
+        }
+
+        if entry_type != Some("event_msg") {
+            continue;
+        }
+
+        let Some(payload) = payload else {
+            continue;
+        };
+
+        let payload_type = payload.get("type").and_then(Value::as_str);
+        if payload_type == Some("user_message") {
+            out.clear();
+        }
+
+        if payload_type == Some("token_count")
+            && let Some(usage) = payload
+                .get("info")
+                .and_then(Value::as_object)
+                .and_then(|info| info.get("last_token_usage"))
+                .and_then(Value::as_object)
+        {
+            out.push(UsageRecord {
+                id: None,
+                model: model.clone(),
+                input_tokens: non_neg_u64(usage.get("input_tokens")),
+                output_tokens: non_neg_u64(usage.get("output_tokens")),
+                cached_input_tokens: non_neg_u64(usage.get("cached_input_tokens")),
+            });
+        }
+    }
+
+    out
+}
+
+#[must_use]
+pub fn usage_messages(
+    session_id: &str,
+    usages: Vec<UsageRecord>,
+    agent_id: Option<&str>,
+) -> Vec<HookMessage> {
+    usages
+        .into_iter()
+        .map(|u| {
+            HookMessage::new(
+                AclpEvent::ModelFinished(ModelFinishedParams {
+                    session_id: session_id.to_owned(),
+                    run_id: None,
+                    agent_id: agent_id.map(str::to_owned),
+                    model: u.model.map(|name| ModelRef {
+                        name,
+                        provider: None,
+                    }),
+                    model_call_id: u.id,
+                    outcome: ModelCompletion::Succeeded { output: None },
+                    usage: Some(Usage {
+                        input_tokens: Some(Number::from(u.input_tokens)),
+                        output_tokens: Some(Number::from(u.output_tokens)),
+                        cached_input_tokens: Some(Number::from(u.cached_input_tokens)),
+                    }),
+                }),
+                false,
+            )
+        })
+        .collect()
+}

@@ -1,0 +1,109 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::adapters::Adapter;
+use crate::adapters::command::{
+    Canonical, HookInput, HookSpec, MapOptions, command_handler, flat, grouped, to_messages,
+};
+use crate::paths::HookEnv;
+use crate::transcript::UsageRecord;
+use crate::types::{
+    Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions, Support,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookLayout {
+    Grouped,
+    Flat,
+}
+
+pub struct HookAdapter {
+    pub id: HarnessId,
+    pub name: &'static str,
+    pub support: Support,
+    pub events: &'static [&'static str],
+    pub home: fn(&HookEnv) -> PathBuf,
+    pub path: fn(&HookEnv, &PlanOptions) -> PathBuf,
+    pub root: fn(&HookEnv, &Path) -> Option<String>,
+    pub layout: HookLayout,
+    pub hooks: &'static [HookSpec],
+    pub alias: fn(&str) -> Option<Canonical>,
+    pub handler: Option<fn(&str, u64) -> Value>,
+    pub extra: fn() -> Map<String, Value>,
+    pub normalize: fn(&Value) -> HookInput,
+    pub usage: Option<fn(&Path) -> Vec<UsageRecord>>,
+    pub render_fn: fn(&str, &Outcome, Option<&Value>) -> HookOutput,
+    pub notes: &'static [&'static str],
+}
+
+pub fn default_root(_env: &HookEnv, _path: &Path) -> Option<String> {
+    Some("hooks".to_owned())
+}
+
+pub fn no_extra() -> Map<String, Value> {
+    Map::new()
+}
+
+impl Adapter for HookAdapter {
+    fn id(&self) -> HarnessId {
+        self.id
+    }
+
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn support(&self) -> Support {
+        self.support
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        self.events
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        (self.home)(env).exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let path = (self.path)(env, opts);
+        let root = (self.root)(env, &path);
+        let handler = self.handler.unwrap_or(command_handler);
+        let entries = match self.layout {
+            HookLayout::Grouped => {
+                grouped(&opts.runtime, self.id, self.hooks, env.platform, handler)
+            }
+            HookLayout::Flat => flat(&opts.runtime, self.id, self.hooks, env.platform, handler),
+        };
+        Plan {
+            harness: self.id,
+            scope: opts.scope,
+            edits: vec![Edit::Hooks(HooksEdit {
+                path,
+                root,
+                entries,
+                extra: (self.extra)(),
+            })],
+            notes: self.notes.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let Some(canonical) = (self.alias)(event) else {
+            return Vec::new();
+        };
+        to_messages(
+            canonical,
+            (self.normalize)(payload),
+            MapOptions {
+                guarded: self.support == Support::Lifecycle,
+                usage: self.usage,
+            },
+        )
+    }
+
+    fn render(&self, event: &str, outcome: &Outcome, payload: Option<&Value>) -> HookOutput {
+        (self.render_fn)(event, outcome, payload)
+    }
+}

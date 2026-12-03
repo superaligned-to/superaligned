@@ -1,0 +1,196 @@
+use aclp::events::{
+    ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams,
+    ObservedToolCall, ProposedToolCall, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    ToolFinishedParams, ToolRequestedParams,
+};
+use serde_json::{Map, Value};
+
+use crate::adapters::Adapter;
+use crate::adapters::command::{non_empty_str, output_text, plugin_render};
+use crate::adapters::plugins::opencode_plugin_file;
+use crate::paths::HookEnv;
+use crate::types::{
+    AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, Outcome, Plan, PlanOptions,
+    Scope, Support,
+};
+
+const OPENCODE_EVENTS: &[&str] = &[
+    "session.started",
+    "prompt",
+    "tool.before",
+    "tool.after",
+    "session.compacting",
+    "session.deleted",
+];
+
+pub struct OpencodeAdapter;
+
+pub static OPENCODE: OpencodeAdapter = OpencodeAdapter;
+
+impl Adapter for OpencodeAdapter {
+    fn id(&self) -> HarnessId {
+        HarnessId::Opencode
+    }
+
+    fn name(&self) -> &'static str {
+        "OpenCode"
+    }
+
+    fn support(&self) -> Support {
+        Support::Lifecycle
+    }
+
+    fn events(&self) -> &'static [&'static str] {
+        OPENCODE_EVENTS
+    }
+
+    fn detect(&self, env: &HookEnv) -> bool {
+        env.xdg_config_dir().join("opencode").exists() || env.home.join(".opencode").exists()
+    }
+
+    fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let path = match opts.scope {
+            Scope::Project => env.cwd.join(".opencode").join("plugins").join("aclp.js"),
+            Scope::User => env
+                .xdg_config_dir()
+                .join("opencode")
+                .join("plugins")
+                .join("aclp.js"),
+        };
+        Plan {
+            harness: HarnessId::Opencode,
+            scope: opts.scope,
+            edits: vec![Edit::File(FileEdit {
+                path,
+                content: opencode_plugin_file(&opts.runtime),
+                executable: false,
+            })],
+            notes: vec![
+                "OpenCode loads plugins at startup; restart it after installing. Token usage is not exposed to plugins.".to_owned(),
+            ],
+        }
+    }
+
+    fn map_event(&self, event: &str, payload: &Value, _env: Option<&HookEnv>) -> Vec<HookMessage> {
+        let Some(obj) = payload.as_object() else {
+            return Vec::new();
+        };
+        let Some(session_id) = non_empty_str(obj.get("sessionID")) else {
+            return Vec::new();
+        };
+        let tool = non_empty_str(obj.get("tool"));
+        let call_id = non_empty_str(obj.get("id"));
+        match event {
+            "session.started" => vec![HookMessage::new(
+                AclpEvent::SessionStarted(SessionStartedParams {
+                    session_id,
+                    run_id: None,
+                    agent_id: None,
+                    reason: None,
+                    parent_session_id: None,
+                }),
+                false,
+            )],
+            "session.compacting" => {
+                let reason =
+                    non_empty_str(obj.get("reason")).or_else(|| non_empty_str(obj.get("trigger")));
+                vec![HookMessage::new(
+                    AclpEvent::ContextCompactionRequested(ContextCompactionRequestedParams {
+                        session_id,
+                        run_id: None,
+                        agent_id: None,
+                        reason,
+                    }),
+                    false,
+                )]
+            }
+            "session.deleted" => vec![HookMessage::new(
+                AclpEvent::SessionEnded(SessionEndedParams {
+                    session_id,
+                    run_id: None,
+                    agent_id: None,
+                    reason: Some("deleted".to_owned()),
+                }),
+                false,
+            )],
+            "prompt" => {
+                let Some(text) = non_empty_str(obj.get("text")).filter(|t| !t.trim().is_empty())
+                else {
+                    return Vec::new();
+                };
+                vec![HookMessage::new(
+                    AclpEvent::InputSubmitted(InputSubmittedParams {
+                        session_id,
+                        run_id: None,
+                        agent_id: None,
+                        content: vec![ContentBlock::Text { text }],
+                        structured_content: None,
+                    }),
+                    true,
+                )]
+            }
+            "tool.before" => {
+                let Some(name) = tool else {
+                    return Vec::new();
+                };
+                let arguments = obj
+                    .get("input")
+                    .filter(|v| !v.is_null())
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new()));
+                vec![HookMessage::new(
+                    AclpEvent::ToolRequested(ToolRequestedParams {
+                        session_id,
+                        run_id: None,
+                        agent_id: None,
+                        call: ProposedToolCall {
+                            id: call_id,
+                            name,
+                            arguments,
+                        },
+                    }),
+                    true,
+                )]
+            }
+            "tool.after" => {
+                let Some(name) = tool else {
+                    return Vec::new();
+                };
+                let status = obj.get("status").and_then(Value::as_str);
+                let outcome = if status.is_none() || status == Some("completed") {
+                    ToolCompletion::Succeeded {
+                        output: output_text(obj.get("output")),
+                    }
+                } else {
+                    ToolCompletion::Failed {
+                        error: Some(Failure {
+                            message: non_empty_str(obj.get("error"))
+                                .unwrap_or_else(|| "Tool failed".to_owned()),
+                            code: None,
+                        }),
+                        output: None,
+                    }
+                };
+                vec![HookMessage::new(
+                    AclpEvent::ToolFinished(ToolFinishedParams {
+                        session_id,
+                        run_id: None,
+                        agent_id: None,
+                        call: ObservedToolCall {
+                            id: call_id,
+                            name,
+                            arguments: obj.get("input").filter(|v| !v.is_null()).cloned(),
+                        },
+                        outcome,
+                    }),
+                    false,
+                )]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn render(&self, event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        plugin_render(event, "prompt", "tool.before", outcome)
+    }
+}
