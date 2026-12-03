@@ -4,9 +4,10 @@ use bfm_engine::service::config::Config;
 
 use super::init;
 use super::service::{Exec, find_worker_binary};
-use crate::daemon::{Health, Ops, await_answer, server_log_path, worker_log_path};
+use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
 use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
 use crate::result::CommandResult;
+use crate::sys::Sys;
 
 pub const UNIT: &str = "bfm.service";
 pub const WORKER_UNIT: &str = "bfm-worker.service";
@@ -385,6 +386,73 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     res(u32::from(!up || !worker_ok), out, Vec::new())
 }
 
+pub async fn doctor_report<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> (Vec<String>, Vec<String>) {
+    let unit = unit_path(&c.home);
+    if !Path::new(&unit).exists() {
+        return (Vec::new(), Vec::new());
+    }
+    let active = systemctl(c, &["is-active", UNIT]);
+    let state = active.stdout.trim();
+    if active.status != Some(0) || state != "active" {
+        let detail = if state.is_empty() {
+            format!(
+                "service: {UNIT} is installed but not active, so agents get no memory; run `superaligned service install`"
+            )
+        } else {
+            format!(
+                "service: {UNIT} is installed but not active (state: {state}), so agents get no memory; run `superaligned service restart` and check {}",
+                server_log_path(&c.home)
+            )
+        };
+        return (Vec::new(), vec![detail]);
+    }
+    let Ok(port) = u16::try_from(cfg.listen_port) else {
+        let mut out = vec![format!("service: {UNIT} is active")];
+        if let Some(note) = linger_note(c) {
+            out.push(format!("service: {note}"));
+        }
+        return (out, Vec::new());
+    };
+    let listening = !c.ops.free(&cfg.listen_address, port).await;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    if listening {
+        out.push(format!(
+            "service: {UNIT} is active and listening for agents on {}:{port}",
+            cfg.listen_address
+        ));
+    } else {
+        err.push(format!(
+            "service: {UNIT} is active but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
+            cfg.listen_address,
+            server_log_path(&c.home)
+        ));
+    }
+    if let Some(note) = linger_note(c) {
+        out.push(format!("service: {note}"));
+    }
+    (out, err)
+}
+
+fn current_user(sys: &Sys) -> String {
+    sys.env
+        .get("USER")
+        .cloned()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| exec("id", &["-un"]).stdout.trim().to_owned())
+}
+
+pub fn real_ctx(sys: &Sys) -> Linux<'static, RealOps> {
+    Linux {
+        home: sys.home.clone(),
+        user: current_user(sys),
+        exe: crate::install_paths::hook_binary_path(),
+        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        run: &exec,
+        ops: &RealOps,
+    }
+}
+
 pub async fn run<O: Ops>(
     cfg: &Config,
     sub: Option<&str>,
@@ -640,5 +708,203 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct PortOps {
+        listening: bool,
+    }
+
+    impl Ops for PortOps {
+        async fn probe(&self, _a: &str, _p: u16) -> Health {
+            if self.listening {
+                Health::Answering
+            } else {
+                Health::Silent
+            }
+        }
+        async fn free(&self, _a: &str, _p: u16) -> bool {
+            !self.listening
+        }
+        fn now(&self) -> f64 {
+            0.0
+        }
+        async fn wait(&self, _ms: u64) {}
+    }
+
+    fn test_cfg() -> Config {
+        let raw =
+            bfm_engine::core::toml_json::parse("database_url = \"postgres://u@127.0.0.1:1/x\"\n")
+                .unwrap_or_else(|e| panic!("{e}"));
+        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
+            .unwrap_or_else(|e| panic!("{}", e.text()))
+    }
+
+    #[tokio::test]
+    async fn doctor_is_silent_when_systemd_unit_is_not_installed() {
+        let home = std::env::temp_dir().join(format!("bfm-doc-none-{}", uuid::Uuid::new_v4()));
+        let home_str = home.to_string_lossy().into_owned();
+        let called = std::sync::atomic::AtomicBool::new(false);
+        let fake = |_p: &str, _a: &[&str]| {
+            called.store(true, std::sync::atomic::Ordering::SeqCst);
+            Exec {
+                status: Some(0),
+                stdout: "active\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let ops = PortOps { listening: false };
+        let c = Linux {
+            home: home_str,
+            user: "rob".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &ops,
+        };
+        let (out, err) = doctor_report(&test_cfg(), &c).await;
+        assert!(out.is_empty(), "{out:?}");
+        assert!(err.is_empty(), "{err:?}");
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_inactive_not_listening_and_active_systemd_unit() {
+        let home = std::env::temp_dir().join(format!("bfm-doc-unit-{}", uuid::Uuid::new_v4()));
+        let home_str = home.to_string_lossy().into_owned();
+        let unit = unit_path(&home_str);
+        if let Some(parent) = Path::new(&unit).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(&unit, "[Unit]\n").unwrap_or_else(|e| panic!("{e}"));
+        let cfg = test_cfg();
+
+        let inactive_run = |p: &str, a: &[&str]| {
+            if p == "systemctl" && a == ["--user", "is-active", UNIT] {
+                Exec {
+                    status: Some(3),
+                    stdout: "inactive\n".to_owned(),
+                    stderr: String::new(),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: "yes\n".to_owned(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let silent = PortOps { listening: false };
+        let (out, err) = doctor_report(
+            &cfg,
+            &Linux {
+                home: home_str.clone(),
+                user: "rob".to_owned(),
+                exe: "/opt/superaligned".to_owned(),
+                env_path: "/usr/bin".to_owned(),
+                run: &inactive_run,
+                ops: &silent,
+            },
+        )
+        .await;
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert!(
+            err[0].contains("installed but not active (state: inactive)"),
+            "{err:?}"
+        );
+
+        let active_no_linger = |p: &str, a: &[&str]| {
+            if p == "systemctl" && a == ["--user", "is-active", UNIT] {
+                Exec {
+                    status: Some(0),
+                    stdout: "active\n".to_owned(),
+                    stderr: String::new(),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: "no\n".to_owned(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let (out, err) = doctor_report(
+            &cfg,
+            &Linux {
+                home: home_str.clone(),
+                user: "rob".to_owned(),
+                exe: "/opt/superaligned".to_owned(),
+                env_path: "/usr/bin".to_owned(),
+                run: &active_no_linger,
+                ops: &silent,
+            },
+        )
+        .await;
+        assert_eq!(err.len(), 1, "{err:?}");
+        assert!(err[0].contains("nothing listens for agents"), "{err:?}");
+        assert!(err[0].contains("superaligned service restart"), "{err:?}");
+        assert!(
+            out.iter().any(|l| l.contains("enable-linger rob")),
+            "{out:?}"
+        );
+
+        let live = PortOps { listening: true };
+        let (out, err) = doctor_report(
+            &cfg,
+            &Linux {
+                home: home_str.clone(),
+                user: "rob".to_owned(),
+                exe: "/opt/superaligned".to_owned(),
+                env_path: "/usr/bin".to_owned(),
+                run: &active_no_linger,
+                ops: &live,
+            },
+        )
+        .await;
+        assert!(err.is_empty(), "{err:?}");
+        assert!(
+            out[0].contains("bfm.service is active and listening for agents"),
+            "{out:?}"
+        );
+        assert!(
+            out.iter().any(|l| l.contains("enable-linger rob")),
+            "{out:?}"
+        );
+
+        let active_with_linger = |p: &str, a: &[&str]| {
+            if p == "systemctl" && a == ["--user", "is-active", UNIT] {
+                Exec {
+                    status: Some(0),
+                    stdout: "active\n".to_owned(),
+                    stderr: String::new(),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: "yes\n".to_owned(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let (out, err) = doctor_report(
+            &cfg,
+            &Linux {
+                home: home_str.clone(),
+                user: "rob".to_owned(),
+                exe: "/opt/superaligned".to_owned(),
+                env_path: "/usr/bin".to_owned(),
+                run: &active_with_linger,
+                ops: &live,
+            },
+        )
+        .await;
+        assert!(err.is_empty(), "{err:?}");
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].contains("bfm.service is active and listening for agents"),
+            "{out:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -6,7 +6,7 @@ use crate::harness::settings::read_settings;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body, row};
+use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body};
 
 const BAR_MAX: usize = 20;
 
@@ -59,19 +59,7 @@ fn parse_mixed(rest: &[String], valued: &[&str], bare: &[&str]) -> Result<MixedA
 }
 
 pub(crate) fn stats_help() -> Vec<String> {
-    vec![
-        "usage: superaligned graph stats [graph] [options]".to_owned(),
-        String::new(),
-        "Show exact live node and edge counts grouped by type for a graph.".to_owned(),
-        String::new(),
-        row("--graph <name>", "graph name (default: active graph)"),
-        row("--json", "print the full JSON response"),
-        row(
-            "--url <base>",
-            "server base URL (default: SUPERALIGNED_URL, bfm.toml, or http://127.0.0.1:8787)",
-        ),
-        row("--config <path>", "config file path"),
-    ]
+    crate::help::for_topic("graph stats")
 }
 
 fn format_binding(ontology: Option<&Value>) -> String {
@@ -353,7 +341,12 @@ mod tests {
 
         let helped = run(&strs(&["--help"]), None, &s).await;
         assert_eq!(helped.exit_code, 0);
-        assert!(helped.out[0].contains("superaligned graph stats [graph]"));
+        assert!(
+            helped
+                .out
+                .join("\n")
+                .contains("superaligned graph stats [graph]")
+        );
 
         let active = run(&strs(&["--url", &stub.url]), None, &s).await;
         assert_eq!(active.exit_code, 0, "{:?}", active.err);

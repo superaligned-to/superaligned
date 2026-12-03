@@ -17,16 +17,7 @@ const START_TIMEOUT_MS: f64 = 30_000.0;
 const UNLOAD_TIMEOUT_MS: f64 = 10_000.0;
 
 pub fn usage() -> Vec<String> {
-    crate::args::strs(&[
-        "usage: superaligned service <install|uninstall|restart|status> [options]",
-        "",
-        "  install               install and start the background service",
-        "  uninstall             stop and remove the background service",
-        "  restart               restart the background service",
-        "  status                show background service status",
-        "",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("service")
 }
 
 pub fn check_args(argv: &[String]) -> Option<CommandResult> {
@@ -717,19 +708,6 @@ pub async fn run_service_with<O: Ops>(
     }
 }
 
-fn current_user(sys: &Sys) -> String {
-    sys.env
-        .get("USER")
-        .cloned()
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| {
-            super::systemd::exec("id", &["-un"])
-                .stdout
-                .trim()
-                .to_owned()
-        })
-}
-
 pub fn real_ctx(sys: &Sys) -> SvcCtx<'static, RealOps> {
     SvcCtx {
         home: sys.home.clone(),
@@ -750,17 +728,9 @@ pub async fn run_service(
     if let Some(early) = check_args(argv) {
         return early;
     }
-    let env_path = sys.env.get("PATH").cloned().unwrap_or_default();
     if !cfg!(target_os = "macos") {
         let sub = argv.first().map(String::as_str);
-        let linux = super::systemd::Linux {
-            home: sys.home.clone(),
-            user: current_user(sys),
-            exe: crate::install_paths::hook_binary_path(),
-            env_path,
-            run: &super::systemd::exec,
-            ops: &RealOps,
-        };
+        let linux = super::systemd::real_ctx(sys);
         return match super::systemd::run(cfg, sub, config_path, &linux).await {
             Some(done) => done,
             None => {

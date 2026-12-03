@@ -23,19 +23,21 @@ superaligned service install
 superaligned connect --all
 ```
 
-Verify the engine is healthy:
+Verify the engine and worker are healthy:
 
 ```bash
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8787/readyz
 superaligned graph list
+superaligned graph stats
+superaligned worker status
 ```
 
 For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` before running `superaligned connect` or CLI commands.
 
 ## Streamable HTTP MCP Configuration
 
-Superaligned exposes all 16 graph and recall tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
+Superaligned exposes all 18 graph and recall tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
 
 Generic JSON MCP client configuration:
 
@@ -66,7 +68,7 @@ openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess t
 openclaw config set plugins.entries.superaligned.hooks.allowPromptInjection true --strict-json
 ```
 
-Use `openclaw config set plugins.entries.superaligned.config.mode companion` to run alongside `MEMORY.md`, or connect over Streamable HTTP MCP with `superaligned connect openclaw`.
+Use `openclaw config set plugins.entries.superaligned.config.mode companion` to run alongside `MEMORY.md`, or connect with the zero-npm `aclp` extension and Streamable HTTP MCP via `superaligned connect openclaw`. To backfill existing OpenClaw markdown files and sessions into Superaligned, run `superaligned import openclaw`.
 
 ### Hermes Agent
 
@@ -154,9 +156,12 @@ Any agent with shell access can call the `superaligned` CLI directly without MCP
 
 ```bash
 superaligned recall "How do we deploy Orbit?"
+superaligned graph stats
 superaligned graph search lexical "Coolify" --limit 5
 superaligned graph traverse node-1 --max-hops 2
 superaligned graph apply '[{"op":"write","content":"Orbit deploys via Coolify.","category":"fact"}]'
+superaligned worker status
+superaligned import openclaw
 ```
 
 ## Multi-Graph Workflow
@@ -177,20 +182,22 @@ superaligned graph list
 superaligned graph create ops --use
 superaligned graph use ops
 superaligned graph current
+superaligned graph stats
 ```
 
 ## Ontology Profiles
 
 When creating a graph (`graph_create` or `superaligned graph create`), select an ontology profile:
 
-- `default`: bundled ontology with 10 memory categories (`fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`), 4 entity prefixes (`person`, `project`, `company`, `agent`), 2 auxiliary node types (`turn`, `alias`), and 8 edge types (`about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`).
+- `default`: bundled ontology with 10 memory categories (`fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`), 7 entity prefixes (`person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`), 2 auxiliary node types (`turn`, `alias`), and 10 edge types (`about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on`).
 - `none`: schema-free graph accepting arbitrary node and edge types.
 - `metamodel`: ontology-authoring graph used to define and version custom schemas.
 - Pinned ontology (`{"graph": "<name>", "revision": <n>}`): binds a graph to a specific revision of another ontology graph.
 
-Inspect or update a graph's ontology at runtime:
+Inspect, bind, or update a graph's ontology at runtime:
 
 - `graph_ontology_get` / `superaligned graph ontology get`
+- `graph_ontology_bind` / `superaligned graph ontology bind`
 - `graph_ontology_import` / `superaligned graph ontology import`
 
 ## Concrete Recall and Write Rules
@@ -198,10 +205,11 @@ Inspect or update a graph's ontology at runtime:
 ### When to Recall
 
 1. Call `recall_run` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
-2. Call `graph_search_lexical` when you have exact entity names, identifiers, repository names, or error strings.
-3. Call `graph_query` for structured property filtering by node type and field predicates.
-4. Call `graph_traverse` from seed node IDs returned by recall or lexical search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
-5. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
+2. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
+3. Call `graph_search_lexical` when you have exact entity names, identifiers, repository names, or error strings.
+4. Call `graph_query` for structured property filtering by node type and field predicates.
+5. Call `graph_traverse` from seed node IDs returned by recall or lexical search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
+6. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
 
 ### When and How to Write
 

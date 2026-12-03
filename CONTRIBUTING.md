@@ -78,7 +78,7 @@ a field.
 | Ceiling                                 | Guard                           |
 | --------------------------------------- | ------------------------------- |
 | 1,500 nonblank module lines             | `scripts/check-module-size.mjs` |
-| 18 direct and 219 locked runtime crates | `scripts/check-crates.mjs`      |
+| 20 direct and 263 locked runtime crates | `scripts/check-crates.mjs`      |
 
 A ceiling raise needs its reason and the rejected alternative beside the
 constant. Ratchet baselines only shrink. Split a module at a meaningful

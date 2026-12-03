@@ -8,7 +8,7 @@ use bfm_engine::service::config::{load_config_file, read_config_path};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::args::{has, last_of, parse_long, strs};
+use crate::args::{has, last_of, parse_long};
 use crate::commands::{service, systemd};
 use crate::http::failure_text;
 use crate::result::CommandResult;
@@ -35,16 +35,7 @@ const USER_AGENT: &str = concat!("superaligned-cli/", env!("CARGO_PKG_VERSION"))
 const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned update [options]",
-        "",
-        "  --check               check for a newer release without installing",
-        "  --version <tag>       install a specific release version",
-        "  --force               replace even when up to date or externally managed",
-        "  --no-restart          do not restart the background service after updating",
-        "  --json                print structured JSON output",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("update")
 }
 
 pub fn release_target_for(os: &str, arch: &str) -> Result<&'static str, String> {

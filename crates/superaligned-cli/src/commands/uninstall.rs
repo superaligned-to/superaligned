@@ -1,6 +1,6 @@
 use aclp_hooks::HarnessId;
 
-use crate::args::{has, last_of, parse_long, strs};
+use crate::args::{has, last_of, parse_long};
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_disconnect, is_supported_harness,
     preview_disconnect, validate_server_name,
@@ -11,13 +11,7 @@ use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
 pub fn uninstall_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned disconnect <harness|--all> [options]",
-        "",
-        "  --all                 disconnect every connected agent harness",
-        "  --server-name <name>  ACLP server registry name (default: bfm)",
-        "  --dry-run             preview changes without writing files",
-    ])
+    crate::help::for_topic("disconnect")
 }
 
 fn parse_disconnect_flags(rest: &[String]) -> Result<(bool, String), String> {

@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
 
-use crate::args::{has, strs};
+use crate::args::has;
 use crate::commands::tool::base_of;
 use crate::harness::plan::mcp_endpoint_url;
 use crate::harness::settings::read_settings;
@@ -16,14 +16,7 @@ const ERR_PARSE: i64 = -32700;
 const ERR_SERVER: i64 = -32000;
 
 pub fn mcp_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned mcp [harness] [options]",
-        "",
-        "Bridge newline-delimited STDIO JSON-RPC 2.0 MCP traffic to a Superaligned HTTP server.",
-        "",
-        "  --url <url>           server base URL",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("mcp")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -384,6 +377,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::args::strs;
 
     struct MockMcp {
         url: String,
@@ -472,7 +466,22 @@ mod tests {
         };
         let help = run_mcp(&strs(&["--help"]), None, &sys).await;
         assert_eq!(help.exit_code, 0);
-        assert!(help.out[0].contains("usage: superaligned mcp [harness]"));
+        let text = help.out.join("\n");
+        assert!(
+            text.contains("superaligned mcp [harness] [options]"),
+            "{text}"
+        );
+        assert!(
+            help.out
+                .iter()
+                .any(|l| l.contains("[harness]") && l.contains("Optional compatibility label")),
+            "{:?}",
+            help.out
+        );
+
+        let empty = parse_mcp_args(&[]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(empty.harness, None);
+        assert_eq!(empty.url, None);
 
         let parsed = parse_mcp_args(&strs(&["claude-desktop", "--url", "http://127.0.0.1:8787"]))
             .unwrap_or_else(|e| panic!("{e}"));

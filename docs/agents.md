@@ -1,6 +1,17 @@
 # Agents and MCP
 
-`superaligned connect --all` (or `superaligned connect <target>`) registers Superaligned directly over Streamable HTTP MCP (`http://127.0.0.1:8787/mcp`, while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates) for `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, or `antigravity`. For self-hosted authenticated servers, set `SUPERALIGNED_TOKEN` in the environment before running `connect` so the bearer header is written into the harness config without putting secrets in shell history. Pass `--dry-run` to preview changes, and run `superaligned disconnect <target>` or `superaligned disconnect --all` to remove registrations (`install` and `uninstall` remain supported as aliases). Other MCP clients connect directly over HTTP:
+`superaligned connect` supports **31 agent harnesses** out of the box across Streamable HTTP MCP and zero-Node Rust ACLP lifecycle hooks. Run `superaligned connect --list` (or `--list --json`) to inspect all 31 harnesses and see which ones are detected or connected on your machine, `superaligned connect --all` to wire every detected harness, or `superaligned connect <target>` for a single harness.
+
+## Supported harnesses and plugins
+
+- **20 Streamable HTTP MCP clients**: `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, `antigravity`, `droid`, `goose`, `cline-cli`, `roo-code`, `windsurf`, `zed`, `copilot-cli`, `openhands`, `moltis`, `continue`, `zeroclaw`, and `picoclaw`. `connect` registers `http://127.0.0.1:8787/mcp` directly while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates.
+- **27 zero-Node ACLP hook harnesses**: `claude-code`, `codex`, `opencode`, `pi`, `omp`, `openclaw`, `hermes`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`, `qwen-code`, `droid`, `antigravity`, `openhands`, `moltis`, `continue`, `auggie`, `goose`, `windsurf`, `crush`, `claude-desktop`, `chatgpt-desktop`, and `zed`. Installed directly in Rust via `aclp-hooks` (no Node.js or `npx` required) so [bfm-worker](worker.md) injects recalled context before prompts and extracts durable memories in the background. Pass `--mcp-only` to configure MCP without ACLP hooks.
+- **Native memory plugins**: [`@superaligned/openclaw`](../plugins/openclaw/README.md) for OpenClaw exclusive memory slot or companion mode, and [`superaligned-hermes`](../plugins/hermes/README.md) as a native Python `MemoryProvider` for Hermes Agent.
+- **STDIO MCP bridge (`superaligned mcp`)**: `superaligned mcp [harness]` bridges newline-delimited STDIO JSON-RPC 2.0 traffic to `/mcp` for desktop and editor hosts that require a local STDIO command (`claude-desktop`, `chatgpt-desktop`, `zed`, or any STDIO-only MCP client).
+
+For self-hosted authenticated servers, set `SUPERALIGNED_TOKEN` in the environment before running `connect` so the bearer header is written into the harness config without putting secrets in shell history. Pass `--dry-run` to preview changes, and run `superaligned disconnect <target>` or `superaligned disconnect --all` to remove registrations (`install` and `uninstall` remain supported as aliases).
+
+Other Streamable HTTP MCP clients connect directly to `http://127.0.0.1:8787/mcp`:
 
 ```json
 {
@@ -13,7 +24,18 @@
 }
 ```
 
-MCP is served directly at `http://127.0.0.1:8787/mcp`. MCP clients call recall as a tool. For context injected before each prompt over ACLP, run [bfm-worker](worker.md).
+MCP clients call recall and graph tools explicitly. For automatic prompt context injection and background session capture over ACLP, run [bfm-worker](worker.md) (managed automatically by `superaligned service install`).
+
+## Backfilling existing memories
+
+Import existing OpenClaw workspace markdown files and session transcripts (or standalone local documents) into Superaligned:
+
+```bash
+superaligned import openclaw                  # backfill ~/.openclaw into the active graph
+superaligned import openclaw --dry-run        # preview files and sessions without importing
+superaligned import openclaw --graph ops      # import into a specific graph
+superaligned import notes.md runbook.md       # import standalone markdown or text files
+```
 
 ## From the command line
 
@@ -26,6 +48,7 @@ superaligned recall "How do we ship Orbit?" --trace          # seeds, graph walk
 superaligned graph create ops --use                           # create a graph and make it active
 superaligned graph use ops                                    # switch active graph
 superaligned graph current                                    # print active graph name
+superaligned graph stats                                      # node and edge counts by type
 superaligned graph search lexical "Orbit Coolify" --limit 5
 superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
 superaligned graph query --type project --where '{"status":"active"}'

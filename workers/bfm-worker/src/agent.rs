@@ -89,24 +89,141 @@ fn split(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+fn write_private_file(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    std::fs::write(path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn pi_extension_script(mcp_url: &str) -> String {
+    let url = serde_json::to_string(mcp_url).unwrap_or_else(|_| "\"\"".to_owned());
+    let tools = serde_json::to_string(&TOOLS).unwrap_or_else(|_| "[]".to_owned());
+    format!(
+        r#"const URL = {url};
+const ALLOW = new Set({tools});
+let seq = 0;
+
+async function rpc(method, params) {{
+  const headers = {{ "content-type": "application/json", accept: "application/json, text/event-stream" }};
+  const token = process.env.{TOKEN_ENV};
+  if (token) headers.authorization = `Bearer ${{token}}`;
+  const res = await fetch(URL, {{
+    method: "POST",
+    headers,
+    body: JSON.stringify({{ jsonrpc: "2.0", id: ++seq, method, params }}),
+  }});
+  const text = await res.text();
+  if (!res.ok) throw new Error(`mcp HTTP ${{res.status}}: ${{text}}`);
+  let body = text;
+  if (text.includes("data:")) {{
+    const lines = text.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).filter(Boolean);
+    if (lines.length > 0) body = lines[lines.length - 1];
+  }}
+  const parsed = JSON.parse(body);
+  if (parsed.error) throw new Error(parsed.error.message || JSON.stringify(parsed.error));
+  return parsed.result;
+}}
+
+export default async function (pi) {{
+  const listed = await rpc("tools/list", {{}});
+  const defs = Array.isArray(listed?.tools) ? listed.tools : [];
+  for (const t of defs) {{
+    if (!t || typeof t.name !== "string" || !ALLOW.has(t.name)) continue;
+    pi.registerTool({{
+      name: t.name,
+      label: t.name,
+      description: typeof t.description === "string" ? t.description : t.name,
+      parameters: t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : {{ type: "object", properties: {{}} }},
+      async execute(_toolCallId, params) {{
+        const out = await rpc("tools/call", {{ name: t.name, arguments: params || {{}} }});
+        if (Array.isArray(out?.content)) return {{ content: out.content, details: {{}} }};
+        return {{ content: [{{ type: "text", text: JSON.stringify(out) }}], details: {{}} }};
+      }},
+    }});
+  }}
+}}
+"#
+    )
+}
+
+fn plasma_config_toml(mcp: &Mcp) -> String {
+    let url = serde_json::to_string(&mcp.url).unwrap_or_else(|_| "\"\"".to_owned());
+    let tools: Vec<String> = TOOLS
+        .iter()
+        .map(|t| serde_json::to_string(t).unwrap_or_else(|_| format!("\"{t}\"")))
+        .collect();
+    let mut out = format!(
+        "[mcp.{SERVER}]\nurl = {url}\ntools = [{}]\n",
+        tools.join(", ")
+    );
+    if mcp.token.is_some() {
+        out.push_str(&format!(
+            "\n[mcp.{SERVER}.headers]\nAuthorization = \"Bearer ${{{TOKEN_ENV}}}\"\n"
+        ));
+    }
+    out
+}
+
+fn matches_named_tool_event(out: &str, tool: &str) -> bool {
+    let prefixes = [
+        format!("mcp__{SERVER}__{tool}"),
+        format!("{SERVER}__{tool}"),
+        format!("{SERVER}_{tool}"),
+        tool.to_owned(),
+    ];
+    for name in &prefixes {
+        for key in ["name", "tool_name", "toolName", "tool"] {
+            if out.contains(&format!("\"{key}\":\"{name}\""))
+                || out.contains(&format!("\"{key}\": \"{name}\""))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[must_use]
 pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
-    let marker = match provider {
+    match provider {
         InferenceProvider::Harness {
-            kind: HarnessKind::ClaudeCode,
+            kind: HarnessKind::ClaudeCode | HarnessKind::Plasma,
             ..
-        } => format!("\"name\":\"mcp__{SERVER}__{tool}\""),
+        } => out.contains(&format!("\"name\":\"mcp__{SERVER}__{tool}\"")),
         InferenceProvider::Harness {
             kind: HarnessKind::Codex,
             ..
-        } => format!("\"server\":\"{SERVER}\",\"tool\":\"{tool}\""),
+        } => out.contains(&format!("\"server\":\"{SERVER}\",\"tool\":\"{tool}\"")),
         InferenceProvider::Harness {
             kind: HarnessKind::OpenCode,
             ..
-        } => format!("\"tool\":\"{SERVER}_{tool}\""),
-        _ => format!("{tool}\n"),
-    };
-    out.contains(&marker)
+        } => out.contains(&format!("\"tool\":\"{SERVER}_{tool}\"")),
+        InferenceProvider::Harness {
+            kind: HarnessKind::Pi,
+            ..
+        } => {
+            out.contains(&format!("\"toolName\":\"{tool}\""))
+                || out.contains(&format!("\"toolName\": \"{tool}\""))
+        }
+        InferenceProvider::Harness {
+            kind:
+                HarnessKind::Antigravity
+                | HarnessKind::Gemini
+                | HarnessKind::Cursor
+                | HarnessKind::Amp
+                | HarnessKind::Goose
+                | HarnessKind::Copilot,
+            ..
+        } => matches_named_tool_event(out, tool),
+        _ => out.contains(&format!("{tool}\n")),
+    }
 }
 
 pub fn command(
@@ -116,11 +233,7 @@ pub fn command(
     mcp: &Mcp,
     dir: &Path,
 ) -> Result<Command, String> {
-    let mut cmd = Command::new(bin.unwrap_or(match kind {
-        HarnessKind::ClaudeCode => "claude",
-        HarnessKind::Codex => "codex",
-        HarnessKind::OpenCode => "opencode",
-    }));
+    let mut cmd = Command::new(bin.unwrap_or(kind.default_bin()));
     match kind {
         HarnessKind::ClaudeCode => {
             let mut server = json!({"type": "http", "url": mcp.url});
@@ -128,8 +241,7 @@ pub fn command(
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join("mcp.json");
-            std::fs::write(&p, json!({"mcpServers": {SERVER: server}}).to_string())
-                .map_err(|e| format!("write mcp config: {e}"))?;
+            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
             let allowed: Vec<String> = TOOLS
                 .iter()
                 .map(|t| format!("mcp__{SERVER}__{t}"))
@@ -210,12 +322,143 @@ pub fn command(
             cmd.args(["run", "--standalone", "--format", "json", "--archived"])
                 .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
+        HarnessKind::Antigravity => {
+            let mut server = json!({"serverUrl": mcp.url});
+            if let Some(t) = &mcp.token {
+                server["headers"] = json!({"Authorization": format!("Bearer {t}")});
+            }
+            let p = dir.join(".agents").join("mcp_config.json");
+            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
+            cmd.args([
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--dangerously-skip-permissions",
+                "--sandbox",
+            ]);
+        }
+        HarnessKind::Pi => {
+            let ext = dir.join("bfm-tools.mjs");
+            write_private_file(&ext, &pi_extension_script(&mcp.url))?;
+            cmd.args([
+                "-p",
+                "--mode",
+                "json",
+                "--no-session",
+                "--no-tools",
+                "--no-extensions",
+                "-e",
+            ])
+            .arg(&ext);
+            if let Some(t) = &mcp.token {
+                cmd.env(TOKEN_ENV, t);
+            }
+        }
+        HarnessKind::Plasma => {
+            let cfg = dir.join(".plasma").join("config.toml");
+            write_private_file(&cfg, &plasma_config_toml(mcp))?;
+            cmd.args(["run", "--dir"])
+                .arg(dir)
+                .args(["--archived", "--json"]);
+            if let Some(t) = &mcp.token {
+                cmd.env(TOKEN_ENV, t);
+            }
+        }
+        HarnessKind::Gemini => {
+            let mut server = json!({
+                "httpUrl": mcp.url,
+                "includeTools": TOOLS,
+            });
+            if let Some(t) = &mcp.token {
+                server["headers"] = json!({"Authorization": format!("Bearer ${{{TOKEN_ENV}}}")});
+                cmd.env(TOKEN_ENV, t);
+            }
+            let settings = json!({
+                "mcpServers": { SERVER: server },
+                "mcp": { "enabled": true, "allowed": [SERVER] },
+                "tools": { "core": [] },
+            });
+            let p = dir.join(".gemini").join("settings.json");
+            write_private_file(&p, &settings.to_string())?;
+            cmd.args([
+                "--output-format",
+                "stream-json",
+                "--approval-mode",
+                "yolo",
+                "--allowed-mcp-server-names",
+                SERVER,
+            ]);
+        }
+        HarnessKind::Cursor => {
+            let mut server = json!({"url": mcp.url});
+            if let Some(t) = &mcp.token {
+                server["headers"] = json!({"Authorization": format!("Bearer {t}")});
+            }
+            let p = dir.join(".cursor").join("mcp.json");
+            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
+            cmd.args(["-p", "--output-format", "stream-json", "--force"]);
+        }
+        HarnessKind::Amp => {
+            let mut server = json!({"url": mcp.url});
+            if let Some(t) = &mcp.token {
+                server["headers"] = json!({"Authorization": format!("Bearer {t}")});
+            }
+            let p = dir.join("mcp.json");
+            write_private_file(&p, &json!({SERVER: server}).to_string())?;
+            cmd.args([
+                "-x",
+                "--stream-json",
+                "--dangerously-allow-all",
+                "--mcp-config",
+            ])
+            .arg(&p);
+        }
+        HarnessKind::Goose => {
+            cmd.args([
+                "run",
+                "--no-session",
+                "--output-format",
+                "stream-json",
+                "--with-remote-extension",
+                mcp.url.as_str(),
+            ]);
+        }
+        HarnessKind::Copilot => {
+            let mut server = json!({
+                "type": "http",
+                "url": mcp.url,
+                "tools": TOOLS,
+            });
+            if let Some(t) = &mcp.token {
+                server["headers"] = json!({"Authorization": format!("Bearer {t}")});
+            }
+            let p = dir.join("mcp.json");
+            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
+            cmd.args([
+                "--output-format",
+                "json",
+                "--disable-builtin-mcps",
+                "--additional-mcp-config",
+            ])
+            .arg(format!("@{}", p.display()))
+            .args(["--allow-tool", SERVER]);
+        }
     }
     if let Some(m) = model {
         cmd.arg("--model").arg(m);
     }
-    if kind == HarnessKind::Codex {
-        cmd.arg("-");
+    match kind {
+        HarnessKind::Codex | HarnessKind::Plasma => {
+            cmd.arg("-");
+        }
+        HarnessKind::Gemini => {
+            cmd.args(["-p", ""]);
+        }
+        HarnessKind::Goose => {
+            cmd.args(["-i", "-"]);
+        }
+        _ => {}
     }
     for k in STRIPPED {
         cmd.env_remove(k);
@@ -256,11 +499,15 @@ async fn spawn(
     dir: &Path,
 ) -> Result<String, String> {
     let name = kind.as_str();
-    let mut child = command(kind, bin, model, mcp, dir)?
-        .spawn()
-        .map_err(|e| format!("spawn {name}: {e}"))?;
+    let mut cmd = command(kind, bin, model, mcp, dir)?;
+    if kind == HarnessKind::Copilot {
+        cmd.args(["-p", prompt]);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("spawn {name}: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
+        if kind != HarnessKind::Copilot {
+            let _ = stdin.write_all(prompt.as_bytes()).await;
+        }
         let _ = stdin.shutdown().await;
     }
     let out = tokio::time::timeout(TIMEOUT, child.wait_with_output())
@@ -585,6 +832,111 @@ mod tests {
     }
 
     #[test]
+    fn extended_harnesses_isolate_mcp_configs_and_strip_worker_secrets() {
+        let (args, envs, dir) = built(HarnessKind::Antigravity, Some("tok"));
+        assert_eq!(args[0], "agy");
+        assert!(args.contains(&"--sandbox".to_owned()));
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert_eq!(after(&args, "--model"), "m1");
+        let agy_cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".agents/mcp_config.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            agy_cfg,
+            json!({"mcpServers": {"bfm": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+        );
+        assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, envs, dir) = built(HarnessKind::Pi, Some("secret-token-value"));
+        assert_eq!(args[0], "pi");
+        assert!(args.contains(&"--no-tools".to_owned()));
+        assert!(args.contains(&"--no-extensions".to_owned()));
+        assert!(args.contains(&"--no-session".to_owned()));
+        assert_eq!(after(&args, "--mode"), "json");
+        let ext_path = after(&args, "-e");
+        let ext_src = std::fs::read_to_string(ext_path).unwrap_or_default();
+        assert!(ext_src.contains("http://127.0.0.1:8787/mcp"), "{ext_src}");
+        assert!(ext_src.contains("pi.registerTool"), "{ext_src}");
+        assert!(
+            !ext_src.contains("secret-token-value"),
+            "token must not be on disk"
+        );
+        assert_eq!(
+            env(&envs, TOKEN_ENV),
+            Some(&Some("secret-token-value".to_owned()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, envs, dir) = built(HarnessKind::Plasma, Some("secret-token-value"));
+        assert_eq!(&args[..2], ["plasma", "run"]);
+        assert!(args.contains(&"--archived".to_owned()));
+        assert!(args.contains(&"--json".to_owned()));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        let plasma_cfg =
+            std::fs::read_to_string(dir.join(".plasma/config.toml")).unwrap_or_default();
+        assert!(plasma_cfg.contains("[mcp.bfm]"), "{plasma_cfg}");
+        assert!(
+            plasma_cfg.contains("Authorization = \"Bearer ${SUPERALIGNED_MCP_TOKEN}\""),
+            "{plasma_cfg}"
+        );
+        assert!(
+            !plasma_cfg.contains("secret-token-value"),
+            "token must not be on disk"
+        );
+        assert_eq!(
+            env(&envs, TOKEN_ENV),
+            Some(&Some("secret-token-value".to_owned()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, envs, dir) = built(HarnessKind::Gemini, Some("tok"));
+        assert_eq!(args[0], "gemini");
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert_eq!(after(&args, "--allowed-mcp-server-names"), "bfm");
+        assert_eq!(after(&args, "-p"), "");
+        let gem_cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".gemini/settings.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            gem_cfg["mcpServers"]["bfm"]["httpUrl"],
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert_eq!(gem_cfg["tools"]["core"], json!([]));
+        assert_eq!(env(&envs, TOKEN_ENV), Some(&Some("tok".to_owned())));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, _envs, dir) = built(HarnessKind::Cursor, Some("tok"));
+        assert_eq!(args[0], "agent");
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert!(dir.join(".cursor/mcp.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, _envs, dir) = built(HarnessKind::Amp, None);
+        assert_eq!(&args[..3], ["amp", "-x", "--stream-json"]);
+        assert!(PathBuf::from(after(&args, "--mcp-config")).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, _envs, dir) = built(HarnessKind::Goose, None);
+        assert_eq!(&args[..3], ["goose", "run", "--no-session"]);
+        assert_eq!(
+            after(&args, "--with-remote-extension"),
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert_eq!(after(&args, "-i"), "-");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, _envs, dir) = built(HarnessKind::Copilot, Some("tok"));
+        assert_eq!(args[0], "copilot");
+        assert!(args.contains(&"--disable-builtin-mcps".to_owned()));
+        assert_eq!(after(&args, "--allow-tool"), "bfm");
+        assert!(after(&args, "--additional-mcp-config").starts_with('@'));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn each_provider_reports_a_tool_call_in_its_own_output() {
         let h = |kind| InferenceProvider::Harness {
             kind,
@@ -610,6 +962,31 @@ mod tests {
         assert!(called(
             &h(HarnessKind::OpenCode),
             r#"{"part":{"tool":"bfm_graph_ontology_get"}}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Pi),
+            r#"{"type":"tool_execution_start","toolName":"graph_ontology_get"}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Plasma),
+            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__bfm__graph_ontology_get"}}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Antigravity),
+            r#"{"type":"tool_use","name":"graph_ontology_get"}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Gemini),
+            r#"{"type":"tool_use","tool_name":"bfm_graph_ontology_get"}"#,
+            t
+        ));
+        assert!(!called(
+            &h(HarnessKind::Gemini),
+            r#"{"tools":["graph_ontology_get"]}"#,
             t
         ));
         assert!(called(

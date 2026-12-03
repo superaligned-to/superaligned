@@ -8,12 +8,44 @@ use bfm_engine::service::config::read_config_path;
 use tokio::process::Command;
 use toml_edit::DocumentMut;
 
-use crate::args::{has, last_of, parse_long, strs};
+use crate::args::{has, last_of, parse_long};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub const PASSTHROUGH_WARNING: &str = "warning: bfm-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
+
+pub const WORKER_HARNESS_PROVIDERS: [(&str, &str); 11] = [
+    ("claude-code", "claude"),
+    ("codex", "codex"),
+    ("opencode", "opencode"),
+    ("antigravity", "agy"),
+    ("pi", "pi"),
+    ("plasma", "plasma"),
+    ("gemini", "gemini"),
+    ("cursor", "agent"),
+    ("amp", "amp"),
+    ("goose", "goose"),
+    ("copilot", "copilot"),
+];
+
+#[must_use]
+pub fn parse_worker_harness_provider(raw: &str) -> Option<(&'static str, &'static str)> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "claude-code" | "claude" => Some(("claude-code", "claude")),
+        "codex" => Some(("codex", "codex")),
+        "opencode" => Some(("opencode", "opencode")),
+        "antigravity" | "agy" => Some(("antigravity", "agy")),
+        "pi" | "pi-coding-agent" => Some(("pi", "pi")),
+        "plasma" => Some(("plasma", "plasma")),
+        "gemini" | "gemini-cli" => Some(("gemini", "gemini")),
+        "cursor" | "cursor-agent" | "agent" => Some(("cursor", "agent")),
+        "amp" => Some(("amp", "amp")),
+        "goose" => Some(("goose", "goose")),
+        "copilot" | "github-copilot" => Some(("copilot", "copilot")),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerProviderChoice {
@@ -78,36 +110,19 @@ impl WorkerProviderChoice {
                         api_key: api_key.map(str::to_owned),
                     }))
                 }
-                "claude-code" | "claude" => {
-                    if base_url.is_some() || api_key.is_some() {
-                        return Err(
-                            "--llm-base-url and --llm-api-key cannot be used with --provider claude-code"
-                                .to_owned(),
-                        );
+                other => match parse_worker_harness_provider(other) {
+                    Some((canonical, _)) => {
+                        if base_url.is_some() || api_key.is_some() {
+                            return Err(format!(
+                                "--llm-base-url and --llm-api-key cannot be used with --provider {canonical}"
+                            ));
+                        }
+                        Ok(Some(Self::Harness(canonical.to_owned())))
                     }
-                    Ok(Some(Self::Harness("claude-code".to_owned())))
-                }
-                "codex" => {
-                    if base_url.is_some() || api_key.is_some() {
-                        return Err(
-                            "--llm-base-url and --llm-api-key cannot be used with --provider codex"
-                                .to_owned(),
-                        );
-                    }
-                    Ok(Some(Self::Harness("codex".to_owned())))
-                }
-                "opencode" => {
-                    if base_url.is_some() || api_key.is_some() {
-                        return Err(
-                            "--llm-base-url and --llm-api-key cannot be used with --provider opencode"
-                                .to_owned(),
-                        );
-                    }
-                    Ok(Some(Self::Harness("opencode".to_owned())))
-                }
-                other => Err(format!(
-                    "unknown --provider {other:?}: expected openai, claude-code, codex, opencode, or passthrough"
-                )),
+                    None => Err(format!(
+                        "unknown --provider {other:?}: expected openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                    )),
+                },
             },
         }
     }
@@ -135,19 +150,7 @@ pub(crate) fn validate_llm_base_url(raw: &str) -> Result<(), String> {
 }
 
 pub fn init_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned init [options]",
-        "",
-        "  --yes                   use defaults without prompting",
-        "  --force                 overwrite an existing config file",
-        "  --docker                provision PostgreSQL in a Docker container",
-        "  --database-url <url>    connect to an existing PostgreSQL database",
-        "  --provider <name>       worker provider: openai, claude-code, codex, opencode, passthrough",
-        "  --llm-base-url <url>    OpenAI-compatible API base URL",
-        "  --llm-model <model>     model name for LLM extraction",
-        "  --llm-api-key <key>     API key for the LLM provider",
-        "  --config <path>         config file path to write",
-    ])
+    crate::help::for_topic("init")
 }
 
 const CONTAINER: &str = "bfm-postgres";
@@ -704,6 +707,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::strs;
 
     #[tokio::test]
     async fn init_refuses_mutually_exclusive_docker_and_database_url() {
@@ -903,6 +907,30 @@ mod tests {
             "{:?}",
             bad_provider.err
         );
+
+        for (raw_alias, canonical, bin) in [
+            ("agy", "antigravity", "agy"),
+            ("antigravity", "antigravity", "agy"),
+            ("pi", "pi", "pi"),
+            ("pi-coding-agent", "pi", "pi"),
+            ("plasma", "plasma", "plasma"),
+            ("gemini", "gemini", "gemini"),
+            ("gemini-cli", "gemini", "gemini"),
+            ("cursor", "cursor", "agent"),
+            ("agent", "cursor", "agent"),
+            ("amp", "amp", "amp"),
+            ("goose", "goose", "goose"),
+            ("copilot", "copilot", "copilot"),
+        ] {
+            assert_eq!(
+                parse_worker_harness_provider(raw_alias),
+                Some((canonical, bin))
+            );
+            assert_eq!(
+                WorkerProviderChoice::from_flags(Some(raw_alias), None, None, None),
+                Ok(Some(WorkerProviderChoice::Harness(canonical.to_owned())))
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

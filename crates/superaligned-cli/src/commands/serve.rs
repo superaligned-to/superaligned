@@ -1,17 +1,13 @@
 use bfm_engine::server::boot::{BootOpts, boot};
 use bfm_engine::service::config::Config;
 
-use crate::args::{has, parse_long, strs};
+use crate::args::{has, parse_long};
 use crate::daemon::{Health, Ops as _, RealOps};
 use crate::pg::{Layout, ensure_running};
 use crate::result::CommandResult;
 
 pub fn serve_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned serve [options]",
-        "",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("serve")
 }
 
 pub fn check_args(argv: &[String]) -> Option<CommandResult> {
@@ -101,13 +97,14 @@ pub async fn run_serve(cfg: &Config, argv: &[String], home: &str) -> CommandResu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::strs;
 
     #[test]
     fn serve_handles_help_and_rejects_unknown_flags() {
         assert!(check_args(&[]).is_none());
         let help = check_args(&strs(&["--help"])).unwrap_or_else(|| panic!("expected help"));
         assert_eq!(help.exit_code, 0);
-        assert!(help.out[0].contains("usage: superaligned serve"));
+        assert!(help.out.join("\n").contains("superaligned serve"));
 
         let short = check_args(&strs(&["-h"])).unwrap_or_else(|| panic!("expected -h"));
         assert_eq!(short.exit_code, 0);

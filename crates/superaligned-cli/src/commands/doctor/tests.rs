@@ -109,7 +109,7 @@ fn doctor_handles_help_and_rejects_unknown_flags() {
 
     let help = check_args(&crate::args::strs(&["--help"])).unwrap_or_else(|| panic!("help"));
     assert_eq!(help.exit_code, 0);
-    assert!(help.out[0].contains("usage: superaligned doctor"));
+    assert!(help.out.join("\n").contains("superaligned doctor"));
 
     let short = check_args(&crate::args::strs(&["-h"])).unwrap_or_else(|| panic!("-h"));
     assert_eq!(short.exit_code, 0);

@@ -127,14 +127,12 @@ fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
 pub fn detect_worker_cli_harnesses(env: &Env) -> Vec<(&'static str, bool)> {
     let cur = env_value(env, "PATH").unwrap_or_default();
     let path = path_with(&cur, platform::EXTRA_BIN_DIRS);
-    [
-        ("claude-code", "claude"),
-        ("codex", "codex"),
-        ("opencode", "opencode"),
-    ]
-    .into_iter()
-    .map(|(id, bin)| (id, platform::find_bin(bin, &path).is_some()))
-    .collect()
+    let mut entries: Vec<(&'static str, bool)> = init::WORKER_HARNESS_PROVIDERS
+        .into_iter()
+        .map(|(id, bin)| (id, platform::find_bin(bin, &path).is_some()))
+        .collect();
+    entries.sort_by_key(|(_, found)| !*found);
+    entries
 }
 
 pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
@@ -157,8 +155,11 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
                 .hint("any base URL implementing /chat/completions"),
         )
         .option(
-            OptionItem::new(4u8, "Local agent CLI (claude-code / codex / opencode)")
-                .hint("runs a locally installed CLI agent"),
+            OptionItem::new(
+                4u8,
+                "Local agent CLI (claude-code, codex, opencode, agy, pi, ...)",
+            )
+            .hint("runs a locally installed CLI agent"),
         )
         .option(
             OptionItem::new(5u8, "Raw passthrough")
@@ -242,11 +243,10 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
         4 => {
             let mut prompt = select("Which local agent CLI should run extraction?");
             let entries: Vec<(&str, bool)> = if detected_cli_harnesses.is_empty() {
-                vec![
-                    ("claude-code", false),
-                    ("codex", false),
-                    ("opencode", false),
-                ]
+                init::WORKER_HARNESS_PROVIDERS
+                    .into_iter()
+                    .map(|(id, _)| (id, false))
+                    .collect()
             } else {
                 detected_cli_harnesses.to_vec()
             };

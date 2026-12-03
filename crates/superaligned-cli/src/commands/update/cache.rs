@@ -93,13 +93,22 @@ pub fn should_check_update(argv: &[String], env: &Env, stderr_is_tty: bool) -> b
     };
     if matches!(
         cmd,
-        "serve" | "service" | "update" | "hook" | "mcp" | "--help" | "-h" | "--version"
+        "serve"
+            | "service"
+            | "update"
+            | "hook"
+            | "mcp"
+            | "help"
+            | "--help"
+            | "-h"
+            | "--version"
+            | "-V"
     ) {
         return false;
     }
     !stripped
         .iter()
-        .any(|a| matches!(a.as_str(), "--help" | "-h" | "--version" | "--json"))
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "--version" | "-V" | "--json"))
 }
 
 pub enum PassiveCheck {

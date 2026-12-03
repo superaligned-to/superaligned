@@ -1,6 +1,7 @@
 use bfm_engine::core::compat::Env;
 
 use super::*;
+use crate::args::strs;
 use crate::commands::test_http;
 
 fn temp_sys(tag: &str) -> Sys {
@@ -293,10 +294,22 @@ async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
     if let Some(p) = Path::new(&log_file).parent() {
         std::fs::create_dir_all(p).unwrap_or_else(|e| panic!("{e}"));
     }
-    std::fs::write(&log_file, "line1\nline2\nline3\nline4\n").unwrap_or_else(|e| panic!("{e}"));
+    let all_lines: Vec<String> = (1..=65).map(|i| format!("line{i}")).collect();
+    std::fs::write(&log_file, format!("{}\n", all_lines.join("\n")))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let default_tail = run_worker(&strs(&["logs"]), None, &sys).await;
+    assert_eq!(default_tail.exit_code, 0, "{:?}", default_tail.err);
+    assert_eq!(default_tail.out.len(), 50);
+    assert_eq!(default_tail.out.first().map(String::as_str), Some("line16"));
+    assert_eq!(default_tail.out.last().map(String::as_str), Some("line65"));
+
     let tail = run_worker(&strs(&["logs", "--lines", "2"]), None, &sys).await;
     assert_eq!(tail.exit_code, 0, "{:?}", tail.err);
-    assert_eq!(tail.out, vec!["line3", "line4"]);
+    assert_eq!(tail.out, vec!["line64", "line65"]);
+
+    let full = run_worker(&strs(&["logs", "--all"]), None, &sys).await;
+    assert_eq!(full.exit_code, 0, "{:?}", full.err);
+    assert_eq!(full.out, all_lines);
 
     let empty_retry = run_worker(&strs(&["retry"]), None, &sys).await;
     assert_eq!(empty_retry.exit_code, 0);

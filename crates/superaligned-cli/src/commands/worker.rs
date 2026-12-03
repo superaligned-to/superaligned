@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
-use crate::args::{has, last_of, parse_long, strs};
+use crate::args::{has, last_of, parse_long};
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerProviderChoice, listen_port_from_config,
-    validate_llm_base_url, write_worker_config_preserving,
+    parse_worker_harness_provider, validate_llm_base_url, write_worker_config_preserving,
 };
 use crate::commands::init_wizard::{
     detect_worker_cli_harnesses, is_interactive, prompt_worker_provider,
@@ -40,55 +40,27 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub fn worker_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned worker <status|setup|check|logs|retry> [options]",
-        "",
-        "  status                show worker config, live health, and spool queues",
-        "  setup                 configure LLM extraction provider and routing options",
-        "  check                 verify worker config, server, daemon, and provider",
-        "  logs                  print recent worker log lines",
-        "  retry                 re-queue failed turns into the active spool",
-        "",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("worker")
 }
 
 pub fn worker_status_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned worker status [options]",
-        "",
-        "  --json                output machine-readable JSON",
-    ])
+    crate::help::for_topic("worker status")
 }
 
 pub fn worker_setup_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned worker setup [options]",
-        "",
-        "  --provider <name>       openai, claude-code, codex, opencode, or passthrough",
-        "  --llm-base-url <url>    OpenAI-compatible API base URL",
-        "  --llm-model <model>     model name for LLM extraction",
-        "  --llm-api-key <key>     API key for the LLM provider",
-        "  --default-graph <name>  default target graph for extracted memories",
-        "  --allow-dm-in-groups    allow DM memory recall in group sessions (or =true|=false)",
-        "  --config <path>         config file path",
-    ])
+    crate::help::for_topic("worker setup")
 }
 
 pub fn worker_check_usage() -> Vec<String> {
-    strs(&["usage: superaligned worker check"])
+    crate::help::for_topic("worker check")
 }
 
 pub fn worker_logs_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned worker logs [options]",
-        "",
-        "  --lines <n>           number of trailing log lines to print (default: 50)",
-    ])
+    crate::help::for_topic("worker logs")
 }
 
 pub fn worker_retry_usage() -> Vec<String> {
-    strs(&["usage: superaligned worker retry"])
+    crate::help::for_topic("worker retry")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -906,39 +878,32 @@ async fn check_provider_directly(
                 }
             }
         }
-        "claude-code" | "codex" | "opencode" => {
-            let bin = cfg
-                .harness_bin
-                .as_deref()
-                .unwrap_or(match cfg.provider.as_str() {
-                    "claude-code" => "claude",
-                    "codex" => "codex",
-                    _ => "opencode",
-                });
-            let cur_path = env_value(&sys.env, "PATH").unwrap_or_default();
-            let search_path = path_with(&cur_path, platform::EXTRA_BIN_DIRS);
-            let found = if Path::new(bin).is_absolute() {
-                platform::is_executable(Path::new(bin)).then(|| PathBuf::from(bin))
-            } else {
-                platform::find_bin(bin, &search_path)
-            };
-            match found {
-                Some(p) => out.push(format!(
-                    "provider: {} CLI found at {}",
-                    cfg.provider,
-                    p.display()
-                )),
-                None => err.push(format!(
-                    "provider: {} binary {bin:?} not found on PATH",
-                    cfg.provider
-                )),
+        other => match parse_worker_harness_provider(other) {
+            Some((canonical, default_bin)) => {
+                let bin = cfg.harness_bin.as_deref().unwrap_or(default_bin);
+                let cur_path = env_value(&sys.env, "PATH").unwrap_or_default();
+                let search_path = path_with(&cur_path, platform::EXTRA_BIN_DIRS);
+                let found = if Path::new(bin).is_absolute() {
+                    platform::is_executable(Path::new(bin)).then(|| PathBuf::from(bin))
+                } else {
+                    platform::find_bin(bin, &search_path)
+                };
+                match found {
+                    Some(p) => out.push(format!(
+                        "provider: {canonical} CLI found at {}",
+                        p.display()
+                    )),
+                    None => err.push(format!(
+                        "provider: {canonical} binary {bin:?} not found on PATH"
+                    )),
+                }
             }
-        }
-        other => {
-            err.push(format!(
-                "provider: unknown provider {other:?} in worker.toml"
-            ));
-        }
+            None => {
+                err.push(format!(
+                    "provider: unknown provider {other:?} in worker.toml"
+                ));
+            }
+        },
     }
 }
 
@@ -994,10 +959,9 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
                 err.push("config: provider openai requires llm_model".to_owned());
                 cfg_ok = false;
             }
-        } else if !matches!(
-            cfg.provider.as_str(),
-            "passthrough" | "claude-code" | "codex" | "opencode"
-        ) {
+        } else if cfg.provider != "passthrough"
+            && parse_worker_harness_provider(&cfg.provider).is_none()
+        {
             err.push(format!("config: unknown provider {:?}", cfg.provider));
             cfg_ok = false;
         }
@@ -1076,7 +1040,7 @@ fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_logs_usage());
     }
-    let parsed = match parse_long(argv, &["--lines"], &[]) {
+    let parsed = match parse_long(argv, &["--lines"], &["--all"]) {
         Ok(p) => p,
         Err(e) => {
             let mut err = vec![e];
@@ -1084,6 +1048,7 @@ fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
             return CommandResult::fail(err);
         }
     };
+    let show_all = parsed.iter().any(|(k, _)| k == "--all");
     let count = match last_of(&parsed, "--lines") {
         None => DEFAULT_LOG_LINES,
         Some(raw) => match raw.parse::<usize>() {
@@ -1114,6 +1079,9 @@ fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
     let lines: Vec<String> = raw.lines().map(str::to_owned).collect();
     if lines.is_empty() {
         return CommandResult::ok(vec![format!("worker log is empty ({path})")]);
+    }
+    if show_all {
+        return CommandResult::ok(lines);
     }
     let start = lines.len().saturating_sub(count);
     CommandResult::ok(lines[start..].to_vec())

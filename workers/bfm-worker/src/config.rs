@@ -17,15 +17,45 @@ pub enum HarnessKind {
     ClaudeCode,
     Codex,
     OpenCode,
+    Antigravity,
+    Pi,
+    Plasma,
+    Gemini,
+    Cursor,
+    Amp,
+    Goose,
+    Copilot,
 }
 
 impl HarnessKind {
+    pub const ALL: [Self; 11] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Antigravity,
+        Self::Pi,
+        Self::Plasma,
+        Self::Gemini,
+        Self::Cursor,
+        Self::Amp,
+        Self::Goose,
+        Self::Copilot,
+    ];
+
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "claude-code" | "claude" => Some(Self::ClaudeCode),
             "codex" => Some(Self::Codex),
             "opencode" => Some(Self::OpenCode),
+            "antigravity" | "agy" => Some(Self::Antigravity),
+            "pi" | "pi-coding-agent" => Some(Self::Pi),
+            "plasma" => Some(Self::Plasma),
+            "gemini" | "gemini-cli" => Some(Self::Gemini),
+            "cursor" | "cursor-agent" | "agent" => Some(Self::Cursor),
+            "amp" => Some(Self::Amp),
+            "goose" => Some(Self::Goose),
+            "copilot" | "github-copilot" => Some(Self::Copilot),
             _ => None,
         }
     }
@@ -36,6 +66,31 @@ impl HarnessKind {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
+            Self::Pi => "pi",
+            Self::Plasma => "plasma",
+            Self::Gemini => "gemini",
+            Self::Cursor => "cursor",
+            Self::Amp => "amp",
+            Self::Goose => "goose",
+            Self::Copilot => "copilot",
+        }
+    }
+
+    #[must_use]
+    pub const fn default_bin(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude",
+            Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+            Self::Antigravity => "agy",
+            Self::Pi => "pi",
+            Self::Plasma => "plasma",
+            Self::Gemini => "gemini",
+            Self::Cursor => "agent",
+            Self::Amp => "amp",
+            Self::Goose => "goose",
+            Self::Copilot => "copilot",
         }
     }
 }
@@ -685,7 +740,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, or opencode"
+                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -717,7 +772,7 @@ pub fn usage() -> &'static str {
        --allow-dm-in-groups             Allow DM memories to be recalled in group chats (default: false)\n  \
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
-       --provider <NAME>                passthrough|openai|claude-code|codex|opencode (env: SUPERALIGNED_PROVIDER)\n  \
+       --provider <NAME>                passthrough|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the openai or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
@@ -769,8 +824,23 @@ mod tests {
     fn parses_all_harness_providers_and_graph_instructions() {
         for (raw, expected) in [
             ("claude-code", HarnessKind::ClaudeCode),
+            ("claude", HarnessKind::ClaudeCode),
             ("codex", HarnessKind::Codex),
             ("opencode", HarnessKind::OpenCode),
+            ("antigravity", HarnessKind::Antigravity),
+            ("agy", HarnessKind::Antigravity),
+            ("pi", HarnessKind::Pi),
+            ("pi-coding-agent", HarnessKind::Pi),
+            ("plasma", HarnessKind::Plasma),
+            ("gemini", HarnessKind::Gemini),
+            ("gemini-cli", HarnessKind::Gemini),
+            ("cursor", HarnessKind::Cursor),
+            ("cursor-agent", HarnessKind::Cursor),
+            ("agent", HarnessKind::Cursor),
+            ("amp", HarnessKind::Amp),
+            ("goose", HarnessKind::Goose),
+            ("copilot", HarnessKind::Copilot),
+            ("github-copilot", HarnessKind::Copilot),
         ] {
             let env = BTreeMap::new();
             let args = vec![

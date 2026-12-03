@@ -10,9 +10,11 @@ Every MCP tool is also a `superaligned` command (`bfm` remains available as a co
 | `graph_list`            | `graph list`                  | `GET /v1/graphs`                                        | admin          | List graphs and their ontology bindings                                   |
 | `graph_create`          | `graph create <name> [--use]` | `POST /v1/graphs`                                       | graph-create   | Create a graph bound to the default, none, metamodel or a pinned ontology |
 | `graph_get`             | `graph get [graph]`           | `GET /v1/graphs/{graph}`                                | read           | A graph's metadata, ontology binding and revision                         |
-| `graph_delete`          | `graph delete [graph]`        | `DELETE /v1/graphs/{graph}`                             | admin          | Delete a graph and everything stored in it                                |
-| `graph_ontology_get`    | `graph ontology get`          | `GET /v1/graphs/{graph}/ontology`                       | read           | The node and edge types of a graph's ontology                             |
-| `graph_ontology_import` | `graph ontology import`       | `POST /v1/graphs/{graph}/ontology/import`               | ontology-admin | Import node and edge types into an ontology graph                         |
+| `graph_delete`          | `graph delete [graph]`                     | `DELETE /v1/graphs/{graph}`                             | admin          | Delete a graph and everything stored in it                                |
+| `graph_stats`           | `graph stats [graph]`                      | `GET /v1/graphs/{graph}/stats`                          | read           | Exact live node and edge counts grouped by type                           |
+| `graph_ontology_get`    | `graph ontology get`                       | `GET /v1/graphs/{graph}/ontology`                       | read           | The node and edge types of a graph's ontology                             |
+| `graph_ontology_bind`   | `graph ontology bind [graph] <ontology>`   | `PUT /v1/graphs/{graph}/ontology`                       | ontology-admin | Bind a graph to an ontology profile or schemaless mode                    |
+| `graph_ontology_import` | `graph ontology import`                    | `POST /v1/graphs/{graph}/ontology/import`               | ontology-admin | Import node and edge types into an ontology graph                         |
 | `graph_nodes_list`      | `graph nodes list`            | `GET /v1/graphs/{graph}/nodes`                          | read           | List nodes by type, revision or validity instant                          |
 | `graph_node_get`        | `graph node get <id>`         | `GET /v1/graphs/{graph}/nodes/{id}`                     | read           | One node, optionally at a revision or instant                             |
 | `graph_node_erase`      | `graph node erase <id>`       | `DELETE /v1/graphs/{graph}/nodes/{id}`                  | erase          | Erase a node and its edges, for good                                      |
@@ -34,11 +36,15 @@ Every tool command also takes `--input <object|@file|->` for all arguments at on
 
 ## Built-in commands
 
-| Command                                    | What it does                                                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `superaligned init`                        | Set up local storage and config (`--yes`, `--force`, `--docker`, `--database-url <url>`, `--config <path>`)               |
-| `superaligned serve`                       | Run the local server in the foreground                                                                                    |
-| `superaligned service <action>`            | Manage the background service (`install`, `uninstall`, `restart`, or `status`)                                            |
-| `superaligned connect <harness\|--all>`    | Connect agent harnesses (`claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, `antigravity`) |
-| `superaligned disconnect <harness\|--all>` | Disconnect agent harnesses                                                                                                |
-| `superaligned doctor`                      | Check local setup (`--fix` installs missing local PostgreSQL binaries)                                                    |
+| Command                                             | What it does                                                                                                                           |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `superaligned init`                                 | Set up local storage, config, and worker defaults (`--yes`, `--force`, `--docker`, `--database-url <url>`, `--config <path>`)          |
+| `superaligned serve`                                | Run the local server in the foreground                                                                                                 |
+| `superaligned service <action>`                     | Manage the background server and worker services (`install`, `uninstall`, `restart`, or `status`)                                      |
+| `superaligned worker <action>`                      | Configure and inspect the memory worker (`status`, `setup`, `check`, `logs`, or `retry`)                                               |
+| `superaligned import <openclaw\|file...>`           | Backfill OpenClaw workspace memories and sessions (`openclaw`) or import local documents into a graph                                  |
+| `superaligned connect <harness\|--all\|--list>`     | Connect any of the 31 supported agent harnesses (20 Streamable HTTP MCP + 27 zero-Node ACLP hooks); pass `--list` to inspect all 31    |
+| `superaligned disconnect <harness\|--all>`          | Disconnect agent harnesses                                                                                                             |
+| `superaligned doctor`                               | Check harness registrations, storage, background service, and worker health (`--fix` installs missing local PostgreSQL binaries)       |
+| `superaligned update`                               | Update `superaligned` and `bfm-worker` to the latest release (`--check`, `--version <tag>`, `--force`, `--no-restart`, `--json`)       |
+| `superaligned mcp [harness]`                        | STDIO JSON-RPC 2.0 MCP bridge forwarding to `/mcp` (`[harness]` is an optional compatibility label for desktop/editor hosts)           |

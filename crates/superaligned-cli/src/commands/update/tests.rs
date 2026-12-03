@@ -6,6 +6,7 @@ use tokio::net::TcpListener;
 
 use super::install::old_backup_path;
 use super::*;
+use crate::args::strs;
 use crate::pg::dist::sha256_file;
 
 fn temp_dir(tag: &str) -> PathBuf {

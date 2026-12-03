@@ -10,27 +10,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub fn usage() -> Vec<String> {
-    [
-        "usage: superaligned <command> [options]",
-        "",
-        "  init                  set up local storage and config",
-        "  serve                 run the local server",
-        "  service <action>      manage the background service",
-        "  worker <action>       manage and inspect the memory worker",
-        "  import <source>       import memories and sessions",
-        "  connect <harness>     connect agent harnesses",
-        "  disconnect <harness>  disconnect agent harnesses",
-        "  doctor                check local setup",
-        "  update                update superaligned to the latest release",
-        "  recall <prompt>       recall memories for a prompt",
-        "  graph <action>        manage and query knowledge graphs",
-        "",
-        "  --config <path>       config file path",
-        "  --version             print superaligned version",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect()
+    crate::help::top(env!("CARGO_PKG_VERSION"))
 }
 
 const BOUND: [&str; 7] = [
@@ -67,7 +47,21 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "--help" || command == "-h" {
         return CommandResult::ok(usage());
     }
-    if command == "--version" {
+    if command == "help" {
+        let topic = &stripped[1..];
+        if topic.is_empty() {
+            return CommandResult::ok(usage());
+        }
+        let joined = topic.join(" ");
+        if let Some(pg) = crate::help::page(&joined) {
+            return CommandResult::ok(crate::help::render_page(&pg));
+        }
+        if let Some(lines) = tool::help_for_words(topic) {
+            return CommandResult::ok(lines);
+        }
+        return CommandResult::ok(usage());
+    }
+    if command == "--version" || command == "-V" {
         return CommandResult::ok(vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]);
     }
     let rest = &stripped[1..];
@@ -203,18 +197,35 @@ mod tests {
 
     #[test]
     fn usage_shows_public_commands_and_hides_internal_plumbing() {
-        let text = usage().join("\n");
-        assert!(text.contains("  init                  set up local storage and config"));
-        assert!(text.contains("  serve                 run the local server"));
-        assert!(text.contains("  service <action>      manage the background service"));
-        assert!(text.contains("  worker <action>       manage and inspect the memory worker"));
-        assert!(text.contains("  import <source>       import memories and sessions"));
-        assert!(text.contains("  connect <harness>     connect agent harnesses"));
-        assert!(text.contains("  disconnect <harness>  disconnect agent harnesses"));
-        assert!(text.contains("  doctor                check local setup"));
-        assert!(text.contains("  update                update superaligned to the latest release"));
-        assert!(text.contains("  recall <prompt>       recall memories for a prompt"));
-        assert!(text.contains("  graph <action>        manage and query knowledge graphs"));
+        let text = crate::help::top_with(crate::paint::Paint::plain(), env!("CARGO_PKG_VERSION"))
+            .join("\n");
+        for section in [
+            "Usage:", "Setup:", "Run:", "Memory:", "Inspect:", "Options:",
+        ] {
+            assert!(
+                text.lines().any(|l| l == section),
+                "missing section {section}:\n{text}"
+            );
+        }
+        for cmd in [
+            "init",
+            "connect <harness>",
+            "disconnect <harness>",
+            "import <source>",
+            "serve",
+            "service <action>",
+            "worker <action>",
+            "mcp [harness]",
+            "recall <prompt>",
+            "graph <action>",
+            "doctor",
+            "update",
+        ] {
+            assert!(
+                text.lines().any(|l| l.trim_start().starts_with(cmd)),
+                "missing command {cmd}:\n{text}"
+            );
+        }
         assert!(!text.contains("mcp-bridge"), "{text}");
         assert!(!text.contains("  tools "), "{text}");
     }

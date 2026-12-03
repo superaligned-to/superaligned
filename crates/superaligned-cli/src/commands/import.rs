@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
-use crate::args::{has, strs};
+use crate::args::has;
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::base_of;
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
@@ -26,20 +26,7 @@ const MAX_OPS_PER_BATCH: usize = 25;
 const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn import_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned import openclaw [options]",
-        "       superaligned import <file>... [--graph <name>]",
-        "",
-        "  --dir <path>          OpenClaw home directory (default: ~/.openclaw)",
-        "  --graph <name>        target graph (default: active graph or default)",
-        "  --agent <id>          only import a specific OpenClaw agent id",
-        "  --include-groups      include group chat sessions (skipped by default)",
-        "  --dry-run             preview files and sessions without importing",
-        "  --reset-checkpoint    re-import items already recorded in import-state.json",
-        "  --passthrough         write directly to graph without LLM worker extraction",
-        "  --url <url>           server base URL",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("import")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::Config;
 
-use crate::args::{has, parse_long, strs};
+use crate::args::{has, parse_long};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -9,12 +9,7 @@ pub mod harness;
 pub mod storage;
 
 pub fn doctor_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned doctor [options]",
-        "",
-        "  --fix                 install missing local PostgreSQL binaries",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("doctor")
 }
 
 pub fn check_args(argv: &[String]) -> Option<CommandResult> {
@@ -78,6 +73,13 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
     }
     if cfg!(target_os = "macos") {
         let (out, err) = super::service::doctor_report(cfg, &super::service::real_ctx(sys)).await;
+        res.out.extend(out);
+        if !err.is_empty() {
+            res.err.extend(err);
+            res.exit_code = 1;
+        }
+    } else if cfg!(target_os = "linux") {
+        let (out, err) = super::systemd::doctor_report(cfg, &super::systemd::real_ctx(sys)).await;
         res.out.extend(out);
         if !err.is_empty() {
             res.err.extend(err);

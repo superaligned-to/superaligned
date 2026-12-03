@@ -4,7 +4,7 @@ use aclp_hooks::HarnessId;
 use bfm_engine::core::compat::env_value;
 use bfm_engine::service::config::Config;
 
-use crate::args::{has, last_of, parse_long, strs};
+use crate::args::{has, last_of, parse_long};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_hook_installed,
@@ -21,19 +21,7 @@ use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
 
 pub fn install_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned connect <harness|--all|--list> [options]",
-        "",
-        "  --all                 connect every detected agent harness",
-        "  --list                list supported agent harnesses and connection status",
-        "  --json                output JSON (with --list)",
-        "  --url <url>           server base URL",
-        "  --mcp-only            configure MCP only and skip ACLP hooks",
-        "  --aclp-url <url>      ACLP worker endpoint URL",
-        "  --server-name <name>  ACLP server registry name (default: bfm)",
-        "  --dry-run             preview changes without writing files",
-        "  --config <path>       config file path",
-    ])
+    crate::help::for_topic("connect")
 }
 
 pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {

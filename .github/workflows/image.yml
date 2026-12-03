@@ -10,7 +10,6 @@ on:
       - scripts/image-smoke.sh
       - scripts/release-prepare.mjs
       - crates/**
-      - libs/**
       - sdks/rust/**
       - workers/bfm-worker/**
       - Cargo.toml

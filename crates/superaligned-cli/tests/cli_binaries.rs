@@ -131,10 +131,10 @@ fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
         assert!(help.status.success(), "{bin}: {}", stderr_str(&help));
         let help_text = stdout_str(&help);
         assert!(
-            help_text.contains("usage: superaligned <command> [options]"),
+            help_text.contains("Usage:\n  superaligned <command> [options]"),
             "{help_text}"
         );
-        assert!(help_text.contains("set up local storage and config"));
+        assert!(help_text.contains("Set up local storage, config, and worker"));
         assert!(!help_text.contains("PG18"));
         let hook_help = t.run(bin, &["hook", "--help"]);
         assert!(
@@ -143,7 +143,7 @@ fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
             stderr_str(&hook_help)
         );
         assert!(
-            stdout_str(&hook_help).contains("usage: superaligned hook <harness> <event>"),
+            stdout_str(&hook_help).contains("superaligned hook <harness> <event>"),
             "{}",
             stdout_str(&hook_help)
         );

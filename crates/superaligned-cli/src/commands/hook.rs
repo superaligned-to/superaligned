@@ -2,16 +2,12 @@ use std::io::Read as _;
 
 use aclp_hooks::{DispatchOptions, HookEnv, MAX_STDIN_BYTES, RunOptions};
 
-use crate::args::{has, strs};
+use crate::args::has;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub fn hook_usage() -> Vec<String> {
-    strs(&[
-        "usage: superaligned hook <harness> <event>",
-        "",
-        "Run an ACLP lifecycle hook for an agent harness, reading JSON from stdin.",
-    ])
+    crate::help::for_topic("hook")
 }
 
 #[must_use]
@@ -104,6 +100,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::args::strs;
 
     fn temp_sys(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -167,12 +164,21 @@ mod tests {
         let sys = temp_sys("help");
         let help = run_hook(&strs(&["--help"]), &sys).await;
         assert_eq!(help.exit_code, 0);
-        assert!(help.out[0].contains("usage: superaligned hook <harness> <event>"));
+        assert!(
+            help.out
+                .join("\n")
+                .contains("superaligned hook <harness> <event>")
+        );
         assert!(help.err.is_empty());
 
         let missing = run_hook(&[], &sys).await;
         assert_eq!(missing.exit_code, 1);
-        assert!(missing.out[0].contains("usage: superaligned hook <harness> <event>"));
+        assert!(
+            missing
+                .out
+                .join("\n")
+                .contains("superaligned hook <harness> <event>")
+        );
 
         let bad = run_hook(&strs(&["claude-code"]), &sys).await;
         assert_eq!(bad.exit_code, 1);
