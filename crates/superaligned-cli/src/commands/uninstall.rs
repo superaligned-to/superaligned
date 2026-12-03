@@ -110,13 +110,18 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
         let mut out = Vec::new();
         if is_harness_id(first) {
             let path = mcp_config_path_in(first, &sys.home, &sys.env);
-            out.push(format!("would disconnect {first} from {path}"));
+            let registered = std::fs::read_to_string(&path)
+                .ok()
+                .is_some_and(|raw| is_registered_in_raw(first, &raw));
+            if registered {
+                out.push(format!("would disconnect {first} from {path}"));
+            }
         }
         if let Some(hid) = HarnessId::parse(first) {
             out.extend(preview_disconnect(hid, &server_name, sys));
         }
         if out.is_empty() {
-            return ok(vec![format!("{first} is not registered")]);
+            return ok(vec![format!("{first}: not connected")]);
         }
         return ok(out);
     }
@@ -251,6 +256,17 @@ mod tests {
         assert_eq!(bad.exit_code, 1);
         assert!(bad.err[0].contains("unknown flag: --bogus"));
 
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn disconnect_dry_run_reports_not_connected_when_nothing_is_installed() {
+        let sys = temp_sys("dry-unconnected");
+        for harness in ["cursor", "claude-code", "hermes"] {
+            let dry = run_uninstall(&strs(&[harness, "--dry-run"]), &sys);
+            assert_eq!(dry.exit_code, 0, "{harness}: {:?}", dry.err);
+            assert_eq!(dry.out, vec![format!("{harness}: not connected")]);
+        }
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

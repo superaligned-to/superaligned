@@ -79,21 +79,26 @@ harness_bin = "/opt/bin/claude"              # optional harness CLI path
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
-| Key             | Default                  | Flag / environment                    |
-| --------------- | ------------------------ | ------------------------------------- |
-| `server_url`    | `http://127.0.0.1:8787`  | `--server-url`, `BFM_SERVER_URL`      |
-| `token`         | none                     | `--token`, `BFM_WORKER_TOKEN`         |
-| `aclp_port`     | `8788`                   | `--aclp-port`                         |
-| `state_dir`     | `~/.superaligned/worker` | `--state-dir`, `BFM_WORKER_STATE_DIR` |
-| `idle_flush_ms` | `30000`                  | `--idle-flush-ms`                     |
-| `provider`      | `passthrough`            | `--provider`, `BFM_WORKER_PROVIDER`   |
-| `llm_model`     | none                     | `--llm-model`, `BFM_LLM_MODEL`        |
-| `llm_base_url`  | none                     | `--llm-base-url`, `BFM_LLM_BASE_URL`  |
-| `llm_api_key`   | none                     | `--llm-api-key`, `BFM_LLM_API_KEY`    |
-| `harness_bin`   | the CLI on `PATH`        | `--harness-bin`, `BFM_HARNESS_BIN`    |
-| `[graphs.<g>]`  | none                     | `--graph-instructions <g>=<text>`     |
+| Key                   | Default                  | Flag / environment                                          |
+| --------------------- | ------------------------ | ----------------------------------------------------------- |
+| config file           | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`               |
+| `server_url`          | `http://127.0.0.1:8787`  | `--server`, `--server-url`, `SUPERALIGNED_URL`              |
+| `token`               | none                     | `--token`, `SUPERALIGNED_TOKEN`                             |
+| `aclp_listen_address` | `127.0.0.1`              | `--listen`, `--aclp-listen-address`                         |
+| `aclp_port`           | `8788`                   | `--port`, `--aclp-port`                                     |
+| `aclp_token`          | none                     | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`                 |
+| `state_dir`           | `~/.superaligned/worker` | `--state-dir`                                               |
+| `idle_flush_ms`       | `30000`                  | `--idle-flush-ms`                                           |
+| `default_graph`       | `default`                | `--default-graph`, `SUPERALIGNED_GRAPH`                     |
+| `allow_dm_in_groups`  | `false`                  | `--allow-dm-in-groups`                                      |
+| `provider`            | `passthrough`            | `--provider`, `SUPERALIGNED_PROVIDER`                       |
+| `llm_model`           | none                     | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                     |
+| `llm_base_url`        | none                     | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`               |
+| `llm_api_key`         | none                     | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`                 |
+| `harness_bin`         | the CLI on `PATH`        | `--harness-bin`                                             |
+| `[graphs.<g>]`        | none                     | `--graph-instructions <g>=<text>`                           |
 
-Flags override the environment, which overrides the file. An unknown key in the file is an error. Session turns go to the `default` graph.
+Flags override the environment, which overrides the file. An unknown key in the file is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
 
 ## Extraction agent
 

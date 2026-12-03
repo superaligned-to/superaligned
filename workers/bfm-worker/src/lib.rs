@@ -74,9 +74,12 @@ impl Worker {
         }
         let parts = transcript(turns, MAX_CHARS);
         let n = parts.len();
+        let ws_hint = session_group_workspace(turns).map_or_else(String::new, |ws| {
+            format!(" Pass workspace \"{ws}\" on every write operation in graph_apply.")
+        });
         for (i, part) in parts.iter().enumerate() {
             let src = format!(
-                "Session {key}, transcript part {} of {n}. Pass session_key \"{key}\" to graph_apply.",
+                "Session {key}, transcript part {} of {n}. Pass session_key \"{key}\" to graph_apply.{ws_hint}",
                 i + 1
             );
             self.agent.run(graph, &src, part).await?;
@@ -85,24 +88,44 @@ impl Worker {
     }
 
     pub async fn document(&self, graph: &str, name: &str, text: &str) -> Result<usize, String> {
+        self.document_with(graph, name, text, None, None).await
+    }
+
+    pub async fn document_with(
+        &self,
+        graph: &str,
+        name: &str,
+        text: &str,
+        session_key: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<usize, String> {
         let chunks = document::chunk_text(text, document::MAX_CHUNK_CHARS);
         let n = chunks.len();
-        let key = format!("doc:{name}");
+        let key = session_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| format!("doc:{name}"), str::to_owned);
+        let ws = workspace.map(str::trim).filter(|s| !s.is_empty());
         if self.passthrough() {
             let ops = chunks.iter().map(|c| {
-                BatchOp::write(
-                    BatchWrite::new(c, "fact")
-                        .session_key(&key)
-                        .document_ref(name)
-                        .condition(BatchWriteCondition::IfAbsentByHash),
-                )
+                let mut w = BatchWrite::new(c, "fact")
+                    .session_key(&key)
+                    .document_ref(name)
+                    .condition(BatchWriteCondition::IfAbsentByHash);
+                if let Some(ws) = ws {
+                    w = w.workspace(ws);
+                }
+                BatchOp::write(w)
             });
             self.store(graph, &key, ops.collect(), name).await?;
             return Ok(n);
         }
+        let ws_hint = ws.map_or_else(String::new, |w| {
+            format!(" Tag memories with workspace \"{w}\".")
+        });
         for (i, c) in chunks.iter().enumerate() {
             let src = format!(
-                "Document {name}, part {} of {n}. Pass session_key \"{key}\" to graph_apply.",
+                "Document {name}, part {} of {n}. Pass session_key \"{key}\" to graph_apply.{ws_hint}",
                 i + 1
             );
             self.agent.run(graph, &src, c).await?;
@@ -132,29 +155,53 @@ impl Worker {
     }
 }
 
-fn session_workspace(turns: &[Turn]) -> (Option<&str>, Option<&str>) {
+fn session_scope(turns: &[Turn]) -> (Option<&str>, Option<&str>, Option<&str>) {
+    let mut agent_id = None;
+    let mut path = None;
+    let mut name = None;
     for turn in turns.iter().rev() {
-        let path = turn
-            .workspace_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let name = turn
-            .workspace
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if path.is_some() || name.is_some() {
-            return (path, name);
+        if agent_id.is_none() {
+            agent_id = turn
+                .agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+        }
+        if path.is_none() {
+            path = turn
+                .workspace_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+        }
+        if name.is_none() {
+            name = turn
+                .workspace
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+        }
+        if agent_id.is_some() && path.is_some() && name.is_some() {
+            break;
         }
     }
-    (None, None)
+    (agent_id, path, name)
+}
+
+fn session_group_workspace(turns: &[Turn]) -> Option<&str> {
+    turns
+        .iter()
+        .rev()
+        .find(|t| t.is_group)
+        .and_then(|t| t.workspace.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
     for (s, turns) in buf.due(idle) {
-        let (ws_path, ws_name) = session_workspace(&turns);
-        let graph = w.routes.graph_for_session(ws_path, ws_name);
+        let (agent_id, ws_path, ws_name) = session_scope(&turns);
+        let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
         let res = w.session(graph, &s, &turns).await;
         let Err(e) = res.and_then(|()| buf.done(&s, turns.len())) else {
             continue;
@@ -172,10 +219,49 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
     }
 }
 
-pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Result<(), String> {
-    let listener = TcpListener::bind(("127.0.0.1", cfg.aclp_port))
+pub async fn probe_health(url: &str) -> Result<(), String> {
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| format!("build probe client: {e}"))?;
+    let res = http
+        .get(url)
+        .send()
         .await
-        .map_err(|e| format!("bind ACLP 127.0.0.1:{}: {e}", cfg.aclp_port))?;
+        .map_err(|e| format!("probe {url}: {e}"))?;
+    if res.status() == reqwest::StatusCode::OK {
+        Ok(())
+    } else {
+        Err(format!("probe {url}: HTTP {}", res.status()))
+    }
+}
+
+fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
+    let (provider, model) = match &cfg.provider {
+        InferenceProvider::Passthrough => ("passthrough".to_owned(), None),
+        InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
+        InferenceProvider::Harness { kind, model, .. } => (kind.as_str().to_owned(), model.clone()),
+    };
+    hook::ServeMeta {
+        provider,
+        model,
+        default_graph: cfg.default_graph.clone(),
+        aclp_token: cfg.aclp_token.clone(),
+        allow_dm_in_groups: cfg.allow_dm_in_groups,
+        capture_tools: cfg.capture_tools.clone(),
+    }
+}
+
+pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Result<(), String> {
+    let listener = TcpListener::bind((cfg.aclp_listen_address.as_str(), cfg.aclp_port))
+        .await
+        .map_err(|e| {
+            format!(
+                "bind ACLP {}:{}: {e}",
+                cfg.aclp_listen_address, cfg.aclp_port
+            )
+        })?;
     serve(cfg, listener, shutdown).await
 }
 
@@ -200,12 +286,14 @@ pub async fn serve(
             }
         })
     };
+    let meta = serve_meta(&cfg);
     let res = hook::serve(
         listener,
         client(&cfg)?,
         cfg.graph_router(),
         buf,
         wake,
+        meta,
         shutdown,
     )
     .await;
@@ -217,6 +305,16 @@ pub async fn import(
     cfg: &WorkerConfig,
     graph: &str,
     paths: &[String],
+) -> Result<Vec<String>, String> {
+    import_with(cfg, graph, paths, None, None).await
+}
+
+pub async fn import_with(
+    cfg: &WorkerConfig,
+    graph: &str,
+    paths: &[String],
+    session_key: Option<&str>,
+    workspace: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let w = Worker::new(cfg)?;
     let mut out = Vec::new();
@@ -232,7 +330,7 @@ pub async fn import(
         };
         let name = if p == "-" { "stdin" } else { p.as_str() };
         let n = w
-            .document(graph, name, &text)
+            .document_with(graph, name, &text, session_key, workspace)
             .await
             .map_err(|e| format!("{name}: {e}"))?;
         out.push(format!("{name}: {n} chunk(s) written to {graph}"));

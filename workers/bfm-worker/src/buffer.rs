@@ -21,6 +21,17 @@ pub struct Turn {
     pub workspace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_group: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferStats {
+    pub spool_sessions: usize,
+    pub spool_turns: usize,
+    pub failed_turns: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,6 +222,30 @@ impl Buffer {
     pub fn pending(&self) -> usize {
         self.lock().sessions.values().map(|p| p.turns.len()).sum()
     }
+
+    #[must_use]
+    pub fn stats(&self) -> BufferStats {
+        let (spool_sessions, spool_turns) = {
+            let st = self.lock();
+            (
+                st.sessions.len(),
+                st.sessions.values().map(|p| p.turns.len()).sum(),
+            )
+        };
+        let failed_path = self.path.with_file_name(FAILED);
+        let failed_turns = File::open(&failed_path).map_or(0, |f| {
+            BufReader::new(f)
+                .lines()
+                .map_while(Result::ok)
+                .filter(|line| !line.trim().is_empty())
+                .count()
+        });
+        BufferStats {
+            spool_sessions,
+            spool_turns,
+            failed_turns,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +264,8 @@ mod tests {
             at: "2026-11-30T10:00:00Z".to_owned(),
             workspace: None,
             workspace_path: None,
+            agent_id: None,
+            is_group: false,
         }
     }
 
@@ -313,6 +350,58 @@ mod tests {
         b.done("s", 1).unwrap_or_else(|e| panic!("{e}"));
         assert!(b.due(Duration::from_secs(60)).is_empty());
         assert_eq!(b.due(Duration::ZERO)[0].1, [turn("2")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stats_track_sessions_turns_failed_turns_and_scope_metadata() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 0,
+                spool_turns: 0,
+                failed_turns: 0,
+            }
+        );
+        let mut t = turn("1");
+        t.agent_id = Some("work".to_owned());
+        t.is_group = true;
+        b.push("s1", t.clone()).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s2", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s2", turn("3")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 2,
+                spool_turns: 3,
+                failed_turns: 0,
+            }
+        );
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let replayed = b.due(Duration::ZERO);
+        let s1_turn = replayed
+            .iter()
+            .find(|(s, _)| s == "s1")
+            .and_then(|(_, ts)| ts.first())
+            .unwrap_or_else(|| panic!("missing s1"));
+        assert_eq!(s1_turn.agent_id.as_deref(), Some("work"));
+        assert!(s1_turn.is_group);
+
+        for _ in 0..MAX_TRIES {
+            let _ = b.failed("s2", 2);
+        }
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 1,
+                spool_turns: 1,
+                failed_turns: 2,
+            }
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

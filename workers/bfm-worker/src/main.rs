@@ -68,14 +68,34 @@ async fn main() {
                 .await
                 .map(|()| Vec::new()),
         ),
-        Ok(ParseOutcome::Import { cfg, graph, paths }) => {
-            done(bfm_worker::import(&cfg, &graph, &paths).await)
-        }
+        Ok(ParseOutcome::Import {
+            cfg,
+            graph,
+            paths,
+            session_key,
+            workspace,
+        }) => done(
+            bfm_worker::import_with(
+                &cfg,
+                &graph,
+                &paths,
+                session_key.as_deref(),
+                workspace.as_deref(),
+            )
+            .await,
+        ),
         Ok(ParseOutcome::Install {
             harness,
             aclp_port,
             dry,
         }) => done(install_current(&harness, aclp_port, dry)),
+        Ok(ParseOutcome::Probe { url }) => match bfm_worker::probe_health(&url).await {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("bfm-worker: {e}");
+                1
+            }
+        },
         Ok(ParseOutcome::Check(cfg)) => check(&cfg).await,
         Ok(ParseOutcome::Help) => {
             println!("{}", usage());

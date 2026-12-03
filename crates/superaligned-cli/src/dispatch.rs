@@ -3,7 +3,9 @@ use std::path::Path;
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
-use crate::commands::{doctor, hook, init, install, serve, service, tool, uninstall, update};
+use crate::commands::{
+    doctor, hook, import, init, install, mcp, serve, service, tool, uninstall, update, worker,
+};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -14,6 +16,8 @@ pub fn usage() -> Vec<String> {
         "  init                  set up local storage and config",
         "  serve                 run the local server",
         "  service <action>      manage the background service",
+        "  worker <action>       manage and inspect the memory worker",
+        "  import <source>       import memories and sessions",
         "  connect <harness>     connect agent harnesses",
         "  disconnect <harness>  disconnect agent harnesses",
         "  doctor                check local setup",
@@ -75,6 +79,15 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "hook" {
         return hook::run_hook(rest, sys).await;
+    }
+    if command == "mcp" {
+        return mcp::run_mcp(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "worker" {
+        return worker::run_worker(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "import" {
+        return import::run_import(rest, explicit_config.as_deref(), sys).await;
     }
     if !BOUND.contains(&command)
         && let Some(res) = tool::run(&stripped, explicit_config.as_deref(), sys).await
@@ -194,6 +207,8 @@ mod tests {
         assert!(text.contains("  init                  set up local storage and config"));
         assert!(text.contains("  serve                 run the local server"));
         assert!(text.contains("  service <action>      manage the background service"));
+        assert!(text.contains("  worker <action>       manage and inspect the memory worker"));
+        assert!(text.contains("  import <source>       import memories and sessions"));
         assert!(text.contains("  connect <harness>     connect agent harnesses"));
         assert!(text.contains("  disconnect <harness>  disconnect agent harnesses"));
         assert!(text.contains("  doctor                check local setup"));
@@ -240,6 +255,14 @@ mod tests {
             &["init", "--help"],
             &["update", "--help"],
             &["hook", "--help"],
+            &["mcp", "--help"],
+            &["worker", "--help"],
+            &["worker", "status", "--help"],
+            &["worker", "setup", "--help"],
+            &["worker", "check", "--help"],
+            &["worker", "logs", "--help"],
+            &["worker", "retry", "--help"],
+            &["import", "--help"],
         ] {
             let res = main_fn(&strs(cmd), &sys).await;
             assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
@@ -251,6 +274,10 @@ mod tests {
             &["service", "status", "--bogus"],
             &["init", "--path", &target],
             &["update", "--bogus"],
+            &["worker", "status", "--bogus"],
+            &["worker", "setup", "--bogus"],
+            &["import", "openclaw", "--bogus"],
+            &["mcp", "--bogus"],
         ] {
             let res = main_fn(&strs(bad), &sys).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");

@@ -29,10 +29,18 @@ pub const CHECK: &str = "Call graph_ontology_get once for the graph named below,
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 const TIMEOUT: Duration = Duration::from_secs(600);
-const TOKEN_ENV: &str = "BFM_WORKER_MCP_TOKEN";
+const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 
 const STRIPPED: &[&str] = &[
+    "SUPERALIGNED_TOKEN",
+    "SUPERALIGNED_WORKER_TOKEN",
+    "SUPERALIGNED_ACLP_TOKEN",
+    "SUPERALIGNED_DATABASE_URL",
+    "SUPERALIGNED_LLM_API_KEY",
+    "SUPERALIGNED_ADMIN_TOKEN",
+    "BFM_TOKEN",
     "BFM_WORKER_TOKEN",
+    "BFM_WORKER_AUTH_TOKEN",
     "BFM_DATABASE_URL",
     "BFM_LLM_API_KEY",
     "BFM_AUTH_TOKEN",
@@ -488,6 +496,7 @@ mod tests {
             json!({"mcpServers": {"bfm": {"type": "http", "url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
         );
         assert!(!args.iter().any(|a| a.contains("tok\"") || a == "tok"));
+        assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
         assert_eq!(env(&envs, "BFM_WORKER_TOKEN"), Some(&None));
         assert_eq!(
             env(&envs, "ACLP_CONFIG_DIR"),
@@ -508,7 +517,7 @@ mod tests {
                 TOOLS.map(|t| format!("\"{t}\"")).join(",")
             ),
             "mcp_servers.bfm.default_tools_approval_mode=\"approve\"".to_owned(),
-            "mcp_servers.bfm.bearer_token_env_var=\"BFM_WORKER_MCP_TOKEN\"".to_owned(),
+            "mcp_servers.bfm.bearer_token_env_var=\"SUPERALIGNED_MCP_TOKEN\"".to_owned(),
         ] {
             assert!(args.contains(&c), "{c} in {args:?}");
         }
@@ -557,6 +566,8 @@ mod tests {
             at: "2026-11-30T10:00:00Z".to_owned(),
             workspace: None,
             workspace_path: None,
+            agent_id: None,
+            is_group: false,
         };
         let turns = [
             t("a", "x".repeat(60)),

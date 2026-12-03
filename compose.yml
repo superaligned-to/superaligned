@@ -18,18 +18,55 @@ services:
       context: .
       args:
         - CARGO_BUILD_JOBS
-        - BFM_VERSION
-    image: ghcr.io/superaligned-to/superaligned:${BFM_VERSION:-local}
+        - SUPERALIGNED_VERSION
+    image: ghcr.io/superaligned-to/superaligned:${SUPERALIGNED_VERSION:-local}
     depends_on:
       db:
         condition: service_healthy
     environment:
-      BFM_DATABASE_URL: postgres://bfm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bfm
-      BFM_PUBLIC_URL: ${BFM_PUBLIC_URL:-}
-      BFM_AUTH_MODE: tokens
-      BFM_ADMIN_TOKEN: ${BFM_ADMIN_TOKEN:?set BFM_ADMIN_TOKEN}
+      SUPERALIGNED_DATABASE_URL: postgres://bfm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bfm
+      SUPERALIGNED_ADMIN_TOKEN: ${SUPERALIGNED_ADMIN_TOKEN:?set SUPERALIGNED_ADMIN_TOKEN}
+      SUPERALIGNED_PUBLIC_URL: ${SUPERALIGNED_PUBLIC_URL:-}
+      SUPERALIGNED_ALLOWED_HOSTS: ${SUPERALIGNED_ALLOWED_HOSTS:-bfm}
     ports:
-      - 127.0.0.1:${BFM_PORT:-8787}:8787
+      - 127.0.0.1:${SUPERALIGNED_PORT:-8787}:8787
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/bfm-server", "probe"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+      args:
+        - CARGO_BUILD_JOBS
+        - SUPERALIGNED_VERSION
+    image: ghcr.io/superaligned-to/superaligned-worker:${SUPERALIGNED_VERSION:-local}
+    depends_on:
+      bfm:
+        condition: service_healthy
+    environment:
+      SUPERALIGNED_URL: http://bfm:8787
+      SUPERALIGNED_TOKEN: ${SUPERALIGNED_ADMIN_TOKEN:?set SUPERALIGNED_ADMIN_TOKEN}
+      SUPERALIGNED_WORKER_TOKEN: ${SUPERALIGNED_WORKER_TOKEN:-}
+      SUPERALIGNED_PROVIDER: ${SUPERALIGNED_PROVIDER:-passthrough}
+      SUPERALIGNED_LLM_BASE_URL: ${SUPERALIGNED_LLM_BASE_URL:-}
+      SUPERALIGNED_LLM_MODEL: ${SUPERALIGNED_LLM_MODEL:-}
+      SUPERALIGNED_LLM_API_KEY: ${SUPERALIGNED_LLM_API_KEY:-}
+    volumes:
+      - workerdata:/var/lib/superaligned
+    ports:
+      - 127.0.0.1:${SUPERALIGNED_WORKER_PORT:-8788}:8788
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/bfm-worker", "probe"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
 
 volumes:
   pgdata:
+  workerdata:

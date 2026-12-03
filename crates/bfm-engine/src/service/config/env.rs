@@ -7,26 +7,74 @@ use crate::core::json::{obj, s};
 
 pub(super) struct EnvKey {
     pub name: &'static str,
+    pub legacy: &'static str,
     pub key: &'static str,
     pub file: bool,
 }
 
-const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
-    EnvKey { name, key, file }
+const fn ek(name: &'static str, legacy: &'static str, key: &'static str, file: bool) -> EnvKey {
+    EnvKey {
+        name,
+        legacy,
+        key,
+        file,
+    }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 8] = [
-    ek("BFM_LOG_LEVEL", "log_level", true),
-    ek("BFM_LISTEN_ADDRESS", "listen_address", false),
-    ek("BFM_LISTEN_PORT", "listen_port", false),
-    ek("BFM_AUTH_MODE", "auth_mode", false),
-    ek("BFM_PUBLIC_URL", "public_url", false),
-    ek("BFM_PG_POOL_MAX", "pg_pool_max", false),
-    ek("BFM_HTTP_MAX_CONNECTIONS", "http_max_connections", false),
-    ek("BFM_PROJECTION_MEMORY_MB", "projection_memory_mb", false),
+pub(super) const ENV_KEYS: [EnvKey; 9] = [
+    ek("SUPERALIGNED_LOG_LEVEL", "BFM_LOG_LEVEL", "log_level", true),
+    ek(
+        "SUPERALIGNED_LISTEN_ADDRESS",
+        "BFM_LISTEN_ADDRESS",
+        "listen_address",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_LISTEN_PORT",
+        "BFM_LISTEN_PORT",
+        "listen_port",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_AUTH_MODE",
+        "BFM_AUTH_MODE",
+        "auth_mode",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_PUBLIC_URL",
+        "BFM_PUBLIC_URL",
+        "public_url",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_ALLOWED_HOSTS",
+        "BFM_ALLOWED_HOSTS",
+        "allowed_hosts",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_PG_POOL_MAX",
+        "BFM_PG_POOL_MAX",
+        "pg_pool_max",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_HTTP_MAX_CONNECTIONS",
+        "BFM_HTTP_MAX_CONNECTIONS",
+        "http_max_connections",
+        false,
+    ),
+    ek(
+        "SUPERALIGNED_PROJECTION_MEMORY_MB",
+        "BFM_PROJECTION_MEMORY_MB",
+        "projection_memory_mb",
+        false,
+    ),
 ];
 
-pub const ADMIN_TOKEN_ENV: &str = "BFM_ADMIN_TOKEN";
+pub const ADMIN_TOKEN_ENV: &str = "SUPERALIGNED_ADMIN_TOKEN";
+const LEGACY_ADMIN_TOKEN_ENV: &str = "BFM_ADMIN_TOKEN";
 
 const ADMIN: &str = "admin";
 
@@ -34,6 +82,10 @@ pub(super) fn trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
+}
+
+pub(super) fn trimmed_with_legacy(env: &Env, name: &str, legacy: &str) -> Option<String> {
+    trimmed(env, name).or_else(|| trimmed(env, legacy))
 }
 
 #[must_use]
@@ -45,12 +97,12 @@ pub fn env_config(env: &Env) -> Value {
     .into_iter()
     .collect();
     for e in ENV_KEYS.iter().filter(|e| !e.file) {
-        let Some(v) = trimmed(env, e.name) else {
+        let Some(v) = trimmed_with_legacy(env, e.name, e.legacy) else {
             continue;
         };
         m.insert(e.key.to_owned(), s(&v));
     }
-    if let Some(token) = trimmed(env, ADMIN_TOKEN_ENV) {
+    if let Some(token) = trimmed_with_legacy(env, ADMIN_TOKEN_ENV, LEGACY_ADMIN_TOKEN_ENV) {
         m.insert(
             "users".to_owned(),
             Value::Array(vec![obj(vec![("id", s(ADMIN)), ("name", s(ADMIN))])]),
@@ -98,10 +150,12 @@ mod tests {
         let unset = cfg_of(&[]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(unset.auth_mode, AuthMode::None);
         assert!(unset.users.is_empty() && unset.tokens.is_empty());
-        let set = cfg_of(&[("BFM_AUTH_MODE", "tokens")]).unwrap_or_else(|e| panic!("{e}"));
+        let set = cfg_of(&[("SUPERALIGNED_AUTH_MODE", "tokens")]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(set.auth_mode, AuthMode::Tokens);
         assert!(!set.has_admin());
-        let e = cfg_of(&[("BFM_AUTH_MODE", "oidc")])
+        let legacy = cfg_of(&[("BFM_AUTH_MODE", "tokens")]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(legacy.auth_mode, AuthMode::Tokens);
+        let e = cfg_of(&[("SUPERALIGNED_AUTH_MODE", "oidc")])
             .err()
             .unwrap_or_default();
         assert!(e.contains("auth_mode"), "{e}");
@@ -110,8 +164,11 @@ mod tests {
     #[test]
     fn the_admin_token_declares_one_admin_by_its_hash() {
         let token = "0123456789abcdef0123456789abcdef";
-        let cfg = cfg_of(&[("BFM_AUTH_MODE", "tokens"), (ADMIN_TOKEN_ENV, token)])
-            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = cfg_of(&[
+            ("SUPERALIGNED_AUTH_MODE", "tokens"),
+            (ADMIN_TOKEN_ENV, token),
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(cfg.has_admin());
         assert_eq!(cfg.users.len(), 1);
         assert_eq!(cfg.users[0].id, "admin");
@@ -127,6 +184,10 @@ mod tests {
             crate::core::access::Grants::new(crate::core::access::Scopes::ALL, Vec::new())
         );
         assert!(!cfg.to_json_value().to_string().contains(token));
+        let legacy_cfg = cfg_of(&[("BFM_AUTH_MODE", "tokens"), (LEGACY_ADMIN_TOKEN_ENV, token)])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(legacy_cfg.has_admin());
+        assert_eq!(legacy_cfg.tokens[0].hash, token_hash(token));
         let e = cfg_of(&[(ADMIN_TOKEN_ENV, token)])
             .err()
             .unwrap_or_default();
@@ -148,35 +209,58 @@ mod tests {
     #[test]
     fn each_variable_reaches_its_key() {
         let cfg = cfg_of(&[
-            ("BFM_LISTEN_ADDRESS", "127.0.0.1"),
-            ("BFM_LISTEN_PORT", "18787"),
-            ("BFM_AUTH_MODE", "tokens"),
-            ("BFM_PUBLIC_URL", "http://bfm.test"),
-            ("BFM_PG_POOL_MAX", "20"),
-            ("BFM_HTTP_MAX_CONNECTIONS", "128"),
-            ("BFM_PROJECTION_MEMORY_MB", "512"),
+            ("SUPERALIGNED_LISTEN_ADDRESS", "127.0.0.1"),
+            ("SUPERALIGNED_LISTEN_PORT", "18787"),
+            ("SUPERALIGNED_AUTH_MODE", "tokens"),
+            ("SUPERALIGNED_PUBLIC_URL", "http://bfm.test"),
+            ("SUPERALIGNED_ALLOWED_HOSTS", "bfm,internal"),
+            ("SUPERALIGNED_PG_POOL_MAX", "20"),
+            ("SUPERALIGNED_HTTP_MAX_CONNECTIONS", "128"),
+            ("SUPERALIGNED_PROJECTION_MEMORY_MB", "512"),
         ])
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "127.0.0.1");
         assert_eq!(cfg.listen_port, 18787);
         assert_eq!(cfg.public_url.as_deref(), Some("http://bfm.test"));
+        assert_eq!(cfg.allowed_hosts.as_deref(), Some("bfm,internal"));
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
         assert_eq!(cfg.projection_memory_mb, 512);
+
+        let fallback = cfg_of(&[
+            ("BFM_LISTEN_ADDRESS", "127.0.0.2"),
+            ("BFM_LISTEN_PORT", "19787"),
+            ("SUPERALIGNED_LISTEN_PORT", "28787"),
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fallback.listen_address, "127.0.0.2");
+        assert_eq!(fallback.listen_port, 28787);
     }
 
     #[test]
     fn invalid_values_are_refused() {
         for (name, val, key) in [
-            ("BFM_LISTEN_PORT", "0", "listen_port"),
-            ("BFM_LISTEN_PORT", "http", "listen_port"),
-            ("BFM_PG_POOL_MAX", "3", "pg_pool_max"),
-            ("BFM_PG_POOL_MAX", "1001", "pg_pool_max"),
-            ("BFM_HTTP_MAX_CONNECTIONS", "0", "http_max_connections"),
-            ("BFM_HTTP_MAX_CONNECTIONS", "65536", "http_max_connections"),
-            ("BFM_PROJECTION_MEMORY_MB", "0", "projection_memory_mb"),
+            ("SUPERALIGNED_LISTEN_PORT", "0", "listen_port"),
+            ("SUPERALIGNED_LISTEN_PORT", "http", "listen_port"),
+            ("SUPERALIGNED_PG_POOL_MAX", "3", "pg_pool_max"),
+            ("SUPERALIGNED_PG_POOL_MAX", "1001", "pg_pool_max"),
             (
-                "BFM_PROJECTION_MEMORY_MB",
+                "SUPERALIGNED_HTTP_MAX_CONNECTIONS",
+                "0",
+                "http_max_connections",
+            ),
+            (
+                "SUPERALIGNED_HTTP_MAX_CONNECTIONS",
+                "65536",
+                "http_max_connections",
+            ),
+            (
+                "SUPERALIGNED_PROJECTION_MEMORY_MB",
+                "0",
+                "projection_memory_mb",
+            ),
+            (
+                "SUPERALIGNED_PROJECTION_MEMORY_MB",
                 "1048577",
                 "projection_memory_mb",
             ),
@@ -194,13 +278,21 @@ mod tests {
                 .collect(),
         );
         let level = |v: &str| {
-            let env = env_of([("BFM_LOG_LEVEL", v)]);
+            let env = env_of([("SUPERALIGNED_LOG_LEVEL", v)]);
             parse_config(&file, &env)
                 .unwrap_or_else(|e| panic!("{}", e.text()))
                 .log_level
         };
         assert_eq!(level(" warn "), crate::service::config::LogLevel::Warn);
         assert_eq!(level("  "), crate::service::config::LogLevel::Error);
+
+        let legacy_env = env_of([("BFM_LOG_LEVEL", "warn")]);
+        assert_eq!(
+            parse_config(&file, &legacy_env)
+                .unwrap_or_else(|e| panic!("{}", e.text()))
+                .log_level,
+            crate::service::config::LogLevel::Warn
+        );
     }
 
     #[test]

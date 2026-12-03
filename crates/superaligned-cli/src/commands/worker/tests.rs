@@ -1,0 +1,383 @@
+use bfm_engine::core::compat::Env;
+
+use super::*;
+use crate::commands::test_http;
+
+fn temp_sys(tag: &str) -> Sys {
+    let dir = std::env::temp_dir().join(format!(
+        "sa-worker-{tag}-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let h = dir.to_string_lossy().into_owned();
+    Sys {
+        home: h.clone(),
+        cwd: h,
+        env: Env::new(),
+    }
+}
+
+fn port_of(url: &str) -> u16 {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.port())
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn status_handles_missing_config_and_live_healthz_with_spool_counts() {
+    let sys = temp_sys("status");
+    let missing = run_worker(&strs(&["status"]), None, &sys).await;
+    assert_eq!(missing.exit_code, 0, "{:?}", missing.err);
+    let text = missing.out.join("\n");
+    assert!(text.contains("(missing)"), "{text}");
+    assert!(text.contains(PASSTHROUGH_WARNING), "{text}");
+
+    let worker_srv = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "version": "0.2.1",
+                    "provider": "openai",
+                    "model": "openai/gpt-4.1-mini",
+                    "default_graph": "work",
+                    "spool_sessions": 1,
+                    "spool_turns": 2,
+                    "failed_turns": 1
+                })
+                .to_string(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let port = port_of(&worker_srv.url);
+
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {port}\naclp_token = \"tok-a\"\nprovider = \"openai\"\nllm_base_url = \"https://openrouter.ai/api/v1\"\nllm_model = \"openai/gpt-4.1-mini\"\nllm_api_key = \"sk-secret\"\ndefault_graph = \"work\"\n\n[workspace_graphs]\n\"/tmp/a\" = \"work\"\n\n[agent_graphs]\n\"main\" = \"personal\"\n\"ops\" = \"work\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        spool_dir.join("spool.jsonl"),
+        "{\"session\":\"s1\",\"id\":\"1\",\"role\":\"user\",\"content\":\"hi\",\"at\":\"2026-12-01T00:00:00Z\"}\n{\"session\":\"s1\",\"id\":\"2\",\"role\":\"assistant\",\"content\":\"yo\",\"at\":\"2026-12-01T00:00:01Z\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        spool_dir.join("failed.jsonl"),
+        "{\"session\":\"s2\",\"id\":\"3\",\"role\":\"user\",\"content\":\"err\",\"at\":\"2026-12-01T00:00:02Z\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let status = run_worker(&strs(&["status"]), None, &sys).await;
+    assert_eq!(status.exit_code, 0, "{:?}", status.err);
+    let out = status.out.join("\n");
+    assert!(out.contains("daemon: running (version 0.2.1)"), "{out}");
+    assert!(
+        out.contains("provider: openai (model: openai/gpt-4.1-mini)"),
+        "{out}"
+    );
+    assert!(out.contains("default graph: work"), "{out}");
+    assert!(
+        out.contains("routing: 1 workspace route(s), 2 agent route(s)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("spool: 1 session(s), 2 pending turn(s)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("failed: 1 failed turn(s) across 1 session(s)"),
+        "{out}"
+    );
+    assert!(!out.contains("sk-secret"), "{out}");
+    assert!(!out.contains("tok-a"), "{out}");
+    assert!(worker_srv.requests().iter().any(|r| {
+        r.to_ascii_lowercase()
+            .contains("authorization: bearer tok-a")
+    }));
+
+    let status_json = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(status_json.exit_code, 0, "{:?}", status_json.err);
+    let doc: Value =
+        serde_json::from_str(&status_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["daemon"], "running");
+    assert_eq!(doc["provider"], "openai");
+    assert_eq!(doc["spool_sessions"], 1);
+    assert_eq!(doc["spool_turns"], 2);
+    assert_eq!(doc["failed_turns"], 1);
+    assert_eq!(doc["workspace_routes"], 1);
+    assert_eq!(doc["agent_routes"], 2);
+    assert!(!status_json.out.join("\n").contains("sk-secret"));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn setup_preserves_existing_routing_tables_and_tokens() {
+    let sys = temp_sys("setup");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let wpath = sa_dir.join("worker.toml");
+    std::fs::write(
+        &wpath,
+        "server_url = \"http://127.0.0.1:9999\"\ntoken = \"srv-tok\"\naclp_port = 9788\naclp_listen_address = \"127.0.0.1\"\naclp_token = \"aclp-tok\"\ndefault_graph = \"default\"\n\n[workspace_graphs]\n\"/Users/me/work\" = \"work\"\n\n[agent_graphs]\n\"bot\" = \"ops\"\n\n[graph_instructions]\nwork = \"extract decisions\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let res = run_worker(
+        &strs(&[
+            "setup",
+            "--provider",
+            "openai",
+            "--llm-base-url",
+            "https://openrouter.ai/api/v1",
+            "--llm-model",
+            "openai/gpt-4.1-mini",
+            "--llm-api-key",
+            "sk-or-123",
+            "--default-graph",
+            "work",
+            "--allow-dm-in-groups",
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    assert!(!res.out.join("\n").contains("sk-or-123"));
+    assert!(res.out.join("\n").contains("superaligned service restart"));
+
+    let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
+    assert!(
+        raw.contains("server_url = \"http://127.0.0.1:9999\""),
+        "{raw}"
+    );
+    assert!(raw.contains("token = \"srv-tok\""), "{raw}");
+    assert!(raw.contains("aclp_port = 9788"), "{raw}");
+    assert!(raw.contains("aclp_token = \"aclp-tok\""), "{raw}");
+    assert!(raw.contains("provider = \"openai\""), "{raw}");
+    assert!(raw.contains("llm_model = \"openai/gpt-4.1-mini\""), "{raw}");
+    assert!(raw.contains("default_graph = \"work\""), "{raw}");
+    assert!(raw.contains("allow_dm_in_groups = true"), "{raw}");
+    assert!(raw.contains("[workspace_graphs]"), "{raw}");
+    assert!(raw.contains("[agent_graphs]"), "{raw}");
+    assert!(raw.contains("[graph_instructions]"), "{raw}");
+
+    let off = run_worker(&strs(&["setup", "--allow-dm-in-groups=false"]), None, &sys).await;
+    assert_eq!(off.exit_code, 0, "{:?}", off.err);
+    let raw2 = std::fs::read_to_string(&wpath).unwrap_or_default();
+    assert!(raw2.contains("allow_dm_in_groups = false"), "{raw2}");
+    assert!(raw2.contains("provider = \"openai\""), "{raw2}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn check_verifies_server_worker_readyz_and_openai_provider() {
+    let sys = temp_sys("check");
+    let server = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (200, r#"{"status":"ok","product":"bfm"}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let llm = test_http::serve(|req| {
+        if req.starts_with("GET /v1/models ") {
+            (200, r#"{"data":[]}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let worker = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                r#"{"ok":true,"version":"0.2.1","provider":"openai"}"#.to_owned(),
+            )
+        } else if req.starts_with("GET /readyz ") {
+            (200, r#"{"ok":true}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"{}\"\naclp_port = {}\nprovider = \"openai\"\nllm_base_url = \"{}/v1\"\nllm_model = \"gpt-4.1-mini\"\ndefault_graph = \"default\"\n",
+            server.url,
+            port_of(&worker.url),
+            llm.url
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let ok = run_worker(&strs(&["check"]), None, &sys).await;
+    assert_eq!(ok.exit_code, 0, "out={:?} err={:?}", ok.out, ok.err);
+    let text = ok.out.join("\n");
+    assert!(text.contains("server: reachable"), "{text}");
+    assert!(text.contains("worker healthz: ok"), "{text}");
+    assert!(text.contains("worker readyz: ready"), "{text}");
+    assert!(text.contains("provider: openai reachable"), "{text}");
+
+    let unready = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (200, r#"{"ok":true}"#.to_owned())
+        } else if req.starts_with("GET /readyz ") {
+            (503, r#"{"ok":false,"error":"engine down"}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"{}\"\naclp_port = {}\nprovider = \"openai\"\nllm_base_url = \"{}/v1\"\nllm_model = \"gpt-4.1-mini\"\n",
+            server.url,
+            port_of(&unready.url),
+            llm.url
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let fail = run_worker(&strs(&["check"]), None, &sys).await;
+    assert_eq!(fail.exit_code, 1);
+    assert!(
+        fail.err.iter().any(|l| l.contains("engine down")),
+        "{:?}",
+        fail.err
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
+    let sys = temp_sys("logs-retry");
+    let missing_logs = run_worker(&strs(&["logs"]), None, &sys).await;
+    assert_eq!(missing_logs.exit_code, 0);
+    assert!(missing_logs.out[0].contains("no worker log found"));
+
+    let log_file = worker_log_path(&sys.home);
+    if let Some(p) = Path::new(&log_file).parent() {
+        std::fs::create_dir_all(p).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(&log_file, "line1\nline2\nline3\nline4\n").unwrap_or_else(|e| panic!("{e}"));
+    let tail = run_worker(&strs(&["logs", "--lines", "2"]), None, &sys).await;
+    assert_eq!(tail.exit_code, 0, "{:?}", tail.err);
+    assert_eq!(tail.out, vec!["line3", "line4"]);
+
+    let empty_retry = run_worker(&strs(&["retry"]), None, &sys).await;
+    assert_eq!(empty_retry.exit_code, 0);
+    assert_eq!(empty_retry.out, vec!["no failed turns to retry"]);
+
+    let spool_dir = Path::new(&sys.home).join(".superaligned").join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    let dup_line = r#"{"session":"s1","id":"t1","role":"user","content":"already","at":"2026-12-01T00:00:00Z"}"#;
+    let new_line1 = r#"{"session":"s1","id":"t2","role":"user","content":"retry1","at":"2026-12-01T00:00:01Z"}"#;
+    let new_line2 = r#"{"session":"s2","id":"t3","role":"assistant","content":"retry2","at":"2026-12-01T00:00:02Z"}"#;
+    std::fs::write(spool_dir.join("spool.jsonl"), format!("{dup_line}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        spool_dir.join("failed.jsonl"),
+        format!("{dup_line}\n{new_line1}\n{new_line1}\n{new_line2}\n"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let retried = run_worker(&strs(&["retry"]), None, &sys).await;
+    assert_eq!(retried.exit_code, 0, "{:?}", retried.err);
+    let out = retried.out.join("\n");
+    assert!(
+        out.contains("re-queued 2 turn(s) across 2 session(s)"),
+        "{out}"
+    );
+    assert!(out.contains("skipped 2 duplicate turn(s)"), "{out}");
+
+    let spool_after = std::fs::read_to_string(spool_dir.join("spool.jsonl")).unwrap_or_default();
+    assert_eq!(spool_after.lines().count(), 3, "{spool_after}");
+    let failed_after = std::fs::read_to_string(spool_dir.join("failed.jsonl")).unwrap_or_default();
+    assert!(failed_after.is_empty(), "{failed_after}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
+    let sys = temp_sys("doctor");
+    let missing = doctor_report(&sys.home).await;
+    assert!(missing[0].contains("no config"), "{missing:?}");
+
+    let worker = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                r#"{"ok":true,"version":"0.2.1","provider":"passthrough"}"#.to_owned(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {}\nprovider = \"passthrough\"\n",
+            port_of(&worker.url)
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        spool_dir.join("failed.jsonl"),
+        "{\"session\":\"s1\",\"id\":\"t1\",\"role\":\"user\",\"content\":\"x\",\"at\":\"2026-12-01T00:00:00Z\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let lines = doctor_report(&sys.home).await;
+    let joined = lines.join("\n");
+    assert!(joined.contains("worker: healthy v0.2.1"), "{joined}");
+    assert!(joined.contains("superaligned worker setup"), "{joined}");
+    assert!(joined.contains("1 failed turn(s)"), "{joined}");
+    assert!(joined.contains("superaligned worker retry"), "{joined}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[test]
+fn superaligned_env_vars_override_worker_toml_and_legacy_fallbacks() {
+    let sys = temp_sys("env-overrides");
+    let mut env = Env::new();
+    env.insert(
+        "SUPERALIGNED_URL".to_owned(),
+        "http://127.0.0.1:18787".to_owned(),
+    );
+    env.insert("SUPERALIGNED_TOKEN".to_owned(), "srv-env".to_owned());
+    env.insert("SUPERALIGNED_WORKER_TOKEN".to_owned(), "wk-env".to_owned());
+    env.insert("SUPERALIGNED_GRAPH".to_owned(), "eng".to_owned());
+
+    let summary = load_worker_config_summary_in(&sys.home, &env).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(summary.server_url, "http://127.0.0.1:18787");
+    assert_eq!(summary.token.as_deref(), Some("srv-env"));
+    assert_eq!(summary.aclp_token.as_deref(), Some("wk-env"));
+    assert_eq!(summary.default_graph, "eng");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

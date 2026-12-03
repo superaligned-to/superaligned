@@ -7,7 +7,9 @@ use bfm_engine::core::compat::{Env, env_value};
 const TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) fn port_of(env: &Env) -> u16 {
-    env_value(env, "BFM_LISTEN_PORT")
+    env_value(env, "SUPERALIGNED_LISTEN_PORT")
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env_value(env, "BFM_LISTEN_PORT").filter(|v| !v.trim().is_empty()))
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(8787)
 }
@@ -72,7 +74,12 @@ mod tests {
     #[test]
     fn the_port_defaults_to_8787() {
         assert_eq!(port_of(&Env::new()), 8787);
-        let env = bfm_engine::core::compat::env_of([("BFM_LISTEN_PORT", "18787")]);
-        assert_eq!(port_of(&env), 18787);
+        let legacy = bfm_engine::core::compat::env_of([("BFM_LISTEN_PORT", "18787")]);
+        assert_eq!(port_of(&legacy), 18787);
+        let primary = bfm_engine::core::compat::env_of([
+            ("BFM_LISTEN_PORT", "18787"),
+            ("SUPERALIGNED_LISTEN_PORT", "19787"),
+        ]);
+        assert_eq!(port_of(&primary), 19787);
     }
 }

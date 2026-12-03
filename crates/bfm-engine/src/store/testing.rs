@@ -11,6 +11,7 @@ use crate::store::postgres::{
     PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage,
 };
 
+pub const SUPERALIGNED_URL_VAR: &str = "SUPERALIGNED_TEST_DATABASE_URL";
 pub const URL_VAR: &str = "BFM_TEST_DATABASE_URL";
 const NAMESPACE: &str = "default";
 
@@ -38,9 +39,11 @@ pub fn wait<T: Send>(f: impl Future<Output = T> + Send) -> T {
 
 #[must_use]
 pub fn database_url() -> String {
-    crate::core::compat::env_var(URL_VAR).unwrap_or_else(|| {
-        panic!("{URL_VAR} is unset: store-backed tests need a PostgreSQL database")
-    })
+    crate::core::compat::env_var(SUPERALIGNED_URL_VAR)
+        .or_else(|| crate::core::compat::env_var(URL_VAR))
+        .unwrap_or_else(|| {
+            panic!("{SUPERALIGNED_URL_VAR} or {URL_VAR} is unset: store-backed tests need a PostgreSQL database")
+        })
 }
 
 type Held = HashMap<PathBuf, (String, PostgresStorage)>;

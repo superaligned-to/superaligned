@@ -2,24 +2,151 @@ use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
 
-use bfm_engine::core::compat::state_dir;
+use bfm_engine::core::access::GraphName;
+use bfm_engine::core::compat::{env_value, state_dir};
 use bfm_engine::service::config::read_config_path;
 use tokio::process::Command;
+use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long, strs};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
+pub const PASSTHROUGH_WARNING: &str = "warning: bfm-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkerProviderChoice {
+    OpenAi {
+        base_url: String,
+        model: String,
+        api_key: Option<String>,
+    },
+    Harness(String),
+    Passthrough,
+}
+
+impl WorkerProviderChoice {
+    pub fn from_flags(
+        provider: Option<&str>,
+        base_url: Option<&str>,
+        model: Option<&str>,
+        api_key: Option<&str>,
+    ) -> Result<Option<Self>, String> {
+        let base_url = base_url.map(str::trim).filter(|s| !s.is_empty());
+        let model = model.map(str::trim).filter(|s| !s.is_empty());
+        let api_key = api_key.map(str::trim).filter(|s| !s.is_empty());
+        let provider = provider.map(str::trim).filter(|s| !s.is_empty());
+
+        match provider {
+            None => match (base_url, model, api_key) {
+                (None, None, None) => Ok(None),
+                (Some(u), Some(m), key) => {
+                    validate_llm_base_url(u)?;
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: key.map(str::to_owned),
+                    }))
+                }
+                _ => Err(
+                    "--provider is required when setting --llm-base-url, --llm-model, or --llm-api-key"
+                        .to_owned(),
+                ),
+            },
+            Some(raw) => match raw.to_ascii_lowercase().as_str() {
+                "passthrough" => {
+                    if base_url.is_some() || model.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url, --llm-model, and --llm-api-key cannot be used with --provider passthrough"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::Passthrough))
+                }
+                "openai" => {
+                    let Some(u) = base_url else {
+                        return Err("--provider openai requires --llm-base-url <url>".to_owned());
+                    };
+                    validate_llm_base_url(u)?;
+                    let Some(m) = model else {
+                        return Err("--provider openai requires --llm-model <model>".to_owned());
+                    };
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "claude-code" | "claude" => {
+                    if base_url.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url and --llm-api-key cannot be used with --provider claude-code"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::Harness("claude-code".to_owned())))
+                }
+                "codex" => {
+                    if base_url.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url and --llm-api-key cannot be used with --provider codex"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::Harness("codex".to_owned())))
+                }
+                "opencode" => {
+                    if base_url.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url and --llm-api-key cannot be used with --provider opencode"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::Harness("opencode".to_owned())))
+                }
+                other => Err(format!(
+                    "unknown --provider {other:?}: expected openai, claude-code, codex, opencode, or passthrough"
+                )),
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn provider_name(&self) -> &str {
+        match self {
+            Self::OpenAi { .. } => "openai",
+            Self::Harness(name) => name.as_str(),
+            Self::Passthrough => "passthrough",
+        }
+    }
+}
+
+pub(crate) fn validate_llm_base_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    let parsed =
+        url::Url::parse(trimmed).map_err(|e| format!("invalid --llm-base-url {trimmed:?}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "invalid --llm-base-url {trimmed:?}: must start with http:// or https://"
+        ));
+    }
+    Ok(())
+}
+
 pub fn init_usage() -> Vec<String> {
     strs(&[
         "usage: superaligned init [options]",
         "",
-        "  --yes                 use defaults without prompting",
-        "  --force               overwrite an existing config file",
-        "  --docker              provision PostgreSQL in a Docker container",
-        "  --database-url <url>  connect to an existing PostgreSQL database",
-        "  --config <path>       config file path to write",
+        "  --yes                   use defaults without prompting",
+        "  --force                 overwrite an existing config file",
+        "  --docker                provision PostgreSQL in a Docker container",
+        "  --database-url <url>    connect to an existing PostgreSQL database",
+        "  --provider <name>       worker provider: openai, claude-code, codex, opencode, passthrough",
+        "  --llm-base-url <url>    OpenAI-compatible API base URL",
+        "  --llm-model <model>     model name for LLM extraction",
+        "  --llm-api-key <key>     API key for the LLM provider",
+        "  --config <path>         config file path to write",
     ])
 }
 
@@ -164,10 +291,36 @@ pub(crate) fn render_config(url: &str) -> String {
 }
 
 #[must_use]
-pub fn render_worker_config(listen_port: u16) -> String {
-    format!(
+pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoice) -> String {
+    let mut out = format!(
         "server_url = \"http://127.0.0.1:{listen_port}\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
-    )
+    );
+    match provider {
+        WorkerProviderChoice::Passthrough => {
+            out.push_str("provider = \"passthrough\"\n");
+        }
+        WorkerProviderChoice::OpenAi {
+            base_url,
+            model,
+            api_key,
+        } => {
+            out.push_str("provider = \"openai\"\n");
+            out.push_str(&format!("llm_base_url = {}\n", toml_str(base_url)));
+            out.push_str(&format!("llm_model = {}\n", toml_str(model)));
+            if let Some(key) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                out.push_str(&format!("llm_api_key = {}\n", toml_str(key)));
+            }
+        }
+        WorkerProviderChoice::Harness(name) => {
+            out.push_str(&format!("provider = {}\n", toml_str(name)));
+        }
+    }
+    out
+}
+
+#[must_use]
+pub fn render_worker_config(listen_port: u16) -> String {
+    render_worker_config_with(listen_port, &WorkerProviderChoice::Passthrough)
 }
 
 #[must_use]
@@ -185,9 +338,44 @@ pub fn listen_port_from_config(path: &Path) -> u16 {
         .unwrap_or(DEFAULT_LISTEN_PORT)
 }
 
-pub fn ensure_worker_config(
+#[must_use]
+pub fn worker_is_passthrough(home: &str) -> bool {
+    let path = crate::harness::aclp::worker_config_path(home);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return true;
+    };
+    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+        return false;
+    };
+    let provider = doc
+        .get("provider")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    match provider.as_deref() {
+        Some("passthrough") => true,
+        Some(_) => false,
+        None => {
+            let has_base = doc
+                .get("llm_base_url")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            let has_model = doc
+                .get("llm_model")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            !(has_base && has_model)
+        }
+    }
+}
+
+pub fn ensure_worker_config_with(
     home: &str,
     listen_port: u16,
+    provider: &WorkerProviderChoice,
     force: bool,
 ) -> Result<Option<String>, String> {
     let path = crate::harness::aclp::worker_config_path(home);
@@ -201,9 +389,116 @@ pub fn ensure_worker_config(
             .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
     let path_str = path.to_string_lossy().into_owned();
-    let body = render_worker_config(listen_port);
+    let body = render_worker_config_with(listen_port, provider);
     write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
     Ok(Some(path_str))
+}
+
+pub fn ensure_worker_config(
+    home: &str,
+    listen_port: u16,
+    force: bool,
+) -> Result<Option<String>, String> {
+    ensure_worker_config_with(home, listen_port, &WorkerProviderChoice::Passthrough, force)
+}
+
+pub fn write_worker_config_preserving(
+    home: &str,
+    listen_port: u16,
+    provider: Option<&WorkerProviderChoice>,
+    harness_model: Option<&str>,
+    default_graph: Option<&str>,
+    allow_dm_in_groups: Option<bool>,
+) -> Result<String, String> {
+    if let Some(g) = default_graph
+        && GraphName::parse(g).is_none()
+    {
+        return Err(format!(
+            "invalid graph name '{g}' (must start with a lowercase letter and use only lowercase letters, digits, or _)"
+        ));
+    }
+    let path = crate::harness::aclp::worker_config_path(home);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    let mut doc = if path.exists() {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        raw.parse::<DocumentMut>()
+            .map_err(|e| format!("could not parse {}: {e}", path.display()))?
+    } else {
+        DocumentMut::new()
+    };
+
+    if doc.get("server_url").is_none() {
+        doc["server_url"] = toml_edit::value(format!("http://127.0.0.1:{listen_port}"));
+    }
+    if doc.get("aclp_port").is_none() {
+        doc["aclp_port"] = toml_edit::value(8788_i64);
+    }
+    if doc.get("default_graph").is_none() {
+        doc["default_graph"] = toml_edit::value("default");
+    }
+
+    if let Some(graph) = default_graph {
+        doc["default_graph"] = toml_edit::value(graph);
+    }
+    if let Some(allow) = allow_dm_in_groups {
+        doc["allow_dm_in_groups"] = toml_edit::value(allow);
+    }
+    if let Some(choice) = provider {
+        match choice {
+            WorkerProviderChoice::Passthrough => {
+                doc["provider"] = toml_edit::value("passthrough");
+                doc.remove("llm_base_url");
+                doc.remove("llm_model");
+                doc.remove("llm_api_key");
+                doc.remove("harness_bin");
+            }
+            WorkerProviderChoice::OpenAi {
+                base_url,
+                model,
+                api_key,
+            } => {
+                doc["provider"] = toml_edit::value("openai");
+                doc["llm_base_url"] = toml_edit::value(base_url.as_str());
+                doc["llm_model"] = toml_edit::value(model.as_str());
+                match api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(k) => {
+                        doc["llm_api_key"] = toml_edit::value(k);
+                    }
+                    None => {
+                        doc.remove("llm_api_key");
+                    }
+                }
+                doc.remove("harness_bin");
+            }
+            WorkerProviderChoice::Harness(name) => {
+                doc["provider"] = toml_edit::value(name.as_str());
+                doc.remove("llm_base_url");
+                doc.remove("llm_api_key");
+                match harness_model.map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(m) => {
+                        doc["llm_model"] = toml_edit::value(m);
+                    }
+                    None => {
+                        doc.remove("llm_model");
+                    }
+                }
+            }
+        }
+    }
+
+    let mut body = doc.to_string();
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let path_str = path.to_string_lossy().into_owned();
+    write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
+    Ok(path_str)
 }
 
 pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
@@ -232,7 +527,13 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         .collect();
     let parsed = match parse_long(
         &normalized,
-        &["--database-url"],
+        &[
+            "--database-url",
+            "--provider",
+            "--llm-base-url",
+            "--llm-model",
+            "--llm-api-key",
+        ],
         &["--force", "--docker", "--yes"],
     ) {
         Ok(p) => p,
@@ -251,6 +552,21 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         err.extend(init_usage());
         return CommandResult::fail(err);
     }
+    let harness_model = last_of(&parsed, "--llm-model").map(str::to_owned);
+    let provider_choice = match WorkerProviderChoice::from_flags(
+        last_of(&parsed, "--provider"),
+        last_of(&parsed, "--llm-base-url"),
+        last_of(&parsed, "--llm-model"),
+        last_of(&parsed, "--llm-api-key"),
+    ) {
+        Ok(choice) => choice,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(init_usage());
+            return CommandResult::fail(err);
+        }
+    };
+
     let target = match config_path {
         Some(p) => p.to_owned(),
         None => match read_config_path(&[], &sys.cwd, &sys.home) {
@@ -267,10 +583,35 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         if yes {
             let mut out = vec![format!("keeping existing {target}")];
             let port = listen_port_from_config(target_path);
-            match ensure_worker_config(&sys.home, port, false) {
-                Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
-                Ok(None) => {}
-                Err(e) => return CommandResult::fail(vec![e]),
+            if let Some(ref choice) = provider_choice {
+                match write_worker_config_preserving(
+                    &sys.home,
+                    port,
+                    Some(choice),
+                    harness_model.as_deref(),
+                    None,
+                    None,
+                ) {
+                    Ok(wp) => out.push(format!("wrote {wp} (mode 600)")),
+                    Err(e) => return CommandResult::fail(vec![e]),
+                }
+                if *choice == WorkerProviderChoice::Passthrough {
+                    out.push(PASSTHROUGH_WARNING.to_owned());
+                }
+            } else {
+                match ensure_worker_config_with(
+                    &sys.home,
+                    port,
+                    &WorkerProviderChoice::Passthrough,
+                    false,
+                ) {
+                    Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+                    Ok(None) => {}
+                    Err(e) => return CommandResult::fail(vec![e]),
+                }
+                if worker_is_passthrough(&sys.home) {
+                    out.push(PASSTHROUGH_WARNING.to_owned());
+                }
             }
             return CommandResult::ok(out);
         }
@@ -285,11 +626,17 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         return CommandResult::fail(vec![format!("could not create {}: {e}", parent.display())]);
     }
 
+    let env_db_url = env_value(&sys.env, "SUPERALIGNED_DATABASE_URL")
+        .or_else(|| env_value(&sys.env, "BFM_DATABASE_URL"))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let mut out = Vec::new();
     let url = if let Some(u) = given {
         Ok(u)
     } else if use_docker {
         docker_local_db(&sys.home, &mut out).await
+    } else if let Some(u) = env_db_url {
+        Ok(u)
     } else {
         match plain_pg_local_db(&sys.home, &mut out).await {
             Ok(u) => Ok(u),
@@ -309,10 +656,35 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
     }
     out.push(format!("wrote {target} (mode 600)"));
-    match ensure_worker_config(&sys.home, DEFAULT_LISTEN_PORT, force) {
-        Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
-        Ok(None) => {}
-        Err(e) => return CommandResult::fail(vec![e]),
+    if let Some(ref choice) = provider_choice {
+        match write_worker_config_preserving(
+            &sys.home,
+            DEFAULT_LISTEN_PORT,
+            Some(choice),
+            harness_model.as_deref(),
+            None,
+            None,
+        ) {
+            Ok(wp) => out.push(format!("wrote {wp} (mode 600)")),
+            Err(e) => return CommandResult::fail(vec![e]),
+        }
+        if *choice == WorkerProviderChoice::Passthrough {
+            out.push(PASSTHROUGH_WARNING.to_owned());
+        }
+    } else {
+        match ensure_worker_config_with(
+            &sys.home,
+            DEFAULT_LISTEN_PORT,
+            &WorkerProviderChoice::Passthrough,
+            force,
+        ) {
+            Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+            Ok(None) => {}
+            Err(e) => return CommandResult::fail(vec![e]),
+        }
+        if worker_is_passthrough(&sys.home) {
+            out.push(PASSTHROUGH_WARNING.to_owned());
+        }
     }
     match url {
         Ok(_) => out.push(
@@ -377,6 +749,11 @@ mod tests {
         let kept = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
         assert_eq!(kept.exit_code, 0, "{:?}", kept.err);
         assert_eq!(kept.out[0], format!("keeping existing {target}"));
+        assert!(
+            kept.out.iter().any(|l| l == PASSTHROUGH_WARNING),
+            "{:?}",
+            kept.out
+        );
         assert_eq!(
             std::fs::read_to_string(&cfg_path).unwrap_or_default(),
             original
@@ -386,11 +763,10 @@ mod tests {
         let worker_raw = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
         assert_eq!(
             worker_raw,
-            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\nprovider = \"passthrough\"\n"
         );
 
-        let custom_worker =
-            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 9999\ndefault_graph = \"ops\"\n";
+        let custom_worker = "server_url = \"http://127.0.0.1:8787\"\naclp_port = 9999\ndefault_graph = \"ops\"\nprovider = \"codex\"\n";
         std::fs::write(&worker_cfg, custom_worker).unwrap_or_else(|e| panic!("{e}"));
         let kept_again = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
         assert_eq!(kept_again.exit_code, 0, "{:?}", kept_again.err);
@@ -413,7 +789,7 @@ mod tests {
         assert_eq!(forced.exit_code, 0, "{:?}", forced.err);
         assert_eq!(
             std::fs::read_to_string(&worker_cfg).unwrap_or_default(),
-            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 8788\ndefault_graph = \"default\"\nprovider = \"passthrough\"\n"
         );
 
         let refused = run_init(&[], Some(&target), &sys).await;
@@ -436,6 +812,96 @@ mod tests {
                 .any(|l| l.contains("unknown flag: --path")),
             "{:?}",
             removed.err
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn init_provider_flags_render_openai_and_harness_configs_and_validate_inputs() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-init-provider-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let cfg_path = dir.join("bfm.toml");
+        let target = cfg_path.to_string_lossy().into_owned();
+        let sys = Sys {
+            home: dir.to_string_lossy().into_owned(),
+            cwd: dir.to_string_lossy().into_owned(),
+            env: bfm_engine::core::compat::Env::new(),
+        };
+
+        let ok = run_init(
+            &strs(&[
+                "--database-url",
+                "postgres://u@127.0.0.1:5432/bfm",
+                "--provider",
+                "openai",
+                "--llm-base-url",
+                "https://openrouter.ai/api/v1",
+                "--llm-model",
+                "openai/gpt-4.1-mini",
+                "--llm-api-key",
+                "sk-or-test",
+            ]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(ok.exit_code, 0, "{:?}", ok.err);
+        assert!(!ok.out.iter().any(|l| l == PASSTHROUGH_WARNING));
+        let worker_cfg = crate::harness::aclp::worker_config_path(&sys.home);
+        let raw = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw.contains("provider = \"openai\""), "{raw}");
+        assert!(
+            raw.contains("llm_base_url = \"https://openrouter.ai/api/v1\""),
+            "{raw}"
+        );
+        assert!(raw.contains("llm_model = \"openai/gpt-4.1-mini\""), "{raw}");
+        assert!(raw.contains("llm_api_key = \"sk-or-test\""), "{raw}");
+
+        let with_routes = format!(
+            "{raw}\naclp_token = \"tok-1\"\n\n[workspace_graphs]\n\"/tmp/a\" = \"work\"\n\n[agent_graphs]\n\"main\" = \"personal\"\n"
+        );
+        std::fs::write(&worker_cfg, with_routes).unwrap_or_else(|e| panic!("{e}"));
+
+        let harness = run_init(
+            &strs(&["--yes", "--provider", "claude-code"]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(harness.exit_code, 0, "{:?}", harness.err);
+        let raw2 = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw2.contains("provider = \"claude-code\""), "{raw2}");
+        assert!(!raw2.contains("llm_base_url"), "{raw2}");
+        assert!(!raw2.contains("llm_api_key"), "{raw2}");
+        assert!(raw2.contains("aclp_token = \"tok-1\""), "{raw2}");
+        assert!(raw2.contains("[workspace_graphs]"), "{raw2}");
+        assert!(raw2.contains("[agent_graphs]"), "{raw2}");
+
+        let bad = run_init(
+            &strs(&["--yes", "--provider", "openai"]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(bad.exit_code, 1);
+        assert!(bad.err[0].contains("--llm-base-url"), "{:?}", bad.err);
+
+        let bad_provider = run_init(
+            &strs(&["--yes", "--provider", "bogus"]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(bad_provider.exit_code, 1);
+        assert!(
+            bad_provider.err[0].contains("unknown --provider"),
+            "{:?}",
+            bad_provider.err
         );
 
         let _ = std::fs::remove_dir_all(&dir);

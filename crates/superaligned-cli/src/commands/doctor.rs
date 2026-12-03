@@ -84,6 +84,8 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
             res.exit_code = 1;
         }
     }
+    res.out
+        .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
     res
 }
 

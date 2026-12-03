@@ -122,3 +122,76 @@ fn doctor_handles_help_and_rejects_unknown_flags() {
     assert_eq!(pos.exit_code, 1);
     assert!(pos.err[0].contains("unexpected argument: extra"));
 }
+
+#[test]
+fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() {
+    let env = Env::new();
+    let mut files = installed("claude-code", &env);
+    files.insert(
+        "/home/op/.claude/settings.json".to_owned(),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"superaligned hook claude-code UserPromptSubmit"}]}]}}"#
+            .to_owned(),
+    );
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, env.clone()));
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    let text = r.out.join("\n");
+    assert!(
+        text.contains("mcp server (claude-code): superaligned in /home/op/.claude.json"),
+        "{text}"
+    );
+    assert!(
+        text.contains("aclp hook (claude-code): /home/op/.claude/settings.json"),
+        "{text}"
+    );
+    assert!(
+        text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (claude-code)"),
+        "{text}"
+    );
+
+    let mut hermes_only = BTreeMap::new();
+    hermes_only.insert(
+        "/home/op/.hermes/plugins/aclp/plugin.yaml".to_owned(),
+        "name: aclp\n# Managed by aclp\n".to_owned(),
+    );
+    hermes_only.insert(
+        "/home/op/.hermes/plugins/aclp/__init__.py".to_owned(),
+        "# Managed by aclp\n".to_owned(),
+    );
+    hermes_only.insert(
+        "/home/op/.hermes/config.yaml".to_owned(),
+        "plugins:\n  enabled:\n    - aclp\n".to_owned(),
+    );
+    hermes_only.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["hermes"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"token"}}]}"#
+            .to_owned(),
+    );
+    let missing_cred = run_harness_doctor_with(&probe(hermes_only.clone(), env.clone()));
+    assert_eq!(missing_cred.exit_code, 1);
+    assert!(
+        missing_cred
+            .err
+            .iter()
+            .any(|l| l.contains("credential missing")),
+        "{:?}",
+        missing_cred.err
+    );
+
+    hermes_only.insert(
+        "/home/op/.config/aclp/credentials.json".to_owned(),
+        r#"{"bfm":"{\"accessToken\":\"tok-ok\"}"}"#.to_owned(),
+    );
+    let ok_hermes = run_harness_doctor_with(&probe(hermes_only, env));
+    assert_eq!(ok_hermes.exit_code, 0, "{:?}", ok_hermes.err);
+    let hermes_text = ok_hermes.out.join("\n");
+    assert!(hermes_text.contains("aclp hook (hermes):"), "{hermes_text}");
+    assert!(
+        hermes_text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (hermes)"),
+        "{hermes_text}"
+    );
+}

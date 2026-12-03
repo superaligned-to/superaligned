@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.24
+
+FROM rust:1.98.0-alpine@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce AS worker
+ARG CARGO_BUILD_JOBS
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates crates
+COPY sdks/rust sdks/rust
+COPY workers/bfm-worker workers/bfm-worker
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/workers/bfm-worker/target \
+    cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml --bin bfm-worker \
+    && install -D workers/bfm-worker/target/release/bfm-worker /out/bfm-worker \
+    && install -d -m 0755 -o 65532 -g 65532 /out/state
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG BFM_VERSION=local
+ARG SUPERALIGNED_VERSION=${BFM_VERSION}
+LABEL org.opencontainers.image.title="superaligned-worker" \
+      org.opencontainers.image.description="Superaligned ACLP hook and extraction worker (bfm-worker)" \
+      org.opencontainers.image.version=$SUPERALIGNED_VERSION \
+      org.opencontainers.image.source=https://github.com/superaligned-to/superaligned
+COPY --from=worker /out/bfm-worker /usr/local/bin/bfm-worker
+COPY --from=worker --chown=65532:65532 /out/state /var/lib/superaligned
+USER 65532:65532
+EXPOSE 8788
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/bfm-worker", "probe"]
+ENTRYPOINT ["/usr/local/bin/bfm-worker", "--listen", "0.0.0.0", "--port", "8788", "--state-dir", "/var/lib/superaligned"]

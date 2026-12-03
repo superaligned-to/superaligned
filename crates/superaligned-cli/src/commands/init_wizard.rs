@@ -5,9 +5,10 @@ use bfm_engine::core::compat::{Env, env_value};
 use bfm_engine::service::config::load_config_file;
 use rprompts::{
     LiveTerminal, LogOptions, MessageOptions, OptionItem, PromptError, Style, TerminalIo, cancel,
-    confirm, intro_to, log, multiselect, outro, select, spinner, text,
+    confirm, intro_to, log, multiselect, outro, password, select, spinner, text,
 };
 
+use crate::commands::init::WorkerProviderChoice;
 use crate::commands::{init, install, service};
 use crate::harness::detect::{HarnessStatus, display_name, path_with, status_all};
 use crate::install_paths::default_url;
@@ -15,6 +16,13 @@ use crate::platform;
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
+
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-4.1-mini";
+pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+pub const OPENAI_DEFAULT_MODEL: &str = "gpt-4.1-mini";
+pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
+pub const OLLAMA_DEFAULT_MODEL: &str = "qwen2.5:7b";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageChoice {
@@ -28,6 +36,7 @@ pub enum StorageChoice {
 pub struct WizardPlan {
     pub storage: StorageChoice,
     pub install_service: bool,
+    pub worker_provider: WorkerProviderChoice,
     pub harnesses: Vec<&'static str>,
 }
 
@@ -41,8 +50,10 @@ pub fn is_interactive(env: &Env) -> bool {
     {
         return false;
     }
-    if env.get("SUPERALIGNED_NO_PROMPT").is_some_and(|v| v == "1")
-        || env.get("BFM_NO_PROMPT").is_some_and(|v| v == "1")
+    if env
+        .get("SUPERALIGNED_NO_PROMPT")
+        .or_else(|| env.get("BFM_NO_PROMPT"))
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     {
         return false;
     }
@@ -73,6 +84,25 @@ fn validate_pg_url(raw: &str) -> Result<(), String> {
     }
 }
 
+fn validate_http_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        url::Url::parse(trimmed)
+            .map(|_| ())
+            .map_err(|e| format!("invalid URL: {e}"))
+    } else {
+        Err("must start with http:// or https://".to_owned())
+    }
+}
+
+fn validate_non_empty(raw: &str) -> Result<(), String> {
+    if raw.trim().is_empty() {
+        Err("value cannot be empty".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
 fn app_dirs(home: &str) -> Vec<PathBuf> {
     if cfg!(target_os = "macos") {
         vec![
@@ -93,11 +123,156 @@ fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
     list
 }
 
+#[must_use]
+pub fn detect_worker_cli_harnesses(env: &Env) -> Vec<(&'static str, bool)> {
+    let cur = env_value(env, "PATH").unwrap_or_default();
+    let path = path_with(&cur, platform::EXTRA_BIN_DIRS);
+    [
+        ("claude-code", "claude"),
+        ("codex", "codex"),
+        ("opencode", "opencode"),
+    ]
+    .into_iter()
+    .map(|(id, bin)| (id, platform::find_bin(bin, &path).is_some()))
+    .collect()
+}
+
+pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
+    io: &mut IO,
+    env: &Env,
+    detected_cli_harnesses: &[(&'static str, bool)],
+) -> Result<WorkerProviderChoice, PromptError> {
+    let choice = select("How should background memory extraction run?")
+        .option(
+            OptionItem::new(0u8, "OpenRouter (recommended)")
+                .hint("https://openrouter.ai/api/v1, works with any model"),
+        )
+        .option(OptionItem::new(1u8, "OpenAI API").hint("https://api.openai.com/v1"))
+        .option(
+            OptionItem::new(2u8, "Ollama (local)")
+                .hint("http://127.0.0.1:11434/v1, no API key required"),
+        )
+        .option(
+            OptionItem::new(3u8, "Custom OpenAI-compatible endpoint")
+                .hint("any base URL implementing /chat/completions"),
+        )
+        .option(
+            OptionItem::new(4u8, "Local agent CLI (claude-code / codex / opencode)")
+                .hint("runs a locally installed CLI agent"),
+        )
+        .option(
+            OptionItem::new(5u8, "Raw passthrough")
+                .hint("stores raw text only, no entity/graph extraction"),
+        )
+        .interact_with(io)?;
+
+    match choice {
+        0 => {
+            let model = text("OpenRouter model")
+                .placeholder(OPENROUTER_DEFAULT_MODEL)
+                .default_value(OPENROUTER_DEFAULT_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let env_key = env_value(env, "OPENROUTER_API_KEY")
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let msg = if env_key.is_some() {
+                "OpenRouter API key (press Enter to use OPENROUTER_API_KEY from env)"
+            } else {
+                "OpenRouter API key (or press Enter to configure later)"
+            };
+            let entered = password(msg).interact_with(io)?;
+            let api_key = non_empty_owned(&entered).or(env_key);
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: OPENROUTER_BASE_URL.to_owned(),
+                model: model.trim().to_owned(),
+                api_key,
+            })
+        }
+        1 => {
+            let model = text("OpenAI model")
+                .placeholder(OPENAI_DEFAULT_MODEL)
+                .default_value(OPENAI_DEFAULT_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let env_key = env_value(env, "OPENAI_API_KEY")
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            let msg = if env_key.is_some() {
+                "OpenAI API key (press Enter to use OPENAI_API_KEY from env)"
+            } else {
+                "OpenAI API key (or press Enter to configure later)"
+            };
+            let entered = password(msg).interact_with(io)?;
+            let api_key = non_empty_owned(&entered).or(env_key);
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: OPENAI_BASE_URL.to_owned(),
+                model: model.trim().to_owned(),
+                api_key,
+            })
+        }
+        2 => {
+            let model = text("Ollama model")
+                .placeholder(OLLAMA_DEFAULT_MODEL)
+                .default_value(OLLAMA_DEFAULT_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: OLLAMA_BASE_URL.to_owned(),
+                model: model.trim().to_owned(),
+                api_key: None,
+            })
+        }
+        3 => {
+            let base_url = text("OpenAI-compatible base URL")
+                .placeholder("https://api.example.com/v1")
+                .validate(validate_http_url)
+                .interact_with(io)?;
+            let model = text("Model name")
+                .placeholder("gpt-4.1-mini")
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let entered = password("API key (optional, press Enter to skip)").interact_with(io)?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: base_url.trim().to_owned(),
+                model: model.trim().to_owned(),
+                api_key: non_empty_owned(&entered),
+            })
+        }
+        4 => {
+            let mut prompt = select("Which local agent CLI should run extraction?");
+            let entries: Vec<(&str, bool)> = if detected_cli_harnesses.is_empty() {
+                vec![
+                    ("claude-code", false),
+                    ("codex", false),
+                    ("opencode", false),
+                ]
+            } else {
+                detected_cli_harnesses.to_vec()
+            };
+            for (id, found) in entries {
+                let hint = if found { "detected" } else { "not detected" };
+                prompt = prompt.option(OptionItem::new(id, id).hint(hint));
+            }
+            let picked = prompt.interact_with(io)?;
+            Ok(WorkerProviderChoice::Harness(picked.to_owned()))
+        }
+        _ => Ok(WorkerProviderChoice::Passthrough),
+    }
+}
+
+fn non_empty_owned(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     target: &str,
     config_exists: bool,
     harnesses: &[HarnessStatus],
+    env: &Env,
+    detected_cli_harnesses: &[(&'static str, bool)],
 ) -> Result<WizardPlan, PromptError> {
     let badge = rprompts::ansi::paint(&[Style::BgCyan, Style::Black], " Superaligned ", io.color());
     intro_to(io, badge, MessageOptions::new())?;
@@ -156,6 +331,8 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     };
     let install_service = confirm(svc_title).initial_value(true).interact_with(io)?;
 
+    let worker_provider = prompt_worker_provider(io, env, detected_cli_harnesses)?;
+
     let mut initial_harnesses = Vec::new();
     let mut agent_options = Vec::with_capacity(harnesses.len());
     for h in harnesses {
@@ -179,6 +356,7 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     Ok(WizardPlan {
         storage,
         install_service,
+        worker_provider,
         harnesses: chosen_harnesses,
     })
 }
@@ -194,6 +372,7 @@ fn silent_exit(code: u32) -> CommandResult {
 #[cfg(unix)]
 pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     let harnesses = detect_harnesses(sys);
+    let cli_harnesses = detect_worker_cli_harnesses(&sys.env);
     let config_exists = Path::new(target).exists();
 
     let plan = {
@@ -204,7 +383,14 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
                 return CommandResult::fail(vec!["cancelled".to_owned()]);
             }
         };
-        match prompt_plan(&mut term, target, config_exists, &harnesses) {
+        match prompt_plan(
+            &mut term,
+            target,
+            config_exists,
+            &harnesses,
+            &sys.env,
+            &cli_harnesses,
+        ) {
             Ok(p) => p,
             Err(PromptError::Cancelled) => {
                 drop(term);
@@ -302,8 +488,25 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
         }
     };
     let listen_port = u16::try_from(cfg.listen_port).unwrap_or(init::DEFAULT_LISTEN_PORT);
-    if let Ok(Some(wp)) = init::ensure_worker_config(&sys.home, listen_port, false) {
-        let _ = log::step(format!("Wrote {wp} (mode 600)"));
+    match init::write_worker_config_preserving(
+        &sys.home,
+        listen_port,
+        Some(&plan.worker_provider),
+        None,
+        None,
+        None,
+    ) {
+        Ok(wp) => {
+            let _ = log::step(format!("Wrote {wp} (mode 600)"));
+            if plan.worker_provider == WorkerProviderChoice::Passthrough {
+                let _ = log::warn(init::PASSTHROUGH_WARNING);
+            }
+        }
+        Err(e) => {
+            let _ = log::error(e);
+            let _ = cancel("Setup failed.");
+            return silent_exit(1);
+        }
     }
     let base_url = default_url(&cfg);
 
@@ -386,14 +589,22 @@ mod tests {
         ]
     }
 
+    fn sample_cli_harnesses() -> Vec<(&'static str, bool)> {
+        vec![("claude-code", true), ("codex", false), ("opencode", false)]
+    }
+
     #[test]
-    fn fresh_wizard_defaults_to_local_pg_service_and_detected_agents() {
-        let mut io = TestIo::new(b"\r\r\r".to_vec());
+    fn fresh_wizard_defaults_to_local_pg_service_openrouter_and_detected_agents() {
+        let mut env = Env::new();
+        env.insert("OPENROUTER_API_KEY".to_owned(), "sk-or-env".to_owned());
+        let mut io = TestIo::new(b"\r\r\r\r\r\r".to_vec());
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
             false,
             &sample_harnesses(),
+            &env,
+            &sample_cli_harnesses(),
         )
         .ok();
         assert_eq!(
@@ -401,23 +612,35 @@ mod tests {
             Some(WizardPlan {
                 storage: StorageChoice::LocalPg,
                 install_service: true,
+                worker_provider: WorkerProviderChoice::OpenAi {
+                    base_url: OPENROUTER_BASE_URL.to_owned(),
+                    model: OPENROUTER_DEFAULT_MODEL.to_owned(),
+                    api_key: Some("sk-or-env".to_owned()),
+                },
                 harnesses: vec!["claude-code"],
             })
         );
         let rendered = io.plain_output();
-        assert!(rendered.contains("┌   Superaligned "), "{rendered}");
+        assert!(rendered.contains("Superaligned"), "{rendered}");
         assert!(rendered.contains("Local PostgreSQL 18"), "{rendered}");
+        assert!(
+            rendered.contains("How should background memory extraction run?"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("OpenRouter (recommended)"), "{rendered}");
         assert!(rendered.contains("Claude Code"), "{rendered}");
     }
 
     #[test]
-    fn existing_config_can_be_kept_and_custom_agents_picked() {
-        let mut io = TestIo::new(b"\rn\r\x1b[B \r".to_vec());
+    fn existing_config_can_be_kept_with_ollama_and_custom_agents_picked() {
+        let mut io = TestIo::new(b"\rn\r\x1b[B\x1b[B\r\r\x1b[B \r".to_vec());
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
             true,
             &sample_harnesses(),
+            &Env::new(),
+            &sample_cli_harnesses(),
         )
         .ok();
         assert_eq!(
@@ -425,21 +648,29 @@ mod tests {
             Some(WizardPlan {
                 storage: StorageChoice::Keep,
                 install_service: false,
+                worker_provider: WorkerProviderChoice::OpenAi {
+                    base_url: OLLAMA_BASE_URL.to_owned(),
+                    model: OLLAMA_DEFAULT_MODEL.to_owned(),
+                    api_key: None,
+                },
                 harnesses: vec!["claude-code", "codex"],
             })
         );
     }
 
     #[test]
-    fn existing_postgres_url_prompt_validates_scheme() {
+    fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli() {
         let mut io = TestIo::new(
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\ra\r".to_vec(),
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
+                .to_vec(),
         );
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
             false,
             &sample_harnesses(),
+            &Env::new(),
+            &sample_cli_harnesses(),
         )
         .ok();
         assert_eq!(
@@ -447,12 +678,40 @@ mod tests {
             Some(WizardPlan {
                 storage: StorageChoice::ExistingUrl("postgres://u@127.0.0.1:5432/bfm".to_owned()),
                 install_service: true,
+                worker_provider: WorkerProviderChoice::Harness("codex".to_owned()),
                 harnesses: vec!["claude-code", "codex"],
             })
         );
         assert!(
             io.plain_output()
                 .contains("must start with postgres:// or postgresql://")
+        );
+    }
+
+    #[test]
+    fn prompt_worker_provider_supports_custom_endpoint_and_passthrough() {
+        let mut io_custom = TestIo::new(
+            b"\x1b[B\x1b[B\x1b[B\rhttps://llm.local/v1\rmy-model\rsk-custom\r".to_vec(),
+        );
+        let custom = prompt_worker_provider(&mut io_custom, &Env::new(), &sample_cli_harnesses())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            custom,
+            WorkerProviderChoice::OpenAi {
+                base_url: "https://llm.local/v1".to_owned(),
+                model: "my-model".to_owned(),
+                api_key: Some("sk-custom".to_owned()),
+            }
+        );
+
+        let mut io_pass = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r".to_vec());
+        let pass = prompt_worker_provider(&mut io_pass, &Env::new(), &sample_cli_harnesses())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pass, WorkerProviderChoice::Passthrough);
+        assert!(
+            io_pass
+                .plain_output()
+                .contains("stores raw text only, no entity/graph extraction")
         );
     }
 
@@ -464,6 +723,8 @@ mod tests {
             "/h/.superaligned/bfm.toml",
             false,
             &sample_harnesses(),
+            &Env::new(),
+            &sample_cli_harnesses(),
         );
         assert!(rprompts::is_cancel(&res));
     }

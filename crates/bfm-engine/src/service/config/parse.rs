@@ -4,7 +4,7 @@ use crate::core::json::num;
 use serde_json::{Map, Value};
 
 use super::auth::{tokens_json, tokens_of, unowned_token, users_json, users_of};
-use super::env::{ENV_KEYS, trimmed};
+use super::env::{ENV_KEYS, trimmed_with_legacy};
 #[cfg(test)]
 use super::schema::Default;
 use super::schema::{FIELDS, config_fields};
@@ -47,6 +47,7 @@ enum_field!(AuthMode, None => "none", Tokens => "tokens");
 pub struct Config {
     pub listen_address: String,
     pub public_url: Option<String>,
+    pub allowed_hosts: Option<String>,
     pub listen_port: u32,
     pub log_level: LogLevel,
     pub database_url: String,
@@ -95,6 +96,7 @@ impl Config {
         Self {
             listen_address: string_of(object, "listen_address"),
             public_url: optional_string_of(object, "public_url"),
+            allowed_hosts: optional_string_of(object, "allowed_hosts"),
             listen_port: number_of(object, "listen_port"),
             log_level: LogLevel::parse(enum_of("log_level")).unwrap_or(LogLevel::Info),
             database_url: string_of(object, "database_url"),
@@ -161,7 +163,7 @@ impl Config {
             let ignored = self.auth_mode == AuthMode::None
                 && !(self.users.is_empty() && self.tokens.is_empty());
             ignored.then(|| {
-                "accounts are declared (users, tokens or BFM_ADMIN_TOKEN), but auth_mode \"none\" would admit every caller without them: set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) or remove them".to_owned()
+                "accounts are declared (users, tokens or SUPERALIGNED_ADMIN_TOKEN), but auth_mode \"none\" would admit every caller without them: set auth_mode = \"tokens\" (SUPERALIGNED_AUTH_MODE=tokens) or remove them".to_owned()
             })
         })
         .or_else(|| {
@@ -173,7 +175,20 @@ impl Config {
                 .and_then(|parsed| parsed.host_str().map(str::to_owned))
                 .filter(|host| !is_loopback_host(host))?;
             Some(format!(
-                "public_url names {host}, which is not a loopback host, and auth_mode \"none\" admits every caller with every scope: set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) and declare an administrator, or remove public_url"
+                "public_url names {host}, which is not a loopback host, and auth_mode \"none\" admits every caller with every scope: set auth_mode = \"tokens\" (SUPERALIGNED_AUTH_MODE=tokens) and declare an administrator, or remove public_url"
+            ))
+        })
+        .or_else(|| {
+            let host = self
+                .allowed_hosts
+                .as_deref()
+                .filter(|_| self.auth_mode == AuthMode::None)?
+                .split(',')
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .find(|h| !is_loopback_host(h))?;
+            Some(format!(
+                "allowed_hosts names {host}, which is not a loopback host, and auth_mode \"none\" admits every caller with every scope: set auth_mode = \"tokens\" (SUPERALIGNED_AUTH_MODE=tokens) and declare an administrator, or remove allowed_hosts"
             ))
         })
     }
@@ -300,7 +315,7 @@ pub fn parse_config(raw: &Value, env: &Env) -> Result<Config, ConfigError> {
         }
     }
     for e in ENV_KEYS.iter().filter(|e| e.file) {
-        if let Some(value) = trimmed(env, e.name) {
+        if let Some(value) = trimmed_with_legacy(env, e.name, e.legacy) {
             merged.insert(e.key.to_owned(), Value::String(value));
         }
     }
@@ -353,6 +368,7 @@ impl Config {
         let mut put = |key: &str, value: Value| object.push((key.to_owned(), value));
         put("listen_address", Value::String(self.listen_address.clone()));
         put_optional(&mut put, "public_url", self.public_url.as_deref());
+        put_optional(&mut put, "allowed_hosts", self.allowed_hosts.as_deref());
         put("listen_port", num(f64::from(self.listen_port)));
         if !self.database_url.is_empty() {
             put("database_url", Value::String(self.database_url.clone()));
@@ -474,7 +490,7 @@ mod tests {
         let unused = r#"{"users":[{"id":"ada","name":"Ada"}]}"#;
         assert!(
             error_of(unused).starts_with(
-                "accounts are declared (users, tokens or BFM_ADMIN_TOKEN), but auth_mode \"none\""
+                "accounts are declared (users, tokens or SUPERALIGNED_ADMIN_TOKEN), but auth_mode \"none\""
             ),
             "{}",
             error_of(unused)
@@ -600,13 +616,21 @@ mod tests {
 
     #[test]
     fn the_env_chain_supplies_database_url() {
-        let env = env_of([("BFM_DATABASE_URL", "postgres://user@host/db")]);
+        let env = env_of([("SUPERALIGNED_DATABASE_URL", "postgres://user@host/db")]);
         let config = parse_config(
             &serde_json::from_str::<Value>("{}").unwrap_or_else(|error| panic!("{error}")),
             &env,
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(config.database_url, "postgres://user@host/db");
+
+        let legacy_env = env_of([("BFM_DATABASE_URL", "postgres://legacy@host/db")]);
+        let legacy_config = parse_config(
+            &serde_json::from_str::<Value>("{}").unwrap_or_else(|error| panic!("{error}")),
+            &legacy_env,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(legacy_config.database_url, "postgres://legacy@host/db");
     }
 
     #[test]
@@ -617,14 +641,14 @@ mod tests {
         );
         let cfg = parse(r#"{"log_level":"error"}"#).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.log_level, LogLevel::Error);
-        let env = env_of([("BFM_LOG_LEVEL", "warn")]);
+        let env = env_of([("SUPERALIGNED_LOG_LEVEL", "warn")]);
         let cfg = parse_config(
             &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.log_level, LogLevel::Warn);
-        let env = env_of([("BFM_LOG_LEVEL", "debug")]);
+        let env = env_of([("SUPERALIGNED_LOG_LEVEL", "debug")]);
         let res = parse_config(
             &serde_json::from_str::<Value>("{}").unwrap_or_else(|e| panic!("{e}")),
             &env,

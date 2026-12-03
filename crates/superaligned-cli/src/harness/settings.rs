@@ -20,6 +20,13 @@ pub fn read_settings(env: &Env) -> HarnessSettings {
     }
 }
 
+#[must_use]
+pub fn read_worker_token(env: &Env) -> Option<String> {
+    env_trimmed(env, "SUPERALIGNED_WORKER_TOKEN")
+        .or_else(|| env_trimmed(env, "SUPERALIGNED_ACLP_TOKEN"))
+        .or_else(|| env_trimmed(env, "BFM_WORKER_AUTH_TOKEN"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +74,32 @@ mod tests {
                 token: Some("tok-sa".to_owned()),
             }
         );
+    }
+
+    #[test]
+    fn worker_token_prefers_superaligned_env_over_aclp_and_bfm_fallback() {
+        let mut env = Env::new();
+        assert_eq!(read_worker_token(&env), None);
+
+        env.insert(
+            "BFM_WORKER_AUTH_TOKEN".to_owned(),
+            " legacy-tok ".to_owned(),
+        );
+        assert_eq!(read_worker_token(&env).as_deref(), Some("legacy-tok"));
+
+        env.insert(
+            "SUPERALIGNED_ACLP_TOKEN".to_owned(),
+            " aclp-tok ".to_owned(),
+        );
+        assert_eq!(read_worker_token(&env).as_deref(), Some("aclp-tok"));
+
+        env.insert(
+            "SUPERALIGNED_WORKER_TOKEN".to_owned(),
+            " worker-tok ".to_owned(),
+        );
+        assert_eq!(read_worker_token(&env).as_deref(), Some("worker-tok"));
+
+        env.insert("SUPERALIGNED_WORKER_TOKEN".to_owned(), "   ".to_owned());
+        assert_eq!(read_worker_token(&env).as_deref(), Some("aclp-tok"));
     }
 }

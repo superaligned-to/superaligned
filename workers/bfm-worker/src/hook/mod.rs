@@ -23,37 +23,120 @@ use crate::config::GraphRouter;
 mod http_hooks;
 mod session;
 
-use session::{Sessions, Workspace};
+use session::{SessionScope, Sessions, Workspace};
 
 pub use bfm::aclp::{ContextItem, ContextReply};
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
+pub use session::SessionScope as HookSessionScope;
 
 pub const CONTEXT_SCHEMA: &str = CONTEXT_RESULT_SCHEMA;
 
 pub const MAX_ITEMS: usize = DEFAULT_MAX_ITEMS;
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
 
-const MUTATING: [&str; 10] = [
-    "Write",
-    "Edit",
-    "MultiEdit",
-    "Bash",
+const MUTATING: &[&str] = &[
+    "write",
+    "edit",
+    "multiedit",
+    "bash",
     "apply_patch",
     "exec_command",
-    "edit",
     "patch",
-    "write",
     "shell",
+    "exec",
+    "process",
+    "message",
+    "browser",
+    "memory_write",
+    "memory_set",
+    "canvas",
+    "cron",
+    "nodes",
+    "gateway",
+    "sessions_send",
+    "sessions_spawn",
+    "run_shell_command",
+    "write_file",
+    "replace",
+    "run_command",
+    "write_code",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "send_command_input",
+    "execute_command",
+    "replace_in_file",
+    "run_commands",
+    "apply_diff",
+    "insert_content",
+    "search_and_replace",
+    "fs_write",
+    "execute_bash",
+    "str_replace",
+    "str_replace_editor",
+    "file_editor",
+    "terminal",
+    "execute_ipython_cell",
+    "execute_code",
+    "create_new_file",
+    "edit_existing_file",
+    "single_find_and_replace",
+    "multi_edit",
+    "run_terminal_command",
+    "run_terminal_cmd",
+    "str-replace-editor",
+    "save-file",
+    "remove-files",
+    "launch-process",
+    "write-process",
+    "notebookedit",
+    "strreplace",
+    "delete",
+    "delete_file",
+    "edit_file",
+    "create_file",
+    "create",
+    "execute",
+    "applypatch",
+    "shell_command",
+    "local_shell",
+    "write_stdin",
+    "replace_string_in_file",
+    "insert_edit_into_file",
+    "run_in_terminal",
+    "powershell",
+    "developer__text_editor",
+    "developer__shell",
+    "text_editor",
 ];
 
-const SUMMARY_KEYS: [&str; 6] = [
+const SUMMARY_KEYS: &[&str] = &[
     "file_path",
     "filePath",
     "path",
     "command",
     "description",
     "pattern",
+    "action",
+    "url",
+    "channel",
+    "cmd",
+    "command_line",
+    "CommandLine",
+    "TargetFile",
+    "filepath",
+    "file_paths",
 ];
+
+#[derive(Clone, Debug)]
+pub struct ServeMeta {
+    pub provider: String,
+    pub model: Option<String>,
+    pub default_graph: String,
+    pub aclp_token: Option<String>,
+    pub allow_dm_in_groups: bool,
+    pub capture_tools: Vec<String>,
+}
 
 pub fn context_schema() -> Result<ResultSchema<ContextReply>, String> {
     context_result_schema().map_err(|e| e.to_string())
@@ -61,7 +144,22 @@ pub fn context_schema() -> Result<ResultSchema<ContextReply>, String> {
 
 #[must_use]
 pub fn is_mutating(name: &str) -> bool {
-    MUTATING.contains(&name)
+    let trimmed = name.trim();
+    MUTATING.iter().any(|m| m.eq_ignore_ascii_case(trimmed))
+}
+
+#[must_use]
+pub fn is_captured_tool(name: &str, extra: &[String]) -> bool {
+    let trimmed = name.trim();
+    is_mutating(trimmed) || extra.iter().any(|t| t.eq_ignore_ascii_case(trimmed))
+}
+
+#[must_use]
+pub(super) fn is_capture_only_value(v: &Value) -> bool {
+    v.get("captureOnly")
+        .or_else(|| v.get("capture_only"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn text_of(blocks: &[ContentBlock]) -> String {
@@ -96,10 +194,10 @@ fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
 #[must_use]
 pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String {
     let mut lines = vec![format!("tool: {name}")];
-    for k in SUMMARY_KEYS {
+    for &k in SUMMARY_KEYS {
         if let Some(v) = arg(args, k) {
             lines.push(format!("{k}: {v}"));
-        } else if matches!(k, "path" | "file_path" | "filePath")
+        } else if matches!(k, "path" | "file_path" | "filePath" | "file_paths")
             && let Some(paths) = args.and_then(|a| a.get(k)).and_then(Value::as_array)
         {
             let named = paths.iter().take(32).filter_map(Value::as_str);
@@ -116,8 +214,13 @@ pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String
 
 #[must_use]
 pub fn tool_text(params: &ToolFinishedParams) -> Option<String> {
+    tool_text_with(params, &[])
+}
+
+#[must_use]
+pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Option<String> {
     let name = params.call.name.as_str();
-    if !is_mutating(name) {
+    if !is_captured_tool(name, extra_tools) {
         return None;
     }
     let status = match &params.outcome {
@@ -162,53 +265,146 @@ struct Hooks {
     buf: Arc<Buffer>,
     sessions: Sessions,
     wake: Arc<Notify>,
+    meta: ServeMeta,
+}
+
+fn scope_with_agent(scope: Option<SessionScope>, agent_id: Option<&str>) -> Option<SessionScope> {
+    let trimmed = agent_id.map(str::trim).filter(|s| !s.is_empty());
+    match (scope, trimmed) {
+        (Some(mut sc), Some(id)) => {
+            if sc.agent_id.is_none() {
+                sc.agent_id = Some(id.to_owned());
+            }
+            Some(sc)
+        }
+        (Some(sc), None) => Some(sc),
+        (None, Some(id)) => Some(SessionScope {
+            agent_id: Some(id.to_owned()),
+            ..SessionScope::default()
+        }),
+        (None, None) => None,
+    }
 }
 
 impl Hooks {
     fn capture(&self, session: &str, role: &str, content: String) {
+        if !self.sessions.record_turn(session, role, &content) {
+            return;
+        }
         let turn = Turn {
             id: format!("turn-{}", uuid::Uuid::new_v4().simple()),
             role: role.to_owned(),
             content,
             at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            workspace: self.sessions.workspace(session),
+            workspace: self.sessions.effective_workspace(session),
             workspace_path: self.sessions.workspace_path(session),
+            agent_id: self.sessions.agent_id(session),
+            is_group: self.sessions.is_group(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("bfm-worker: aclp: {e}");
         }
     }
 
+    async fn filter_group_memories(
+        &self,
+        graph: &str,
+        group_ws: &str,
+        memories: Vec<bfm::RecalledMemory>,
+    ) -> Vec<bfm::RecalledMemory> {
+        if memories.is_empty() {
+            return memories;
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for (idx, mem) in memories.iter().enumerate() {
+            let client = self.client.clone();
+            let graph = graph.to_owned();
+            let id = mem.id.clone();
+            let expected = group_ws.to_owned();
+            set.spawn(async move {
+                let ok = match client
+                    .graphs()
+                    .get_node(&graph, &id, &bfm::GraphView::new())
+                    .await
+                {
+                    Ok(node) => node
+                        .properties
+                        .get("workspace")
+                        .and_then(Value::as_str)
+                        .is_some_and(|w| w == expected),
+                    Err(_) => false,
+                };
+                (idx, ok)
+            });
+        }
+        let mut allowed = vec![false; memories.len()];
+        while let Some(res) = set.join_next().await {
+            if let Ok((idx, ok)) = res
+                && let Some(slot) = allowed.get_mut(idx)
+            {
+                *slot = ok;
+            }
+        }
+        memories
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, mem)| allowed.get(idx).copied().unwrap_or(false).then_some(mem))
+            .collect()
+    }
+
     async fn recall(&self, session: &str, query: &str) -> Result<Vec<ContextItem>, String> {
-        let workspace_name = self.sessions.workspace(session);
+        let agent_id = self.sessions.agent_id(session);
+        let workspace_name = self.sessions.effective_workspace(session);
         let workspace_path = self.sessions.workspace_path(session);
-        let graph = self
-            .routes
-            .graph_for_session(workspace_path.as_deref(), workspace_name.as_deref());
+        let is_group = self.sessions.is_group(session);
+        let graph = self.routes.graph_for_scoped(
+            agent_id.as_deref(),
+            workspace_path.as_deref(),
+            workspace_name.as_deref(),
+        );
         let mut req = Recall::new(query)
             .limit(MAX_ITEMS as u32)
             .session_key(session)
             .with_memories(true)
             .abstain(true);
-        if let Some(w) = workspace_name {
-            req = req.workspace(w);
-        }
+        let isolated_group_ws = if is_group && !self.meta.allow_dm_in_groups {
+            let group_ws =
+                workspace_name.unwrap_or_else(|| format!("openclaw:group:default:{session}"));
+            req = req.workspace(group_ws.clone());
+            Some(group_ws)
+        } else {
+            if let Some(w) = workspace_name {
+                req = req.workspace(w);
+            }
+            None
+        };
         let res = self
             .client
             .graphs()
             .recall(graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
-        let items = res
-            .memories
-            .unwrap_or_default()
+        let mut memories = res.memories.unwrap_or_default();
+        if let Some(group_ws) = isolated_group_ws.as_deref() {
+            memories = self.filter_group_memories(graph, group_ws, memories).await;
+        }
+        let items = memories
             .into_iter()
             .map(|m| ContextItem::with_id(m.id, m.content))
             .collect();
         Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
     }
 
-    fn on_session_started(&self, params: &SessionStartedParams, workspace: Option<Workspace>) {
+    fn on_session_started(
+        &self,
+        params: &SessionStartedParams,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+    ) {
+        self.sessions.merge_scope(
+            &params.session_id,
+            scope_with_agent(scope, params.agent_id.as_deref()),
+        );
         if let Some(w) = workspace {
             self.sessions.set_workspace(&params.session_id, Some(w));
         }
@@ -218,6 +414,8 @@ impl Hooks {
         &self,
         params: &InputSubmittedParams,
         workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+        capture_only: bool,
     ) -> Result<ContextReply, String> {
         let prompt = prompt(params);
         let id = params.session_id.as_str();
@@ -229,10 +427,32 @@ impl Hooks {
         if let Some(w) = resolved_ws {
             self.sessions.set_workspace(id, Some(w));
         }
+        let structured_scope = params
+            .structured_content
+            .as_ref()
+            .and_then(|v| SessionScope::from_value(v, Some(id)));
+        let merged_scope = match (scope, structured_scope) {
+            (Some(mut a), Some(b)) => {
+                a.merge(b);
+                Some(a)
+            }
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        self.sessions.merge_scope(
+            id,
+            scope_with_agent(merged_scope, params.agent_id.as_deref()),
+        );
         if !prompt.is_empty() {
             self.capture(id, "user", prompt.clone());
         }
-        if skipped(&prompt) {
+        let skip_recall = capture_only
+            || params
+                .structured_content
+                .as_ref()
+                .is_some_and(is_capture_only_value);
+        if skip_recall || skipped(&prompt) {
             return Ok(ContextReply::default());
         }
         let query = self.sessions.query(id, &prompt, None);
@@ -240,16 +460,34 @@ impl Hooks {
         Ok(ContextReply { context })
     }
 
-    fn on_tool_finished(&self, params: &ToolFinishedParams, workspace: Option<Workspace>) {
+    fn on_tool_finished(
+        &self,
+        params: &ToolFinishedParams,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+    ) {
+        self.sessions.merge_scope(
+            &params.session_id,
+            scope_with_agent(scope, params.agent_id.as_deref()),
+        );
         if let Some(w) = workspace {
             self.sessions.set_workspace(&params.session_id, Some(w));
         }
-        if let Some(t) = tool_text(params) {
+        if let Some(t) = tool_text_with(params, &self.meta.capture_tools) {
             self.capture(&params.session_id, "assistant", t);
         }
     }
 
-    fn on_model_finished(&self, params: &ModelFinishedParams, workspace: Option<Workspace>) {
+    fn on_model_finished(
+        &self,
+        params: &ModelFinishedParams,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+    ) {
+        self.sessions.merge_scope(
+            &params.session_id,
+            scope_with_agent(scope, params.agent_id.as_deref()),
+        );
         if let Some(w) = workspace {
             self.sessions.set_workspace(&params.session_id, Some(w));
         }
@@ -274,7 +512,12 @@ impl Hooks {
         &self,
         params: &ContextCompactionRequestedParams,
         workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
     ) {
+        self.sessions.merge_scope(
+            &params.session_id,
+            scope_with_agent(scope, params.agent_id.as_deref()),
+        );
         if let Some(w) = workspace {
             self.sessions.set_workspace(&params.session_id, Some(w));
         }
@@ -288,7 +531,14 @@ impl Hooks {
         self.wake.notify_one();
     }
 
-    fn capture_assistant(&self, session: &str, text: String, workspace: Option<Workspace>) {
+    fn capture_assistant(
+        &self,
+        session: &str,
+        text: String,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+    ) {
+        self.sessions.merge_scope(session, scope);
         if let Some(w) = workspace {
             self.sessions.set_workspace(session, Some(w));
         }
@@ -312,18 +562,18 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
     Callbacks::new()
         .request(schema, move |params: InputSubmittedParams| {
             let hooks = Arc::clone(&input);
-            async move { hooks.on_input_submitted(&params, None).await }
+            async move { hooks.on_input_submitted(&params, None, None, false).await }
         })
         .notification(move |params: ToolFinishedParams| {
-            tool.on_tool_finished(&params, None);
+            tool.on_tool_finished(&params, None, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: ModelFinishedParams| {
-            reply.on_model_finished(&params, None);
+            reply.on_model_finished(&params, None, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: SessionStartedParams| {
-            start.on_session_started(&params, None);
+            start.on_session_started(&params, None, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: WorkspaceChangedParams| {
@@ -331,7 +581,7 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: ContextCompactionRequestedParams| {
-            compact.on_compaction_requested(&params, None);
+            compact.on_compaction_requested(&params, None, None);
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: SessionEndedParams| {
@@ -346,6 +596,7 @@ pub async fn serve(
     routes: GraphRouter,
     buf: Arc<Buffer>,
     wake: Arc<Notify>,
+    meta: ServeMeta,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
     let public_addr = listener.local_addr().ok();
@@ -369,6 +620,7 @@ pub async fn serve(
         buf,
         sessions: Sessions::default(),
         wake,
+        meta,
     });
     let server = Server::new(callbacks(&hooks, &schema), opts).map_err(|e| format!("aclp: {e}"))?;
     let (internal_stop, internal_rx) = oneshot::channel::<()>();
@@ -419,6 +671,18 @@ mod tests {
             summary("edit", Some(&args), None),
             "tool: edit\npath: src/a.rs\npath: src/b.rs"
         );
+        let extra_args = json!({
+            "cmd": "cargo test",
+            "command_line": "npm run build",
+            "CommandLine": "make",
+            "TargetFile": "src/target.rs",
+            "filepath": "src/fp.rs",
+            "file_paths": ["a.rs", "b.rs"]
+        });
+        assert_eq!(
+            summary("run_command", Some(&extra_args), Some("success")),
+            "tool: run_command\ncmd: cargo test\ncommand_line: npm run build\nCommandLine: make\nTargetFile: src/target.rs\nfilepath: src/fp.rs\nfile_paths: a.rs\nfile_paths: b.rs\nstatus: success"
+        );
     }
 
     #[test]
@@ -437,6 +701,103 @@ mod tests {
         assert!(tool_text(&tool("Bash", failed)).is_some_and(|t| t.ends_with("status: failure")));
         assert!(tool_text(&tool("Read", ToolCompletion::Succeeded { output: None })).is_none());
         assert!(tool_text(&tool("Write", ToolCompletion::Denied { reason: None })).is_none());
+    }
+
+    #[test]
+    fn openclaw_and_custom_tools_are_captured_case_insensitively() {
+        for name in [
+            "Write",
+            "write",
+            "EDIT",
+            "MultiEdit",
+            "Bash",
+            "apply_patch",
+            "exec_command",
+            "patch",
+            "shell",
+            "exec",
+            "process",
+            "message",
+            "browser",
+            "memory_write",
+            "memory_set",
+            "canvas",
+            "cron",
+            "nodes",
+            "gateway",
+            "sessions_send",
+            "sessions_spawn",
+            "run_shell_command",
+            "write_file",
+            "replace",
+            "run_command",
+            "write_code",
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+            "send_command_input",
+            "execute_command",
+            "replace_in_file",
+            "run_commands",
+            "apply_diff",
+            "insert_content",
+            "search_and_replace",
+            "fs_write",
+            "execute_bash",
+            "str_replace",
+            "str_replace_editor",
+            "file_editor",
+            "terminal",
+            "execute_ipython_cell",
+            "execute_code",
+            "create_new_file",
+            "edit_existing_file",
+            "single_find_and_replace",
+            "multi_edit",
+            "run_terminal_command",
+            "run_terminal_cmd",
+            "str-replace-editor",
+            "save-file",
+            "remove-files",
+            "launch-process",
+            "write-process",
+            "NotebookEdit",
+            "StrReplace",
+            "delete",
+            "delete_file",
+            "edit_file",
+            "create_file",
+            "create",
+            "Execute",
+            "applypatch",
+            "shell_command",
+            "local_shell",
+            "write_stdin",
+            "replace_string_in_file",
+            "insert_edit_into_file",
+            "run_in_terminal",
+            "powershell",
+            "developer__text_editor",
+            "developer__shell",
+            "text_editor",
+        ] {
+            assert!(is_mutating(name), "expected {name} to be mutating");
+            assert!(
+                tool_text(&tool(name, ToolCompletion::Succeeded { output: None })).is_some(),
+                "expected {name} to be captured"
+            );
+        }
+        assert!(!is_mutating("memory_search"));
+        assert!(!is_mutating("read"));
+        let extra = vec!["custom_deploy".to_owned()];
+        assert!(is_captured_tool("CUSTOM_DEPLOY", &extra));
+        assert!(
+            tool_text_with(
+                &tool("custom_deploy", ToolCompletion::Succeeded { output: None }),
+                &extra
+            )
+            .is_some()
+        );
     }
 
     #[test]

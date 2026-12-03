@@ -22,7 +22,7 @@ Every config file of a local install is TOML: `bfm.toml` (default `./bfm.toml` o
 
 ## Ontologies
 
-Each named graph in Superaligned has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology at runtime with `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (JSON); see [api.md](api.md#ontologies).
+Each named graph in Superaligned has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology via `superaligned graph ontology get|import` (YAML) or `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (HTTP JSON); see [ontologies/README.md](ontologies/README.md) and [api.md](api.md#ontologies).
 
 At startup Superaligned imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
 
@@ -35,7 +35,7 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 
 ## Logging
 
-`log_level` is `error`, `warn`, or `info` (default `info`); `BFM_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, and `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back).
+`log_level` is `error`, `warn`, or `info` (default `info`); `SUPERALIGNED_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, and `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back).
 
 ## Storage
 
@@ -48,20 +48,21 @@ Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superalign
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                  |
 | `http_max_connections` | `64`    | Open HTTP connections `superaligned serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `BFM_DATABASE_URL` and `BFM_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
+`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
-| Variable                   | Key                    | Default   |
-| -------------------------- | ---------------------- | --------- |
-| `BFM_LOG_LEVEL`            | `log_level`            | `info`    |
-| `BFM_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
-| `BFM_LISTEN_PORT`          | `listen_port`          | `8787`    |
-| `BFM_AUTH_MODE`            | `auth_mode`            | `none`    |
-| `BFM_PUBLIC_URL`           | `public_url`           | none      |
-| `BFM_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
-| `BFM_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
-| `BFM_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
+| Variable                            | Key                    | Default   |
+| ----------------------------------- | ---------------------- | --------- |
+| `SUPERALIGNED_LOG_LEVEL`            | `log_level`            | `info`    |
+| `SUPERALIGNED_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
+| `SUPERALIGNED_LISTEN_PORT`          | `listen_port`          | `8787`    |
+| `SUPERALIGNED_AUTH_MODE`            | `auth_mode`            | `none`    |
+| `SUPERALIGNED_PUBLIC_URL`           | `public_url`           | none      |
+| `SUPERALIGNED_ALLOWED_HOSTS`        | `allowed_hosts`        | none      |
+| `SUPERALIGNED_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
+| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
+| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
 
-Only `BFM_LOG_LEVEL` overrides a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
+Only `SUPERALIGNED_LOG_LEVEL` overrides a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
 Superaligned keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
 

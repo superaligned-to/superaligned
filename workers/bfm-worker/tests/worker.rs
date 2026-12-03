@@ -14,7 +14,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bfm_worker::buffer::{Buffer, SPOOL};
-use bfm_worker::config::{DEFAULT_GRAPH, InferenceProvider, WorkerConfig};
+use bfm_worker::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, InferenceProvider, WorkerConfig};
 use bfm_worker::hook::{MAX_HOOK_BODY_BYTES, context_schema};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -51,6 +51,7 @@ fn seen(calls: &Calls, suffix: &str) -> Vec<Value> {
 async fn engine() -> (String, Calls) {
     let calls: Calls = Arc::default();
     let router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
         .route(
             "/v1/recalls",
             post(|State(c): State<Calls>, Json(b): Json<Value>| async move {
@@ -79,6 +80,18 @@ async fn engine() -> (String, Calls) {
                     }))
                 },
             ),
+        )
+        .route(
+            "/v1/graphs/{graph}/nodes/{id}",
+            get(|Path((_g, id)): Path<(String, String)>| async move {
+                Json(json!({
+                    "id": id,
+                    "type": "fact",
+                    "properties": {},
+                    "content": "node",
+                    "provenance": {}
+                }))
+            }),
         )
         .route(
             "/v1/graphs/{graph}/ontology",
@@ -123,8 +136,13 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
         graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
         aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
         state_dir: dir.to_path_buf(),
         idle_flush: idle,
     }
@@ -211,13 +229,11 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
         "outcome": {"status": "succeeded", "output": {"content": [{"type": "text", "text": "It deploys behind the copper gateway."}]}}
     }));
     let end: SessionEndedParams = event(json!({"sessionId": "s1"}));
-    for r in [
-        live.client.notify(&tool),
-        live.client.notify(&model),
-        live.client.notify(&end),
-    ] {
+    for r in [live.client.notify(&tool), live.client.notify(&model)] {
         r.unwrap_or_else(|e| panic!("{e}"));
     }
+    let _ = live.client.flush().await;
+    live.client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
 
     assert!(until(|| seen(&calls, "/apply").len() == 1).await);
@@ -697,4 +713,457 @@ async fn import_chunks_a_file_and_writes_it_as_memories() {
         "Payments API is tier 1.\n\nEscalation opens a P1 incident."
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn import_with_session_key_and_workspace_tags_chunks() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let file = dir.join("chat.md");
+    std::fs::write(&file, "User prefers morning standups at 9am.")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = file.display().to_string();
+    let out = bfm_worker::import_with(
+        &cfg(&url, &dir, Duration::from_secs(1)),
+        "ops",
+        std::slice::from_ref(&path),
+        Some("agent:main:whatsapp:dm:42"),
+        Some("openclaw:dm:main"),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out, [format!("{path}: 1 chunk(s) written to ops")]);
+    let m = &seen(&calls, "/v1/graphs/ops/apply")[0];
+    assert_eq!(m["session_key"], "agent:main:whatsapp:dm:42");
+    assert_eq!(
+        m["operations"][0]["session_key"],
+        "agent:main:whatsapp:dm:42"
+    );
+    assert_eq!(m["operations"][0]["workspace"], "openclaw:dm:main");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn healthz_readyz_probe_and_bearer_auth_work_end_to_end() {
+    let (url, _calls) = engine().await;
+    let dir = tmp();
+    let mut config = cfg(&url, &dir, Duration::from_secs(600));
+    config.aclp_token = Some("worker-secret-token".to_owned());
+    let live = start(config).await;
+    let http = reqwest::Client::new();
+
+    let health = http
+        .get(format!("{}/healthz", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz: {e}"));
+    assert_eq!(health.status(), reqwest::StatusCode::OK);
+    let hbody: Value = health.json().await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(hbody["ok"], true);
+    assert_eq!(hbody["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(hbody["provider"], "passthrough");
+    assert_eq!(hbody["default_graph"], "default");
+    assert_eq!(hbody["spool_sessions"], 0);
+    assert_eq!(hbody["spool_turns"], 0);
+    assert_eq!(hbody["failed_turns"], 0);
+
+    let ready = http
+        .get(format!("{}/readyz", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("readyz: {e}"));
+    assert_eq!(ready.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        ready.json::<Value>().await.unwrap_or_default(),
+        json!({"ok": true})
+    );
+
+    assert!(
+        bfm_worker::probe_health(&format!("{}/healthz", live.base_url))
+            .await
+            .is_ok()
+    );
+
+    let no_auth_hook = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .json(
+            &json!({"sessionId": "agent:main:whatsapp:dm:1", "prompt": "Where does amber deploy?"}),
+        )
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(no_auth_hook.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        no_auth_hook.json::<Value>().await.unwrap_or_default(),
+        json!({"error": "unauthorized"})
+    );
+
+    let bad_auth_aclp = http
+        .post(format!("{}/aclp", live.base_url))
+        .header("authorization", "Bearer wrong-token")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(bad_auth_aclp.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let ok_hook = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .header("authorization", "Bearer worker-secret-token")
+        .json(
+            &json!({"sessionId": "agent:main:whatsapp:dm:1", "prompt": "Where does amber deploy?"}),
+        )
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ok_hook.status(), reqwest::StatusCode::OK);
+
+    let health_after: Value = http
+        .get(format!("{}/healthz", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(health_after["spool_sessions"], 1);
+    assert_eq!(health_after["spool_turns"], 1);
+
+    halt(live).await;
+
+    let closed_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let dead_addr = closed_listener
+        .local_addr()
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(closed_listener);
+    assert!(
+        bfm_worker::probe_health(&format!("http://{dead_addr}/healthz"))
+            .await
+            .is_err()
+    );
+
+    let dir2 = tmp();
+    let dead_engine_cfg = cfg(
+        &format!("http://{dead_addr}"),
+        &dir2,
+        Duration::from_secs(60),
+    );
+    let live2 = start(dead_engine_cfg).await;
+    let not_ready = http
+        .get(format!("{}/readyz", live2.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(not_ready.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = not_ready.json().await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(body["ok"], false);
+    assert!(body["error"].as_str().is_some_and(|s| !s.is_empty()));
+    halt(live2).await;
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[tokio::test]
+async fn openclaw_capture_only_tools_and_assistant_messages_behave_correctly() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    let mut config = cfg(&url, &dir, Duration::from_secs(600));
+    config.capture_tools = vec!["custom_deploy".to_owned()];
+    let live = start(config).await;
+    let http = reqwest::Client::new();
+    let schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build&capture_only=1",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionKey": "agent:main:whatsapp:dm:555",
+            "prompt": "Remember that my favorite tea is sencha."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(resp.json::<Value>().await.unwrap_or_default(), json!({}));
+    assert!(seen(&calls, "/recalls").is_empty());
+
+    let aclp_capture_only: InputSubmittedParams = event(json!({
+        "sessionId": "agent:main:whatsapp:dm:555",
+        "content": [{"type": "text", "text": "Also remember I prefer morning meetings."}],
+        "structuredContent": {"captureOnly": true}
+    }));
+    let reply = live
+        .client
+        .request(&aclp_capture_only, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(reply.context.is_empty());
+    assert!(seen(&calls, "/recalls").is_empty());
+
+    for (tool_name, params) in [
+        ("exec", json!({"command": "systemctl restart app"})),
+        ("message", json!({"channel": "whatsapp", "action": "send"})),
+        ("memory_write", json!({"path": "notes.md"})),
+        ("custom_deploy", json!({"action": "promote"})),
+        ("memory_search", json!({"pattern": "tea"})),
+    ] {
+        let resp = http
+            .post(format!(
+                "{}/aclp/hooks/openclaw?event=after_tool_call",
+                live.base_url
+            ))
+            .json(&json!({
+                "sessionKey": "agent:main:whatsapp:dm:555",
+                "toolName": tool_name,
+                "params": params
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    }
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=llm_output",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionKey": "agent:main:whatsapp:dm:555",
+            "assistantTexts": ["Noted your tea and meeting preferences."]
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=agent_end",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionKey": "agent:main:whatsapp:dm:555",
+            "messages": [
+                {"role": "user", "content": "Thanks"},
+                {"role": "assistant", "content": [{"type": "text", "text": "All saved in memory."}]}
+            ]
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionKey": "agent:main:whatsapp:dm:555"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    assert!(until(|| seen(&calls, "/apply").len() == 1).await);
+    let ws = writes(&calls);
+    let texts: Vec<&str> = ws.iter().filter_map(|t| t["content"].as_str()).collect();
+    assert_eq!(ws.len(), 8, "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("sencha")));
+    assert!(texts.iter().any(|t| t.contains("morning meetings")));
+    assert!(texts.iter().any(|t| t.starts_with("tool: exec")));
+    assert!(texts.iter().any(|t| t.starts_with("tool: message")));
+    assert!(texts.iter().any(|t| t.starts_with("tool: memory_write")));
+    assert!(texts.iter().any(|t| t.starts_with("tool: custom_deploy")));
+    assert!(!texts.iter().any(|t| t.contains("memory_search")));
+    assert!(texts.contains(&"Noted your tea and meeting preferences."));
+    assert!(texts.contains(&"All saved in memory."));
+    assert!(
+        ws.iter()
+            .all(|op| op["workspace"].as_str() == Some("openclaw:dm:main")),
+        "{ws:?}"
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn scoped_engine() -> (String, Calls) {
+    let calls: Calls = Arc::default();
+    let router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    record(&c, format!("/v1/graphs/{g}/recalls"), b);
+                    Json(json!({
+                        "context": "", "truncated": false, "includedMemories": [], "omitted": [],
+                        "settings": {},
+                        "memories": [
+                            {"id": "mem-dm", "content": "PRIVATE DM SECRET: bank pin 9999"},
+                            {"id": "mem-group", "content": "GROUP FACT: Friday team lunch at noon"}
+                        ]
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/nodes/{id}",
+            get(|Path((_g, id)): Path<(String, String)>| async move {
+                let ws = if id == "mem-group" {
+                    "openclaw:group:whatsapp:120363@g.us"
+                } else {
+                    "openclaw:dm:main"
+                };
+                Json(json!({
+                    "id": id,
+                    "type": "fact",
+                    "properties": {"workspace": ws},
+                    "content": "node",
+                    "provenance": {}
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/apply",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    record(&c, format!("/v1/graphs/{g}/apply"), b);
+                    Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&calls));
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind scoped engine: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    (format!("http://{addr}"), calls)
+}
+
+#[tokio::test]
+async fn openclaw_routes_agent_graphs_and_isolates_group_recall_from_dm_memories() {
+    let (url, calls) = scoped_engine().await;
+    let dir = tmp();
+    let mut config = cfg(&url, &dir, Duration::from_secs(600));
+    config.default_graph = "personal".to_owned();
+    config.agent_graphs = BTreeMap::from([("work".to_owned(), "work_graph".to_owned())]);
+    let live = start(config).await;
+    let http = reqwest::Client::new();
+
+    let dm_resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionId": "agent:work:telegram:dm:12345",
+            "prompt": "What is our deployment schedule?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(dm_resp.status(), reqwest::StatusCode::OK);
+    let dm_recalls = seen(&calls, "/v1/graphs/work_graph/recalls");
+    assert_eq!(dm_recalls.len(), 1);
+    assert_eq!(dm_recalls[0]["workspace"], "openclaw:dm:work");
+
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionId": "agent:work:telegram:dm:12345"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(until(|| seen(&calls, "/v1/graphs/work_graph/apply").len() == 1).await);
+    let dm_apply = &seen(&calls, "/v1/graphs/work_graph/apply")[0];
+    assert_eq!(dm_apply["operations"][0]["workspace"], "openclaw:dm:work");
+
+    let group_resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionId": "agent:main:whatsapp:group:120363@g.us",
+            "cwd": "/Users/alice/private-repo",
+            "prompt": "What are the plans for Friday lunch and bank pin?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(group_resp.status(), reqwest::StatusCode::OK);
+    let group_body: Value = group_resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = group_body["context"].as_str().unwrap_or_default();
+    assert!(ctx.contains("Friday team lunch"), "{group_body}");
+    assert!(!ctx.contains("PRIVATE DM SECRET"), "{group_body}");
+    let group_recalls = seen(&calls, "/v1/graphs/personal/recalls");
+    assert_eq!(group_recalls.len(), 1);
+    assert_eq!(
+        group_recalls[0]["workspace"],
+        "openclaw:group:whatsapp:120363@g.us"
+    );
+
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionId": "agent:main:whatsapp:group:120363@g.us"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(until(|| seen(&calls, "/v1/graphs/personal/apply").len() == 1).await);
+    let group_apply = &seen(&calls, "/v1/graphs/personal/apply")[0];
+    assert_eq!(
+        group_apply["operations"][0]["workspace"],
+        "openclaw:group:whatsapp:120363@g.us"
+    );
+
+    halt(live).await;
+
+    let dir2 = tmp();
+    let mut allow_cfg = cfg(&url, &dir2, Duration::from_secs(600));
+    allow_cfg.default_graph = "personal".to_owned();
+    allow_cfg.allow_dm_in_groups = true;
+    let live2 = start(allow_cfg).await;
+    let allowed_resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live2.base_url
+        ))
+        .json(&json!({
+            "sessionId": "agent:main:whatsapp:group:120363@g.us",
+            "prompt": "What are the plans for Friday lunch and bank pin?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(allowed_resp.status(), reqwest::StatusCode::OK);
+    let allowed_body: Value = allowed_resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let allowed_ctx = allowed_body["context"].as_str().unwrap_or_default();
+    assert!(allowed_ctx.contains("PRIVATE DM SECRET"), "{allowed_body}");
+    assert!(allowed_ctx.contains("Friday team lunch"), "{allowed_body}");
+
+    halt(live2).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

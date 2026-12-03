@@ -4,17 +4,21 @@ use serde_json::{Map, Value};
 pub struct SecretEnv {
     pub key: &'static str,
     pub name: &'static str,
+    pub legacy: &'static str,
 }
 
 pub const SECRET_ENV: [SecretEnv; 1] = [SecretEnv {
     key: "database_url",
-    name: "BFM_DATABASE_URL",
+    name: "SUPERALIGNED_DATABASE_URL",
+    legacy: "BFM_DATABASE_URL",
 }];
 
 #[must_use]
 pub fn secret_env_value(env: &Env, key: &str) -> Option<String> {
     let entry = SECRET_ENV.iter().find(|entry| entry.key == key)?;
     env_value(env, entry.name)
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env_value(env, entry.legacy).filter(|v| !v.trim().is_empty()))
 }
 
 #[must_use]

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
-use super::session::Workspace;
-use super::{Hooks, reply_text};
+use super::session::{SessionScope, Workspace};
+use super::{Hooks, is_capture_only_value, reply_text};
 
 pub const MAX_HOOK_BODY_BYTES: usize = 1024 * 1024;
 
@@ -51,6 +51,125 @@ fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
 
 fn error_response(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
     json_response(status, &json!({ "error": msg }))
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let lhs = a.get(i).copied().unwrap_or(0);
+        let rhs = b.get(i).copied().unwrap_or(0);
+        diff |= usize::from(lhs ^ rhs);
+    }
+    diff == 0
+}
+
+fn bearer_matches(auth_header: Option<&str>, expected: Option<&str>) -> bool {
+    let Some(token) = expected else {
+        return true;
+    };
+    let Some(raw) = auth_header else {
+        return false;
+    };
+    let mut parts = raw.splitn(2, char::is_whitespace);
+    let Some(scheme) = parts.next() else {
+        return false;
+    };
+    let Some(presented) = parts.next().map(str::trim) else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("bearer")
+        && constant_time_eq(presented.as_bytes(), token.as_bytes())
+}
+
+fn is_authorized(req: &Request<Incoming>, expected: Option<&str>) -> bool {
+    let raw = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    bearer_matches(raw, expected)
+}
+
+fn method_not_allowed(allow_val: &str) -> Response<Full<Bytes>> {
+    let mut resp = error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+    if let Ok(allow) = header::HeaderValue::from_str(allow_val) {
+        resp.headers_mut().insert(header::ALLOW, allow);
+    }
+    resp
+}
+
+fn is_capture_only_request(query: Option<&str>, payload: &Value) -> bool {
+    if is_capture_only_value(payload) {
+        return true;
+    }
+    if let Some(q) = query
+        && let Ok(parsed) = url::Url::parse(&format!("http://localhost/?{q}"))
+        && let Some((_, val)) = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "capture_only" || k == "captureOnly")
+    {
+        let trimmed = val.trim();
+        return trimmed.is_empty()
+            || trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes");
+    }
+    false
+}
+
+const SESSION_ID_KEYS: &[&str] = &[
+    "sessionId",
+    "session_id",
+    "sessionKey",
+    "session_key",
+    "conversationId",
+    "conversation_id",
+    "trajectory_id",
+    "sessionID",
+    "threadId",
+    "thread_id",
+    "task_id",
+];
+
+const ASSISTANT_FALLBACK_EVENTS: &[&str] = &[
+    "llm_output",
+    "agent_end",
+    "message_end",
+    "afterAgentResponse",
+    "post_llm_call",
+    "AfterAgent",
+    "post_cascade_response",
+    "agentStop",
+    "AgentStop",
+    "agent.end",
+    "run.after",
+    "AfterAgentEnd",
+    "TurnEnd",
+    "Stop",
+    "stop",
+];
+
+fn session_id_from_object(obj: &serde_json::Map<String, Value>) -> Option<String> {
+    for key in SESSION_ID_KEYS {
+        if let Some(val) = obj
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(val.to_owned());
+        }
+    }
+    None
+}
+
+fn session_id_from_payload(payload: &Value) -> Option<String> {
+    let obj = payload.as_object()?;
+    session_id_from_object(obj).or_else(|| {
+        obj.get("ctx")
+            .and_then(Value::as_object)
+            .and_then(session_id_from_object)
+    })
 }
 
 #[must_use]
@@ -99,6 +218,34 @@ fn select_adapter_and_payload(
     event: &str,
     payload: &Value,
 ) -> (&'static dyn Adapter, Value) {
+    if harness_id == HarnessId::Openclaw {
+        let mut normalized = payload.clone();
+        if let Some(obj) = normalized.as_object_mut() {
+            if !obj.contains_key("sessionId")
+                && let Some(sid) = obj
+                    .get("sessionKey")
+                    .or_else(|| obj.get("session_key"))
+                    .or_else(|| obj.get("session_id"))
+                    .cloned()
+            {
+                obj.insert("sessionId".to_owned(), sid);
+            }
+            if !obj.contains_key("toolName")
+                && let Some(name) = obj.get("tool_name").or_else(|| obj.get("tool")).cloned()
+            {
+                obj.insert("toolName".to_owned(), name);
+            }
+            if !obj.contains_key("params")
+                && let Some(args) = obj
+                    .get("tool_input")
+                    .or_else(|| obj.get("arguments"))
+                    .cloned()
+            {
+                obj.insert("params".to_owned(), args);
+            }
+        }
+        return (adapter_for(harness_id), normalized);
+    }
     if harness_id != HarnessId::CopilotCli {
         return (adapter_for(harness_id), payload.clone());
     }
@@ -148,16 +295,128 @@ fn select_adapter_and_payload(
     (adapter_for(HarnessId::CopilotCli), normalized)
 }
 
+fn text_from_message_content(content: &Value) -> Option<String> {
+    match content {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Value::Array(items) => {
+            let mut parts = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(s) => {
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            parts.push(trimmed.to_owned());
+                        }
+                    }
+                    Value::Object(map) => {
+                        let block_type = map.get("type").and_then(Value::as_str);
+                        if matches!(block_type, None | Some("text" | "output_text"))
+                            && let Some(text) = map
+                                .get("text")
+                                .or_else(|| map.get("content"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        {
+                            parts.push(text.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+fn text_from_output_value(value: &Value) -> Option<String> {
+    if let Some(text) = text_from_message_content(value) {
+        return Some(text);
+    }
+    let map = value.as_object()?;
+    if let Some(text) = map
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(text.to_owned());
+    }
+    map.get("content").and_then(text_from_message_content)
+}
+
+fn assistant_text_from_message(value: &Value) -> Option<String> {
+    if let Some(s) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(s.to_owned());
+    }
+    let m = value.as_object()?;
+    if m.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    if let Some(text) = m.get("content").and_then(text_from_message_content) {
+        return Some(text);
+    }
+    m.get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 fn assistant_text_from_payload(payload: &Value) -> Option<String> {
     let obj = payload.as_object()?;
-    for key in ["last_assistant_message", "assistant_message", "response"] {
-        if let Some(val) = obj
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(val.to_owned());
+    for key in [
+        "last_assistant_message",
+        "prompt_response",
+        "assistant_message",
+        "assistantMessage",
+        "assistant_response",
+        "final_response",
+        "response",
+        "text",
+    ] {
+        if let Some(val) = obj.get(key).and_then(text_from_output_value) {
+            return Some(val);
+        }
+    }
+    for key in ["assistantTexts", "assistant_texts"] {
+        if let Some(arr) = obj.get(key).and_then(Value::as_array) {
+            let parts: Vec<&str> = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !parts.is_empty() {
+                return Some(parts.join("\n"));
+            }
+        }
+    }
+    if let Some(text) = obj
+        .get("tool_info")
+        .and_then(Value::as_object)
+        .and_then(|ti| ti.get("response"))
+        .and_then(text_from_output_value)
+    {
+        return Some(text);
+    }
+    if let Some(text) = obj.get("output").and_then(text_from_output_value) {
+        return Some(text);
+    }
+    if let Some(text) = obj.get("message").and_then(assistant_text_from_message) {
+        return Some(text);
+    }
+    if let Some(messages) = obj.get("messages").and_then(Value::as_array) {
+        for msg in messages.iter().rev() {
+            if msg.is_object()
+                && let Some(text) = assistant_text_from_message(msg)
+            {
+                return Some(text);
+            }
         }
     }
     None
@@ -229,19 +488,26 @@ async fn handle_native_hook(
     };
 
     let workspace = Workspace::from_hook_payload(&payload);
+    let fallback_sid = session_id_from_payload(&payload);
+    let scope = SessionScope::from_value(&payload, fallback_sid.as_deref());
+    let capture_only = is_capture_only_request(query.as_deref(), &payload);
     let (adapter, effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
     let messages = adapter.map_event(&event, &effective_payload, None);
 
     let mut outcome = Outcome::default();
     let mut captured_model_output = false;
+    let mut run_finished_session: Option<String> = None;
 
     for msg in &messages {
         match &msg.event {
             AclpEvent::SessionStarted(params) => {
-                hooks.on_session_started(params, workspace.clone());
+                hooks.on_session_started(params, workspace.clone(), scope.clone());
             }
             AclpEvent::InputSubmitted(params) => {
-                match hooks.on_input_submitted(params, workspace.clone()).await {
+                match hooks
+                    .on_input_submitted(params, workspace.clone(), scope.clone(), capture_only)
+                    .await
+                {
                     Ok(reply) => {
                         outcome
                             .context
@@ -253,25 +519,22 @@ async fn handle_native_hook(
                 }
             }
             AclpEvent::ToolFinished(params) => {
-                hooks.on_tool_finished(params, workspace.clone());
+                hooks.on_tool_finished(params, workspace.clone(), scope.clone());
             }
             AclpEvent::ModelFinished(params) => {
                 if reply_text(params).is_some() {
                     captured_model_output = true;
                 }
-                hooks.on_model_finished(params, workspace.clone());
+                hooks.on_model_finished(params, workspace.clone(), scope.clone());
             }
             AclpEvent::ContextCompactionRequested(params) => {
-                hooks.on_compaction_requested(params, workspace.clone());
+                hooks.on_compaction_requested(params, workspace.clone(), scope.clone());
             }
             AclpEvent::SessionEnded(params) => {
                 hooks.on_session_ended(params);
             }
             AclpEvent::RunFinished(params) => {
-                if !captured_model_output && let Some(text) = assistant_text_from_payload(&payload)
-                {
-                    hooks.capture_assistant(&params.session_id, text, workspace.clone());
-                }
+                run_finished_session = Some(params.session_id.clone());
             }
             AclpEvent::ToolRequested(_)
             | AclpEvent::AgentStarted(_)
@@ -279,8 +542,56 @@ async fn handle_native_hook(
         }
     }
 
+    if !captured_model_output && let Some(text) = assistant_text_from_payload(&payload) {
+        let fallback_session = run_finished_session.or_else(|| {
+            ASSISTANT_FALLBACK_EVENTS
+                .contains(&event.as_str())
+                .then(|| session_id_from_payload(&effective_payload))
+                .flatten()
+        });
+        if let Some(sid) = fallback_session {
+            hooks.capture_assistant(&sid, text, workspace, scope);
+        }
+    }
+
     let rendered = adapter.render(&event, &outcome, Some(&effective_payload));
     json_response(StatusCode::OK, &render_json_body(rendered))
+}
+
+fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
+    let stats = hooks.buf.stats();
+    json_response(
+        StatusCode::OK,
+        &json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "provider": hooks.meta.provider,
+            "model": hooks.meta.model,
+            "default_graph": hooks.meta.default_graph,
+            "spool_sessions": stats.spool_sessions,
+            "spool_turns": stats.spool_turns,
+            "failed_turns": stats.failed_turns,
+        }),
+    )
+}
+
+async fn handle_readyz(hooks: &Hooks) -> Response<Full<Bytes>> {
+    match hooks
+        .client
+        .with_timeout(Duration::from_secs(5))
+        .health()
+        .await
+    {
+        Ok(h) if h.ok => json_response(StatusCode::OK, &json!({ "ok": true })),
+        Ok(_) => json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({ "ok": false, "error": "engine reported not ok" }),
+        ),
+        Err(e) => json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({ "ok": false, "error": e.to_string() }),
+        ),
+    }
 }
 
 async fn forward_to_aclp(
@@ -359,7 +670,25 @@ async fn route(
     hooks: Arc<Hooks>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = req.uri().path().to_owned();
-    if path == "/aclp" || path == "/.well-known/aclp" {
+    if path == "/healthz" {
+        if req.method() != Method::GET {
+            return Ok(method_not_allowed("GET"));
+        }
+        return Ok(handle_healthz(&hooks));
+    }
+    if path == "/readyz" {
+        if req.method() != Method::GET {
+            return Ok(method_not_allowed("GET"));
+        }
+        return Ok(handle_readyz(&hooks).await);
+    }
+    if path == "/.well-known/aclp" {
+        return Ok(forward_to_aclp(req, internal_addr).await);
+    }
+    if path == "/aclp" {
+        if !is_authorized(&req, hooks.meta.aclp_token.as_deref()) {
+            return Ok(error_response(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
         return Ok(forward_to_aclp(req, internal_addr).await);
     }
     if let Some(rest) = path.strip_prefix("/aclp/hooks/") {
@@ -367,12 +696,11 @@ async fn route(
         if harness.is_empty() || harness.contains('/') {
             return Ok(error_response(StatusCode::NOT_FOUND, "not found"));
         }
+        if !is_authorized(&req, hooks.meta.aclp_token.as_deref()) {
+            return Ok(error_response(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
         if req.method() != Method::POST {
-            let mut resp = error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
-            if let Ok(allow) = header::HeaderValue::from_str("POST") {
-                resp.headers_mut().insert(header::ALLOW, allow);
-            }
-            return Ok(resp);
+            return Ok(method_not_allowed("POST"));
         }
         return Ok(handle_native_hook(harness, req, &hooks).await);
     }
@@ -455,5 +783,128 @@ mod tests {
             Some("userPromptTransformed")
         );
         assert_eq!(extract_event_name(None, &json!({})), None);
+    }
+
+    #[test]
+    fn extracts_assistant_text_from_openclaw_agent_end_and_llm_output_shapes() {
+        assert_eq!(
+            assistant_text_from_payload(&json!({"assistantMessage": "Done."})).as_deref(),
+            Some("Done.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"text": "Plain reply."})).as_deref(),
+            Some("Plain reply.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(
+                &json!({"assistantTexts": ["", "Part one.", " Part two. "]})
+            )
+            .as_deref(),
+            Some("Part one.\nPart two.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({
+                "messages": [
+                    {"role": "user", "content": "Hi"},
+                    {"role": "assistant", "content": "Earlier reply"},
+                    {"role": "assistant", "content": [
+                        {"type": "text", "text": "Final answer"},
+                        {"type": "tool_use", "name": "exec"}
+                    ]},
+                    {"role": "assistant", "content": [{"type": "tool_use", "name": "message"}]}
+                ]
+            }))
+            .as_deref(),
+            Some("Final answer")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"prompt_response": "Gemini answer."})).as_deref(),
+            Some("Gemini answer.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"assistant_response": "Hermes answer."}))
+                .as_deref(),
+            Some("Hermes answer.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"final_response": "Copilot answer."})).as_deref(),
+            Some("Copilot answer.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"tool_info": {"response": "Windsurf answer."}}))
+                .as_deref(),
+            Some("Windsurf answer.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"output": {"text": "Structured output."}}))
+                .as_deref(),
+            Some("Structured output.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"output": "Plain output."})).as_deref(),
+            Some("Plain output.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(
+                &json!({"message": {"role": "assistant", "content": [{"type": "output_text", "text": "Pi reply."}]}})
+            )
+            .as_deref(),
+            Some("Pi reply.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(
+                &json!({"message": {"role": "user", "content": "Ignored"}})
+            ),
+            None
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"message": "Direct assistant message."}))
+                .as_deref(),
+            Some("Direct assistant message.")
+        );
+        for (key, val) in [
+            ("conversationId", "c1"),
+            ("trajectory_id", "t1"),
+            ("sessionID", "oc1"),
+            ("thread_id", "th1"),
+            ("task_id", "tk1"),
+        ] {
+            assert_eq!(
+                session_id_from_payload(&json!({key: val})).as_deref(),
+                Some(val),
+                "{key}"
+            );
+        }
+        assert_eq!(assistant_text_from_payload(&json!({})), None);
+    }
+
+    #[test]
+    fn detects_capture_only_from_query_or_body_and_verifies_bearer_auth() {
+        assert!(is_capture_only_request(
+            Some("event=before_prompt_build&capture_only=1"),
+            &json!({})
+        ));
+        assert!(is_capture_only_request(
+            Some("captureOnly=true"),
+            &json!({})
+        ));
+        assert!(is_capture_only_request(None, &json!({"captureOnly": true})));
+        assert!(is_capture_only_request(
+            None,
+            &json!({"capture_only": true})
+        ));
+        assert!(!is_capture_only_request(
+            Some("event=before_prompt_build"),
+            &json!({})
+        ));
+        assert!(!is_capture_only_request(Some("capture_only=0"), &json!({})));
+
+        assert!(bearer_matches(None, None));
+        assert!(bearer_matches(Some("Bearer secret-1"), Some("secret-1")));
+        assert!(bearer_matches(Some("bearer secret-1"), Some("secret-1")));
+        assert!(!bearer_matches(None, Some("secret-1")));
+        assert!(!bearer_matches(Some("Bearer wrong"), Some("secret-1")));
+        assert!(!bearer_matches(Some("Basic secret-1"), Some("secret-1")));
+        assert_eq!(resolve_harness("openclaw"), Some(HarnessId::Openclaw));
     }
 }

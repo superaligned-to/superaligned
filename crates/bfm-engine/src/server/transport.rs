@@ -34,6 +34,14 @@ pub fn guard_policy_for(config: &Config) -> GuardPolicy {
     if let Some(host) = public.as_ref().and_then(url::Url::host_str) {
         hosts.insert(bare_hostname(host));
     }
+    if let Some(allowed) = config.allowed_hosts.as_deref() {
+        for raw in allowed.split(',') {
+            let trimmed = raw.trim();
+            if let Some(host) = hostname_of(Some(trimmed)) {
+                hosts.insert(bare_hostname(&host));
+            }
+        }
+    }
     GuardPolicy { hosts }
 }
 
@@ -269,6 +277,20 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let policy = guard_policy_for(&cfg);
         assert!(host_refusal(Some("bfm.test:8443"), &policy).is_none());
+        assert!(host_refusal(Some("evil.test"), &policy).is_some());
+    }
+
+    #[test]
+    fn allowed_hosts_admits_internal_service_hosts() {
+        let raw = crate::core::toml_json::parse(
+            "listen_address = \"0.0.0.0\"\nauth_mode = \"tokens\"\nallowed_hosts = \"bfm, superaligned.internal:8787\"\n",
+        )
+        .unwrap_or(serde_json::Value::Null);
+        let cfg = crate::service::config::parse_config(&raw, &crate::core::compat::Env::new())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let policy = guard_policy_for(&cfg);
+        assert!(host_refusal(Some("bfm:8787"), &policy).is_none());
+        assert!(host_refusal(Some("superaligned.internal:8787"), &policy).is_none());
         assert!(host_refusal(Some("evil.test"), &policy).is_some());
     }
 

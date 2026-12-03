@@ -11,7 +11,9 @@ use axum::routing::post;
 use axum::{Json, Router};
 use bfm_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
 use bfm_worker::check::{describe, probe};
-use bfm_worker::config::{DEFAULT_GRAPH, HarnessKind, InferenceProvider, WorkerConfig};
+use bfm_worker::config::{
+    DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind, InferenceProvider, WorkerConfig,
+};
 use bfm_worker::mcp::TOOLS;
 use bfm_worker::{Worker, flush};
 use serde_json::{Value, json};
@@ -122,11 +124,16 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         provider,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
         graph_instructions: BTreeMap::from([(
             DEFAULT_GRAPH.to_owned(),
             "Track deploy targets.".to_owned(),
         )]),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
         aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
         state_dir: dir,
         idle_flush: Duration::from_millis(1),
     }
@@ -155,6 +162,8 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         at: "2026-11-30T10:00:00Z".to_owned(),
         workspace: Some("atlas".to_owned()),
         workspace_path: None,
+        agent_id: None,
+        is_group: false,
     }
 }
 
@@ -341,6 +350,8 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             at: "2026-11-30T10:00:00Z".to_owned(),
             workspace: Some("billing".to_owned()),
             workspace_path: Some("/Users/alice/work/billing".to_owned()),
+            agent_id: None,
+            is_group: false,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -353,6 +364,8 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             at: "2026-11-30T10:00:01Z".to_owned(),
             workspace: Some("acme".to_owned()),
             workspace_path: None,
+            agent_id: None,
+            is_group: false,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

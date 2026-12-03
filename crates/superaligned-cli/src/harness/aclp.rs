@@ -1,15 +1,16 @@
 use std::path::{Path, PathBuf};
 
 use aclp_hooks::{
-    ALL_HARNESSES, ChangeAction, HarnessId, HarnessScope, HookEnv, HookRuntime, Plan, PlanOptions,
-    Scope, ServerAuth, ServerEntry, Support, adapter_for, add_server, describe, find_server,
-    install, load_registry, plan, remove_server, status, uninstall, validate_endpoint,
-    validate_name,
+    ALL_HARNESSES, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime, Plan,
+    PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for, add_server,
+    delete_file_credential, describe, find_server, install, load_registry, plan, remove_server,
+    save_file_credential, status, uninstall, validate_endpoint, validate_name,
 };
-use bfm_engine::core::compat::state_dir;
+use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
 
 use super::plan::{HARNESS_IDS, is_harness_id};
+use super::settings::read_worker_token;
 use crate::commands::hook::hook_env_from_sys;
 use crate::install_paths::aclp_hook_binary_path;
 use crate::sys::Sys;
@@ -64,6 +65,21 @@ pub fn read_worker_aclp_port(home: &str) -> u16 {
         .and_then(|p| u16::try_from(p).ok())
         .filter(|&p| p > 0)
         .unwrap_or(DEFAULT_ACLP_PORT)
+}
+
+#[must_use]
+pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
+    if let Some(tok) = read_worker_token(env) {
+        return Some(tok);
+    }
+    let path = worker_config_path(home);
+    let raw = std::fs::read_to_string(path).ok()?;
+    let doc = bfm_engine::core::toml_json::parse(&raw).ok()?;
+    doc.get("aclp_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 pub fn resolve_aclp_url(explicit: Option<&str>, home: &str) -> Result<String, String> {
@@ -123,7 +139,8 @@ pub fn apply_connect(
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let (env, p) = plan_for_sys(harness, sys);
     let changes = install(&p).map_err(|e| e.to_string())?;
-    register_worker_server(&env, server_name, aclp_url, harness)?;
+    let aclp_token = read_worker_aclp_token(&sys.home, &sys.env);
+    register_worker_server_with_token(&env, server_name, aclp_url, harness, aclp_token.as_deref())?;
     let mut lines: Vec<String> = changes
         .into_iter()
         .map(|c| {
@@ -157,6 +174,21 @@ pub fn register_worker_server(
     aclp_url: &str,
     harness: HarnessId,
 ) -> Result<(), String> {
+    register_worker_server_with_token(env, server_name, aclp_url, harness, None)
+}
+
+pub fn register_worker_server_with_token(
+    env: &HookEnv,
+    server_name: &str,
+    aclp_url: &str,
+    harness: HarnessId,
+    aclp_token: Option<&str>,
+) -> Result<(), String> {
+    let token = aclp_token.map(str::trim).filter(|t| !t.is_empty());
+    if let Some(tok) = token {
+        save_file_credential(env, server_name, &Credential::token(tok))
+            .map_err(|e| e.to_string())?;
+    }
     let existing = find_server(env, server_name).map_err(|e| e.to_string())?;
     let entry = match existing {
         Some(mut cur) => {
@@ -168,6 +200,9 @@ pub fn register_worker_server(
             }
             push_unique(&mut cur.events, &WORKER_ACLP_EVENTS);
             push_unique(&mut cur.requests, &WORKER_ACLP_REQUESTS);
+            if token.is_some() {
+                cur.auth = ServerAuth::Token;
+            }
             cur
         }
         None => ServerEntry {
@@ -179,7 +214,11 @@ pub fn register_worker_server(
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-            auth: ServerAuth::None,
+            auth: if token.is_some() {
+                ServerAuth::Token
+            } else {
+                ServerAuth::None
+            },
             on_error: None,
         },
     };
@@ -284,6 +323,7 @@ pub fn prune_harness_from_registry(
     }
     if list.is_empty() {
         remove_server(env, server_name).map_err(|e| e.to_string())?;
+        let _ = delete_file_credential(env, server_name);
     } else {
         add_server(env, entry).map_err(|e| e.to_string())?;
     }
@@ -301,5 +341,158 @@ pub fn kind_of(id: &str) -> &'static str {
     match HarnessId::parse(id).map(|h| adapter_for(h).support()) {
         Some(Support::Lifecycle | Support::Observe) => "hook",
         _ => "mcp",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aclp_hooks::read_file_credential;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    use super::*;
+    use crate::args::strs;
+    use crate::commands::hook::run_hook_with_stdin;
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-aclp-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            home: h.clone(),
+            cwd: h,
+            env: Env::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_syncs_aclp_token_from_worker_toml_and_hook_sends_bearer_auth() {
+        let sys = temp_sys("token-sync");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        let secret = "aclp_secret_worker_token_42";
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            format!("server_url = \"http://127.0.0.1:8787\"\naclp_token = \"{secret}\"\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let expected_auth = format!("authorization: bearer {secret}");
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let expected = expected_auth.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16_384];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(&buf[..n]);
+                    let (headers, body_in) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+                    let authed = headers.to_ascii_lowercase().contains(&expected);
+                    let response = if !authed {
+                        "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned()
+                    } else {
+                        let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+                        match rpc.get("id").cloned() {
+                            Some(req_id) => {
+                                let body = json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_id,
+                                    "result": {"context": [{"content": "Authorized recall context."}]},
+                                })
+                                .to_string();
+                                format!(
+                                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                    body.len()
+                                )
+                            }
+                            None => "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                                .to_owned(),
+                        }
+                    };
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let aclp_url = format!("http://{addr}/aclp");
+        let (lines, _) = apply_connect(HarnessId::ClaudeCode, "bfm", &aclp_url, &sys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!lines.join("\n").contains(secret));
+
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm server"));
+        assert_eq!(srv.auth, ServerAuth::Token);
+        let cred = read_file_credential(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm credential"));
+        assert_eq!(cred.access_token, secret);
+
+        let res = run_hook_with_stdin(
+            &strs(&["claude-code", "UserPromptSubmit"]),
+            r#"{"session_id":"s-auth","prompt":"remember me"}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(
+            res.out.join("\n").contains("Authorized recall context."),
+            "{:?}",
+            res.out
+        );
+
+        let _ = apply_disconnect(HarnessId::ClaudeCode, "bfm", &sys);
+        assert_eq!(
+            read_file_credential(&env, "bfm").unwrap_or_else(|e| panic!("{e}")),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn env_worker_and_aclp_tokens_override_worker_toml() {
+        let mut sys = temp_sys("token-env");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(sa_dir.join("worker.toml"), "aclp_token = \"file-tok\"\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            read_worker_aclp_token(&sys.home, &sys.env).as_deref(),
+            Some("file-tok")
+        );
+
+        sys.env.insert(
+            "SUPERALIGNED_ACLP_TOKEN".to_owned(),
+            "env-aclp-tok".to_owned(),
+        );
+        assert_eq!(
+            read_worker_aclp_token(&sys.home, &sys.env).as_deref(),
+            Some("env-aclp-tok")
+        );
+
+        sys.env.insert(
+            "SUPERALIGNED_WORKER_TOKEN".to_owned(),
+            "env-worker-tok".to_owned(),
+        );
+        assert_eq!(
+            read_worker_aclp_token(&sys.home, &sys.env).as_deref(),
+            Some("env-worker-tok")
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

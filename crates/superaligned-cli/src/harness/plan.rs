@@ -404,6 +404,9 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
             "headers"
         };
         entries.push((header_key, headers));
+        if harness == "opencode" {
+            entries.push(("oauth", Value::Bool(false)));
+        }
     }
     obj(entries)
 }
@@ -856,6 +859,28 @@ mod tests {
         assert_eq!(
             pico["tools"]["mcp"]["servers"]["superaligned"]["url"],
             "http://127.0.0.1:8787/mcp"
+        );
+    }
+
+    #[test]
+    fn opencode_with_bearer_token_disables_oauth() {
+        let plan = plan_of_with_token("opencode", Some("tok_oc"));
+        let doc: Value =
+            serde_json::from_str(&plan.targets[0].contents).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            doc,
+            serde_json::json!({
+                "mcp": {
+                    "servers": {
+                        "superaligned": {
+                            "type": "remote",
+                            "url": "http://127.0.0.1:8787/mcp",
+                            "headers": {"Authorization": "Bearer tok_oc"},
+                            "oauth": false
+                        }
+                    }
+                }
+            })
         );
     }
 }

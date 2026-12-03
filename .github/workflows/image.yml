@@ -4,12 +4,15 @@ on:
   pull_request:
     paths:
       - Dockerfile
+      - Dockerfile.worker
       - .dockerignore
       - compose.yml
       - scripts/image-smoke.sh
       - scripts/release-prepare.mjs
       - crates/**
       - libs/**
+      - sdks/rust/**
+      - workers/bfm-worker/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/image.yml
@@ -21,6 +24,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/superaligned-to/superaligned
+  WORKER_IMAGE: ghcr.io/superaligned-to/superaligned-worker
 
 jobs:
   smoke:
@@ -30,7 +34,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Build the image and run the compose smoke test
+      - name: Build the images and run the compose smoke test
         run: bash scripts/image-smoke.sh
 
   build:
@@ -44,9 +48,25 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - platform: linux/amd64
+          - component: server
+            dockerfile: Dockerfile
+            image: ghcr.io/superaligned-to/superaligned
+            platform: linux/amd64
             runner: ubuntu-24.04
-          - platform: linux/arm64
+          - component: server
+            dockerfile: Dockerfile
+            image: ghcr.io/superaligned-to/superaligned
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - component: worker
+            dockerfile: Dockerfile.worker
+            image: ghcr.io/superaligned-to/superaligned-worker
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - component: worker
+            dockerfile: Dockerfile.worker
+            image: ghcr.io/superaligned-to/superaligned-worker
+            platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -65,13 +85,16 @@ jobs:
 
       - name: Build and push by digest
         env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          TARGET_IMAGE: ${{ matrix.image }}
           PLATFORM: ${{ matrix.platform }}
           TAG: ${{ github.ref_name }}
         run: |
           docker buildx build \
+            --file "$DOCKERFILE" \
             --platform "$PLATFORM" \
             --build-arg BFM_VERSION="${TAG#v}" \
-            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --output "type=image,name=$TARGET_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file meta.json .
           mkdir -p digests
           digest="$(jq -r '."containerimage.digest"' meta.json)"
@@ -80,7 +103,7 @@ jobs:
       - name: Upload the digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: digests-${{ strategy.job-index }}
+          name: digests-${{ matrix.component }}-${{ strategy.job-index }}
           path: digests/*
           if-no-files-found: error
 
@@ -94,11 +117,18 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Download the digests
+      - name: Download the server digests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: digests-*
-          path: digests
+          pattern: digests-server-*
+          path: digests/server
+          merge-multiple: true
+
+      - name: Download the worker digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: digests-worker-*
+          path: digests/worker
           merge-multiple: true
 
       - name: Log in to GHCR
@@ -107,25 +137,36 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - name: Create the version tag
+      - name: Create the version tags
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          sources=()
-          for f in digests/*; do
-            sources+=("$IMAGE@sha256:$(basename "$f")")
+          server_sources=()
+          for f in digests/server/*; do
+            server_sources+=("$IMAGE@sha256:$(basename "$f")")
           done
           docker buildx imagetools create \
             --tag "$IMAGE:${TAG#v}" \
-            "${sources[@]}"
+            "${server_sources[@]}"
 
-      - name: Record the digest
+          worker_sources=()
+          for f in digests/worker/*; do
+            worker_sources+=("$WORKER_IMAGE@sha256:$(basename "$f")")
+          done
+          docker buildx imagetools create \
+            --tag "$WORKER_IMAGE:${TAG#v}" \
+            "${worker_sources[@]}"
+
+      - name: Record the digests
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          digest="$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
-          echo "$IMAGE:${TAG#v}@$digest" | tee image-digest.txt
-          echo "$IMAGE:${TAG#v}@$digest" >> "$GITHUB_STEP_SUMMARY"
+          server_digest="$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
+          worker_digest="$(docker buildx imagetools inspect "$WORKER_IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
+          {
+            echo "$IMAGE:${TAG#v}@$server_digest"
+            echo "$WORKER_IMAGE:${TAG#v}@$worker_digest"
+          } | tee image-digest.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the digest record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

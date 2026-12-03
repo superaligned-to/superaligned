@@ -4,6 +4,8 @@
 !rust-toolchain.toml
 !crates/
 !libs/
+!sdks/rust/
+!workers/bfm-worker/
 !docs/openapi.json
 **/target
 **/.env*

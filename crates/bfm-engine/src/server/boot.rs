@@ -181,11 +181,11 @@ fn loopback(addr: &str) -> bool {
         })
 }
 
-const NO_ADMIN: &str = "auth_mode \"tokens\" needs an administrator: declare a user and a token of it with catalog = [\"admin\"], neither disabled nor revoked, or set BFM_ADMIN_TOKEN for bfm-server";
+const NO_ADMIN: &str = "auth_mode \"tokens\" needs an administrator: declare a user and a token of it with catalog = [\"admin\"], neither disabled nor revoked, or set SUPERALIGNED_ADMIN_TOKEN for bfm-server";
 
 fn open_network(key: &str, addr: &str) -> BootError {
     BootError(format!(
-        "{key} {addr} is not a loopback address, and auth_mode \"none\" admits every caller as an administrator. Use a loopback address, or set auth_mode = \"tokens\" (BFM_AUTH_MODE=tokens) and declare an administrator"
+        "{key} {addr} is not a loopback address, and auth_mode \"none\" admits every caller as an administrator. Use a loopback address, or set auth_mode = \"tokens\" (SUPERALIGNED_AUTH_MODE=tokens) and declare an administrator"
     ))
 }
 

@@ -93,7 +93,7 @@ pub fn should_check_update(argv: &[String], env: &Env, stderr_is_tty: bool) -> b
     };
     if matches!(
         cmd,
-        "serve" | "service" | "update" | "hook" | "--help" | "-h" | "--version"
+        "serve" | "service" | "update" | "hook" | "mcp" | "--help" | "-h" | "--version"
     ) {
         return false;
     }

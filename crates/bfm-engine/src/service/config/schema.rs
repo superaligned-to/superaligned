@@ -34,7 +34,7 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 11] = [
+pub(crate) const FIELDS: [Field; 12] = [
     Field {
         key: "listen_address",
         default: Default::Str("127.0.0.1"),
@@ -44,6 +44,11 @@ pub(crate) const FIELDS: [Field; 11] = [
         key: "public_url",
         default: Default::None,
         validator: Validator::Url,
+    },
+    Field {
+        key: "allowed_hosts",
+        default: Default::None,
+        validator: Validator::Str { min1: true },
     },
     Field {
         key: "listen_port",
