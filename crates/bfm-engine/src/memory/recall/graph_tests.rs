@@ -23,7 +23,7 @@ fn traversal_reaches_a_record_sharing_no_words_with_the_question() {
         .with_limit(10)
         .with_budget(6000, 1500);
 
-    let without = match run_full(&source, &ask, None, None, None, None) {
+    let without = match run_full(&source, &ask, None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -33,14 +33,7 @@ fn traversal_reaches_a_record_sharing_no_words_with_the_question() {
     );
 
     let view = graph_view_for(&source, "team");
-    let with_graph = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
+    let with_graph = match run_full(&source, &ask, Some(&view), Some(&graph_options()), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -77,14 +70,7 @@ fn a_superseded_neighbour_is_hidden_now_and_reachable_as_of_its_own_window() {
         .with_limit(10)
         .with_budget(6000, 1500);
 
-    let now = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
+    let now = match run_full(&source, &ask, Some(&view), Some(&graph_options()), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -98,7 +84,6 @@ fn a_superseded_neighbour_is_hidden_now_and_reachable_as_of_its_own_window() {
         },
         Some(&view),
         Some(&graph_options()),
-        None,
         None,
     ) {
         Ok(result) => result,
@@ -141,7 +126,7 @@ fn zero_hops_or_a_zero_beam_turns_expansion_off_entirely() {
             ..graph_options()
         },
     ] {
-        let result = match run_full(&source, &ask, Some(&view), Some(&off), None, None) {
+        let result = match run_full(&source, &ask, Some(&view), Some(&off), None) {
             Ok(result) => result,
             Err(error) => panic!("{error}"),
         };
@@ -177,25 +162,11 @@ fn expansion_is_deterministic_against_an_unchanged_corpus() {
     let ask = RecallRequest::new("checkout service", "team")
         .with_limit(10)
         .with_budget(6000, 1500);
-    let a = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
+    let a = match run_full(&source, &ask, Some(&view), Some(&graph_options()), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
-    let b = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
+    let b = match run_full(&source, &ask, Some(&view), Some(&graph_options()), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -223,7 +194,6 @@ fn expansion_respects_the_token_budget_rather_than_overflowing_it() {
             .with_budget(900, 220),
         Some(&view),
         Some(&graph_options()),
-        None,
         None,
     ) {
         Ok(result) => result,
@@ -257,14 +227,7 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
         .with_limit(10)
         .with_budget(6000, 1500);
     let view = graph_view_for(&source, "team");
-    let before = match run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    ) {
+    let before = match run_full(&source, &ask, Some(&view), Some(&graph_options()), None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -279,7 +242,6 @@ fn an_archived_record_leaves_the_graph_and_the_read_path_backstops_a_stale_one()
         &ask,
         Some(&view),
         Some(&graph_options()),
-        None,
         None,
     ) {
         Ok(result) => result,
@@ -316,7 +278,6 @@ fn a_namespace_recall_excludes_records_in_other_namespaces() {
         None,
         None,
         None,
-        None,
     ) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
@@ -338,22 +299,181 @@ fn a_namespace_recall_excludes_records_in_other_namespaces() {
 }
 
 #[test]
-fn the_profile_rides_ahead_of_the_memories() {
+fn active_ontology_rides_ahead_of_memories_and_omits_when_empty() {
     let source = source_of(&[mem("m", "the release train leaves on tuesday", "team", &[])]);
     let result = match run_full(
         &source,
         &RecallRequest::new("release train", "team"),
         None,
         None,
-        Some("  prefers terse answers  "),
         None,
     ) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
-    assert!(result.context.starts_with("## User profile"));
-    assert!(result.context.contains("prefers terse answers"));
+    assert!(
+        result.context.starts_with("## Active ontology"),
+        "{}",
+        result.context
+    );
+    assert!(result.context.contains("Categories:"), "{}", result.context);
+    assert!(
+        result.context.contains("person (actor)"),
+        "{}",
+        result.context
+    );
+    assert!(result.context.contains("Edges:"), "{}", result.context);
+    assert!(result.context.contains("contradicts"), "{}", result.context);
     assert!(ok(&result));
+
+    let empty_vocab = Vocabulary::default();
+    let schemaless = match run_with_vocab(
+        &source,
+        &RecallRequest::new("release train", "team"),
+        None,
+        None,
+        None,
+        &empty_vocab,
+    ) {
+        Ok(result) => result,
+        Err(error) => panic!("{error}"),
+    };
+    assert!(
+        !schemaless.context.contains("## Active ontology"),
+        "{}",
+        schemaless.context
+    );
+    assert!(schemaless.context.starts_with("## Relevant memories"));
+}
+
+#[test]
+fn traversed_relations_and_entity_roles_appear_in_context_and_result() {
+    let links_m1 = serde_json::json!([
+        {"kind": "contradicts", "targetId": "m2"},
+        {"kind": "supports", "targetId": "m3"}
+    ]);
+    let rels_m4 = serde_json::json!([
+        {"type": "depends_on", "target": "repository:orbit"}
+    ]);
+    let source = source_of(&[
+        mem(
+            "m1",
+            "checkout service uses synchronous retries",
+            "team",
+            &[
+                ("category", "decision".into()),
+                ("entityRef", "person:alice".into()),
+                ("threadId", "t-rel".into()),
+                ("links", links_m1),
+            ],
+        ),
+        mem(
+            "m2",
+            "checkout service uses async dead letter queue",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("threadId", "t-rel".into()),
+            ],
+        ),
+        mem(
+            "m3",
+            "alice confirmed retry limits in staging",
+            "team",
+            &[("entityRef", "person:alice".into())],
+        ),
+        mem(
+            "m4",
+            "checkout worker builds from orbit",
+            "team",
+            &[
+                ("entityRef", "repository:checkout".into()),
+                ("relations", rels_m4),
+            ],
+        ),
+        mem(
+            "m5",
+            "checkout repo deploys on friday",
+            "team",
+            &[("entityRef", "repository:checkout".into())],
+        ),
+        mem(
+            "m6",
+            "alice owns staging credentials",
+            "team",
+            &[("entityRef", "person:alice".into())],
+        ),
+    ]);
+    let view = graph_view_for(&source, "team");
+    let ask = RecallRequest::new("checkout service retries orbit", "team")
+        .with_limit(4)
+        .with_budget(6000, 1500);
+    let got = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(
+        got.context.contains("## Active ontology"),
+        "{}",
+        got.context
+    );
+    assert!(
+        got.context.contains("### person:alice (actor)"),
+        "{}",
+        got.context
+    );
+    assert!(
+        got.context.contains("### repository:checkout"),
+        "{}",
+        got.context
+    );
+    assert!(
+        got.context
+            .contains("[decision | id:m1 | about person:alice]"),
+        "{}",
+        got.context
+    );
+    assert!(
+        got.context.contains("  -> contradicts m2"),
+        "{}",
+        got.context
+    );
+    assert!(got.context.contains("  -> supports m3"), "{}", got.context);
+    assert!(
+        got.context.contains("  -> depends_on repository:orbit"),
+        "{}",
+        got.context
+    );
+    assert!(!got.context.contains("  -> co_occurs"), "{}", got.context);
+    assert!(!got.context.contains("  -> about"), "{}", got.context);
+
+    let m1_rels = got
+        .relations
+        .get("m1")
+        .unwrap_or_else(|| panic!("m1 relations missing: {:?}", got.relations));
+    assert_eq!(m1_rels.len(), 2);
+    assert!(m1_rels.contains(&RecalledRelation {
+        edge: "contradicts".to_owned(),
+        target: "m2".to_owned(),
+        target_label: None,
+    }));
+    assert!(m1_rels.contains(&RecalledRelation {
+        edge: "supports".to_owned(),
+        target: "m3".to_owned(),
+        target_label: None,
+    }));
+
+    let m4_rels = got
+        .relations
+        .get("m4")
+        .unwrap_or_else(|| panic!("m4 relations missing: {:?}", got.relations));
+    assert_eq!(
+        m4_rels,
+        &[RecalledRelation {
+            edge: "depends_on".to_owned(),
+            target: "entity:repository:orbit".to_owned(),
+            target_label: Some("repository:orbit".to_owned()),
+        }]
+    );
 }
 
 #[test]
@@ -381,7 +501,7 @@ fn an_alias_merge_reaches_the_entity_card_and_the_graph() {
             reason: None,
         }]);
     let ask = RecallRequest::new("kettle notes", "team");
-    let result = match run_full(&source, &ask, None, None, None, Some(&table)) {
+    let result = match run_full(&source, &ask, None, None, Some(&table)) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -434,18 +554,11 @@ fn an_entity_named_in_the_prompt_seeds_the_walk_to_its_memories() {
         ..RecallRequest::new("what does Priya handle", "team").with_budget(6000, 1500)
     };
 
-    let blind = run_full(&source, &ask, None, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+    let blind = run_full(&source, &ask, None, None, None).unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&blind).contains(&"rota".to_owned()));
 
-    let seen = run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let seen = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&seen), ["rota"]);
     let trace = seen.trace.unwrap_or_else(|| panic!("no trace"));
     assert!(
@@ -475,7 +588,6 @@ fn an_alias_in_the_prompt_seeds_the_entity_it_resolves_to() {
         &ask,
         Some(&view),
         Some(&graph_options()),
-        None,
         Some(&aliases),
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -519,29 +631,20 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
     let ask = RecallRequest::new("staging port", "team")
         .with_limit(3)
         .with_budget(6000, 1500);
-    let got = run_full(
-        &source,
-        &ask,
-        Some(&view),
-        Some(&graph_options()),
-        None,
-        None,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let got = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&got), ["before", "hit", "after"]);
     assert!(got.context.contains(
-        "### Monday 2 March 2026\n\n- we met at the harbour cafe\n\n- the staging port is 4000"
+        "### Monday 2 March 2026\n\n- [fact | id:before] we met at the harbour cafe\n\n- [fact | id:hit] the staging port is 4000"
     ));
-    assert!(
-        got.context
-            .contains("### Monday 1 June 2026\n\n- (said Monday 2 March 2026) bring the badge")
-    );
+    assert!(got.context.contains(
+        "### Monday 1 June 2026\n\n- [fact | id:after] (said Monday 2 March 2026) bring the badge"
+    ));
     let one = run_full(
         &source,
         &ask.with_limit(1),
         Some(&view),
         Some(&graph_options()),
-        None,
         None,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -580,13 +683,13 @@ fn a_line_dates_what_happened_then_when_it_was_said() {
         backfilled("bare", "caroline likes the beach", &[]),
     ]);
     let ask = RecallRequest::new("caroline", "team").with_budget(6000, 1500);
-    let got = run_full(&source, &ask, None, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+    let got = run_full(&source, &ask, None, None, None).unwrap_or_else(|e| panic!("{e}"));
     let order: Vec<usize> = [
         "### Sunday 7 May 2023",
-        "- (said Monday 8 May 2023) caroline went to the support group",
+        "- [fact | id:both] (said Monday 8 May 2023) caroline went to the support group",
         "### Monday 8 May 2023",
         "### Sunday 7 June 2026",
-        "- caroline likes the beach",
+        "- [fact | id:bare] caroline likes the beach",
     ]
     .iter()
     .map(|line| {
@@ -597,8 +700,8 @@ fn a_line_dates_what_happened_then_when_it_was_said() {
     .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{}", got.context);
     for line in [
-        "- caroline painted a sunrise",
-        "- caroline researched adoption agencies",
+        "- [fact | id:same] caroline painted a sunrise",
+        "- [fact | id:said] caroline researched adoption agencies",
     ] {
         assert!(
             got.context.contains(line),

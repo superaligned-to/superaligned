@@ -11,6 +11,7 @@ __all__ = [
     "RecallSettings",
     "RecallTrace",
     "RecalledMemory",
+    "RecalledRelation",
     "ScoredId",
 ]
 
@@ -39,9 +40,19 @@ class IncludedMemory(WireModel):
     locator: str | None = None
 
 
+class RecalledRelation(WireModel):
+    edge: str
+    target: str
+    target_label: str | None = None
+
+
 class RecalledMemory(WireModel):
     id: str
     content: str
+    category: str | None = None
+    entity_ref: str | None = None
+    workspace: str | None = None
+    relations: list[RecalledRelation] = []
 
 
 class RecallSettings(WireModel):

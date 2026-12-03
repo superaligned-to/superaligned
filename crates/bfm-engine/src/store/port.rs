@@ -257,6 +257,86 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(Vec::new()))
     }
 
+    fn node_by_id(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+    ) -> impl Future<Output = Result<Option<Node>, StoreError>> + Send {
+        async move {
+            Ok(self
+                .nodes_at(revision)
+                .await?
+                .into_iter()
+                .find(|n| n.id == id))
+        }
+    }
+
+    fn edge_by_id(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+    ) -> impl Future<Output = Result<Option<Edge>, StoreError>> + Send {
+        async move {
+            Ok(self
+                .edges_at(revision)
+                .await?
+                .into_iter()
+                .find(|e| e.id == id))
+        }
+    }
+
+    fn list_nodes_filtered(
+        &self,
+        kind: Option<&str>,
+        revision: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        async move {
+            let mut nodes = self.nodes_at(revision).await?;
+            if let Some(kind) = kind {
+                nodes.retain(|n| n.kind == kind);
+            }
+            let skip = offset.unwrap_or(0);
+            let iter = nodes.into_iter().skip(skip);
+            let out: Vec<Node> = match limit {
+                Some(cap) => iter.take(cap).collect(),
+                None => iter.collect(),
+            };
+            Ok(out)
+        }
+    }
+
+    fn list_edges_filtered(
+        &self,
+        kind: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        revision: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            let mut edges = self.edges_at(revision).await?;
+            if let Some(kind) = kind {
+                edges.retain(|e| e.kind == kind);
+            }
+            if let Some(from) = from {
+                edges.retain(|e| e.from == from);
+            }
+            if let Some(to) = to {
+                edges.retain(|e| e.to == to);
+            }
+            let skip = offset.unwrap_or(0);
+            let iter = edges.into_iter().skip(skip);
+            let out: Vec<Edge> = match limit {
+                Some(cap) => iter.take(cap).collect(),
+                None => iter.collect(),
+            };
+            Ok(out)
+        }
+    }
+
     fn graph_stats(&self) -> impl Future<Output = Result<GraphStats, StoreError>> + Send {
         async move {
             let mut stats = GraphStats::default();

@@ -174,7 +174,7 @@ const ROUTE_TOOLS: [RouteTool; 18] = [
         "graph_nodes_list",
         "GET /v1/graphs/{graph}/nodes",
         None,
-        &["type", "revision", "as_of", "limit"],
+        &["type", "revision", "as_of", "limit", "offset"],
         &[],
     ),
     graph_route(
@@ -195,7 +195,7 @@ const ROUTE_TOOLS: [RouteTool; 18] = [
         "graph_edges_list",
         "GET /v1/graphs/{graph}/edges",
         None,
-        &["type", "from", "to", "revision", "as_of", "limit"],
+        &["type", "from", "to", "revision", "as_of", "limit", "offset"],
         &[],
     ),
     graph_route(
@@ -217,7 +217,7 @@ const ROUTE_TOOLS: [RouteTool; 18] = [
         "POST /v1/graphs/{graph}/search/lexical",
         None,
         &[],
-        &["text", "limit", "revision", "as_of", "timeout_ms"],
+        &["text", "limit", "offset", "revision", "as_of", "timeout_ms"],
     ),
     graph_route(
         "graph_query",
@@ -230,6 +230,7 @@ const ROUTE_TOOLS: [RouteTool; 18] = [
             "order_by",
             "order",
             "limit",
+            "offset",
             "revision",
             "as_of",
             "timeout_ms",

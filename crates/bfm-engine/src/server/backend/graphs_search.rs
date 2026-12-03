@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::core::access::Read;
 use crate::core::search::nodes::parse_where;
 use crate::service::fault::Fault;
-use crate::service::service::{NodeQuery, NodeView, Ranked, Ranking};
+use crate::service::service::{NodeQuery, NodeView, Ranked};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
@@ -13,12 +13,14 @@ use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
 const MAX_RESULTS: usize = 1000;
+const MAX_OFFSET: u64 = 1_000_000;
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 const MAX_TIMEOUT_MS: u64 = 30_000;
 
 struct Window {
     view: NodeView,
     limit: usize,
+    offset: usize,
     timeout: Duration,
 }
 
@@ -70,10 +72,12 @@ fn parse_window(obj: &Map<String, Value>, default_limit: usize) -> Result<Window
     }
     let as_of_ms = parse_as_of_param(as_of_raw.as_deref())?;
     let limit = body_uint(obj, "limit", default_limit as u64, 1, MAX_RESULTS as u64)?;
+    let offset = body_uint(obj, "offset", 0, 0, MAX_OFFSET)?;
     let timeout = body_uint(obj, "timeout_ms", DEFAULT_TIMEOUT_MS, 1, MAX_TIMEOUT_MS)?;
     Ok(Window {
         view: NodeView { revision, as_of_ms },
         limit: usize::try_from(limit).unwrap_or(MAX_RESULTS),
+        offset: usize::try_from(offset).unwrap_or(MAX_OFFSET as usize),
         timeout: Duration::from_millis(timeout),
     })
 }
@@ -138,14 +142,24 @@ fn hit_json(hit: &Ranked) -> Value {
     Value::Object(out)
 }
 
-fn ranking_json(graph: &str, revision: i64, ranking: &Ranking) -> Value {
+fn ranking_json(
+    graph: &str,
+    revision: i64,
+    hits: &[Ranked],
+    has_more: bool,
+    next_offset: Option<usize>,
+) -> Value {
     let mut out = Map::new();
     out.insert("graph".to_owned(), json!(graph));
     out.insert("revision".to_owned(), json!(revision));
     out.insert(
         "hits".to_owned(),
-        Value::Array(ranking.hits.iter().map(hit_json).collect()),
+        Value::Array(hits.iter().map(hit_json).collect()),
     );
+    out.insert("has_more".to_owned(), Value::Bool(has_more));
+    if let Some(next) = next_offset {
+        out.insert("next_offset".to_owned(), json!(next));
+    }
     Value::Object(out)
 }
 
@@ -203,18 +217,31 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let obj = body_object(c)?;
                 let window = parse_window(obj, 10)?;
                 let text = req_text(obj)?;
+                let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (ranking, revision) = timed(&window, deadline, async {
                     let ranking = svc
-                        .search_lexical(read, window.view, text, window.limit, Some(deadline))
+                        .search_lexical(read, window.view, text, fetch_cap, Some(deadline))
                         .await
                         .map_err(fault)?;
                     let revision = current_revision(&svc, window.view).await?;
                     Ok((ranking, revision))
                 })
                 .await?;
-                Ok(Out::Json(ranking_json(graph_name, revision, &ranking)))
+                let mut hits: Vec<Ranked> = ranking.hits.into_iter().skip(window.offset).collect();
+                let has_more = hits.len() > window.limit;
+                if has_more {
+                    hits.truncate(window.limit);
+                }
+                let next_offset = has_more.then(|| window.offset.saturating_add(hits.len()));
+                Ok(Out::Json(ranking_json(
+                    graph_name,
+                    revision,
+                    &hits,
+                    has_more,
+                    next_offset,
+                )))
             }
             .await
         }
@@ -223,7 +250,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let read = c.permit::<Read>()?;
                 let obj = body_object(c)?;
                 let window = parse_window(obj, 100)?;
-                let query = parse_query(obj, window.limit)?;
+                let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
+                let query = parse_query(obj, fetch_cap)?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (outcome, revision) = timed(&window, deadline, async {
@@ -235,11 +263,23 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     Ok((outcome, revision))
                 })
                 .await?;
-                let items: Vec<Value> = outcome.iter().map(node_json).collect();
+                let mut nodes: Vec<_> = outcome.into_iter().skip(window.offset).collect();
+                let has_more = nodes.len() > window.limit;
+                if has_more {
+                    nodes.truncate(window.limit);
+                }
+                let items: Vec<Value> = nodes.iter().map(node_json).collect();
                 let mut out = Map::new();
                 out.insert("graph".to_owned(), json!(graph_name));
                 out.insert("revision".to_owned(), json!(revision));
                 out.insert("nodes".to_owned(), Value::Array(items));
+                out.insert("has_more".to_owned(), Value::Bool(has_more));
+                if has_more {
+                    out.insert(
+                        "next_offset".to_owned(),
+                        json!(window.offset.saturating_add(nodes.len())),
+                    );
+                }
                 Ok(Out::Json(Value::Object(out)))
             }
             .await

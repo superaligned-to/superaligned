@@ -65,7 +65,7 @@ fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
         ),
     ]);
 
-    let now = match run_full(&source, &request("team"), None, None, None, None) {
+    let now = match run_full(&source, &request("team"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -84,7 +84,6 @@ fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
         None,
         None,
         None,
-        None,
     ) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
@@ -92,6 +91,11 @@ fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
     assert!(
         pinned.context.contains("3000"),
         "history must remain queryable"
+    );
+    assert!(
+        pinned.context.contains("(ended Monday 1 June 2026)"),
+        "historical recall marks ended facts: {}",
+        pinned.context
     );
     assert!(
         !pinned.context.contains("4000"),
@@ -105,7 +109,7 @@ fn a_query_in_one_namespace_never_returns_another_namespaces_memories() {
         mem("a", "staging runs on port 3000", "alpha", &[]),
         mem("b", "staging runs on port 3000", "beta", &[]),
     ]);
-    let result = match run_full(&source, &request("alpha"), None, None, None, None) {
+    let result = match run_full(&source, &request("alpha"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -115,7 +119,7 @@ fn a_query_in_one_namespace_never_returns_another_namespaces_memories() {
 #[test]
 fn an_artifact_path_never_appears_in_generic_results() {
     let source = source_of(&[mem("plain", "staging runs on port 3000", "team", &[])]);
-    let result = match run_full(&source, &request("team"), None, None, None, None) {
+    let result = match run_full(&source, &request("team"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -201,14 +205,7 @@ fn results_are_capped_only_after_policy_filtering() {
         ));
     }
     let source = source_of(&files);
-    let result = match run_full(
-        &source,
-        &request("team").with_limit(2),
-        None,
-        None,
-        None,
-        None,
-    ) {
+    let result = match run_full(&source, &request("team").with_limit(2), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -242,7 +239,6 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
         now_ms: JUL_MS,
         graph: None,
         graph_options: None,
-        profile: None,
         aliases: None,
         entities: None,
         vocab: &crate::memory::FIXTURE,
@@ -256,7 +252,7 @@ fn a_total_search_failure_is_an_error_not_empty_context() {
 #[test]
 fn an_empty_corpus_returns_empty_context() {
     let source = source_of(&[]);
-    let result = match run_full(&source, &request("team"), None, None, None, None) {
+    let result = match run_full(&source, &request("team"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -279,14 +275,7 @@ fn entity_association_returns_related_facts_with_no_edge_store_present() {
             &[("entityRef", "svc-staging".into())],
         ),
     ]);
-    let result = match run_full(
-        &source,
-        &request("team").with_limit(1),
-        None,
-        None,
-        None,
-        None,
-    ) {
+    let result = match run_full(&source, &request("team").with_limit(1), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -374,7 +363,7 @@ fn the_trace_shape_is_stable_across_every_stage() {
 #[test]
 fn omitting_trace_returns_no_trace_at_all() {
     let source = source_of(&[mem("m", "staging runs on port 3000", "team", &[])]);
-    let result = match run_full(&source, &request("team"), None, None, None, None) {
+    let result = match run_full(&source, &request("team"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -399,7 +388,6 @@ fn a_budget_too_small_to_fit_one_memory_still_traces_the_stages_that_ran() {
             trace: true,
             ..request("team").with_limit(4).with_budget(20, 5)
         },
-        None,
         None,
         None,
         None,
@@ -506,7 +494,6 @@ fn ae5_a_conclusion_replaces_its_evidence_in_the_context_never_joins_it() {
         None,
         None,
         None,
-        None,
     ) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
@@ -519,7 +506,7 @@ fn ae5_a_conclusion_replaces_its_evidence_in_the_context_never_joins_it() {
     );
     assert!(!packed.contains(&"obs2".to_owned()));
 
-    let without = match run_full(&source, &ask, None, None, None, None) {
+    let without = match run_full(&source, &ask, None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -549,7 +536,6 @@ fn a_conclusion_citing_a_memory_that_did_not_rank_is_admitted_anyway() {
             include_derived: true,
             ..RecallRequest::new("deploy cadence", "team")
         },
-        None,
         None,
         None,
         None,
@@ -588,7 +574,7 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
             ],
         ),
     ]);
-    let result = match run_full(&source, &request("office"), None, None, None, None) {
+    let result = match run_full(&source, &request("office"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
@@ -640,7 +626,6 @@ fn evidence_a_conclusion_displaced_does_not_come_back_as_supporting_text() {
                 .with_limit(10)
                 .with_budget(4000, 1000)
         },
-        None,
         None,
         None,
         None,

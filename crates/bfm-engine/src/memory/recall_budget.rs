@@ -188,11 +188,11 @@ mod tests {
     }
 
     #[test]
-    fn a_fat_profile_ordered_before_memories_still_leaves_one_whole_memory() {
+    fn a_fat_ontology_ordered_before_memories_still_leaves_one_whole_memory() {
         let text = "the staging cluster runs on port 3000";
         let buckets = vec![
             SectionBucket::new(
-                SectionId::Profile,
+                SectionId::Ontology,
                 vec![SectionChunk::text("p".repeat(10000))],
             ),
             SectionBucket::new(SectionId::Memories, vec![memory("a", text)]),
@@ -263,23 +263,26 @@ mod tests {
         let r = assemble_sections(
             &[
                 SectionBucket::new(SectionId::Memories, vec![memory("a", "the memory")]),
-                SectionBucket::new(SectionId::Profile, vec![SectionChunk::text("the profile")]),
+                SectionBucket::new(
+                    SectionId::Ontology,
+                    vec![SectionChunk::text("the ontology")],
+                ),
             ],
             Budget {
                 chars: 500,
                 tokens: 200,
             },
         );
-        let profile = r.context.find("the profile").unwrap_or(usize::MAX);
+        let ontology = r.context.find("the ontology").unwrap_or(usize::MAX);
         let memory = r.context.find("the memory").unwrap_or(0);
-        assert!(profile < memory);
+        assert!(ontology < memory);
     }
 
     #[test]
     fn a_truncatable_section_is_cut_with_a_marker_rather_than_dropped() {
         let r = assemble_sections(
             &[SectionBucket::new(
-                SectionId::Profile,
+                SectionId::Ontology,
                 vec![SectionChunk::text("p".repeat(400))],
             )],
             Budget {
@@ -295,7 +298,7 @@ mod tests {
     fn a_section_over_its_own_cap_is_trimmed_even_when_the_global_budget_is_large() {
         let r = assemble_sections(
             &[SectionBucket::new(
-                SectionId::Profile,
+                SectionId::Ontology,
                 vec![SectionChunk::text("p".repeat(5000))],
             )],
             Budget {
@@ -304,8 +307,8 @@ mod tests {
             },
         );
         assert!(
-            r.context.chars().count() < 2000,
-            "the profile cap is 1200 chars"
+            r.context.chars().count() < 500,
+            "the ontology cap is 400 chars"
         );
     }
 
@@ -314,8 +317,8 @@ mod tests {
         let r = assemble_sections(
             &[
                 SectionBucket::new(
-                    SectionId::Profile,
-                    vec![SectionChunk::text("prefers terse answers")],
+                    SectionId::Ontology,
+                    vec![SectionChunk::text("Categories: fact, decision")],
                 ),
                 SectionBucket::new(
                     SectionId::Memories,
@@ -329,7 +332,7 @@ mod tests {
         );
         assert_eq!(
             r.context,
-            "## User profile\n\nprefers terse answers\n\n---\n\n## Relevant memories\n\n- staging runs on port 3000"
+            "## Active ontology\n\nCategories: fact, decision\n\n---\n\n## Relevant memories\n\n- staging runs on port 3000"
         );
         assert!(!r.truncated);
     }

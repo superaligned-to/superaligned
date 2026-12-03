@@ -26,5 +26,6 @@ pub use graphs::{
 };
 pub use health::Health;
 pub use recalls::{
-    IncludedMemory, Recall, RecallResult, RecallSettings, RecalledMemory, Recalls, ScoredId, Trace,
+    IncludedMemory, Recall, RecallResult, RecallSettings, RecalledMemory, RecalledRelation,
+    Recalls, ScoredId, Trace,
 };

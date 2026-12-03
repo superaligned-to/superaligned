@@ -62,6 +62,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) ontology_binding: GraphOntology,
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
     pub(crate) projections: Arc<projection::Projections>,
+    pub(crate) node_bm25: std::sync::Mutex<Option<Arc<super::search::CachedNodeBm25>>>,
     pub(crate) recorder: recorder::Recorder,
     instance_id: u64,
 }
@@ -94,6 +95,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             settings,
             clock: deps.clock,
             projections: projection::Projections::new(Arc::clone(&vocab), budget),
+            node_bm25: std::sync::Mutex::new(None),
             vocab,
             ontology,
             ontology_binding,

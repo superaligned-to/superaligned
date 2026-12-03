@@ -144,6 +144,22 @@
     },
     "additionalProperties": true
   },
+  "RecalledRelation": {
+    "type": "object",
+    "required": ["edge", "target"],
+    "properties": {
+      "edge": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "targetLabel": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
   "RecallResult": {
     "type": "object",
     "required": ["context", "truncated", "includedMemories", "omitted", "settings"],
@@ -261,6 +277,21 @@
             },
             "content": {
               "type": "string"
+            },
+            "category": {
+              "type": "string"
+            },
+            "entityRef": {
+              "type": "string"
+            },
+            "workspace": {
+              "type": "string"
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/RecalledRelation"
+              }
             }
           },
           "additionalProperties": true
@@ -483,6 +514,13 @@
         "items": {
           "$ref": "#/components/schemas/GraphNodeRecord"
         }
+      },
+      "has_more": {
+        "type": "boolean"
+      },
+      "next_offset": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "additionalProperties": false
@@ -548,6 +586,13 @@
         "items": {
           "$ref": "#/components/schemas/GraphEdgeRecord"
         }
+      },
+      "has_more": {
+        "type": "boolean"
+      },
+      "next_offset": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "additionalProperties": false
@@ -633,6 +678,11 @@
         "minimum": 1,
         "maximum": 1000
       },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      },
       "timeout_ms": {
         "type": "integer",
         "minimum": 1,
@@ -655,6 +705,13 @@
         "items": {
           "$ref": "#/components/schemas/GraphSearchHit"
         }
+      },
+      "has_more": {
+        "type": "boolean"
+      },
+      "next_offset": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "additionalProperties": false
@@ -687,6 +744,11 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 1000
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
       },
       "timeout_ms": {
         "type": "integer",

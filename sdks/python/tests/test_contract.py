@@ -235,3 +235,29 @@ def test_the_error_envelope_codes_are_all_handled(openapi):
             run("sync", reply, lambda c: c.health())
         assert info.value.code == code
         assert type(info.value) is not superaligned.SuperalignedError
+
+
+def test_recalled_memory_decodes_minimal_and_enriched_fields():
+    minimal = superaligned.RecalledMemory.model_validate({"id": "m1", "content": "hi"})
+    assert minimal.id == "m1"
+    assert minimal.category is None
+    assert minimal.entity_ref is None
+    assert minimal.workspace is None
+    assert minimal.relations == []
+
+    enriched = superaligned.RecalledMemory.model_validate(
+        {
+            "id": "m2",
+            "content": "uses postgres",
+            "category": "decision",
+            "entityRef": "repository:orbit",
+            "workspace": "chat:ops",
+            "relations": [{"edge": "depends_on", "target": "m1", "targetLabel": "storage layer"}],
+        }
+    )
+    assert enriched.category == "decision"
+    assert enriched.entity_ref == "repository:orbit"
+    assert enriched.workspace == "chat:ops"
+    assert enriched.relations == [
+        superaligned.RecalledRelation(edge="depends_on", target="m1", target_label="storage layer")
+    ]

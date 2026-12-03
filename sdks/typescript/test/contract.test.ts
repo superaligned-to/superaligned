@@ -74,4 +74,26 @@ describe('documented examples', () => {
       }
     })
   }
+
+  it('RecalledMemory decodes minimal and enriched payloads', () => {
+    const decode = Schema.decodeUnknownSync(S.RecalledMemory)
+    expect(decode({ id: 'm1', content: 'hi' })).toEqual({ id: 'm1', content: 'hi' })
+    expect(
+      decode({
+        id: 'm2',
+        content: 'uses postgres',
+        category: 'decision',
+        entityRef: 'repository:orbit',
+        workspace: 'chat:ops',
+        relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+      }),
+    ).toEqual({
+      id: 'm2',
+      content: 'uses postgres',
+      category: 'decision',
+      entityRef: 'repository:orbit',
+      workspace: 'chat:ops',
+      relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+    })
+  })
 })

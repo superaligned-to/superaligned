@@ -129,7 +129,6 @@ mod tests {
             now_ms: JUL_MS,
             graph: None,
             graph_options: None,
-            profile: None,
             aliases: None,
             entities: None,
             vocab: &crate::memory::FIXTURE,

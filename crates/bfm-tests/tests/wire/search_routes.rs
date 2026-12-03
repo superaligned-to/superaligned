@@ -221,6 +221,90 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
     .await;
     assert_eq!(st, 200, "{lex_capped}");
     assert_eq!(hit_ids(&lex_capped).len(), 1);
+    assert_eq!(lex_capped["has_more"], true);
+    assert_eq!(lex_capped["next_offset"], 1);
+    assert_eq!(lex_capped["hits"][0]["lexical_rank"], 1);
+
+    let (st, lex_page2) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_none/search/lexical",
+        Some(&json!({"text": "cobalt", "as_of": "2025-06-01T00:00:00Z", "limit": 2, "offset": 1})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{lex_page2}");
+    assert_eq!(hit_ids(&lex_page2).len(), 2);
+    assert_eq!(lex_page2["has_more"], false);
+    assert!(lex_page2.get("next_offset").is_none());
+    assert_eq!(lex_page2["hits"][0]["lexical_rank"], 2);
+    assert_eq!(lex_page2["hits"][1]["lexical_rank"], 3);
+    let mut paged_lex_ids = hit_ids(&lex_capped);
+    paged_lex_ids.extend(hit_ids(&lex_page2));
+    assert_eq!(paged_lex_ids, ids_2025);
+
+    let (st, q_page1) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_none/query",
+        Some(&json!({
+            "type": "person",
+            "where": {"age": {"$ne": 99}},
+            "order_by": "age",
+            "order": "desc",
+            "revision": rev1,
+            "as_of": "2025-06-01T00:00:00Z",
+            "limit": 2,
+            "offset": 0
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{q_page1}");
+    assert_eq!(node_ids(&q_page1), vec![grace_id.clone(), ada_id.clone()]);
+    assert_eq!(q_page1["has_more"], true);
+    assert_eq!(q_page1["next_offset"], 2);
+
+    let (st, q_page2) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_none/query",
+        Some(&json!({
+            "type": "person",
+            "where": {"age": {"$ne": 99}},
+            "order_by": "age",
+            "order": "desc",
+            "revision": rev1,
+            "as_of": "2025-06-01T00:00:00Z",
+            "limit": 2,
+            "offset": 2
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{q_page2}");
+    assert_eq!(node_ids(&q_page2), vec![close_id.clone()]);
+    assert_eq!(q_page2["has_more"], false);
+    assert!(q_page2.get("next_offset").is_none());
+
+    let (st, q_past) = req(
+        port,
+        "POST",
+        "/v1/graphs/g_none/query",
+        Some(&json!({
+            "type": "person",
+            "revision": rev1,
+            "as_of": "2025-06-01T00:00:00Z",
+            "limit": 2,
+            "offset": 99
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{q_past}");
+    assert!(node_ids(&q_past).is_empty());
+    assert_eq!(q_past["has_more"], false);
+    assert!(q_past.get("next_offset").is_none());
 
     let (st, q_now) = req(
         port,
@@ -289,6 +373,18 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
             json!({"text": "cobalt", "limit": 1001}),
             400,
         ),
+        (
+            "/v1/graphs/g_none/search/lexical",
+            json!({"text": "cobalt", "offset": -1}),
+            400,
+        ),
+        (
+            "/v1/graphs/g_none/search/lexical",
+            json!({"text": "cobalt", "offset": 1000001}),
+            400,
+        ),
+        ("/v1/graphs/g_none/query", json!({"offset": -1}), 400),
+        ("/v1/graphs/g_none/query", json!({"offset": 1000001}), 400),
         (
             "/v1/graphs/g_none/search/lexical",
             json!({"text": "cobalt", "timeout_ms": 0}),

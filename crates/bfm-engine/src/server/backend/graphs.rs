@@ -127,6 +127,14 @@ fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
     Ok(Some(limit))
 }
 
+fn parse_offset_param(raw: Option<&str>) -> Result<usize, Fail> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(0);
+    };
+    raw.parse::<usize>()
+        .map_err(|_| Fail::range(format!("invalid offset: {raw}")))
+}
+
 fn parse_ontology_value(val: &Value, allow_metamodel: bool) -> Result<CreateGraphOntology, Fail> {
     let parsed = match val {
         Value::String(s) => parse_ontology_spec(s).map_err(Fail::range)?,
@@ -555,6 +563,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
                 let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
                 let limit = parse_limit_param(c.url.get("limit"))?;
+                let offset = parse_offset_param(c.url.get("offset"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let current_rev = svc
                     .storage()
@@ -562,28 +571,49 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
                     .unwrap_or(0);
+                let (sql_limit, sql_offset) = if as_of.is_some() {
+                    (None, None)
+                } else {
+                    (
+                        limit.map(|n| n.saturating_add(1)),
+                        (offset > 0 || limit.is_some()).then_some(offset),
+                    )
+                };
                 let mut nodes = svc
                     .storage()
-                    .nodes_at(revision)
+                    .list_nodes_filtered(kind_filter, revision, sql_limit, sql_offset)
                     .await
                     .map_err(|e| fault(Fault::from(e)))?;
-                if let Some(kind) = kind_filter {
-                    nodes.retain(|n| n.kind == kind);
-                }
                 if let Some(ms) = as_of {
                     nodes.retain(|n| {
                         is_interval_valid_as_of(n.valid_at.as_deref(), n.invalid_at.as_deref(), ms)
                     });
+                    let iter = nodes.into_iter().skip(offset);
+                    nodes = match limit {
+                        Some(cap) => iter.take(cap.saturating_add(1)).collect(),
+                        None => iter.collect(),
+                    };
                 }
-                if let Some(cap) = limit {
+                let has_more = limit.is_some_and(|cap| nodes.len() > cap);
+                if has_more && let Some(cap) = limit {
                     nodes.truncate(cap);
                 }
                 let items: Vec<Value> = nodes.iter().map(node_json).collect();
-                Ok(Out::Json(json!({
-                    "graph": graph_name,
-                    "revision": revision.unwrap_or(current_rev),
-                    "nodes": items,
-                })))
+                let mut out = Map::new();
+                out.insert("graph".to_owned(), json!(graph_name));
+                out.insert(
+                    "revision".to_owned(),
+                    json!(revision.unwrap_or(current_rev)),
+                );
+                out.insert("nodes".to_owned(), Value::Array(items));
+                out.insert("has_more".to_owned(), Value::Bool(has_more));
+                if has_more {
+                    out.insert(
+                        "next_offset".to_owned(),
+                        json!(offset.saturating_add(nodes.len())),
+                    );
+                }
+                Ok(Out::Json(Value::Object(out)))
             }
             .await
         }
@@ -594,21 +624,20 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let nodes = svc
+                let found = svc
                     .storage()
-                    .nodes_at(revision)
+                    .node_by_id(id, revision)
                     .await
-                    .map_err(|e| fault(Fault::from(e)))?;
-                let found = nodes.into_iter().find(|n| {
-                    n.id == id
-                        && as_of.is_none_or(|ms| {
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .filter(|n| {
+                        as_of.is_none_or(|ms| {
                             is_interval_valid_as_of(
                                 n.valid_at.as_deref(),
                                 n.invalid_at.as_deref(),
                                 ms,
                             )
                         })
-                });
+                    });
                 let node = found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
                 Ok(Out::Json(node_json(&node)))
             }
@@ -639,6 +668,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let from_filter = c.url.get("from").map(str::trim).filter(|s| !s.is_empty());
                 let to_filter = c.url.get("to").map(str::trim).filter(|s| !s.is_empty());
                 let limit = parse_limit_param(c.url.get("limit"))?;
+                let offset = parse_offset_param(c.url.get("offset"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let current_rev = svc
                     .storage()
@@ -646,34 +676,56 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
                     .unwrap_or(0);
+                let (sql_limit, sql_offset) = if as_of.is_some() {
+                    (None, None)
+                } else {
+                    (
+                        limit.map(|n| n.saturating_add(1)),
+                        (offset > 0 || limit.is_some()).then_some(offset),
+                    )
+                };
                 let mut edges = svc
                     .storage()
-                    .edges_at(revision)
+                    .list_edges_filtered(
+                        kind_filter,
+                        from_filter,
+                        to_filter,
+                        revision,
+                        sql_limit,
+                        sql_offset,
+                    )
                     .await
                     .map_err(|e| fault(Fault::from(e)))?;
-                if let Some(kind) = kind_filter {
-                    edges.retain(|e| e.kind == kind);
-                }
-                if let Some(from) = from_filter {
-                    edges.retain(|e| e.from == from);
-                }
-                if let Some(to) = to_filter {
-                    edges.retain(|e| e.to == to);
-                }
                 if let Some(ms) = as_of {
                     edges.retain(|e| {
                         is_interval_valid_as_of(e.valid_at.as_deref(), e.invalid_at.as_deref(), ms)
                     });
+                    let iter = edges.into_iter().skip(offset);
+                    edges = match limit {
+                        Some(cap) => iter.take(cap.saturating_add(1)).collect(),
+                        None => iter.collect(),
+                    };
                 }
-                if let Some(cap) = limit {
+                let has_more = limit.is_some_and(|cap| edges.len() > cap);
+                if has_more && let Some(cap) = limit {
                     edges.truncate(cap);
                 }
                 let items: Vec<Value> = edges.iter().map(edge_json).collect();
-                Ok(Out::Json(json!({
-                    "graph": graph_name,
-                    "revision": revision.unwrap_or(current_rev),
-                    "edges": items,
-                })))
+                let mut out = Map::new();
+                out.insert("graph".to_owned(), json!(graph_name));
+                out.insert(
+                    "revision".to_owned(),
+                    json!(revision.unwrap_or(current_rev)),
+                );
+                out.insert("edges".to_owned(), Value::Array(items));
+                out.insert("has_more".to_owned(), Value::Bool(has_more));
+                if has_more {
+                    out.insert(
+                        "next_offset".to_owned(),
+                        json!(offset.saturating_add(edges.len())),
+                    );
+                }
+                Ok(Out::Json(Value::Object(out)))
             }
             .await
         }
@@ -684,21 +736,20 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let edges = svc
+                let found = svc
                     .storage()
-                    .edges_at(revision)
+                    .edge_by_id(id, revision)
                     .await
-                    .map_err(|e| fault(Fault::from(e)))?;
-                let found = edges.into_iter().find(|e| {
-                    e.id == id
-                        && as_of.is_none_or(|ms| {
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .filter(|e| {
+                        as_of.is_none_or(|ms| {
                             is_interval_valid_as_of(
                                 e.valid_at.as_deref(),
                                 e.invalid_at.as_deref(),
                                 ms,
                             )
                         })
-                });
+                    });
                 let edge = found.ok_or_else(|| Fail::new(404, format!("edge {id} not found")))?;
                 Ok(Out::Json(edge_json(&edge)))
             }

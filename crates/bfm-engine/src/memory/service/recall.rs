@@ -5,11 +5,12 @@ use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::service::fault::Fault;
 use crate::service::service::{MemoryService, RankIn, RankOut, Stages, require_text};
 use crate::store::port::StorageLike;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::memory::recall::{
-    PackDeps, RecallRequest, RecallResult, SOURCE_RADIUS, abstain_below, cap_of, mmr_depth, pack,
-    seed_width, weights,
+    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, abstain_below, cap_of,
+    mmr_depth, pack, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -45,13 +46,60 @@ impl RecallIn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecalledMemory {
+    pub id: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<RecalledRelation>,
+}
+
+fn relation_json(rel: &RecalledRelation) -> Value {
+    let mut fields = Map::new();
+    fields.insert("edge".to_owned(), Value::String(rel.edge.clone()));
+    fields.insert("target".to_owned(), Value::String(rel.target.clone()));
+    if let Some(label) = &rel.target_label {
+        fields.insert("targetLabel".to_owned(), Value::String(label.clone()));
+    }
+    Value::Object(fields)
+}
+
+fn recalled_memory_json(mem: &RecalledMemory) -> Value {
+    let mut fields = Map::new();
+    fields.insert("id".to_owned(), Value::String(mem.id.clone()));
+    fields.insert("content".to_owned(), Value::String(mem.content.clone()));
+    if let Some(category) = &mem.category {
+        fields.insert("category".to_owned(), Value::String(category.clone()));
+    }
+    if let Some(entity_ref) = &mem.entity_ref {
+        fields.insert("entityRef".to_owned(), Value::String(entity_ref.clone()));
+    }
+    if let Some(workspace) = &mem.workspace {
+        fields.insert("workspace".to_owned(), Value::String(workspace.clone()));
+    }
+    if !mem.relations.is_empty() {
+        fields.insert(
+            "relations".to_owned(),
+            Value::Array(mem.relations.iter().map(relation_json).collect()),
+        );
+    }
+    Value::Object(fields)
+}
+
 #[derive(Clone, Debug)]
 pub struct RecallOut {
     pub result: RecallResult,
     pub settings: ResolvedSettings,
     pub trace: bool,
     pub stages: Stages,
-    pub memories: Option<Vec<(String, String)>>,
+    pub memories: Option<Vec<RecalledMemory>>,
     pub abstained: Option<(Option<f64>, f64)>,
 }
 
@@ -60,19 +108,7 @@ impl RecallOut {
     pub fn to_json(&self) -> Value {
         let mut out = recall_json(&self.result, &self.settings, self.trace);
         if let (Some(list), Value::Object(fields)) = (&self.memories, &mut out) {
-            let items = list
-                .iter()
-                .map(|(id, content)| {
-                    Value::Object(
-                        vec![
-                            ("id".to_owned(), Value::String(id.clone())),
-                            ("content".to_owned(), Value::String(content.clone())),
-                        ]
-                        .into_iter()
-                        .collect(),
-                    )
-                })
-                .collect();
+            let items = list.iter().map(recalled_memory_json).collect();
             fields.insert("memories".to_owned(), Value::Array(items));
         }
         if let (Some((score, floor)), Value::Object(fields)) = (self.abstained, &mut out) {
@@ -171,7 +207,6 @@ pub async fn recall<S: StorageLike + 'static>(
             source: &proj.snap,
             graph: Some(proj.graph()),
             graph_options: Some(graph_options),
-            profile: None,
             aliases: Some(&proj.aliases),
             entities: Some(proj.entity_index()),
             vocab: svc.vocab(),
@@ -185,6 +220,7 @@ pub async fn recall<S: StorageLike + 'static>(
     if abstained.is_some() {
         result.context.clear();
         result.included_memories.clear();
+        result.relations.clear();
         result.truncated = false;
     }
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
@@ -203,7 +239,27 @@ pub async fn recall<S: StorageLike + 'static>(
             .iter()
             .filter_map(|m| {
                 let file = proj.snap.get_memory_by_id(&m.id)?;
-                Some((m.id.clone(), file.content))
+                let field = |k: &str| {
+                    file.frontmatter
+                        .get(k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                };
+                Some(RecalledMemory {
+                    id: m.id.clone(),
+                    content: file.content,
+                    category: file
+                        .frontmatter
+                        .category_name()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    entity_ref: field("entityRef"),
+                    workspace: field("workspace"),
+                    relations: result.relations.get(&m.id).cloned().unwrap_or_default(),
+                })
             })
             .collect()
     });

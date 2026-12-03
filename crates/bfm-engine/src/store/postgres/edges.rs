@@ -4,6 +4,7 @@ use crate::core::graph::types::Edge;
 use crate::core::types::MemoryFile;
 use serde_json::{Map, Value};
 use tokio_postgres::row::Row;
+use tokio_postgres::types::ToSql;
 
 use super::nodes::versions_at;
 use super::record::{json, object};
@@ -231,6 +232,80 @@ impl PostgresStorage {
             None => client.client().query(&sql, &[]).await,
         }
         .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
+    pub async fn edge_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Edge>, StoreError> {
+        let client = self.backend.work_client().await?;
+        let row = match rev {
+            Some(rev) => {
+                let sql = format!(
+                    "select {EDGE_COLUMNS} from edges where id = $1 and revision_from >= 0 and revision_from <= $2 and (revision_to is null or revision_to < 0 or revision_to > $2)"
+                );
+                client.client().query_opt(&sql, &[&id, &rev]).await
+            }
+            None => {
+                let sql =
+                    format!("select {EDGE_COLUMNS} from edges where id = $1 and revision_to is null");
+                client.client().query_opt(&sql, &[&id]).await
+            }
+        }
+        .map_err(store_error)?;
+        row.as_ref().map(edge_of).transpose()
+    }
+
+    pub async fn list_edges_filtered(
+        &self,
+        kind: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        rev: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Edge>, StoreError> {
+        let limit_i64 = limit.map(|cap| i64::try_from(cap).unwrap_or(i64::MAX));
+        let offset_i64 = offset.map(|skip| i64::try_from(skip).unwrap_or(i64::MAX));
+        let mut conds: Vec<String> = Vec::new();
+        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        if let Some(ref r) = rev {
+            params.push(r);
+            let p = params.len();
+            conds.push(format!(
+                "revision_from >= 0 and revision_from <= ${p} and (revision_to is null or revision_to < 0 or revision_to > ${p})"
+            ));
+        } else {
+            conds.push("revision_to is null".to_owned());
+        }
+        if let Some(ref k) = kind {
+            params.push(k);
+            conds.push(format!("type = ${}", params.len()));
+        }
+        if let Some(ref f) = from {
+            params.push(f);
+            conds.push(format!("src = ${}", params.len()));
+        }
+        if let Some(ref t) = to {
+            params.push(t);
+            conds.push(format!("dst = ${}", params.len()));
+        }
+        let mut sql = format!(
+            "select {EDGE_COLUMNS} from edges where {} order by id collate \"C\"",
+            conds.join(" and ")
+        );
+        if let Some(ref cap) = limit_i64 {
+            params.push(cap);
+            sql.push_str(&format!(" limit ${}", params.len()));
+        }
+        if let Some(ref skip) = offset_i64 {
+            params.push(skip);
+            sql.push_str(&format!(" offset ${}", params.len()));
+        }
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &params)
+            .await
+            .map_err(store_error)?;
         rows.iter().map(edge_of).collect()
     }
 

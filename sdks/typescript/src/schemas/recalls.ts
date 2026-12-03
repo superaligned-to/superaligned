@@ -31,6 +31,23 @@ export const ScoredId = Schema.Struct({
 })
 export type ScoredId = typeof ScoredId.Type
 
+export const RecalledRelation = Schema.Struct({
+  edge: Schema.String,
+  target: Schema.String,
+  targetLabel: Schema.optionalKey(Schema.String),
+})
+export type RecalledRelation = typeof RecalledRelation.Type
+
+export const RecalledMemory = Schema.Struct({
+  id: Schema.String,
+  content: Schema.String,
+  category: Schema.optionalKey(Schema.String),
+  entityRef: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(Schema.String),
+  relations: Schema.optionalKey(Schema.Array(RecalledRelation)),
+})
+export type RecalledMemory = typeof RecalledMemory.Type
+
 const scored = Schema.optionalKey(Schema.Array(ScoredId))
 
 export const RecallResult = Schema.Struct({
@@ -61,8 +78,6 @@ export const RecallResult = Schema.Struct({
     hopDecay: Schema.optionalKey(Schema.Number),
     mmrLambda: Schema.optionalKey(Schema.Number),
   }),
-  memories: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: Schema.String, content: Schema.String })),
-  ),
+  memories: Schema.optionalKey(Schema.Array(RecalledMemory)),
 })
 export type RecallResult = typeof RecallResult.Type

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use crate::core::graph::types::{GraphStats, Node};
 use crate::core::types::SourceNode;
 use serde_json::Value;
+use tokio_postgres::types::ToSql;
 
 use super::aliases::ALIAS;
 use super::derive::Scope;
@@ -184,6 +185,70 @@ impl PostgresStorage {
             None => client.client().query(&sql, &[]).await,
         }
         .map_err(store_error)?;
+        rows.iter().map(node_of).collect()
+    }
+
+    pub async fn node_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Node>, StoreError> {
+        let client = self.backend.work_client().await?;
+        let row = match rev {
+            Some(rev) => {
+                let sql = format!(
+                    "select {NODE_COLUMNS} from nodes where id = $1 and revision_from >= 0 and revision_from <= $2 and (revision_to is null or revision_to < 0 or revision_to > $2)"
+                );
+                client.client().query_opt(&sql, &[&id, &rev]).await
+            }
+            None => {
+                let sql =
+                    format!("select {NODE_COLUMNS} from nodes where id = $1 and revision_to is null");
+                client.client().query_opt(&sql, &[&id]).await
+            }
+        }
+        .map_err(store_error)?;
+        row.as_ref().map(node_of).transpose()
+    }
+
+    pub async fn list_nodes_filtered(
+        &self,
+        kind: Option<&str>,
+        rev: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Node>, StoreError> {
+        let limit_i64 = limit.map(|cap| i64::try_from(cap).unwrap_or(i64::MAX));
+        let offset_i64 = offset.map(|skip| i64::try_from(skip).unwrap_or(i64::MAX));
+        let mut conds: Vec<String> = Vec::new();
+        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        if let Some(ref r) = rev {
+            params.push(r);
+            let p = params.len();
+            conds.push(format!(
+                "revision_from >= 0 and revision_from <= ${p} and (revision_to is null or revision_to < 0 or revision_to > ${p})"
+            ));
+        } else {
+            conds.push("revision_to is null".to_owned());
+        }
+        if let Some(ref k) = kind {
+            params.push(k);
+            conds.push(format!("type = ${}", params.len()));
+        }
+        let mut sql = format!(
+            "select {NODE_COLUMNS} from nodes where {} order by id collate \"C\"",
+            conds.join(" and ")
+        );
+        if let Some(ref cap) = limit_i64 {
+            params.push(cap);
+            sql.push_str(&format!(" limit ${}", params.len()));
+        }
+        if let Some(ref skip) = offset_i64 {
+            params.push(skip);
+            sql.push_str(&format!(" offset ${}", params.len()));
+        }
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &params)
+            .await
+            .map_err(store_error)?;
         rows.iter().map(node_of).collect()
     }
 

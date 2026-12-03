@@ -77,4 +77,50 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn structured_schemas_cover_apply_ops_ontology_import_and_query_where() {
+        let apply = find_tool("graph_apply").unwrap_or_else(|| panic!("graph_apply missing"));
+        let variants = apply["inputSchema"]["properties"]["operations"]["items"]["oneOf"]
+            .as_array()
+            .unwrap_or_else(|| panic!("graph_apply operations.items.oneOf missing"));
+        let ops: HashSet<&str> = variants
+            .iter()
+            .filter_map(|v| v["properties"]["op"]["const"].as_str())
+            .collect();
+        for expected in [
+            "write",
+            "retract",
+            "add_links",
+            "update_attributes",
+            "add_node",
+            "set_node",
+            "close_node",
+            "add_edge",
+            "set_edge",
+            "close_edge",
+        ] {
+            assert!(ops.contains(expected), "missing op schema: {expected}");
+        }
+
+        let import = find_tool("graph_ontology_import")
+            .unwrap_or_else(|| panic!("graph_ontology_import missing"));
+        assert_eq!(
+            import["inputSchema"]["properties"]["node_types"]["items"]["type"].as_str(),
+            Some("object")
+        );
+        assert_eq!(
+            import["inputSchema"]["properties"]["edge_types"]["items"]["type"].as_str(),
+            Some("object")
+        );
+
+        let query = find_tool("graph_query").unwrap_or_else(|| panic!("graph_query missing"));
+        let where_props = &query["inputSchema"]["properties"]["where"]["additionalProperties"]["oneOf"]
+            [0]["properties"];
+        for op in [
+            "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$exists", "$prefix",
+        ] {
+            assert!(where_props.get(op).is_some(), "missing where operator {op}");
+        }
+    }
 }

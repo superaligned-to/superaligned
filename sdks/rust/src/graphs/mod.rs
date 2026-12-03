@@ -88,6 +88,9 @@ impl Graphs<'_> {
         if let Some(limit) = filter.limit {
             query.push(("limit", limit.to_string()));
         }
+        if let Some(offset) = filter.offset {
+            query.push(("offset", offset.to_string()));
+        }
         self.client
             .send(Call::new(ops::GRAPHS_NODES_LIST).param(graph).query(query))
             .await
@@ -131,6 +134,9 @@ impl Graphs<'_> {
         push_view_query(&mut query, filter.revision, filter.as_of.as_deref());
         if let Some(limit) = filter.limit {
             query.push(("limit", limit.to_string()));
+        }
+        if let Some(offset) = filter.offset {
+            query.push(("offset", offset.to_string()));
         }
         self.client
             .send(Call::new(ops::GRAPHS_EDGES_LIST).param(graph).query(query))

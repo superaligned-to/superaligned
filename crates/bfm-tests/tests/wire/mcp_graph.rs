@@ -322,6 +322,80 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     )
     .await;
     assert_eq!(nodes["nodes"].as_array().map(Vec::len), Some(2), "{nodes}");
+    assert_eq!(nodes["has_more"], false, "{nodes}");
+
+    let nodes_p1 = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_nodes_list",
+        json!({"graph": "alpha", "type": "service", "limit": 1, "offset": 0}),
+    )
+    .await;
+    assert_eq!(
+        nodes_p1["nodes"].as_array().map(Vec::len),
+        Some(1),
+        "{nodes_p1}"
+    );
+    assert_eq!(nodes_p1["has_more"], true, "{nodes_p1}");
+    assert_eq!(nodes_p1["next_offset"], 1, "{nodes_p1}");
+
+    let nodes_p2 = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_nodes_list",
+        json!({"graph": "alpha", "type": "service", "limit": 1, "offset": 1}),
+    )
+    .await;
+    assert_eq!(
+        nodes_p2["nodes"].as_array().map(Vec::len),
+        Some(1),
+        "{nodes_p2}"
+    );
+    assert_eq!(nodes_p2["has_more"], false, "{nodes_p2}");
+    assert!(nodes_p2.get("next_offset").is_none(), "{nodes_p2}");
+
+    let edges_p1 = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_edges_list",
+        json!({"graph": "alpha", "limit": 1, "offset": 0}),
+    )
+    .await;
+    assert_eq!(
+        edges_p1["edges"].as_array().map(Vec::len),
+        Some(1),
+        "{edges_p1}"
+    );
+    assert_eq!(edges_p1["has_more"], true, "{edges_p1}");
+    assert_eq!(edges_p1["next_offset"], 1, "{edges_p1}");
+
+    let queried_p2 = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_query",
+        json!({
+            "graph": "alpha",
+            "type": "service",
+            "where": {"tier": "critical"},
+            "order_by": "rank",
+            "order": "desc",
+            "limit": 1,
+            "offset": 1
+        }),
+    )
+    .await;
+    assert_eq!(queried_p2["nodes"][0]["id"], db_id, "{queried_p2}");
+    assert_eq!(queried_p2["has_more"], false, "{queried_p2}");
+
+    let lex_p2 = call_ok(
+        port,
+        ALPHA_READ_TOK,
+        "graph_search_lexical",
+        json!({"graph": "alpha", "text": "critical", "limit": 1, "offset": 1}),
+    )
+    .await;
+    assert_eq!(lex_p2["hits"].as_array().map(Vec::len), Some(1), "{lex_p2}");
+    assert_eq!(lex_p2["has_more"], false, "{lex_p2}");
 
     let stats_alpha = call_ok(
         port,

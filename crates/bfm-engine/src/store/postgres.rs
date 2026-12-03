@@ -994,6 +994,46 @@ impl StorageLike for PostgresStorage {
         self.edges_at(rev).await
     }
 
+    async fn node_by_id(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+    ) -> Result<Option<crate::core::graph::types::Node>, StoreError> {
+        self.node_by_id(id, revision).await
+    }
+
+    async fn edge_by_id(
+        &self,
+        id: &str,
+        revision: Option<i64>,
+    ) -> Result<Option<crate::core::graph::types::Edge>, StoreError> {
+        self.edge_by_id(id, revision).await
+    }
+
+    async fn list_nodes_filtered(
+        &self,
+        kind: Option<&str>,
+        revision: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
+        self.list_nodes_filtered(kind, revision, limit, offset)
+            .await
+    }
+
+    async fn list_edges_filtered(
+        &self,
+        kind: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        revision: Option<i64>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.list_edges_filtered(kind, from, to, revision, limit, offset)
+            .await
+    }
+
     async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
         self.graph_stats().await
     }

@@ -1177,3 +1177,160 @@ async fn openclaw_routes_agent_graphs_and_isolates_group_recall_from_dm_memories
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
 }
+
+async fn enriched_scoped_engine() -> (String, Calls) {
+    let calls: Calls = Arc::default();
+    let router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    record(&c, format!("/v1/graphs/{g}/recalls"), b);
+                    let memories = if g == "enriched" {
+                        json!([
+                            {
+                                "id": "mem-dm",
+                                "content": "PRIVATE DM SECRET: bank pin 9999",
+                                "category": "fact",
+                                "workspace": "openclaw:dm:main"
+                            },
+                            {
+                                "id": "mem-group",
+                                "content": "GROUP FACT: Friday team lunch at noon",
+                                "category": "decision",
+                                "entityRef": "project:lunch",
+                                "workspace": "openclaw:group:whatsapp:120363@g.us",
+                                "relations": [
+                                    {"edge": "depends_on", "target": "node-cat", "targetLabel": "catering"},
+                                    {"edge": "supersedes", "target": "mem-old"},
+                                    {"edge": "related", "target": "mem-extra", "targetLabel": "dropped"}
+                                ]
+                            }
+                        ])
+                    } else {
+                        json!([
+                            {"id": "mem-dm", "content": "PRIVATE DM SECRET: bank pin 9999"},
+                            {"id": "mem-group", "content": "GROUP FACT: Friday team lunch at noon"}
+                        ])
+                    };
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/nodes/{id}",
+            get(
+                |State(c): State<Calls>, Path((g, id)): Path<(String, String)>| async move {
+                    record(&c, format!("/v1/graphs/{g}/nodes/{id}"), json!({}));
+                    let ws = if id == "mem-group" {
+                        "openclaw:group:whatsapp:120363@g.us"
+                    } else {
+                        "openclaw:dm:main"
+                    };
+                    Json(json!({
+                        "id": id,
+                        "type": "fact",
+                        "properties": {"workspace": ws},
+                        "content": "node",
+                        "provenance": {}
+                    }))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&calls));
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind enriched scoped engine: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    (format!("http://{addr}"), calls)
+}
+
+#[tokio::test]
+async fn group_recall_uses_inline_workspace_without_node_fetches_and_formats_enriched_memories() {
+    let (url, calls) = enriched_scoped_engine().await;
+    let http = reqwest::Client::new();
+
+    let dir_enriched = tmp();
+    let mut enriched_cfg = cfg(&url, &dir_enriched, Duration::from_secs(600));
+    enriched_cfg.default_graph = "enriched".to_owned();
+    let live_enriched = start(enriched_cfg).await;
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live_enriched.base_url
+        ))
+        .json(&json!({
+            "sessionId": "agent:main:whatsapp:group:120363@g.us",
+            "prompt": "What are the plans for Friday lunch and bank pin?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["context"].as_str().unwrap_or_default();
+    assert!(
+        ctx.contains(
+            "[decision | id:mem-group | about project:lunch] GROUP FACT: Friday team lunch at noon"
+        ),
+        "{body}"
+    );
+    assert!(ctx.contains("  -> depends_on catering"), "{body}");
+    assert!(ctx.contains("  -> supersedes mem-old"), "{body}");
+    assert!(!ctx.contains("dropped"), "{body}");
+    assert!(!ctx.contains("PRIVATE DM SECRET"), "{body}");
+    let node_fetches_enriched = calls
+        .lock()
+        .map(|c| c.iter().filter(|(p, _)| p.contains("/nodes/")).count())
+        .unwrap_or(0);
+    assert_eq!(node_fetches_enriched, 0);
+
+    halt(live_enriched).await;
+
+    let dir_legacy = tmp();
+    let mut legacy_cfg = cfg(&url, &dir_legacy, Duration::from_secs(600));
+    legacy_cfg.default_graph = "legacy".to_owned();
+    let live_legacy = start(legacy_cfg).await;
+
+    let legacy_resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live_legacy.base_url
+        ))
+        .json(&json!({
+            "sessionId": "agent:main:whatsapp:group:120363@g.us",
+            "prompt": "What are the plans for Friday lunch and bank pin?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(legacy_resp.status(), reqwest::StatusCode::OK);
+    let legacy_body: Value = legacy_resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let legacy_ctx = legacy_body["context"].as_str().unwrap_or_default();
+    assert!(
+        legacy_ctx.contains("GROUP FACT: Friday team lunch at noon"),
+        "{legacy_body}"
+    );
+    assert!(!legacy_ctx.contains("PRIVATE DM SECRET"), "{legacy_body}");
+    let node_fetches_legacy = calls
+        .lock()
+        .map(|c| c.iter().filter(|(p, _)| p.contains("/nodes/")).count())
+        .unwrap_or(0);
+    assert_eq!(node_fetches_legacy, 2);
+
+    halt(live_legacy).await;
+    let _ = std::fs::remove_dir_all(&dir_enriched);
+    let _ = std::fs::remove_dir_all(&dir_legacy);
+}

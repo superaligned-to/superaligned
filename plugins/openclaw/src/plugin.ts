@@ -3,11 +3,18 @@ import {
   type GraphTraverseRequest,
   type LexicalSearchRequest,
   makeSuperalignedClient,
+  type RecalledMemory,
   type RecallRequest,
   runPromise,
   type SuperalignedClient,
 } from "@superaligned/sdk";
-import { applyFact, type ContextItem, recallContext } from "@superaligned/sdk/aclp";
+import {
+  applyFact,
+  buildContextItems,
+  type ContextItem,
+  DEFAULT_MAX_BYTES,
+  isFillerPrompt,
+} from "@superaligned/sdk/aclp";
 import { resolveConfig } from "./config.ts";
 import type {
   OpenClawAfterToolCallEvent,
@@ -242,6 +249,48 @@ const warn = (api: OpenClawPluginApi, context: string, error: unknown): void => 
 const LIVE_LOOP_GUIDANCE =
   "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
 
+const formatRecalledMemory = (mem: RecalledMemory): string => {
+  const category = trimmed(mem.category);
+  const entityRef = trimmed(mem.entityRef);
+  const relLines: string[] = [];
+  if (mem.relations !== undefined) {
+    for (const rel of mem.relations) {
+      if (relLines.length >= 2) {
+        break;
+      }
+      const edge = trimmed(rel.edge);
+      const target = trimmed(rel.targetLabel) ?? trimmed(rel.target);
+      if (edge !== undefined && target !== undefined) {
+        relLines.push(`  -> ${edge} ${target}`);
+      }
+    }
+  }
+  if (category === undefined && entityRef === undefined && relLines.length === 0) {
+    return mem.content;
+  }
+  let out: string;
+  if (category !== undefined || entityRef !== undefined) {
+    const meta: string[] = [];
+    if (category !== undefined) {
+      meta.push(category);
+    }
+    const id = trimmed(mem.id);
+    if (id !== undefined) {
+      meta.push(`id:${id}`);
+    }
+    if (entityRef !== undefined) {
+      meta.push(`about ${entityRef}`);
+    }
+    out = `[${meta.join(" | ")}] ${mem.content}`;
+  } else {
+    out = mem.content;
+  }
+  if (relLines.length > 0) {
+    out = `${out}\n${relLines.join("\n")}`;
+  }
+  return out;
+};
+
 const formatMemoryBlock = (graph: string, items: readonly ContextItem[]): string | undefined => {
   const lines: string[] = [];
   for (const item of items) {
@@ -339,40 +388,64 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       },
     ): Promise<readonly OpenClawMemoryItem[]> => {
       try {
+        const skipFiller = opts?.skipFiller ?? true;
+        if (prompt.trim().length === 0 || (skipFiller && isFillerPrompt(prompt))) {
+          return [];
+        }
         const client = await getClient();
         const targetGraph = opts?.graph ?? cfg.graph;
-        const reply = await recallContext(
-          client,
-          {
-            sessionId,
-            content: [{ type: "text", text: prompt }],
-            ...(opts?.workspace === undefined ? {} : { structuredContent: { repo: opts.workspace } }),
-          },
-          {
-            graph: targetGraph,
-            limit: opts?.limit ?? cfg.recallLimit,
-            ...(opts?.skipFiller === undefined ? {} : { skipFiller: opts.skipFiller }),
-          },
-        );
+        const limit = opts?.limit ?? cfg.recallLimit;
+        const workspace = trimmed(opts?.workspace);
+        const request: RecallRequest = {
+          prompt,
+          sessionKey: sessionId,
+          limit,
+          withMemories: true,
+          includeSource: false,
+          abstain: true,
+          ...(workspace === undefined ? {} : { workspace }),
+        };
+        const result = await runPromise(client.graphs.recall(targetGraph, request));
         const required = opts?.requireWorkspace;
-        if (required === undefined || reply.context.length === 0) {
-          return reply.context;
+        if (result.memories === undefined) {
+          if (required !== undefined || result.context.trim().length === 0) {
+            return [];
+          }
+          return buildContextItems([{ content: result.context }], {
+            maxItems: limit,
+            maxBytes: DEFAULT_MAX_BYTES,
+          });
         }
-        const checked = await Promise.all(
-          reply.context.map(async (item) => {
-            if (item.id === undefined || item.id.trim().length === 0) {
-              return undefined;
-            }
-            try {
-              const node = await runPromise(client.graphs.nodes.get(targetGraph, item.id));
-              const ws = typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
-              return ws === required ? item : undefined;
-            } catch {
-              return undefined;
-            }
-          }),
-        );
-        return checked.filter((item): item is OpenClawMemoryItem => item !== undefined);
+        let memories: readonly RecalledMemory[] = result.memories;
+        if (required !== undefined && memories.length > 0) {
+          const checked = await Promise.all(
+            memories.map(async (mem): Promise<RecalledMemory | undefined> => {
+              if (mem.workspace !== undefined) {
+                return mem.workspace.trim() === required ? mem : undefined;
+              }
+              if (mem.id.trim().length === 0) {
+                return undefined;
+              }
+              try {
+                const node = await runPromise(client.graphs.nodes.get(targetGraph, mem.id));
+                const ws =
+                  typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
+                return ws === required ? mem : undefined;
+              } catch {
+                return undefined;
+              }
+            }),
+          );
+          memories = checked.filter((mem): mem is RecalledMemory => mem !== undefined);
+        }
+        const rawItems: ContextItem[] = memories.map((mem) => {
+          const content = formatRecalledMemory(mem);
+          return mem.id.length > 0 ? { id: mem.id, content } : { content };
+        });
+        return buildContextItems(rawItems, {
+          maxItems: limit,
+          maxBytes: DEFAULT_MAX_BYTES,
+        });
       } catch (error) {
         warn(api, "recall failed", error);
         return [];

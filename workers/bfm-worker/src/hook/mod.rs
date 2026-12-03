@@ -259,6 +259,62 @@ pub fn build_items(
     build_context_items(filtered, max_items, max_bytes)
 }
 
+#[must_use]
+pub fn format_recalled_memory(mem: &bfm::RecalledMemory) -> String {
+    let category = mem
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let entity_ref = mem
+        .entity_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let rel_lines: Vec<String> = mem
+        .relations
+        .iter()
+        .filter_map(|rel| {
+            let edge = rel.edge.trim();
+            let target = rel
+                .target_label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| rel.target.trim());
+            (!edge.is_empty() && !target.is_empty()).then(|| format!("  -> {edge} {target}"))
+        })
+        .take(2)
+        .collect();
+
+    if category.is_none() && entity_ref.is_none() && rel_lines.is_empty() {
+        return mem.content.clone();
+    }
+
+    let mut out = if category.is_some() || entity_ref.is_some() {
+        let mut meta = Vec::new();
+        if let Some(cat) = category {
+            meta.push(cat.to_owned());
+        }
+        let id = mem.id.trim();
+        if !id.is_empty() {
+            meta.push(format!("id:{id}"));
+        }
+        if let Some(entity) = entity_ref {
+            meta.push(format!("about {entity}"));
+        }
+        format!("[{}] {}", meta.join(" | "), mem.content)
+    } else {
+        mem.content.clone()
+    };
+
+    for line in rel_lines {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
 struct Hooks {
     client: Client,
     routes: GraphRouter,
@@ -315,8 +371,15 @@ impl Hooks {
         if memories.is_empty() {
             return memories;
         }
+        let mut allowed = vec![false; memories.len()];
         let mut set = tokio::task::JoinSet::new();
         for (idx, mem) in memories.iter().enumerate() {
+            if let Some(ws) = mem.workspace.as_deref() {
+                if let Some(slot) = allowed.get_mut(idx) {
+                    *slot = ws == group_ws;
+                }
+                continue;
+            }
             let client = self.client.clone();
             let graph = graph.to_owned();
             let id = mem.id.clone();
@@ -337,7 +400,6 @@ impl Hooks {
                 (idx, ok)
             });
         }
-        let mut allowed = vec![false; memories.len()];
         while let Some(res) = set.join_next().await {
             if let Ok((idx, ok)) = res
                 && let Some(slot) = allowed.get_mut(idx)
@@ -391,7 +453,10 @@ impl Hooks {
         }
         let items = memories
             .into_iter()
-            .map(|m| ContextItem::with_id(m.id, m.content))
+            .map(|m| {
+                let content = format_recalled_memory(&m);
+                ContextItem::with_id(m.id, content)
+            })
             .collect();
         Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
     }
@@ -817,5 +882,78 @@ mod tests {
         assert!(skipped("<task-notification>done</task-notification>"));
         assert!(skipped("Yeah okay, amazing thanks..."));
         assert!(!skipped("where does it deploy?"));
+    }
+
+    #[test]
+    fn format_recalled_memory_preserves_plain_content_and_renders_enriched_metadata() {
+        let plain: bfm::RecalledMemory =
+            serde_json::from_value(json!({"id": "m0", "content": "Orbit deploys via Coolify"}))
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(format_recalled_memory(&plain), "Orbit deploys via Coolify");
+
+        let blank_meta: bfm::RecalledMemory = serde_json::from_value(json!({
+            "id": "m0",
+            "content": "Orbit deploys via Coolify",
+            "category": "   ",
+            "entityRef": ""
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            format_recalled_memory(&blank_meta),
+            "Orbit deploys via Coolify"
+        );
+
+        let enriched: bfm::RecalledMemory = serde_json::from_value(json!({
+            "id": "m1",
+            "content": "Orbit deploys via Coolify",
+            "category": "decision",
+            "entityRef": "repository:orbit",
+            "workspace": "orbit",
+            "relations": [
+                {"edge": "depends_on", "target": "n1", "targetLabel": "PostgreSQL 18"},
+                {"edge": "supersedes", "target": "m0", "targetLabel": "   "},
+                {"edge": "related", "target": "n3", "targetLabel": "truncated"}
+            ]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            format_recalled_memory(&enriched),
+            "[decision | id:m1 | about repository:orbit] Orbit deploys via Coolify\n  -> depends_on PostgreSQL 18\n  -> supersedes m0"
+        );
+
+        let category_only: bfm::RecalledMemory = serde_json::from_value(json!({
+            "id": "m2",
+            "content": "Prefer strict lints",
+            "category": "preference"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            format_recalled_memory(&category_only),
+            "[preference | id:m2] Prefer strict lints"
+        );
+
+        let entity_only: bfm::RecalledMemory = serde_json::from_value(json!({
+            "id": "m3",
+            "content": "Runs on port 8787",
+            "entityRef": "service:api"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            format_recalled_memory(&entity_only),
+            "[id:m3 | about service:api] Runs on port 8787"
+        );
+
+        let relations_only: bfm::RecalledMemory = serde_json::from_value(json!({
+            "id": "m4",
+            "content": "Retries failed webhooks",
+            "relations": [
+                {"edge": "about", "target": "service:billing"}
+            ]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            format_recalled_memory(&relations_only),
+            "Retries failed webhooks\n  -> about service:billing"
+        );
     }
 }

@@ -1,17 +1,20 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_index::EntityIndex;
 use crate::core::graph::traverse::{GraphView, TraversalHit, TraversalOptions};
+use crate::core::graph::types::{ENTITY_PREFIX, NodeInterval, RELATION, entity_node_id};
+use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::rank::{
     DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, Weights, rank,
     rejection,
 };
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
-use crate::core::temporal::{is_derived, iso_instant, parse_instant};
+use crate::core::temporal::{effective_invalid_at, is_derived, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, SourceNode};
-use crate::core::vocab::Vocabulary;
+use crate::core::vocab::{EdgeRole, Vocabulary};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::memory::entity_recall::{build_entity_section, build_entity_section_indexed};
@@ -142,6 +145,15 @@ pub struct Scored {
     pub score: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecalledRelation {
+    pub edge: String,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallResult {
     pub context: String,
@@ -151,6 +163,7 @@ pub struct RecallResult {
     pub seed_count: usize,
     pub expanded_count: usize,
     pub trace: Option<RecallTrace>,
+    pub relations: BTreeMap<String, Vec<RecalledRelation>>,
 }
 
 pub struct RecallDeps<'a> {
@@ -160,7 +173,6 @@ pub struct RecallDeps<'a> {
     pub now_ms: f64,
     pub graph: Option<&'a GraphView>,
     pub graph_options: Option<GraphRecallOptions>,
-    pub profile: Option<&'a str>,
     pub aliases: Option<&'a AliasTable>,
     pub entities: Option<&'a EntityIndex>,
     pub vocab: &'a Vocabulary,
@@ -170,7 +182,6 @@ pub struct PackDeps<'a> {
     pub source: &'a dyn MemorySource,
     pub graph: Option<&'a GraphView>,
     pub graph_options: Option<GraphRecallOptions>,
-    pub profile: Option<&'a str>,
     pub aliases: Option<&'a AliasTable>,
     pub entities: Option<&'a EntityIndex>,
     pub vocab: &'a Vocabulary,
@@ -245,6 +256,264 @@ fn with_neighbours(
 }
 
 const ADJACENT_TURN: f64 = 0.5;
+const MAX_RELATIONS_PER_MEMORY: usize = 2;
+const MIN_ONTOLOGY_BUDGET_CHARS: i64 = 1000;
+const MIN_ONTOLOGY_BUDGET_TOKENS: i64 = 250;
+
+fn entity_ref_of(file: &MemoryFile) -> Option<&str> {
+    file.frontmatter
+        .get("entityRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+#[must_use]
+pub fn ontology_summary(vocab: &Vocabulary) -> Option<String> {
+    let mut lines = Vec::new();
+    let categories: Vec<&str> = vocab.categories().iter().map(|c| c.name.as_str()).collect();
+    if !categories.is_empty() {
+        lines.push(format!("Categories: {}", categories.join(", ")));
+    }
+    let entities: Vec<String> = vocab
+        .entities()
+        .iter()
+        .map(|e| {
+            if e.actor {
+                format!("{} (actor)", e.prefix)
+            } else {
+                e.prefix.clone()
+            }
+        })
+        .collect();
+    if !entities.is_empty() {
+        lines.push(format!("Entities: {}", entities.join(", ")));
+    }
+    let mut edges: Vec<&str> = Vec::new();
+    for e in vocab.edges() {
+        if matches!(e.role, EdgeRole::Mention | EdgeRole::Thread)
+            || e.name == "source"
+            || e.name == RELATION
+        {
+            continue;
+        }
+        if !edges.contains(&e.name.as_str()) {
+            edges.push(e.name.as_str());
+        }
+    }
+    if !edges.is_empty() {
+        lines.push(format!("Edges: {}", edges.join(", ")));
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
+fn memory_tag(file: &MemoryFile) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(cat) = file
+        .frontmatter
+        .category_name()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(cat.to_owned());
+    }
+    if let Some(id) = file
+        .frontmatter
+        .id()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("id:{id}"));
+    }
+    if let Some(entity_ref) = entity_ref_of(file) {
+        parts.push(format!("about {entity_ref}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}] ", parts.join(" | "))
+    }
+}
+
+fn is_noisy_edge(vocab: &Vocabulary, kind: &str, label: Option<&str>) -> bool {
+    let effective = label.unwrap_or(kind);
+    if matches!(effective, "co_occurs" | "source" | "about") {
+        return true;
+    }
+    if label.is_none() {
+        if vocab
+            .edge_for(EdgeRole::Mention)
+            .is_some_and(|def| def.name == kind)
+        {
+            return true;
+        }
+        if vocab
+            .edge_for(EdgeRole::Thread)
+            .is_some_and(|def| def.name == kind)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn interval_of(view: &GraphView, id: &str) -> NodeInterval {
+    let Some(node) = view.nodes.get(id) else {
+        return NodeInterval::default();
+    };
+    NodeInterval {
+        valid_at: node.valid_at.clone(),
+        invalid_at: node.invalid_at.clone(),
+    }
+}
+
+fn edge_priority(edge_name: &str, origin_match: bool, walked: bool) -> u8 {
+    if matches!(
+        edge_name,
+        "contradicts" | "corrects" | "supersedes" | "supports" | "elaborates"
+    ) {
+        return 0;
+    }
+    if origin_match {
+        return 1;
+    }
+    if walked
+        || matches!(
+            edge_name,
+            "depends_on" | "part_of" | "affects" | "blocks" | "owned_by"
+        )
+    {
+        return 2;
+    }
+    3
+}
+
+fn make_relation(edge_name: &str, target: &str) -> RecalledRelation {
+    let target_label = target
+        .strip_prefix(ENTITY_PREFIX)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    RecalledRelation {
+        edge: edge_name.to_owned(),
+        target: target.to_owned(),
+        target_label,
+    }
+}
+
+fn relations_for_memory(
+    file: &MemoryFile,
+    graph: Option<&GraphView>,
+    walked_pairs: &HashSet<(&str, &str)>,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    vocab: &Vocabulary,
+    as_of_ms: f64,
+) -> Vec<RecalledRelation> {
+    let Some(view) = graph else {
+        return Vec::new();
+    };
+    let Some(id) = file.frontmatter.id().filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(u8, bool, f64, RecalledRelation)> = Vec::new();
+
+    for edge in view.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
+        if is_noisy_edge(vocab, &edge.kind, edge.label.as_deref()) {
+            continue;
+        }
+        if edge.from != id && !edge.bidirectional {
+            continue;
+        }
+        if !is_edge_valid_as_of(
+            edge,
+            &interval_of(view, &edge.from),
+            &interval_of(view, &edge.to),
+            as_of_ms,
+        ) {
+            continue;
+        }
+        let other = if edge.from == id {
+            edge.to.as_str()
+        } else {
+            edge.from.as_str()
+        };
+        if other == id {
+            continue;
+        }
+        let edge_name = edge.label.as_deref().unwrap_or(edge.kind.as_str());
+        let walked = walked_pairs.contains(&(id, other));
+        let score = edge.weight_of() * edge.confidence;
+        candidates.push((
+            edge_priority(edge_name, false, walked),
+            !walked,
+            score,
+            make_relation(edge_name, other),
+        ));
+    }
+
+    if let Some(entity_ref) = entity_ref_of(file) {
+        let entity_id = entity_node_id(entity_ref, resolve);
+        for edge in view
+            .adjacency
+            .get(&entity_id)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            let Some(label) = edge.label.as_deref() else {
+                continue;
+            };
+            if is_noisy_edge(vocab, &edge.kind, Some(label)) {
+                continue;
+            }
+            if edge.from != entity_id {
+                continue;
+            }
+            if !is_edge_valid_as_of(
+                edge,
+                &interval_of(view, &edge.from),
+                &interval_of(view, &edge.to),
+                as_of_ms,
+            ) {
+                continue;
+            }
+            let other = edge.to.as_str();
+            if other == entity_id {
+                continue;
+            }
+            let origin_match = edge.origin.as_deref() == Some(id);
+            let walked = walked_pairs.contains(&(entity_id.as_str(), other));
+            let score = edge.weight_of() * edge.confidence;
+            candidates.push((
+                edge_priority(label, origin_match, walked),
+                !walked,
+                score,
+                make_relation(label, other),
+            ));
+        }
+    }
+
+    candidates.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| b.2.total_cmp(&a.2))
+            .then_with(|| a.3.edge.cmp(&b.3.edge))
+            .then_with(|| a.3.target.cmp(&b.3.target))
+    });
+
+    let mut out = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for (_, _, _, rel) in candidates {
+        if seen.insert((rel.edge.clone(), rel.target.clone())) {
+            out.push(rel);
+            if out.len() >= MAX_RELATIONS_PER_MEMORY {
+                break;
+            }
+        }
+    }
+    out
+}
 
 fn day(at: Option<&str>) -> Option<String> {
     parse_instant(at?.trim())
@@ -334,7 +603,6 @@ pub fn recall(
         source: deps.source,
         graph: deps.graph,
         graph_options: deps.graph_options,
-        profile: deps.profile,
         aliases: deps.aliases,
         entities: deps.entities,
         vocab: deps.vocab,
@@ -372,12 +640,14 @@ pub fn pack(
         .collect();
 
     let mut buckets: Vec<SectionBucket> = Vec::new();
-    if let Some(profile) = deps.profile
-        && !profile.trim().is_empty()
+    if !selected.is_empty()
+        && request.budget_chars >= MIN_ONTOLOGY_BUDGET_CHARS
+        && request.budget_tokens >= MIN_ONTOLOGY_BUDGET_TOKENS
+        && let Some(summary) = ontology_summary(deps.vocab)
     {
         buckets.push(SectionBucket::new(
-            SectionId::Profile,
-            vec![SectionChunk::text(profile.trim())],
+            SectionId::Ontology,
+            vec![SectionChunk::text(summary)],
         ));
     }
 
@@ -415,44 +685,79 @@ pub fn pack(
         ));
     }
 
-    let chunks_for = |picked: &[Ranked]| -> Vec<SectionChunk> {
-        picked
-            .iter()
-            .map(|entry| {
-                let (listed, said) = days_of(&entry.file);
-                let said = said.map_or_else(String::new, |s| format!("(said {}) ", day_label(&s)));
-                let concluded = if is_derived(&entry.file.frontmatter) {
-                    "(concluded) "
-                } else {
-                    ""
-                };
-                let chunk = SectionChunk::memory(
-                    format!("- {said}{concluded}{}", entry.file.content),
-                    entry.file.frontmatter.id().unwrap_or_default(),
-                    entry.file.locator.clone(),
-                );
-                match listed {
-                    Some(key) => {
-                        let label = day_label(&key);
-                        chunk.on_day(key, label)
-                    }
-                    None => chunk,
-                }
-            })
-            .collect()
-    };
+    let mut walked_pairs: HashSet<(&str, &str)> = HashSet::new();
+    for hit in &walk {
+        if let Some(from) = hit.from.as_deref() {
+            walked_pairs.insert((from, hit.id.as_str()));
+            walked_pairs.insert((hit.id.as_str(), from));
+        }
+    }
 
-    let rebuild = |buckets: &[SectionBucket], picked: &[Ranked]| -> Vec<SectionBucket> {
+    let chunks_for =
+        |picked: &[Ranked]| -> (Vec<SectionChunk>, BTreeMap<String, Vec<RecalledRelation>>) {
+            let mut relations: BTreeMap<String, Vec<RecalledRelation>> = BTreeMap::new();
+            let chunks = picked
+                .iter()
+                .map(|entry| {
+                    let (listed, said) = days_of(&entry.file);
+                    let meta = memory_tag(&entry.file);
+                    let said =
+                        said.map_or_else(String::new, |s| format!("(said {}) ", day_label(&s)));
+                    let ended = if request.as_of_ms.is_some() {
+                        day(effective_invalid_at(&entry.file.frontmatter))
+                            .map_or_else(String::new, |d| format!("(ended {}) ", day_label(&d)))
+                    } else {
+                        String::new()
+                    };
+                    let concluded = if is_derived(&entry.file.frontmatter) {
+                        "(concluded) "
+                    } else {
+                        ""
+                    };
+                    let rels = relations_for_memory(
+                        &entry.file,
+                        deps.graph,
+                        &walked_pairs,
+                        resolve,
+                        deps.vocab,
+                        as_of_ms,
+                    );
+                    let mut text =
+                        format!("- {meta}{said}{ended}{concluded}{}", entry.file.content);
+                    for rel in &rels {
+                        let target = rel.target_label.as_deref().unwrap_or(rel.target.as_str());
+                        text.push_str(&format!("\n  -> {} {target}", rel.edge));
+                    }
+                    let id = entry.file.frontmatter.id().unwrap_or_default();
+                    if !id.is_empty() && !rels.is_empty() {
+                        relations.insert(id.to_owned(), rels);
+                    }
+                    let chunk = SectionChunk::memory(text, id, entry.file.locator.clone());
+                    match listed {
+                        Some(key) => {
+                            let label = day_label(&key);
+                            chunk.on_day(key, label)
+                        }
+                        None => chunk,
+                    }
+                })
+                .collect();
+            (chunks, relations)
+        };
+
+    let rebuild = |buckets: &[SectionBucket],
+                   picked: &[Ranked]|
+     -> (Vec<SectionBucket>, BTreeMap<String, Vec<RecalledRelation>>) {
         let mut next: Vec<SectionBucket> = buckets
             .iter()
             .filter(|bucket| bucket.id != SectionId::Memories)
             .cloned()
             .collect();
-        let chunks = chunks_for(picked);
+        let (chunks, rels) = chunks_for(picked);
         if !chunks.is_empty() {
             next.push(SectionBucket::new(SectionId::Memories, chunks));
         }
-        next
+        (next, rels)
     };
 
     let admit = |file: &MemoryFile| {
@@ -470,7 +775,7 @@ pub fn pack(
             buckets.push(SectionBucket::new(SectionId::Transcript, chunks));
         }
     }
-    let memory_chunks = chunks_for(&grouped(&selected));
+    let (memory_chunks, mut relations) = chunks_for(&grouped(&selected));
     if !memory_chunks.is_empty() {
         buckets.push(SectionBucket::new(SectionId::Memories, memory_chunks));
     }
@@ -491,8 +796,17 @@ pub fn pack(
                 .is_some_and(|id| packed_ids.contains(id))
     });
     if lost_conclusion && selected.len() != diversified.len() {
-        assembled = assemble_sections(&rebuild(&buckets, &grouped(&diversified)), budget);
+        let (rebuilt, rebuilt_rels) = rebuild(&buckets, &grouped(&diversified));
+        assembled = assemble_sections(&rebuilt, budget);
+        relations = rebuilt_rels;
     }
+
+    let final_ids: BTreeSet<&str> = assembled
+        .included_memories
+        .iter()
+        .map(|memory| memory.id.as_str())
+        .collect();
+    relations.retain(|id, _| final_ids.contains(id.as_str()));
 
     let seed_count = merged.len();
     let trace = if request.trace {
@@ -528,6 +842,7 @@ pub fn pack(
         seed_count,
         expanded_count,
         trace,
+        relations,
     }
 }
 

@@ -203,10 +203,29 @@ pub struct IncludedMemory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct RecalledRelation {
+    pub edge: String,
+    pub target: String,
+    #[serde(default)]
+    pub target_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct RecalledMemory {
     pub id: String,
     pub content: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub entity_ref: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub relations: Vec<RecalledRelation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -260,5 +279,44 @@ impl Recalls<'_> {
         self.client
             .send(Call::new(ops::RECALLS_RUN).json(recall)?)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recalled_memory_decodes_minimal_and_enriched_payloads() {
+        let minimal: RecalledMemory =
+            serde_json::from_value(serde_json::json!({ "id": "m1", "content": "hi" }))
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(minimal.id, "m1");
+        assert_eq!(minimal.category, None);
+        assert_eq!(minimal.entity_ref, None);
+        assert_eq!(minimal.workspace, None);
+        assert!(minimal.relations.is_empty());
+
+        let enriched: RecalledMemory = serde_json::from_value(serde_json::json!({
+            "id": "m2",
+            "content": "uses postgres",
+            "category": "decision",
+            "entityRef": "repository:orbit",
+            "workspace": "chat:ops",
+            "relations": [
+                { "edge": "depends_on", "target": "m1", "targetLabel": "storage layer" }
+            ]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(enriched.category.as_deref(), Some("decision"));
+        assert_eq!(enriched.entity_ref.as_deref(), Some("repository:orbit"));
+        assert_eq!(enriched.workspace.as_deref(), Some("chat:ops"));
+        assert_eq!(enriched.relations.len(), 1);
+        assert_eq!(enriched.relations[0].edge, "depends_on");
+        assert_eq!(enriched.relations[0].target, "m1");
+        assert_eq!(
+            enriched.relations[0].target_label.as_deref(),
+            Some("storage layer")
+        );
     }
 }

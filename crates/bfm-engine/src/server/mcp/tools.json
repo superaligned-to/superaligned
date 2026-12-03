@@ -187,11 +187,140 @@
         },
         "node_types": {
           "type": "array",
-          "description": "node type specifications"
+          "description": "node type specifications",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "unique node type name"
+              },
+              "description": {
+                "type": "string"
+              },
+              "extends": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "parent node type names"
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "value_type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value_type": {
+                      "type": "string",
+                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["category", "entity"]
+              },
+              "base_importance": {
+                "type": "number"
+              },
+              "actor": {
+                "type": "boolean"
+              },
+              "dashed": {
+                "type": "boolean"
+              },
+              "extract": {
+                "type": "boolean"
+              },
+              "fallback": {
+                "type": "boolean"
+              }
+            }
+          }
         },
         "edge_types": {
           "type": "array",
-          "description": "edge type specifications"
+          "description": "edge type specifications",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "unique edge type name"
+              },
+              "description": {
+                "type": "string"
+              },
+              "extends": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "domain": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "allowed source node types"
+              },
+              "range": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "allowed target node types"
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "value_type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value_type": {
+                      "type": "string",
+                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "weight": {
+                "type": "number"
+              },
+              "timeless": {
+                "type": "boolean"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }
@@ -226,6 +355,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "maximum number of nodes to return"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "number of nodes to skip (default 0)"
         }
       }
     }
@@ -317,6 +451,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "maximum number of edges to return"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "number of edges to skip (default 0)"
         }
       }
     }
@@ -365,10 +504,195 @@
         },
         "operations": {
           "type": "array",
+          "minItems": 1,
           "items": {
-            "type": "object"
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["op", "content", "category"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "write" },
+                  "content": { "type": "string", "description": "memory body text" },
+                  "category": { "type": "string", "description": "memory category name from graph ontology" },
+                  "ref_id": { "type": "string", "description": "symbolic id reference usable by later ops in the same batch as $ref_id" },
+                  "subject": { "type": "string" },
+                  "session_key": { "type": "string" },
+                  "entity_ref": { "type": "string", "description": "typed entity reference such as person:alice or repository:orbit" },
+                  "structured_attributes": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" }
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "valid_at": { "type": "string", "description": "ISO-8601 validity start" },
+                  "observed_at": { "type": "string", "description": "ISO-8601 observation instant" },
+                  "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "workspace": { "type": "string" },
+                  "document_ref": { "type": "string" },
+                  "chunk_hash": { "type": "string" },
+                  "sources": { "type": "array", "items": {} },
+                  "links": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["target", "kind"],
+                      "properties": {
+                        "target": { "type": "string" },
+                        "kind": { "type": "string" },
+                        "weight": { "type": "number" },
+                        "label": { "type": "string" }
+                      }
+                    }
+                  },
+                  "condition": {
+                    "oneOf": [
+                      { "type": "string", "enum": ["always", "if_absent_by_hash", "supersede_by_key"] },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "const": "supersede_by_key" },
+                          "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
+                          "supersede_by_key": {
+                            "type": "object",
+                            "properties": {
+                              "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "target_id"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "retract" },
+                  "target_id": { "type": "string", "description": "id of memory to retract" },
+                  "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
+                  "reason": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "target_id", "links"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "add_links" },
+                  "target_id": { "type": "string", "description": "source memory id" },
+                  "links": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["target", "kind"],
+                      "properties": {
+                        "target": { "type": "string" },
+                        "kind": { "type": "string" },
+                        "weight": { "type": "number" },
+                        "label": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "target_id", "patch"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "update_attributes" },
+                  "target_id": { "type": "string", "description": "target memory id" },
+                  "patch": {
+                    "type": "object",
+                    "description": "attribute key/value updates (null deletes a key)"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "type"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "add_node" },
+                  "type": { "type": "string", "description": "node type name" },
+                  "ref_id": { "type": "string", "description": "symbolic id reference usable by later ops as $ref_id" },
+                  "properties": { "type": "object" },
+                  "valid_at": { "type": "string" },
+                  "invalid_at": { "type": "string" },
+                  "provenance": { "type": "object" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "id", "type"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "set_node" },
+                  "id": { "type": "string", "description": "existing node id" },
+                  "type": { "type": "string", "description": "node type name" },
+                  "properties": { "type": "object" },
+                  "valid_at": { "type": "string" },
+                  "invalid_at": { "type": "string" },
+                  "provenance": { "type": "object" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "id"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "close_node" },
+                  "id": { "type": "string", "description": "node id to close" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "type", "from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "add_edge" },
+                  "type": { "type": "string", "description": "edge type name" },
+                  "from": { "type": "string", "description": "source node id or $ref_id" },
+                  "to": { "type": "string", "description": "target node id or $ref_id" },
+                  "properties": { "type": "object" },
+                  "valid_at": { "type": "string" },
+                  "invalid_at": { "type": "string" },
+                  "provenance": { "type": "object" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "id", "type", "from", "to"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "set_edge" },
+                  "id": { "type": "string", "description": "existing edge id" },
+                  "type": { "type": "string", "description": "edge type name" },
+                  "from": { "type": "string", "description": "source node id or $ref_id" },
+                  "to": { "type": "string", "description": "target node id or $ref_id" },
+                  "properties": { "type": "object" },
+                  "valid_at": { "type": "string" },
+                  "invalid_at": { "type": "string" },
+                  "provenance": { "type": "object" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "id"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "close_edge" },
+                  "id": { "type": "string", "description": "edge id to close" }
+                }
+              }
+            ]
           },
-          "description": "ordered list of operations"
+          "description": "ordered list of atomic operations"
         },
         "idempotency_key": {
           "type": "string",
@@ -403,6 +727,12 @@
           "minimum": 1,
           "maximum": 1000,
           "description": "maximum results (default 10)"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "number of ranked hits to skip (default 0)"
         },
         "revision": {
           "type": "integer",
@@ -441,7 +771,31 @@
         },
         "where": {
           "type": "object",
-          "description": "property filter predicates"
+          "description": "property filter predicates keyed by property name or dotted path; each value is either an exact match scalar/array or an operator object combining $eq, $ne, $gt, $gte, $lt, $lte, $in, $exists, and $prefix",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "$eq": { "description": "equal to value" },
+                  "$ne": { "description": "not equal to value" },
+                  "$gt": { "description": "strictly greater than number or string" },
+                  "$gte": { "description": "greater than or equal to number or string" },
+                  "$lt": { "description": "strictly less than number or string" },
+                  "$lte": { "description": "less than or equal to number or string" },
+                  "$in": { "type": "array", "items": {}, "description": "value is contained in array" },
+                  "$exists": { "type": "boolean", "description": "property exists (true) or is absent (false)" },
+                  "$prefix": { "type": "string", "description": "string property starts with prefix" }
+                }
+              },
+              { "type": "string" },
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "null" },
+              { "type": "array", "items": {} }
+            ]
+          }
         },
         "order_by": {
           "type": "string",
@@ -457,6 +811,12 @@
           "minimum": 1,
           "maximum": 1000,
           "description": "maximum results (default 100)"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "number of matching nodes to skip (default 0)"
         },
         "revision": {
           "type": "integer",

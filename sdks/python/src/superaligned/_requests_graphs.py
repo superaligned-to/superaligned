@@ -31,6 +31,7 @@ class LexicalSearchRequest(GraphModel):
     as_of: str | None = None
     revision: int | None = Field(default=None, ge=0)
     limit: int | None = Field(default=None, ge=1, le=1000)
+    offset: int | None = Field(default=None, ge=0, le=1_000_000)
     timeout_ms: int | None = Field(default=None, ge=1, le=30000)
 
 
@@ -42,6 +43,7 @@ class NodeQueryRequest(GraphModel):
     as_of: str | None = None
     revision: int | None = Field(default=None, ge=0)
     limit: int | None = Field(default=None, ge=1, le=1000)
+    offset: int | None = Field(default=None, ge=0, le=1_000_000)
     timeout_ms: int | None = Field(default=None, ge=1, le=30000)
 
 

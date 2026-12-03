@@ -4,7 +4,9 @@ use std::cmp::Ordering;
 use serde_json::{Map, Value};
 
 use crate::core::graph::types::Node;
-use crate::core::temporal::{is_current, is_indexable};
+use crate::core::temporal::{
+    effective_invalid_at, effective_valid_at, is_current, is_indexable, parse_instant,
+};
 use crate::core::types::MemoryFrontmatter;
 
 const LIFECYCLE_STAMP_KEYS: [&str; 6] = [
@@ -39,6 +41,32 @@ pub fn is_visible(node: &Node, as_of_ms: f64) -> bool {
 #[must_use]
 pub fn is_searchable(node: &Node) -> bool {
     is_indexable(&frontmatter_of(node))
+}
+
+#[must_use]
+pub fn next_visibility_change_ms(node: &Node, at_ms: f64) -> Option<f64> {
+    if !at_ms.is_finite() {
+        return None;
+    }
+    let fm = frontmatter_of(node);
+    if !is_indexable(&fm) {
+        return None;
+    }
+    let mut next: Option<f64> = None;
+    for raw in [effective_valid_at(&fm), effective_invalid_at(&fm)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(ms) = parse_instant(raw)
+            && ms > at_ms
+        {
+            next = Some(match next {
+                Some(cur) => cur.min(ms),
+                None => ms,
+            });
+        }
+    }
+    next
 }
 
 fn collect_strings(val: &Value, parts: &mut Vec<String>) {

@@ -385,3 +385,229 @@ async fn graph_stats_aggregates_live_nodes_and_edges_only() {
 
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn direct_lookups_and_filtered_lists_match_revisions_and_predicates() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+
+    let ann = ok(storage.add_node(entity("person", "ann")).await);
+    let bob = ok(storage.add_node(entity("person", "bob")).await);
+    let orbit = ok(storage.add_node(entity("project", "orbit")).await);
+    let rev_created = ok(storage.revision().await);
+
+    let mut ann_v2 = ann.clone();
+    ann_v2
+        .properties
+        .insert("name".to_owned(), Value::from("Ann V2"));
+    assert!(ok(storage.set_node(&ann_v2).await));
+    let rev_updated = ok(storage.revision().await);
+
+    let e1 = ok(storage.add_edge(edge("works_on", &ann.id, &orbit.id)).await);
+    let e2 = ok(storage.add_edge(edge("works_on", &bob.id, &orbit.id)).await);
+    let e3 = ok(storage.add_edge(edge("knows", &ann.id, &bob.id)).await);
+    let rev_edges = ok(storage.revision().await);
+
+    assert!(ok(storage.close_edge(&e2.id).await));
+    assert!(ok(storage.close_node(&bob.id).await));
+
+    assert_eq!(
+        ok(storage.node_by_id(&ann.id, None).await),
+        Some(ann_v2.clone())
+    );
+    assert_eq!(
+        ok(storage.node_by_id(&ann.id, Some(rev_created)).await),
+        Some(ann.clone())
+    );
+    assert_eq!(
+        ok(storage.node_by_id(&ann.id, Some(rev_updated)).await),
+        Some(ann_v2.clone())
+    );
+    assert_eq!(ok(storage.node_by_id(&bob.id, None).await), None);
+    assert_eq!(
+        ok(storage.node_by_id(&bob.id, Some(rev_edges)).await),
+        Some(bob.clone())
+    );
+    assert_eq!(ok(storage.node_by_id("missing", None).await), None);
+
+    let live_people = ok(storage
+        .list_nodes_filtered(Some("person"), None, None, None)
+        .await);
+    assert_eq!(live_people, std::slice::from_ref(&ann_v2));
+    let hist_people_limited = ok(storage
+        .list_nodes_filtered(Some("person"), Some(rev_edges), Some(1), None)
+        .await);
+    assert_eq!(hist_people_limited.len(), 1);
+    let hist_projects = ok(storage
+        .list_nodes_filtered(Some("project"), Some(rev_edges), None, None)
+        .await);
+    assert_eq!(hist_projects, std::slice::from_ref(&orbit));
+
+    assert_eq!(ok(storage.edge_by_id(&e1.id, None).await), Some(e1.clone()));
+    assert_eq!(ok(storage.edge_by_id(&e2.id, None).await), None);
+    assert_eq!(
+        ok(storage.edge_by_id(&e2.id, Some(rev_edges)).await),
+        Some(e2.clone())
+    );
+    assert_eq!(ok(storage.edge_by_id("missing", None).await), None);
+
+    let live_works = ok(storage
+        .list_edges_filtered(
+            Some("works_on"),
+            Some(&ann.id),
+            Some(&orbit.id),
+            None,
+            None,
+            None,
+        )
+        .await);
+    assert_eq!(live_works, std::slice::from_ref(&e1));
+    let hist_works_all = ok(storage
+        .list_edges_filtered(
+            Some("works_on"),
+            None,
+            Some(&orbit.id),
+            Some(rev_edges),
+            None,
+            None,
+        )
+        .await);
+    assert_eq!(hist_works_all.len(), 2);
+    let hist_works_one = ok(storage
+        .list_edges_filtered(
+            Some("works_on"),
+            None,
+            Some(&orbit.id),
+            Some(rev_edges),
+            Some(1),
+            None,
+        )
+        .await);
+    assert_eq!(hist_works_one.len(), 1);
+    let hist_knows = ok(storage
+        .list_edges_filtered(
+            Some("knows"),
+            Some(&ann.id),
+            Some(&bob.id),
+            Some(rev_edges),
+            None,
+            None,
+        )
+        .await);
+    assert_eq!(hist_knows, [e3]);
+
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn filtered_lists_paginate_deterministically_by_c_collation_order() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+
+    let mut created_nodes = Vec::new();
+    for i in 0..5 {
+        created_nodes.push(ok(storage
+            .add_node(entity("item", &format!("item-{i}")))
+            .await));
+    }
+    let anchor = ok(storage.add_node(entity("hub", "hub")).await);
+    for n in &created_nodes {
+        ok(storage.add_edge(edge("linked", &anchor.id, &n.id)).await);
+    }
+
+    let all_nodes = ok(storage
+        .list_nodes_filtered(Some("item"), None, None, None)
+        .await);
+    assert_eq!(all_nodes.len(), 5);
+    let all_node_ids: Vec<&str> = all_nodes.iter().map(|n| n.id.as_str()).collect();
+    let mut sorted_node_ids = all_node_ids.clone();
+    sorted_node_ids.sort_unstable();
+    assert_eq!(all_node_ids, sorted_node_ids);
+
+    let p0 = ok(storage
+        .list_nodes_filtered(Some("item"), None, Some(2), Some(0))
+        .await);
+    let p1 = ok(storage
+        .list_nodes_filtered(Some("item"), None, Some(2), Some(2))
+        .await);
+    let p2 = ok(storage
+        .list_nodes_filtered(Some("item"), None, Some(2), Some(4))
+        .await);
+    let past = ok(storage
+        .list_nodes_filtered(Some("item"), None, Some(2), Some(5))
+        .await);
+    let tail = ok(storage
+        .list_nodes_filtered(Some("item"), None, None, Some(3))
+        .await);
+    assert_eq!(p0, all_nodes[0..2]);
+    assert_eq!(p1, all_nodes[2..4]);
+    assert_eq!(p2, all_nodes[4..5]);
+    assert!(past.is_empty());
+    assert_eq!(tail, all_nodes[3..5]);
+
+    let all_edges = ok(storage
+        .list_edges_filtered(Some("linked"), Some(&anchor.id), None, None, None, None)
+        .await);
+    assert_eq!(all_edges.len(), 5);
+    let all_edge_ids: Vec<&str> = all_edges.iter().map(|e| e.id.as_str()).collect();
+    let mut sorted_edge_ids = all_edge_ids.clone();
+    sorted_edge_ids.sort_unstable();
+    assert_eq!(all_edge_ids, sorted_edge_ids);
+
+    let e0 = ok(storage
+        .list_edges_filtered(
+            Some("linked"),
+            Some(&anchor.id),
+            None,
+            None,
+            Some(2),
+            Some(0),
+        )
+        .await);
+    let e1 = ok(storage
+        .list_edges_filtered(
+            Some("linked"),
+            Some(&anchor.id),
+            None,
+            None,
+            Some(2),
+            Some(2),
+        )
+        .await);
+    let e2 = ok(storage
+        .list_edges_filtered(
+            Some("linked"),
+            Some(&anchor.id),
+            None,
+            None,
+            Some(2),
+            Some(4),
+        )
+        .await);
+    let epast = ok(storage
+        .list_edges_filtered(
+            Some("linked"),
+            Some(&anchor.id),
+            None,
+            None,
+            Some(2),
+            Some(10),
+        )
+        .await);
+    let etail = ok(storage
+        .list_edges_filtered(Some("linked"), Some(&anchor.id), None, None, None, Some(3))
+        .await);
+    assert_eq!(e0, all_edges[0..2]);
+    assert_eq!(e1, all_edges[2..4]);
+    assert_eq!(e2, all_edges[4..5]);
+    assert!(epast.is_empty());
+    assert_eq!(etail, all_edges[3..5]);
+
+    finish(&url, &schema, store).await;
+}

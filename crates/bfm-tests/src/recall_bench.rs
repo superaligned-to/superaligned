@@ -104,7 +104,6 @@ impl Bench {
             now_ms,
             graph: Some(&view),
             graph_options: Some(graph_options_of(&settings, req.overrides.max_nodes)),
-            profile: None,
             aliases: Some(&aliases),
             entities: None,
             vocab: &vocab,

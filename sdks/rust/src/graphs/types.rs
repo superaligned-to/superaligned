@@ -195,6 +195,7 @@ pub struct NodeListQuery {
     pub(crate) revision: Option<u64>,
     pub(crate) as_of: Option<String>,
     pub(crate) limit: Option<u64>,
+    pub(crate) offset: Option<u64>,
 }
 
 impl NodeListQuery {
@@ -225,6 +226,12 @@ impl NodeListQuery {
         self.limit = Some(limit);
         self
     }
+
+    #[must_use]
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -251,6 +258,10 @@ pub struct NodeList {
     pub graph: String,
     pub revision: i64,
     pub nodes: Vec<GraphNodeRecord>,
+    #[serde(default)]
+    pub has_more: Option<bool>,
+    #[serde(default)]
+    pub next_offset: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -268,6 +279,7 @@ pub struct EdgeListQuery {
     pub(crate) revision: Option<u64>,
     pub(crate) as_of: Option<String>,
     pub(crate) limit: Option<u64>,
+    pub(crate) offset: Option<u64>,
 }
 
 impl EdgeListQuery {
@@ -310,6 +322,12 @@ impl EdgeListQuery {
         self.limit = Some(limit);
         self
     }
+
+    #[must_use]
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = Some(offset);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -336,6 +354,10 @@ pub struct EdgeList {
     pub graph: String,
     pub revision: i64,
     pub edges: Vec<GraphEdgeRecord>,
+    #[serde(default)]
+    pub has_more: Option<bool>,
+    #[serde(default)]
+    pub next_offset: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -360,6 +382,8 @@ pub struct LexicalSearch {
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u32>,
 }
 
@@ -370,6 +394,7 @@ impl LexicalSearch {
             as_of: None,
             revision: None,
             limit: None,
+            offset: None,
             timeout_ms: None,
         }
     }
@@ -393,6 +418,12 @@ impl LexicalSearch {
     }
 
     #[must_use]
+    pub fn offset(mut self, offset: u32) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    #[must_use]
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = Some(timeout_ms);
         self
@@ -405,6 +436,10 @@ pub struct GraphSearchResponse {
     pub graph: String,
     pub revision: i64,
     pub hits: Vec<GraphSearchHit>,
+    #[serde(default)]
+    pub has_more: Option<bool>,
+    #[serde(default)]
+    pub next_offset: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -431,6 +466,8 @@ pub struct NodeQuery {
     revision: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u32>,
 }
@@ -487,6 +524,12 @@ impl NodeQuery {
     #[must_use]
     pub fn limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    #[must_use]
+    pub fn offset(mut self, offset: u32) -> Self {
+        self.offset = Some(offset);
         self
     }
 

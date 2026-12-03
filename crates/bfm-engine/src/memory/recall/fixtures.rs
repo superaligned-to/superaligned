@@ -37,7 +37,7 @@ pub(super) fn request(namespace: &str) -> RecallRequest {
 }
 
 pub(super) fn run(source: &MapSource, request: &RecallRequest) -> Result<RecallResult, RankError> {
-    run_full(source, request, None, None, None, None)
+    run_full(source, request, None, None, None)
 }
 
 pub(super) fn run_full<'a>(
@@ -45,8 +45,25 @@ pub(super) fn run_full<'a>(
     request: &RecallRequest,
     graph: Option<&'a GraphView>,
     graph_options: Option<&'a GraphRecallOptions>,
-    profile: Option<&'a str>,
     aliases: Option<&'a AliasTable>,
+) -> Result<RecallResult, RankError> {
+    run_with_vocab(
+        source,
+        request,
+        graph,
+        graph_options,
+        aliases,
+        &crate::memory::FIXTURE,
+    )
+}
+
+pub(super) fn run_with_vocab<'a>(
+    source: &'a MapSource,
+    request: &RecallRequest,
+    graph: Option<&'a GraphView>,
+    graph_options: Option<&'a GraphRecallOptions>,
+    aliases: Option<&'a AliasTable>,
+    vocab: &'a Vocabulary,
 ) -> Result<RecallResult, RankError> {
     let mut search = LocalSearchBackend::new(source);
     let deps = RecallDeps {
@@ -56,10 +73,9 @@ pub(super) fn run_full<'a>(
         now_ms: JUL_MS,
         graph,
         graph_options: graph_options.copied(),
-        profile,
         aliases,
         entities: None,
-        vocab: &crate::memory::FIXTURE,
+        vocab,
     };
     recall(deps, request, None)
 }

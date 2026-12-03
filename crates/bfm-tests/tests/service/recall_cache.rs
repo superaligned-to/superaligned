@@ -442,10 +442,7 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
         .collect();
     assert!(!packed.is_empty(), "the fixture must pack something");
     let got = out.memories.clone().unwrap_or_default();
-    assert_eq!(
-        got.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
-        packed
-    );
+    assert_eq!(got.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), packed);
     let stored: std::collections::HashMap<String, String> = bench
         .storage
         .read_all_memories(Some(NS))
@@ -454,8 +451,10 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
         .into_iter()
         .filter_map(|f| Some((f.frontmatter.id()?.to_owned(), f.content)))
         .collect();
-    for (id, content) in &got {
-        assert_eq!(Some(content), stored.get(id), "{id}");
+    for m in &got {
+        assert_eq!(Some(&m.content), stored.get(&m.id), "{}", m.id);
+        assert_eq!(m.category.as_deref(), Some("fact"), "{}", m.id);
+        assert!(m.entity_ref.is_some(), "{}", m.id);
     }
     let json = out.to_json();
     let listed = json
@@ -463,6 +462,114 @@ async fn with_memories_returns_the_packed_records_in_packed_order() {
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     assert_eq!(listed, packed.len());
+}
+
+#[tokio::test]
+async fn with_memories_populates_metadata_workspace_and_relations() {
+    let dir = temp_dir("memory-recall-enriched-");
+    let bench = open(dir.path()).await;
+    let access = bench.access();
+    let graph = bench.graph();
+
+    let mut target = BatchWriteOp::new("The cobalt ledger runs on sqlite", "fact");
+    target.entity_ref = Some("person:alice".to_owned());
+    target.workspace = Some("repo/superaligned".to_owned());
+    let first = bench
+        .svc
+        .apply_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(target)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let first_id = match &first.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+
+    let mut second = BatchWriteOp::new("The cobalt ledger switched to postgres", "decision");
+    second.entity_ref = Some("person:alice".to_owned());
+    second.workspace = Some("repo/superaligned".to_owned());
+    second.links = Some(serde_json::json!([
+        {"kind": "contradicts", "targetId": first_id}
+    ]));
+    second.relations = vec![("depends_on".to_owned(), "project:orbit".to_owned())];
+    let second_res = bench
+        .svc
+        .apply_batch(
+            Some(access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(second)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let second_id = match &second_res.results[0] {
+        BatchOpResult::Written { id, .. } => id.clone(),
+        other => panic!("expected Written, got {other:?}"),
+    };
+
+    let mut req = RecallIn::new("cobalt ledger postgres");
+    req.with_memories = true;
+    let out = recall(
+        &bench.svc,
+        access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+        &req,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(out.result.context.contains("## Active ontology"));
+    assert!(out.result.context.contains("  -> contradicts "));
+    assert!(out.result.context.contains("  -> depends_on project:orbit"));
+
+    let memories = out.memories.clone().unwrap_or_default();
+    let hit = memories
+        .iter()
+        .find(|m| m.id == second_id)
+        .unwrap_or_else(|| panic!("second memory not returned: {memories:?}"));
+    assert_eq!(hit.category.as_deref(), Some("decision"));
+    assert_eq!(hit.entity_ref.as_deref(), Some("person:alice"));
+    assert_eq!(hit.workspace.as_deref(), Some("repo/superaligned"));
+    assert!(
+        hit.relations
+            .iter()
+            .any(|r| r.edge == "contradicts" && r.target == first_id),
+        "{:?}",
+        hit.relations
+    );
+    assert!(
+        hit.relations.iter().any(|r| {
+            r.edge == "depends_on"
+                && r.target == "entity:project:orbit"
+                && r.target_label.as_deref() == Some("project:orbit")
+        }),
+        "{:?}",
+        hit.relations
+    );
+
+    let json = out.to_json();
+    let json_hit = json["memories"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|v| v["id"] == second_id))
+        .unwrap_or_else(|| panic!("second memory missing from JSON: {json}"));
+    assert_eq!(json_hit["category"], "decision");
+    assert_eq!(json_hit["entityRef"], "person:alice");
+    assert_eq!(json_hit["workspace"], "repo/superaligned");
+    assert!(
+        json_hit["relations"]
+            .as_array()
+            .is_some_and(|arr| arr.len() == 2),
+        "{json_hit}"
+    );
 }
 
 #[tokio::test]

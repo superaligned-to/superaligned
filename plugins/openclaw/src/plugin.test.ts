@@ -127,6 +127,7 @@ const sendJson = (res: ServerResponse, status: number, payload: unknown): void =
 const startMockSuperalignedServer = async (options?: {
   readonly emptyRecall?: boolean;
   readonly nodeWorkspaces?: Readonly<Record<string, string>>;
+  readonly recallMemories?: readonly Record<string, unknown>[];
 }) => {
   const calls: RecordedHttpCall[] = [];
   const server = createHttpServer(async (req, res) => {
@@ -148,14 +149,14 @@ const startMockSuperalignedServer = async (options?: {
     if (method === "POST" && /^\/v1\/graphs\/[^/]+\/recalls$/.test(path)) {
       const memories = options?.emptyRecall
         ? []
-        : [
+        : (options?.recallMemories ?? [
             { id: "mem-1", content: "Orbit deploys via Coolify on PostgreSQL 18." },
             { id: "mem-2", content: "Use strict TypeScript with zero comments." },
-          ];
+          ]);
       sendJson(res, 200, {
-        context: memories.map((m) => m.content).join("\n"),
+        context: memories.map((m) => String(m.content ?? "")).join("\n"),
         truncated: false,
-        includedMemories: memories.map((m) => ({ id: m.id })),
+        includedMemories: memories.map((m) => ({ id: String(m.id ?? "") })),
         omitted: [],
         settings: { limit: 8 },
         memories,
@@ -937,6 +938,143 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.ok(deadHarness.warnings.length > 0);
     } finally {
       await emptyEngine.close();
+    }
+  });
+
+  it("filters group recalls inline without GET /nodes calls and renders enriched memory metadata", async () => {
+    const groupWorkspace = "openclaw:group:whatsapp:120363999@g.us";
+    const enrichedEngine = await startMockSuperalignedServer({
+      recallMemories: [
+        {
+          id: "mem-1",
+          content: "Orbit deploys via Coolify on PostgreSQL 18.",
+          category: "decision",
+          entityRef: "repository:orbit",
+          workspace: groupWorkspace,
+          relations: [
+            { edge: "depends_on", target: "node-pg", targetLabel: "PostgreSQL 18" },
+            { edge: "supersedes", target: "mem-0" },
+            { edge: "related", target: "node-extra", targetLabel: "dropped" },
+          ],
+        },
+        {
+          id: "mem-2",
+          content: "Private DM secret pin 9999.",
+          category: "fact",
+          workspace: "personal-dm",
+        },
+      ],
+    });
+    const fallbackEngine = await startMockSuperalignedServer({
+      recallMemories: [
+        {
+          id: "mem-inline",
+          content: "Inline group note.",
+          category: "fact",
+          workspace: groupWorkspace,
+        },
+        {
+          id: "mem-legacy-ok",
+          content: "Legacy group note without inline workspace.",
+        },
+        {
+          id: "mem-legacy-dm",
+          content: "Legacy DM secret.",
+        },
+      ],
+      nodeWorkspaces: {
+        "mem-legacy-ok": groupWorkspace,
+        "mem-legacy-dm": "personal-dm",
+      },
+    });
+    const aclp = await startMockAclpHookServer();
+
+    try {
+      const enrichedHarness = createMockApi({
+        url: enrichedEngine.url,
+        aclpUrl: aclp.url,
+        graph: "engineering",
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(enrichedHarness.api);
+
+      const groupReply = await enrichedHarness.hooks.before_prompt_build?.(
+        {
+          prompt: "How does Orbit deploy to production?",
+          sessionId: "sess-enriched",
+          isGroup: true,
+          channel: "whatsapp",
+          peer: "120363999@g.us",
+        },
+        { sessionId: "sess-enriched" },
+      );
+
+      const expectedGuidance =
+        "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
+      assert.equal(
+        groupReply?.prependContext,
+        [
+          '<superaligned-memory graph="engineering">',
+          "- [decision | id:mem-1 | about repository:orbit] Orbit deploys via Coolify on PostgreSQL 18.",
+          "  -> depends_on PostgreSQL 18",
+          "  -> supersedes mem-0",
+          "",
+          expectedGuidance,
+          "</superaligned-memory>",
+        ].join("\n"),
+      );
+
+      const enrichedNodeGets = enrichedEngine.calls.filter(
+        (call) => call.method === "GET" && call.path.includes("/nodes/"),
+      );
+      assert.equal(enrichedNodeGets.length, 0);
+
+      const recallReq = enrichedEngine.calls.find((call) => call.path.endsWith("/recalls"))?.body as {
+        includeSource?: boolean;
+        withMemories?: boolean;
+        abstain?: boolean;
+        workspace?: string;
+      };
+      assert.equal(recallReq?.includeSource, false);
+      assert.equal(recallReq?.withMemories, true);
+      assert.equal(recallReq?.abstain, true);
+      assert.equal(recallReq?.workspace, groupWorkspace);
+
+      const fallbackHarness = createMockApi({
+        url: fallbackEngine.url,
+        aclpUrl: aclp.url,
+        graph: "engineering",
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(fallbackHarness.api);
+
+      const fallbackReply = await fallbackHarness.hooks.before_prompt_build?.(
+        {
+          prompt: "Summarize group notes for Orbit.",
+          sessionId: "sess-fallback",
+          isGroup: true,
+          channel: "whatsapp",
+          peer: "120363999@g.us",
+        },
+        { sessionId: "sess-fallback" },
+      );
+
+      assert.ok(fallbackReply?.prependContext?.includes("- [fact | id:mem-inline] Inline group note."));
+      assert.ok(fallbackReply?.prependContext?.includes("- Legacy group note without inline workspace."));
+      assert.ok(!fallbackReply?.prependContext?.includes("Legacy DM secret."));
+
+      const fallbackNodePaths = fallbackEngine.calls
+        .filter((call) => call.method === "GET" && call.path.includes("/nodes/"))
+        .map((call) => call.path)
+        .sort();
+      assert.deepEqual(fallbackNodePaths, [
+        "/v1/graphs/engineering/nodes/mem-legacy-dm",
+        "/v1/graphs/engineering/nodes/mem-legacy-ok",
+      ]);
+    } finally {
+      await aclp.close();
+      await fallbackEngine.close();
+      await enrichedEngine.close();
     }
   });
 });

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +19,7 @@ import aclp
 import httpx
 import pytest
 import uvicorn
+from superaligned import RecalledMemory, RecalledRelation
 from superaligned_hermes import (
     DEFAULT_ACLP_URL,
     DEFAULT_GRAPH,
@@ -30,7 +31,11 @@ from superaligned_hermes import (
     register,
     resolve_config,
 )
-from superaligned_hermes.provider import _format_memory_block, _resolve_memory_provider_base
+from superaligned_hermes.provider import (
+    _format_memory_block,
+    _format_recalled_memory,
+    _resolve_memory_provider_base,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +65,10 @@ class _MockEngineState:
 
 
 @contextmanager
-def live_mock_superaligned_server() -> Generator[tuple[str, _MockEngineState], None, None]:
+def live_mock_superaligned_server(
+    *,
+    recall_memories: Sequence[Mapping[str, object]] | None = None,
+) -> Generator[tuple[str, _MockEngineState], None, None]:
     state = _MockEngineState()
 
     class Handler(BaseHTTPRequestHandler):
@@ -97,16 +105,20 @@ def live_mock_superaligned_server() -> Generator[tuple[str, _MockEngineState], N
             self._record("POST", body)
 
             if re.fullmatch(r"/v1/graphs/[^/]+/recalls", self.path):
-                memories = [
-                    {"id": "mem-1", "content": "Orbit deploys via Coolify on PostgreSQL 18."},
-                    {"id": "mem-2", "content": "Prefer deterministic graph retrieval."},
-                ]
+                memories: list[Mapping[str, object]] = (
+                    list(recall_memories)
+                    if recall_memories is not None
+                    else [
+                        {"id": "mem-1", "content": "Orbit deploys via Coolify on PostgreSQL 18."},
+                        {"id": "mem-2", "content": "Prefer deterministic graph retrieval."},
+                    ]
+                )
                 self._send_json(
                     200,
                     {
-                        "context": "\n".join(m["content"] for m in memories),
+                        "context": "\n".join(str(m.get("content", "")) for m in memories),
                         "truncated": False,
-                        "includedMemories": [{"id": m["id"]} for m in memories],
+                        "includedMemories": [{"id": str(m.get("id", ""))} for m in memories],
                         "omitted": [],
                         "settings": {"limit": 8},
                         "memories": memories,
@@ -604,3 +616,112 @@ def test_format_memory_block_frames_bullets_and_live_loop_guidance() -> None:
         "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.\n"
         "</superaligned-memory>"
     )
+
+
+def test_format_recalled_memory_plain_and_enriched() -> None:
+    plain = RecalledMemory(id="m0", content="Orbit deploys via Coolify.")
+    assert _format_recalled_memory(plain) == "Orbit deploys via Coolify."
+
+    blank_meta = RecalledMemory(
+        id="m0",
+        content="Orbit deploys via Coolify.",
+        category="   ",
+        entity_ref="",
+    )
+    assert _format_recalled_memory(blank_meta) == "Orbit deploys via Coolify."
+
+    enriched = RecalledMemory(
+        id="m1",
+        content="Orbit deploys via Coolify.",
+        category="decision",
+        entity_ref="repository:orbit",
+        workspace="orbit",
+        relations=[
+            RecalledRelation(edge="depends_on", target="n1", target_label="PostgreSQL 18"),
+            RecalledRelation(edge="supersedes", target="m0", target_label="  "),
+            RecalledRelation(edge="related", target="n3", target_label="truncated"),
+        ],
+    )
+    assert _format_recalled_memory(enriched) == (
+        "[decision | id:m1 | about repository:orbit] Orbit deploys via Coolify.\n"
+        "  -> depends_on PostgreSQL 18\n"
+        "  -> supersedes m0"
+    )
+
+    category_only = RecalledMemory(id="m2", content="Prefer strict lints.", category="preference")
+    assert _format_recalled_memory(category_only) == "[preference | id:m2] Prefer strict lints."
+
+    entity_only = RecalledMemory(id="m3", content="Runs on port 8787.", entity_ref="service:api")
+    assert _format_recalled_memory(entity_only) == "[id:m3 | about service:api] Runs on port 8787."
+
+    relations_only = RecalledMemory(
+        id="m4",
+        content="Retries failed webhooks.",
+        relations=[RecalledRelation(edge="about", target="service:billing")],
+    )
+    assert (
+        _format_recalled_memory(relations_only)
+        == "Retries failed webhooks.\n  -> about service:billing"
+    )
+
+
+def test_prefetch_renders_enriched_ontology_and_relations_and_preserves_plain_memories() -> None:
+    enriched_memories: list[Mapping[str, object]] = [
+        {
+            "id": "mem-1",
+            "content": "Orbit deploys via Coolify.",
+            "category": "decision",
+            "entityRef": "repository:orbit",
+            "workspace": "orbit",
+            "relations": [
+                {"edge": "depends_on", "target": "node-pg", "targetLabel": "PostgreSQL 18"},
+                {"edge": "supersedes", "target": "mem-0"},
+                {"edge": "related", "target": "node-3", "targetLabel": "dropped"},
+            ],
+        },
+        {
+            "id": "mem-2",
+            "content": "Plain memory stays plain.",
+        },
+    ]
+    with (
+        live_mock_superaligned_server(recall_memories=enriched_memories) as (
+            engine_url,
+            engine_state,
+        ),
+        live_aclp_server() as (aclp_url, _aclp_events),
+    ):
+        provider = SuperalignedMemoryProvider(
+            {
+                "url": engine_url,
+                "aclp_url": aclp_url,
+                "graph": "engineering",
+                "recall_limit": 5,
+                "timeout_s": 3.0,
+            },
+            env={},
+        )
+        provider.initialize("sess-enriched", workspace="orbit")
+        recalled = provider.prefetch("How does Orbit deploy?", session_id="sess-enriched")
+        expected_guidance = (
+            "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
+            "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work."
+        )
+        assert recalled == (
+            '<superaligned-memory graph="engineering">\n'
+            "- [decision | id:mem-1 | about repository:orbit] Orbit deploys via Coolify.\n"
+            "  -> depends_on PostgreSQL 18\n"
+            "  -> supersedes mem-0\n"
+            "- Plain memory stays plain.\n\n"
+            f"{expected_guidance}\n"
+            "</superaligned-memory>"
+        )
+        recall_calls = [c for c in engine_state.calls if c.path.endswith("/recalls")]
+        assert len(recall_calls) == 1
+        assert recall_calls[0].body["includeSource"] is False
+        assert recall_calls[0].body["withMemories"] is True
+        assert recall_calls[0].body["abstain"] is True
+        assert recall_calls[0].body["workspace"] == "orbit"
+        assert recall_calls[0].body["sessionKey"] == "sess-enriched"
+        assert recall_calls[0].body["limit"] == 5
+        provider.shutdown()

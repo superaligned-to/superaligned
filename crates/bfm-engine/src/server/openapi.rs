@@ -58,8 +58,6 @@ fn status_text(status: &str) -> &'static str {
         "200" => "OK",
         "201" => "Created",
         "202" => "Accepted",
-        "207" => "Some items were rejected",
-        "422" => "Every item was rejected",
         _ => "Response",
     }
 }
@@ -103,7 +101,7 @@ fn content_of(spec: &Value) -> Result<Value, String> {
 
 fn param_of(spec: &Value) -> Value {
     let mut schema = Map::new();
-    for key in ["type", "enum"] {
+    for key in ["type", "enum", "minimum", "maximum"] {
         if let Some(v) = spec.get(key) {
             schema.insert(key.to_owned(), v.clone());
         }

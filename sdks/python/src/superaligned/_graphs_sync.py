@@ -143,6 +143,7 @@ class Graphs:
         revision: int | None = None,
         as_of: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> NodeList:
@@ -150,7 +151,9 @@ class Graphs:
             "GET",
             _graph_path(graph, "/nodes"),
             NodeList.model_validate_json,
-            query=query_of(type=node_type, revision=revision, as_of=as_of, limit=limit),
+            query=query_of(
+                type=node_type, revision=revision, as_of=as_of, limit=limit, offset=offset
+            ),
             on_behalf_of=on_behalf_of,
         )
         return self._c.call(call, timeout=timeout)
@@ -200,6 +203,7 @@ class Graphs:
         revision: int | None = None,
         as_of: str | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> EdgeList:
@@ -213,6 +217,7 @@ class Graphs:
                 revision=revision,
                 as_of=as_of,
                 limit=limit,
+                offset=offset,
             ),
             on_behalf_of=on_behalf_of,
         )
@@ -270,6 +275,7 @@ class Graphs:
         as_of: str | None = None,
         revision: int | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         timeout_ms: int | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
@@ -280,6 +286,7 @@ class Graphs:
             as_of=as_of,
             revision=revision,
             limit=limit,
+            offset=offset,
             timeout_ms=timeout_ms,
         )
         call = build_call(
@@ -302,6 +309,7 @@ class Graphs:
         as_of: str | None = None,
         revision: int | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         timeout_ms: int | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
@@ -315,6 +323,7 @@ class Graphs:
             as_of=as_of,
             revision=revision,
             limit=limit,
+            offset=offset,
             timeout_ms=timeout_ms,
         )
         call = build_call(

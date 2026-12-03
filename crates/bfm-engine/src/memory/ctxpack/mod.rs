@@ -139,15 +139,19 @@ pub fn pack<K: Clone, E: Estimator + ?Sized>(
     let held = reserve_at.and_then(|i| {
         let s = live[i];
         let heading = heading(s);
-        s.items
-            .iter()
-            .find(|it| {
-                it.text.chars().count() <= budget.chars && est.estimate(&it.text) <= budget.tokens
+        let grouped = s.items.iter().any(|it| it.group.is_some());
+        s.items.iter().find_map(|it| {
+            let group_head = it.group.as_ref().map(|g| format!("### {}", g.label));
+            let item_chars = it.text.chars().count()
+                + if grouped { 2 } else { 0 }
+                + group_head.as_ref().map_or(0, |h| h.chars().count() + 2);
+            let item_tokens =
+                est.estimate(&it.text) + group_head.as_ref().map_or(0, |h| est.estimate(h));
+            (item_chars <= budget.chars && item_tokens <= budget.tokens).then(|| Cost {
+                chars: item_chars + sep.chars + heading.chars().count(),
+                tokens: item_tokens + sep.tokens + est.estimate(&heading),
             })
-            .map(|it| Cost {
-                chars: it.text.chars().count() + sep.chars + heading.chars().count(),
-                tokens: est.estimate(&it.text) + sep.tokens + est.estimate(&heading),
-            })
+        })
     });
 
     let mut blocks: Vec<String> = Vec::new();

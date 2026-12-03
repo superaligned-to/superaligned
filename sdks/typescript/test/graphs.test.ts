@@ -70,7 +70,7 @@ describe('graphs API', () => {
     const m = mockFetch((s) => {
       const p = s.url.pathname
       if (p.endsWith('/nodes')) {
-        return json({ graph: 'g', revision: 2, nodes: [node] })
+        return json({ graph: 'g', revision: 2, nodes: [node], has_more: true, next_offset: 11 })
       }
       if (p.endsWith('/nodes/n%2F1') && s.method === 'GET') {
         return json(node)
@@ -79,7 +79,7 @@ describe('graphs API', () => {
         return json({ id: 'n1', erased: true })
       }
       if (p.endsWith('/edges')) {
-        return json({ graph: 'g', revision: 2, edges: [edge] })
+        return json({ graph: 'g', revision: 2, edges: [edge], has_more: false })
       }
       if (p.endsWith('/edges/e1')) {
         return json(edge)
@@ -92,25 +92,28 @@ describe('graphs API', () => {
         })
       }
       if (p.endsWith('/search/lexical')) {
-        return json({ graph: 'g', revision: 2, hits: [hit] })
+        return json({ graph: 'g', revision: 2, hits: [hit], has_more: true, next_offset: 6 })
       }
-      return json({ graph: 'g', revision: 2, nodes: [node] })
+      return json({ graph: 'g', revision: 2, nodes: [node], has_more: false })
     })
     const c = await clientOf(m.fetch)
 
-    await Effect.runPromise(
+    const nodesRes = await Effect.runPromise(
       c.graphs.nodes.list('g', {
         type: 'person',
         revision: 2,
         as_of: '2026-11-27T10:00:00Z',
         limit: 10,
+        offset: 1,
       }),
     )
+    expect(nodesRes.has_more).toBe(true)
+    expect(nodesRes.next_offset).toBe(11)
     await Effect.runPromise(
       c.graphs.nodes.get('g', 'n/1', { revision: 2, as_of: '2026-11-27T10:00:00Z' }),
     )
     expect((await Effect.runPromise(c.graphs.nodes.erase('g', 'n1'))).erased).toBe(true)
-    await Effect.runPromise(
+    const edgesRes = await Effect.runPromise(
       c.graphs.edges.list('g', {
         type: 'knows',
         from: 'n1',
@@ -118,8 +121,11 @@ describe('graphs API', () => {
         revision: 2,
         as_of: '2026-11-27T10:00:00Z',
         limit: 5,
+        offset: 2,
       }),
     )
+    expect(edgesRes.has_more).toBe(false)
+    expect(edgesRes.next_offset).toBeUndefined()
     await Effect.runPromise(
       c.graphs.edges.get('g', 'e1', { revision: 2, as_of: '2026-11-27T10:00:00Z' }),
     )
@@ -131,8 +137,12 @@ describe('graphs API', () => {
     )
     expect(mut.revision).toBe(2)
 
-    await Effect.runPromise(c.graphs.search.lexical('g', { text: 'Ada', revision: 2, limit: 5 }))
-    await Effect.runPromise(
+    const lexRes = await Effect.runPromise(
+      c.graphs.search.lexical('g', { text: 'Ada', revision: 2, limit: 5, offset: 1 }),
+    )
+    expect(lexRes.has_more).toBe(true)
+    expect(lexRes.next_offset).toBe(6)
+    const queryRes = await Effect.runPromise(
       c.graphs.query('g', {
         type: 'person',
         where: { name: 'Ada' },
@@ -141,13 +151,19 @@ describe('graphs API', () => {
         revision: 2,
         as_of: '2026-11-27T10:00:00Z',
         limit: 10,
+        offset: 3,
       }),
     )
+    expect(queryRes.has_more).toBe(false)
 
     expect(m.calls[0]?.url.searchParams.get('as_of')).toBe('2026-11-27T10:00:00Z')
     expect(m.calls[0]?.url.searchParams.get('revision')).toBe('2')
+    expect(m.calls[0]?.url.searchParams.get('offset')).toBe('1')
     expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/g/nodes/n%2F1')
+    expect(m.calls[3]?.url.searchParams.get('offset')).toBe('2')
     expect(m.calls[6]?.url.pathname).toBe('/v1/graphs/g/search/lexical')
+    expect(m.calls[6]?.body).toEqual({ text: 'Ada', revision: 2, limit: 5, offset: 1 })
+    expect(m.calls[7]?.body).toMatchObject({ limit: 10, offset: 3 })
   })
 
   it('covers ontology and traverse', async () => {

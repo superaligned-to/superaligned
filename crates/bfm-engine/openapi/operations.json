@@ -164,6 +164,12 @@
       {
         "name": "limit",
         "type": "integer"
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "minimum": 0,
+        "description": "Number of nodes to skip (default 0)."
       }
     ],
     "responses": {
@@ -237,6 +243,12 @@
       {
         "name": "limit",
         "type": "integer"
+      },
+      {
+        "name": "offset",
+        "type": "integer",
+        "minimum": 0,
+        "description": "Number of edges to skip (default 0)."
       }
     ],
     "responses": {

@@ -81,6 +81,8 @@ class NodeList(GraphModel):
     graph: str
     revision: int
     nodes: list[GraphNodeRecord]
+    has_more: bool | None = None
+    next_offset: int | None = Field(default=None, ge=0)
 
 
 class NodeErased(GraphModel):
@@ -106,6 +108,8 @@ class EdgeList(GraphModel):
     graph: str
     revision: int
     edges: list[GraphEdgeRecord]
+    has_more: bool | None = None
+    next_offset: int | None = Field(default=None, ge=0)
 
 
 class ApplyBatchResponse(GraphModel):
@@ -126,6 +130,8 @@ class GraphSearchResponse(GraphModel):
     graph: str
     revision: int
     hits: list[GraphSearchHit]
+    has_more: bool | None = None
+    next_offset: int | None = Field(default=None, ge=0)
 
 
 def _empty_dict_list() -> list[dict[str, JsonValue]]:

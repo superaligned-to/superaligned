@@ -1,9 +1,10 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::core::entity_index::EntityIndex;
-use crate::core::entity_type::{bare_entity_name_in, classify_entity_subtype_in};
+use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::source::MemorySource;
-use crate::core::temporal::{is_current, is_derived};
+use crate::core::temporal::{is_current, is_derived, parse_instant};
 use crate::core::types::MemoryFile;
 use crate::core::vocab::Vocabulary;
 
@@ -21,15 +22,43 @@ pub fn default_resolve(entity_ref: &str) -> String {
     entity_ref.trim().to_lowercase()
 }
 
-#[must_use]
-pub fn collect_entity_cards_in(
+fn supporting_rank(file: &MemoryFile) -> (f64, f64, &str) {
+    let importance = file
+        .frontmatter
+        .get("importance")
+        .and_then(|value| value.get("score"))
+        .and_then(serde_json::Value::as_f64)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.4);
+    let time_ms = file
+        .frontmatter
+        .get("observedAt")
+        .and_then(serde_json::Value::as_str)
+        .and_then(parse_instant)
+        .or_else(|| file.frontmatter.created().and_then(parse_instant))
+        .filter(|value| value.is_finite())
+        .unwrap_or(f64::NEG_INFINITY);
+    let id = file.frontmatter.id().unwrap_or_default();
+    (importance, time_ms, id)
+}
+
+fn cmp_supporting(a: &MemoryFile, b: &MemoryFile) -> Ordering {
+    let (a_imp, a_time, a_id) = supporting_rank(a);
+    let (b_imp, b_time, b_id) = supporting_rank(b);
+    b_imp
+        .total_cmp(&a_imp)
+        .then_with(|| b_time.total_cmp(&a_time))
+        .then_with(|| a_id.cmp(b_id))
+}
+
+fn collect_entity_cards_with_roles(
     vocab: &Vocabulary,
     corpus: &[&MemoryFile],
     seeds: &[MemoryFile],
     as_of_ms: f64,
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
-) -> Vec<EntityCard> {
+) -> Vec<(EntityCard, bool)> {
     let resolve_ref = |entity_ref: &str| match resolve {
         Some(resolve) => resolve(entity_ref),
         None => default_resolve(entity_ref),
@@ -55,7 +84,7 @@ pub fn collect_entity_cards_in(
             continue;
         };
         let identity = resolve_ref(reference);
-        let Some(slot) = refs.iter().position(|r| *r == identity) else {
+        let Some(slot) = refs.iter().position(|(r, _)| *r == identity) else {
             continue;
         };
         if is_current(&memory.frontmatter, as_of_ms)
@@ -71,27 +100,44 @@ pub fn collect_entity_cards_in(
 
     refs.into_iter()
         .zip(about)
-        .map(|(identity, live)| {
-            let mut supporting: Vec<(String, String)> = live
-                .iter()
-                .filter_map(|memory| {
-                    let id = memory.frontmatter.id()?;
-                    if seed_ids.contains(id) {
-                        return None;
-                    }
-                    Some((id.to_owned(), memory.content.clone()))
+        .map(|((identity, actor), live)| {
+            let mut supporting: Vec<&MemoryFile> = live
+                .into_iter()
+                .filter(|memory| {
+                    memory
+                        .frontmatter
+                        .id()
+                        .is_some_and(|id| !seed_ids.contains(id))
                 })
                 .collect();
-            supporting.sort_by(|a, b| a.0.cmp(&b.0));
-            EntityCard {
-                entity_ref: identity,
-                supporting: supporting
-                    .into_iter()
-                    .take(MAX_SUPPORTING)
-                    .map(|(_, content)| content)
-                    .collect(),
-            }
+            supporting.sort_by(|a, b| cmp_supporting(a, b));
+            (
+                EntityCard {
+                    entity_ref: identity,
+                    supporting: supporting
+                        .into_iter()
+                        .take(MAX_SUPPORTING)
+                        .map(|memory| memory.content.clone())
+                        .collect(),
+                },
+                actor,
+            )
         })
+        .collect()
+}
+
+#[must_use]
+pub fn collect_entity_cards_in(
+    vocab: &Vocabulary,
+    corpus: &[&MemoryFile],
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+) -> Vec<EntityCard> {
+    collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded)
+        .into_iter()
+        .map(|(card, _)| card)
         .collect()
 }
 
@@ -106,7 +152,7 @@ pub fn build_entity_section(
 ) -> String {
     render_cards(
         vocab,
-        collect_entity_cards_in(vocab, corpus, seeds, as_of_ms, resolve, excluded),
+        collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded),
     )
 }
 
@@ -114,7 +160,7 @@ fn seed_identities(
     vocab: &Vocabulary,
     seeds: &[MemoryFile],
     resolve_ref: &dyn Fn(&str) -> String,
-) -> Vec<String> {
+) -> Vec<(String, bool)> {
     let mut found: Vec<(String, bool)> = Vec::new();
     for seed in seeds {
         let Some(reference) = seed
@@ -137,11 +183,7 @@ fn seed_identities(
         found.push((identity, actor));
     }
     found.sort_by_key(|(_, actor)| !*actor);
-    found
-        .into_iter()
-        .take(MAX_ENTITIES)
-        .map(|(identity, _)| identity)
-        .collect()
+    found.into_iter().take(MAX_ENTITIES).collect()
 }
 
 #[must_use]
@@ -163,10 +205,10 @@ pub fn build_entity_section_indexed(
         .iter()
         .filter_map(|seed| seed.frontmatter.id())
         .collect();
-    let cards: Vec<EntityCard> = refs
+    let cards: Vec<(EntityCard, bool)> = refs
         .into_iter()
-        .map(|identity| {
-            let supporting: Vec<String> = index
+        .map(|(identity, actor)| {
+            let mut live: Vec<MemoryFile> = index
                 .of(&identity)
                 .iter()
                 .filter(|id| !seed_ids.contains(id.as_str()) && !excluded.contains(*id))
@@ -174,33 +216,50 @@ pub fn build_entity_section_indexed(
                 .filter(|memory| {
                     is_current(&memory.frontmatter, as_of_ms) && !is_derived(&memory.frontmatter)
                 })
+                .collect();
+            live.sort_by(cmp_supporting);
+            let supporting: Vec<String> = live
+                .into_iter()
                 .take(MAX_SUPPORTING)
                 .map(|memory| memory.content)
                 .collect();
-            EntityCard {
-                entity_ref: identity,
-                supporting,
-            }
+            (
+                EntityCard {
+                    entity_ref: identity,
+                    supporting,
+                },
+                actor,
+            )
         })
         .collect();
     render_cards(vocab, cards)
 }
 
-fn render_cards(vocab: &Vocabulary, cards: Vec<EntityCard>) -> String {
-    let with_content: Vec<EntityCard> = cards
+fn entity_heading(vocab: &Vocabulary, entity_ref: &str, actor_hint: bool) -> String {
+    let name = entity_ref.trim();
+    let actor = actor_hint
+        || classify_entity_subtype_in(vocab, name)
+            .as_deref()
+            .is_some_and(|s| vocab.is_actor(s));
+    if actor {
+        format!("### {name} (actor)")
+    } else {
+        format!("### {name}")
+    }
+}
+
+fn render_cards(vocab: &Vocabulary, cards: Vec<(EntityCard, bool)>) -> String {
+    let with_content: Vec<(EntityCard, bool)> = cards
         .into_iter()
-        .filter(|card| !card.supporting.is_empty())
+        .filter(|(card, _)| !card.supporting.is_empty())
         .collect();
     if with_content.is_empty() {
         return String::new();
     }
     with_content
         .iter()
-        .map(|card| {
-            let mut lines = vec![format!(
-                "### {}",
-                bare_entity_name_in(vocab, &card.entity_ref)
-            )];
+        .map(|(card, actor)| {
+            let mut lines = vec![entity_heading(vocab, &card.entity_ref, *actor)];
             lines.extend(card.supporting.iter().map(|text| format!("- {text}")));
             lines.join("\n")
         })
@@ -470,22 +529,34 @@ mod tests {
     }
 
     #[test]
-    fn a_qualified_entity_renders_its_bare_heading() {
+    fn a_qualified_entity_preserves_its_prefix_and_marks_actors() {
         let corpus = [
             mem(
-                "seed",
-                "the seed",
+                "seed-actor",
+                "alice leads the release",
                 "team",
-                &[("entityRef", "project:orbit")],
+                &[("entityRef", "person:alice")],
             ),
             mem(
-                "other",
+                "actor-support",
+                "alice reviews every migration",
+                "team",
+                &[("entityRef", "person:alice")],
+            ),
+            mem(
+                "seed-repo",
+                "orbit builds with cargo",
+                "team",
+                &[("entityRef", "repository:orbit")],
+            ),
+            mem(
+                "repo-support",
                 "orbit ships weekly",
                 "team",
-                &[("entityRef", "project:orbit")],
+                &[("entityRef", "repository:orbit")],
             ),
         ];
-        let seeds = vec![corpus[0].clone()];
+        let seeds = vec![corpus[0].clone(), corpus[2].clone()];
         assert_eq!(
             build_entity_section(
                 &FIXTURE,
@@ -495,7 +566,98 @@ mod tests {
                 None,
                 &BTreeSet::new()
             ),
-            "### orbit\n- orbit ships weekly"
+            "### person:alice (actor)\n- alice reviews every migration\n\n### repository:orbit\n- orbit ships weekly"
+        );
+    }
+
+    #[test]
+    fn supporting_memories_sort_by_importance_then_recency_then_id() {
+        let mut high_old = mem(
+            "z-high",
+            "critical migration rule",
+            "team",
+            &[("entityRef", "repository:orbit")],
+        );
+        high_old
+            .frontmatter
+            .set("importance", serde_json::json!({"score": 0.9}));
+        high_old
+            .frontmatter
+            .set("observedAt", "2026-01-01T00:00:00.000Z");
+
+        let mut mid_new = mem(
+            "m-new",
+            "recent deployment note",
+            "team",
+            &[("entityRef", "repository:orbit")],
+        );
+        mid_new
+            .frontmatter
+            .set("importance", serde_json::json!({"score": 0.6}));
+        mid_new
+            .frontmatter
+            .set("observedAt", "2026-05-15T00:00:00.000Z");
+
+        let mut mid_old = mem(
+            "a-old",
+            "older deployment note",
+            "team",
+            &[("entityRef", "repository:orbit")],
+        );
+        mid_old
+            .frontmatter
+            .set("importance", serde_json::json!({"score": 0.6}));
+        mid_old
+            .frontmatter
+            .set("observedAt", "2026-02-01T00:00:00.000Z");
+
+        let low = mem(
+            "0-low",
+            "low priority trivia",
+            "team",
+            &[("entityRef", "repository:orbit")],
+        );
+
+        let corpus = vec![
+            mem(
+                "seed",
+                "the seed",
+                "team",
+                &[("entityRef", "repository:orbit")],
+            ),
+            low,
+            mid_old,
+            mid_new,
+            high_old,
+        ];
+        let seeds = vec![corpus[0].clone()];
+        let refs: Vec<&MemoryFile> = corpus.iter().collect();
+        let cards = collect_entity_cards_in(&FIXTURE, &refs, &seeds, JUL, None, &BTreeSet::new());
+        assert_eq!(
+            cards[0].supporting,
+            [
+                "critical migration rule",
+                "recent deployment note",
+                "older deployment note",
+            ]
+        );
+
+        let mut source = crate::core::source::MapSource::new();
+        for file in &corpus {
+            source.push(file.clone());
+        }
+        let index = EntityIndex::build(corpus.iter(), &default_resolve);
+        assert_eq!(
+            build_entity_section_indexed(
+                &FIXTURE,
+                &index,
+                &source,
+                &seeds,
+                JUL,
+                None,
+                &BTreeSet::new(),
+            ),
+            build_entity_section(&FIXTURE, &refs, &seeds, JUL, None, &BTreeSet::new()),
         );
     }
 

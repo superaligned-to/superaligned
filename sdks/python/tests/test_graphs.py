@@ -102,13 +102,16 @@ def test_graphs_crud_and_url_encoding(kind):
 def test_nodes_edges_and_as_of_parameters(kind):
     nodes, seen_nodes = run(
         kind,
-        json_reply({"graph": "team", "revision": 2, "nodes": [NODE]}),
+        json_reply(
+            {"graph": "team", "revision": 2, "nodes": [NODE], "has_more": True, "next_offset": 30}
+        ),
         lambda c: c.graphs.list_nodes(
             "team",
             node_type="person",
             revision=2,
             as_of="2026-11-27T10:00:00Z",
             limit=25,
+            offset=5,
         ),
     )
     assert dict(seen_nodes.last.url.params) == {
@@ -116,8 +119,11 @@ def test_nodes_edges_and_as_of_parameters(kind):
         "revision": "2",
         "as_of": "2026-11-27T10:00:00Z",
         "limit": "25",
+        "offset": "5",
     }
     assert nodes.nodes[0].id == "n1"
+    assert nodes.has_more is True
+    assert nodes.next_offset == 30
 
     node, seen_node = run(
         kind,
@@ -136,7 +142,7 @@ def test_nodes_edges_and_as_of_parameters(kind):
 
     edges, seen_edges = run(
         kind,
-        json_reply({"graph": "team", "revision": 2, "edges": [EDGE]}),
+        json_reply({"graph": "team", "revision": 2, "edges": [EDGE], "has_more": False}),
         lambda c: c.graphs.list_edges(
             "team",
             edge_type="works_on",
@@ -145,6 +151,7 @@ def test_nodes_edges_and_as_of_parameters(kind):
             revision=2,
             as_of="2026-11-27T10:00:00Z",
             limit=10,
+            offset=2,
         ),
     )
     assert dict(seen_edges.last.url.params) == {
@@ -154,8 +161,11 @@ def test_nodes_edges_and_as_of_parameters(kind):
         "revision": "2",
         "as_of": "2026-11-27T10:00:00Z",
         "limit": "10",
+        "offset": "2",
     }
     assert edges.edges[0].from_id == "n1"
+    assert edges.has_more is False
+    assert edges.next_offset is None
 
     edge, seen_edge = run(
         kind,
@@ -186,16 +196,20 @@ def test_apply_search_and_query(kind):
 
     lex, seen_lex = run(
         kind,
-        json_reply({"graph": "team", "revision": 4, "hits": []}),
-        lambda c: c.graphs.search_lexical("team", "Atlas", revision=4, limit=10),
+        json_reply(
+            {"graph": "team", "revision": 4, "hits": [], "has_more": True, "next_offset": 12}
+        ),
+        lambda c: c.graphs.search_lexical("team", "Atlas", revision=4, limit=10, offset=2),
     )
-    assert body_of(seen_lex.last) == {"text": "Atlas", "revision": 4, "limit": 10}
+    assert body_of(seen_lex.last) == {"text": "Atlas", "revision": 4, "limit": 10, "offset": 2}
     assert lex.revision == 4
     assert lex.hits == []
+    assert lex.has_more is True
+    assert lex.next_offset == 12
 
     queried, seen_q = run(
         kind,
-        json_reply({"graph": "team", "revision": 4, "nodes": [NODE]}),
+        json_reply({"graph": "team", "revision": 4, "nodes": [NODE], "has_more": False}),
         lambda c: c.graphs.query(
             "team",
             node_type="person",
@@ -205,11 +219,15 @@ def test_apply_search_and_query(kind):
             revision=4,
             as_of="2026-11-27T10:00:00Z",
             limit=20,
+            offset=4,
         ),
     )
     assert body_of(seen_q.last)["type"] == "person"
     assert body_of(seen_q.last)["where"] == {"name": "Alice"}
+    assert body_of(seen_q.last)["offset"] == 4
     assert queried.nodes[0].id == "n1"
+    assert queried.has_more is False
+    assert queried.next_offset is None
 
 
 def test_ontology_export_and_import_json(kind):

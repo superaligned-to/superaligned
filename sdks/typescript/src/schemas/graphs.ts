@@ -6,6 +6,10 @@ const limitBounded = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
   Schema.isLessThanOrEqualTo(1000),
 )
+const offsetBounded = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(1_000_000),
+)
 const timeoutBounded = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
   Schema.isLessThanOrEqualTo(30000),
@@ -94,6 +98,8 @@ export const NodeList = Schema.Struct({
   graph: Schema.String,
   revision: Schema.Int,
   nodes: Schema.Array(GraphNodeRecord),
+  has_more: Schema.optionalKey(Schema.Boolean),
+  next_offset: Schema.optionalKey(nonNegative),
 })
 export type NodeList = typeof NodeList.Type
 
@@ -119,6 +125,8 @@ export const EdgeList = Schema.Struct({
   graph: Schema.String,
   revision: Schema.Int,
   edges: Schema.Array(GraphEdgeRecord),
+  has_more: Schema.optionalKey(Schema.Boolean),
+  next_offset: Schema.optionalKey(nonNegative),
 })
 export type EdgeList = typeof EdgeList.Type
 
@@ -141,6 +149,7 @@ export const LexicalSearchRequest = Schema.Struct({
   as_of: Schema.optionalKey(Schema.String),
   revision: Schema.optionalKey(nonNegative),
   limit: Schema.optionalKey(limitBounded),
+  offset: Schema.optionalKey(offsetBounded),
   timeout_ms: Schema.optionalKey(timeoutBounded),
 })
 export type LexicalSearchRequest = typeof LexicalSearchRequest.Type
@@ -158,6 +167,8 @@ export const GraphSearchResponse = Schema.Struct({
   graph: Schema.String,
   revision: Schema.Int,
   hits: Schema.Array(GraphSearchHit),
+  has_more: Schema.optionalKey(Schema.Boolean),
+  next_offset: Schema.optionalKey(nonNegative),
 })
 export type GraphSearchResponse = typeof GraphSearchResponse.Type
 
@@ -169,6 +180,7 @@ export const NodeQueryRequest = Schema.Struct({
   as_of: Schema.optionalKey(Schema.String),
   revision: Schema.optionalKey(nonNegative),
   limit: Schema.optionalKey(limitBounded),
+  offset: Schema.optionalKey(offsetBounded),
   timeout_ms: Schema.optionalKey(timeoutBounded),
 })
 export type NodeQueryRequest = typeof NodeQueryRequest.Type

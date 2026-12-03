@@ -79,10 +79,16 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
         "provenance": {}
     });
     let mock = Mock::start(vec![
-        Reply::json(200, &json!({"graph": "g", "revision": 3, "nodes": [node]})),
+        Reply::json(
+            200,
+            &json!({"graph": "g", "revision": 3, "nodes": [node], "has_more": true, "next_offset": 30}),
+        ),
         Reply::json(200, &node),
         Reply::json(200, &json!({"id": "n1", "erased": true})),
-        Reply::json(200, &json!({"graph": "g", "revision": 3, "edges": [edge]})),
+        Reply::json(
+            200,
+            &json!({"graph": "g", "revision": 3, "edges": [edge], "has_more": false}),
+        ),
         Reply::json(200, &edge),
     ])
     .await;
@@ -96,11 +102,14 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
                 .node_type("person")
                 .revision(3)
                 .as_of("2026-11-27T10:00:00Z")
-                .limit(20),
+                .limit(20)
+                .offset(10),
         )
         .await
         .unwrap();
     assert_eq!(nodes.nodes[0].kind, "person");
+    assert_eq!(nodes.has_more, Some(true));
+    assert_eq!(nodes.next_offset, Some(30));
 
     let n = c
         .graphs()
@@ -125,11 +134,14 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
                 .to("n2")
                 .revision(3)
                 .as_of("2026-11-27T10:00:00Z")
-                .limit(10),
+                .limit(10)
+                .offset(5),
         )
         .await
         .unwrap();
     assert_eq!(edges.edges[0].from, "n1");
+    assert_eq!(edges.has_more, Some(false));
+    assert_eq!(edges.next_offset, None);
 
     let e = c
         .graphs()
@@ -146,6 +158,7 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
             ("revision".into(), "3".into()),
             ("as_of".into(), "2026-11-27T10:00:00Z".into()),
             ("limit".into(), "20".into()),
+            ("offset".into(), "10".into()),
         ]
     );
     assert_eq!(seen[1].path, "/v1/graphs/g/nodes/n%2F1");
@@ -169,6 +182,7 @@ async fn nodes_and_edges_pass_as_of_and_revision_filters() {
             ("revision".into(), "3".into()),
             ("as_of".into(), "2026-11-27T10:00:00Z".into()),
             ("limit".into(), "10".into()),
+            ("offset".into(), "5".into()),
         ]
     );
     assert_eq!(
@@ -265,10 +279,13 @@ async fn lexical_search_and_structured_query_routes() {
         "node": {"id": "n1", "type": "person", "properties": {"name": "Ada"}, "provenance": {}}
     });
     let mock = Mock::start(vec![
-        Reply::json(200, &json!({"graph": "g", "revision": 1, "hits": [hit]})),
         Reply::json(
             200,
-            &json!({"graph": "g", "revision": 1, "nodes": [hit["node"]]}),
+            &json!({"graph": "g", "revision": 1, "hits": [hit], "has_more": true, "next_offset": 6}),
+        ),
+        Reply::json(
+            200,
+            &json!({"graph": "g", "revision": 1, "nodes": [hit["node"]], "has_more": false}),
         ),
     ])
     .await;
@@ -276,10 +293,15 @@ async fn lexical_search_and_structured_query_routes() {
 
     let lx = c
         .graphs()
-        .search_lexical("g", &LexicalSearch::new("Ada").limit(5).revision(1))
+        .search_lexical(
+            "g",
+            &LexicalSearch::new("Ada").limit(5).offset(1).revision(1),
+        )
         .await
         .unwrap();
     assert_eq!(lx.hits[0].lexical_rank, Some(1));
+    assert_eq!(lx.has_more, Some(true));
+    assert_eq!(lx.next_offset, Some(6));
 
     let qr = c
         .graphs()
@@ -292,14 +314,26 @@ async fn lexical_search_and_structured_query_routes() {
                 .order(QueryOrder::Desc)
                 .revision(1)
                 .as_of("2026-11-27T00:00:00Z")
-                .limit(10),
+                .limit(10)
+                .offset(2),
         )
         .await
         .unwrap();
     assert_eq!(qr.nodes.len(), 1);
+    assert_eq!(qr.has_more, Some(false));
+    assert_eq!(qr.next_offset, None);
 
     let seen = mock.seen();
     assert_eq!(seen[0].path, "/v1/graphs/g/search/lexical");
+    assert_eq!(
+        seen[0].json(),
+        json!({
+            "text": "Ada",
+            "revision": 1,
+            "limit": 5,
+            "offset": 1
+        })
+    );
     assert_eq!(seen[1].path, "/v1/graphs/g/query");
     assert_eq!(
         seen[1].json(),
@@ -310,7 +344,8 @@ async fn lexical_search_and_structured_query_routes() {
             "order": "desc",
             "as_of": "2026-11-27T00:00:00Z",
             "revision": 1,
-            "limit": 10
+            "limit": 10,
+            "offset": 2
         })
     );
 }

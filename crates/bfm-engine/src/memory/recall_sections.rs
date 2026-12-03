@@ -1,6 +1,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SectionId {
-    Profile,
+    Ontology,
     Entities,
     Transcript,
     Memories,
@@ -10,7 +10,7 @@ impl SectionId {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            SectionId::Profile => "profile",
+            SectionId::Ontology => "ontology",
             SectionId::Entities => "entities",
             SectionId::Transcript => "transcript",
             SectionId::Memories => "memories",
@@ -27,9 +27,9 @@ pub struct Section {
 
 pub const SECTIONS: [Section; 4] = [
     Section {
-        id: SectionId::Profile,
-        title: "User profile",
-        max_chars: Some(1200),
+        id: SectionId::Ontology,
+        title: "Active ontology",
+        max_chars: Some(400),
     },
     Section {
         id: SectionId::Entities,
@@ -57,7 +57,7 @@ mod tests {
         assert_eq!(
             SECTIONS.map(|s| s.id),
             [
-                SectionId::Profile,
+                SectionId::Ontology,
                 SectionId::Entities,
                 SectionId::Transcript,
                 SectionId::Memories,
@@ -65,7 +65,7 @@ mod tests {
         );
         assert_eq!(
             SECTIONS.map(|s| s.id.as_str()),
-            ["profile", "entities", "transcript", "memories"]
+            ["ontology", "entities", "transcript", "memories"]
         );
     }
 }

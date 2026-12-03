@@ -1063,3 +1063,152 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_and_edges_paginate_with_offset_has_more_and_as_of() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "pg_page", "ontology": "none"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201);
+
+    let (st, applied, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/pg_page/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "n0", "type": "item", "properties": {"k": 0}, "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_node", "ref_id": "n1", "type": "item", "properties": {"k": 1}, "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_node", "ref_id": "n2", "type": "item", "properties": {"k": 2}, "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_node", "ref_id": "n3", "type": "item", "properties": {"k": 3}, "valid_at": "2025-01-01T00:00:00Z", "invalid_at": "2025-06-01T00:00:00Z"},
+                {"op": "add_node", "ref_id": "n4", "type": "item", "properties": {"k": 4}, "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_edge", "type": "rel", "from": "n0", "to": "n1", "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_edge", "type": "rel", "from": "n0", "to": "n2", "valid_at": "2025-01-01T00:00:00Z"},
+                {"op": "add_edge", "type": "rel", "from": "n0", "to": "n3", "valid_at": "2025-01-01T00:00:00Z", "invalid_at": "2025-06-01T00:00:00Z"},
+                {"op": "add_edge", "type": "rel", "from": "n0", "to": "n4", "valid_at": "2025-01-01T00:00:00Z"}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{applied}");
+
+    let (st, full_nodes, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/nodes?type=item",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{full_nodes}");
+    assert_eq!(full_nodes["has_more"], false);
+    assert!(full_nodes.get("next_offset").is_none());
+    let all_node_ids: Vec<&str> = full_nodes["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert_eq!(all_node_ids.len(), 5);
+
+    let mut collected = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let (st, page, _) = req(
+            port,
+            "GET",
+            &format!("/v1/graphs/pg_page/nodes?type=item&limit=2&offset={offset}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200, "{page}");
+        let ids: Vec<String> = page["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["id"].as_str().map(str::to_owned))
+            .collect();
+        collected.extend(ids);
+        if page["has_more"] == true {
+            offset = page["next_offset"].as_u64().unwrap_or(0);
+        } else {
+            assert!(page.get("next_offset").is_none());
+            break;
+        }
+    }
+    let collected_refs: Vec<&str> = collected.iter().map(String::as_str).collect();
+    assert_eq!(collected_refs, all_node_ids);
+
+    let (st, as_of_p1, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/nodes?type=item&as_of=2025-07-01T00:00:00Z&limit=2&offset=0",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{as_of_p1}");
+    assert_eq!(as_of_p1["nodes"].as_array().map(Vec::len), Some(2));
+    assert_eq!(as_of_p1["has_more"], true);
+    assert_eq!(as_of_p1["next_offset"], 2);
+
+    let (st, as_of_p2, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/nodes?type=item&as_of=2025-07-01T00:00:00Z&limit=2&offset=2",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{as_of_p2}");
+    assert_eq!(as_of_p2["nodes"].as_array().map(Vec::len), Some(2));
+    assert_eq!(as_of_p2["has_more"], false);
+    assert!(as_of_p2.get("next_offset").is_none());
+
+    let (st, e_p1, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/edges?type=rel&as_of=2025-07-01T00:00:00Z&limit=2&offset=0",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{e_p1}");
+    assert_eq!(e_p1["edges"].as_array().map(Vec::len), Some(2));
+    assert_eq!(e_p1["has_more"], true);
+    assert_eq!(e_p1["next_offset"], 2);
+
+    let (st, e_p2, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/edges?type=rel&as_of=2025-07-01T00:00:00Z&limit=2&offset=2",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{e_p2}");
+    assert_eq!(e_p2["edges"].as_array().map(Vec::len), Some(1));
+    assert_eq!(e_p2["has_more"], false);
+    assert!(e_p2.get("next_offset").is_none());
+
+    for bad in [
+        "/v1/graphs/pg_page/nodes?offset=-1",
+        "/v1/graphs/pg_page/nodes?offset=abc",
+        "/v1/graphs/pg_page/edges?offset=-1",
+    ] {
+        let (st, resp, _) = req(port, "GET", bad, None, None).await;
+        assert_eq!(st, 400, "{bad}: {resp}");
+    }
+
+    live.stop().await;
+}

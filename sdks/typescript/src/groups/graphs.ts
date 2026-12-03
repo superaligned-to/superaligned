@@ -36,6 +36,7 @@ export interface GraphViewOptions extends RequestOptions {
 export interface GraphNodeListOptions extends GraphViewOptions {
   readonly type?: string
   readonly limit?: number
+  readonly offset?: number
 }
 
 export interface GraphEdgeListOptions extends GraphViewOptions {
@@ -43,6 +44,7 @@ export interface GraphEdgeListOptions extends GraphViewOptions {
   readonly from?: string
   readonly to?: string
   readonly limit?: number
+  readonly offset?: number
 }
 
 export interface OntologyExportOptions extends RequestOptions {
@@ -256,6 +258,7 @@ export const graphs = (settings: Settings) => {
               revision: opts?.revision,
               as_of: opts?.as_of,
               limit: opts?.limit,
+              offset: opts?.offset,
             },
             response: NodeList,
           },
@@ -308,6 +311,7 @@ export const graphs = (settings: Settings) => {
               revision: opts?.revision,
               as_of: opts?.as_of,
               limit: opts?.limit,
+              offset: opts?.offset,
             },
             response: EdgeList,
           },

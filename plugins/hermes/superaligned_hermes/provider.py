@@ -16,7 +16,8 @@ import httpx
 import superaligned
 from aclp.events import ClientInfo, EventMethod
 from pydantic import JsonValue
-from superaligned.aclp import AclpMemoryConfig, is_filler_prompt, recall_for_input
+from superaligned import RecalledMemory
+from superaligned.aclp import build_context_items, is_filler_prompt
 
 from .config import (
     SuperalignedHermesConfig,
@@ -171,6 +172,36 @@ _LIVE_LOOP_GUIDANCE = (
     "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
     "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work."
 )
+
+
+def _format_recalled_memory(memory: RecalledMemory) -> str:
+    category = _non_empty(memory.category)
+    entity_ref = _non_empty(memory.entity_ref)
+    rel_lines: list[str] = []
+    for rel in memory.relations:
+        if len(rel_lines) >= 2:
+            break
+        edge = _non_empty(rel.edge)
+        target = _non_empty(rel.target_label) or _non_empty(rel.target)
+        if edge is not None and target is not None:
+            rel_lines.append(f"  -> {edge} {target}")
+    if category is None and entity_ref is None and not rel_lines:
+        return memory.content
+    if category is not None or entity_ref is not None:
+        meta: list[str] = []
+        if category is not None:
+            meta.append(category)
+        mem_id = _non_empty(memory.id)
+        if mem_id is not None:
+            meta.append(f"id:{mem_id}")
+        if entity_ref is not None:
+            meta.append(f"about {entity_ref}")
+        out = f"[{' | '.join(meta)}] {memory.content}"
+    else:
+        out = memory.content
+    if rel_lines:
+        out = f"{out}\n" + "\n".join(rel_lines)
+    return out
 
 
 def _format_memory_block(graph: str, items: Sequence[Mapping[str, str]]) -> str:
@@ -346,22 +377,33 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         )
 
     def _recall_sync(self, query: str, session_id: str) -> str:
-        params: dict[str, object] = {
-            "sessionId": session_id,
-            "content": [{"type": "text", "text": query}],
-        }
-        structured = self._structured_content()
-        if structured is not None:
-            params["structuredContent"] = structured
-        cfg = AclpMemoryConfig(
-            graph=self._config.graph,
-            limit=self._config.recall_limit,
-            max_items=self._config.recall_limit,
-        )
+        if not query.strip() or is_filler_prompt(query):
+            return ""
         try:
             client = self._ensure_client()
-            reply = recall_for_input(client, params, cfg)
-            return _format_memory_block(self._config.graph, reply.get("context", []))
+            result = client.graphs.recall(
+                self._config.graph,
+                query,
+                session_key=session_id or None,
+                limit=self._config.recall_limit,
+                with_memories=True,
+                include_source=False,
+                abstain=True,
+                workspace=self._workspace,
+            )
+            raw_items: list[dict[str, str]] = []
+            if result.memories is not None:
+                for memory in result.memories:
+                    formatted = _format_recalled_memory(memory)
+                    raw_items.append(
+                        {"id": memory.id, "content": formatted}
+                        if memory.id
+                        else {"content": formatted}
+                    )
+            elif result.context.strip():
+                raw_items.append({"content": result.context})
+            items = build_context_items(raw_items, max_items=self._config.recall_limit)
+            return _format_memory_block(self._config.graph, items)
         except Exception as err:
             _LOGGER.warning("superaligned recall failed: %s", err)
             return ""
