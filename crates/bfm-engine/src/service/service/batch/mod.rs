@@ -20,12 +20,10 @@ use crate::store::port::{MemoryPatch, StorageLike, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::service::agent_identity::AgentIdentity;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sources};
 
 use super::ids::memory_id_shape;
-use super::write::tag_of;
 use super::{MemoryService, WritePolicy};
 use corpus::Corpus;
 
@@ -58,7 +56,6 @@ pub struct BatchWriteOp {
     pub sources: Option<Value>,
     pub links: Option<Value>,
     pub relations: Vec<(String, String)>,
-    pub agent: Option<AgentIdentity>,
     pub condition: WriteCondition,
 }
 
@@ -83,7 +80,6 @@ impl BatchWriteOp {
             sources: None,
             links: None,
             relations: Vec::new(),
-            agent: None,
             condition: WriteCondition::Always,
         }
     }
@@ -117,7 +113,6 @@ pub struct BatchAddLinksOp {
 pub struct BatchUpdateAttributesOp {
     pub target_id: String,
     pub patch: Value,
-    pub agent: Option<AgentIdentity>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -500,13 +495,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if let Some(f) = &target {
                         corpus.pin(f);
                     }
-                    let (_, changed) = self
-                        .patch_attributes(
-                            &attr_op.target_id,
-                            &patch,
-                            tag_of(attr_op.agent.as_ref()),
-                        )
-                        .await?;
+                    let (_, changed) = self.patch_attributes(&attr_op.target_id, &patch).await?;
                     if changed {
                         any_changed = true;
                     }
@@ -810,7 +799,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 entity_ref: op.entity_ref.clone(),
                 document_ref: op.document_ref.clone(),
                 chunk_hash: op.chunk_hash.clone(),
-                agent: tag_of(op.agent.as_ref()),
                 workspace: op.workspace.clone(),
                 structured_attributes: op.structured_attributes.clone(),
                 importance: Some(importance),

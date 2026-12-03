@@ -9,10 +9,6 @@ pub type Sink = fn(&str);
 
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 
-static RING: Mutex<Vec<Value>> = Mutex::new(Vec::new());
-
-const RING_MAX: usize = 50;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Error,
@@ -70,21 +66,6 @@ pub fn set_level(level: Level) {
     LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
-pub fn recent_problems() -> Value {
-    let g = match RING.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    Value::Array(g.iter().rev().cloned().collect())
-}
-
-pub fn reset_problems() {
-    match RING.lock() {
-        Ok(mut g) => g.clear(),
-        Err(p) => p.into_inner().clear(),
-    }
-}
-
 pub fn set_sink(sink: Option<Sink>) {
     match SINK.lock() {
         Ok(mut g) => *g = sink,
@@ -93,8 +74,7 @@ pub fn set_sink(sink: Option<Sink>) {
 }
 
 fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
-    let write = (level as u8) <= LEVEL.load(Ordering::Relaxed);
-    if !write && level == Level::Info {
+    if (level as u8) > LEVEL.load(Ordering::Relaxed) {
         return;
     }
     let mut entries = Map::new();
@@ -105,37 +85,15 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
     entries.insert("level".to_owned(), Value::String(level.as_str().to_owned()));
     entries.insert("component".to_owned(), Value::String(component.to_owned()));
     entries.insert("msg".to_owned(), Value::String(scrub_text(msg)));
-    let mut fields_only = Map::new();
     for (k, v) in fields {
         let v = match v {
             Value::String(s) => Value::String(scrub_text(s)),
             other => other.clone(),
         };
-        fields_only.insert((*k).to_owned(), v.clone());
         entries.insert((*k).to_owned(), v);
     }
     if let Some(id) = SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone())) {
-        fields_only.insert("request_id".to_owned(), Value::String(id.clone()));
         entries.insert("request_id".to_owned(), Value::String(id));
-    }
-    if level != Level::Info {
-        let mut item = Map::new();
-        item.insert("at".to_owned(), entries["ts"].clone());
-        item.insert("level".to_owned(), entries["level"].clone());
-        item.insert("message".to_owned(), entries["msg"].clone());
-        item.insert("fields".to_owned(), Value::Object(fields_only));
-        let item = Value::Object(item);
-        let mut g = match RING.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.push(item);
-        if g.len() > RING_MAX {
-            g.remove(0);
-        }
-    }
-    if !write {
-        return;
     }
     let line = Value::Object(entries).to_string();
     let sink = match SINK.lock() {
@@ -184,9 +142,8 @@ mod tests {
     }
 
     #[test]
-    fn level_filters_lines_and_the_ring_keeps_problems() {
+    fn level_filters_and_scrubs_lines() {
         set_sink(Some(collect));
-        reset_problems();
 
         set_level(Level::Info);
         info("core", "hello", &[]);
@@ -212,14 +169,6 @@ mod tests {
         let lines = take();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("\"level\":\"error\""));
-        let Value::Array(items) = recent_problems() else {
-            panic!("problems is an array");
-        };
-        assert!(
-            items
-                .iter()
-                .any(|i| i.to_string().contains("\"message\":\"hidden\""))
-        );
 
         set_level(Level::Info);
         info(
@@ -235,7 +184,6 @@ mod tests {
         assert!(!line.contains("sk-zyxwvutsrqponmlkjihgfed"));
 
         set_sink(None);
-        reset_problems();
     }
 
     #[test]

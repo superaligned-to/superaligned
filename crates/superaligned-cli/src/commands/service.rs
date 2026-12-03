@@ -151,7 +151,6 @@ fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
         exit_code: code,
         out,
         err,
-        linger: false,
     }
 }
 

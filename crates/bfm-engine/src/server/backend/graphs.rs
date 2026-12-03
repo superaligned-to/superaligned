@@ -253,7 +253,7 @@ fn parse_write_condition(val: Option<&Value>) -> Result<WriteCondition, Fail> {
     }
 }
 
-fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchOp, Fail> {
+fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
     let ctx = format!("operations[{index}]");
     let obj = item
         .as_object()
@@ -337,7 +337,6 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchOp, F
             w.chunk_hash = opt_str(obj, "chunk_hash")?;
             w.sources = obj.get("sources").cloned().filter(|v| !v.is_null());
             w.links = obj.get("links").cloned().filter(|v| !v.is_null());
-            w.agent = c.agent.cloned();
             w.condition = parse_write_condition(obj.get("condition"))?;
             Ok(BatchOp::Write(w))
         }
@@ -368,7 +367,6 @@ fn parse_batch_op(item: &Value, index: usize, c: &Call<'_>) -> Result<BatchOp, F
             Ok(BatchOp::UpdateAttributes(BatchUpdateAttributesOp {
                 target_id,
                 patch,
-                agent: c.agent.cloned(),
             }))
         }
         other => Err(Fail::range(format!("{ctx}: unknown op {other:?}"))),
@@ -386,7 +384,7 @@ fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
         .ok_or_else(|| Fail::range("operations must be a non-empty array"))?;
     let mut operations = Vec::with_capacity(raw_ops.len());
     for (idx, item) in raw_ops.iter().enumerate() {
-        operations.push(parse_batch_op(item, idx, c)?);
+        operations.push(parse_batch_op(item, idx)?);
     }
     Ok(ApplyRequest {
         idempotency_key: opt_str(body, "idempotency_key")?,

@@ -1,7 +1,6 @@
 use crate::core::access::{Permit, Read};
 use crate::core::graph::types::Node;
 use crate::core::json::num;
-use crate::core::pagination::PageRequest;
 use crate::core::search::nodes::{
     Condition, is_visible, matches as node_matches, order as node_order,
 };
@@ -12,22 +11,6 @@ use crate::store::port::StorageLike;
 use crate::service::fault::Fault;
 
 use super::MemoryService;
-
-#[derive(Clone, Debug)]
-pub struct ListRequest {
-    pub page: PageRequest,
-    pub search: Option<Value>,
-    pub entity_ref: Option<Value>,
-}
-
-#[derive(Clone, Debug)]
-pub struct CountRequest {
-    pub group_by: Value,
-    pub category: Option<Value>,
-    pub entity_ref: Option<Value>,
-    pub since: Option<Value>,
-    pub until: Option<Value>,
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NodeView {

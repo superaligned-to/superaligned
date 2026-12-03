@@ -1,8 +1,24 @@
 # Quickstart
 
-`install.sh` downloads release binaries (`superaligned` and its `bfm` compatibility alias), verifies their checksum, and runs `superaligned init`. While the repository is private, build from source with [rustup](https://rustup.rs/).
+`install.sh` downloads release binaries (`superaligned`, its `bfm` compatibility alias, and `bfm-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
 
-Build `superaligned`, the CLI and graph engine:
+```sh
+curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
+```
+
+For non-interactive setup (local PostgreSQL 18 without Docker, background service, and connecting every installed harness):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
+export PATH="$HOME/.local/bin:$PATH"
+superaligned init --yes && superaligned service install && superaligned connect --all
+```
+
+Environment overrides supported by `install.sh`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (the legacy `BFM_*` names also work).
+
+## Build from source
+
+To build from a source checkout with [rustup](https://rustup.rs/):
 
 ```bash
 git clone git@github.com:superaligned-to/superaligned.git
@@ -15,7 +31,7 @@ superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Pass `--yes` (or set `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup, `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1` / `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 
@@ -48,18 +64,18 @@ For named graphs, ontologies, and traversals, see [api.md](api.md) and [sdks.md]
 ## Connect an agent harness
 
 ```bash
-superaligned connect claude-code
+superaligned connect --all
 superaligned doctor
 ```
 
-Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/bfm-engine/src/server/mcp/tools.json`.
+To target one harness specifically, run `superaligned connect <harness>` (for example, `superaligned connect claude-code`). Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/bfm-engine/src/server/mcp/tools.json`.
 
 ## Run in the background
 
 `superaligned service install` keeps Superaligned running in the background: it starts at login and restarts after a crash, using a launchd agent on macOS or a systemd user unit on Linux. A login-time service does not start after a reboot until someone logs in; on Linux, `loginctl enable-linger` starts it at boot.
 
-Use `superaligned service status` and `superaligned doctor` to check where the server runs and whether agents can reach it.
+Use `superaligned service status` and `superaligned doctor` to check where the server runs, whether PostgreSQL is ready, and which agents are connected.
 
 ## What `superaligned init` configures
 
-`superaligned init` writes `bfm.toml` with `database_url`. It asks nothing and makes no model calls. Every key is documented in [configuration.md](configuration.md).
+`superaligned init` writes `~/.superaligned/bfm.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and makes no model calls. Every key is documented in [configuration.md](configuration.md).

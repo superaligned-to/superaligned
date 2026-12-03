@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { findImports, findManifestDeps } from "./check-engine-imports.mjs";
 
-const P = "crates/bfm-service/src/a.rs";
+const P = "crates/bfm-engine/src/a.rs";
 
 test("a bfm_worker import is reported with its line", () => {
   assert.deepEqual(findImports(P, "fn f() {}\nuse bfm_worker::Worker;\n"), [`${P}:2`]);
@@ -23,11 +23,11 @@ test("a chat completions URL is reported", () => {
 });
 
 test("clean source passes", () => {
-  assert.deepEqual(findImports(P, "use bfm_core::log;\nfn f() {}\n"), []);
+  assert.deepEqual(findImports(P, "use crate::core::log;\nfn f() {}\n"), []);
 });
 
 test("a bfm-worker manifest dependency is reported", () => {
-  const m = "[dependencies]\nbfm-core = { workspace = true }\nbfm-worker = { workspace = true }\n";
-  assert.deepEqual(findManifestDeps("crates/bfm-service/Cargo.toml", m), ["crates/bfm-service/Cargo.toml:3"]);
-  assert.deepEqual(findManifestDeps("crates/bfm-service/Cargo.toml", "[dependencies]\nbfm-core = {}\n"), []);
+  const m = "[dependencies]\nserde = { workspace = true }\nbfm-worker = { workspace = true }\n";
+  assert.deepEqual(findManifestDeps("crates/bfm-engine/Cargo.toml", m), ["crates/bfm-engine/Cargo.toml:3"]);
+  assert.deepEqual(findManifestDeps("crates/bfm-engine/Cargo.toml", "[dependencies]\nserde = {}\n"), []);
 });

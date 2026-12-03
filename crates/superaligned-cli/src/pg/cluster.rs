@@ -299,20 +299,6 @@ pub async fn ensure_db(dist: &Path, addr: &Addr) -> Result<Names, String> {
     Ok(NEW)
 }
 
-pub async fn checksums(dist: &Path, data: &Path) -> Result<bool, String> {
-    let out = exec(tool(dist, "pg_controldata").arg("-D").arg(data)).await?;
-    checksums_of(&out)
-        .ok_or_else(|| "pg_controldata reported no data page checksum version".to_owned())
-}
-
-#[must_use]
-pub fn checksums_of(controldata: &str) -> Option<bool> {
-    controldata
-        .lines()
-        .find_map(|l| l.strip_prefix("Data page checksum version:"))
-        .map(|v| v.trim() != "0")
-}
-
 pub const FINGERPRINT: &str = "select table_schema || '.' || table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') order by 1";
 
 pub async fn fingerprint(dist: &Path, addr: &Addr, names: &Names) -> Result<String, String> {
@@ -443,18 +429,5 @@ mod tests {
     #[test]
     fn a_free_port_is_nonzero() {
         assert!(free_port().is_ok_and(|p| p > 0));
-    }
-
-    #[test]
-    fn controldata_names_the_checksum_setting() {
-        assert_eq!(
-            checksums_of("Mock authentication nonce: x\nData page checksum version:           1\n"),
-            Some(true)
-        );
-        assert_eq!(
-            checksums_of("Data page checksum version:           0\n"),
-            Some(false)
-        );
-        assert_eq!(checksums_of("nothing"), None);
     }
 }

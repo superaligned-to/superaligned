@@ -153,61 +153,6 @@ pub fn is_loopback_host(hostname: &str) -> bool {
     matches!(dotted_quad(&host), Some(parts) if parts[0] == 127)
 }
 
-#[must_use]
-pub fn is_private_host(hostname: &str) -> bool {
-    let host = bare(hostname);
-    if is_loopback_host(&host) {
-        return true;
-    }
-    for suffix in [
-        "local",
-        "internal",
-        "lan",
-        "home",
-        "intranet",
-        "localdomain",
-    ] {
-        if host == suffix || host.ends_with(&format!(".{suffix}")) {
-            return true;
-        }
-    }
-    if !host.contains('.') && !host.contains(':') {
-        return true;
-    }
-    if is_ipv6_private(&host) {
-        return true;
-    }
-    let Some([a, b, _, _]) = dotted_quad(&host) else {
-        return false;
-    };
-    if a == 10 {
-        return true;
-    }
-    if a == 192 && b == 168 {
-        return true;
-    }
-    if a == 172 && (16..=31).contains(&b) {
-        return true;
-    }
-    if a == 169 && b == 254 {
-        return true;
-    }
-    a == 100 && (64..=127).contains(&b)
-}
-
-fn is_ipv6_private(host: &str) -> bool {
-    let bytes = host.as_bytes();
-    if bytes.len() >= 5 && bytes[0] == b'f' && (bytes[1] == b'c' || bytes[1] == b'd') {
-        return bytes[2..4].iter().all(u8::is_ascii_hexdigit) && bytes[4] == b':';
-    }
-    if bytes.len() >= 4 && bytes[0] == b'f' && bytes[1] == b'e' {
-        return matches!(bytes[2], b'8' | b'9' | b'a' | b'b')
-            && bytes[3].is_ascii_hexdigit()
-            && bytes.get(4) == Some(&b':');
-    }
-    false
-}
-
 impl Config {
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
@@ -436,7 +381,7 @@ mod tests {
     use super::*;
     use crate::core::compat::env_of;
     use crate::service::config::{
-        config_key_count, config_keys, expand_tilde_in, is_loopback_host, is_private_host,
+        config_key_count, config_keys, expand_tilde_in, is_loopback_host,
     };
 
     fn parse(raw: &str) -> Result<Config, ConfigError> {
@@ -694,32 +639,6 @@ mod tests {
         }
         for host in ["128.0.0.1", "example.com", "10.0.0.256", "::2"] {
             assert!(!is_loopback_host(host), "{host} is not loopback");
-        }
-        for host in [
-            "10.0.0.1",
-            "172.16.0.1",
-            "172.31.255.255",
-            "192.168.1.1",
-            "169.254.1.1",
-            "100.64.0.1",
-            "100.127.255.255",
-            "service.local",
-            "box.lan",
-            "fluffy",
-            "fd00::1",
-            "fe80::1",
-            "fe90::1",
-        ] {
-            assert!(is_private_host(host), "{host} is private");
-        }
-        for host in [
-            "example.com",
-            "172.32.0.1",
-            "100.128.0.1",
-            "2606:4700::1",
-            "8.8.8.8",
-        ] {
-            assert!(!is_private_host(host), "{host} is public");
         }
     }
 

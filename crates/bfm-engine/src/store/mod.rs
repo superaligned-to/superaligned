@@ -1,4 +1,3 @@
-pub mod atomic;
 pub(crate) mod changes;
 pub mod idempotency;
 pub mod port;
@@ -8,24 +7,6 @@ pub mod testing;
 
 #[cfg(test)]
 pub(crate) mod tests_support {
-    use std::path::{Path, PathBuf};
-
-    pub(crate) struct TempDir {
-        path: PathBuf,
-    }
-
-    impl TempDir {
-        pub(crate) fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-
     pub(crate) async fn connect(
         url: &str,
     ) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
@@ -50,11 +31,5 @@ pub(crate) mod tests_support {
             .unwrap_or_else(|err| panic!("{err:?}"));
         drop(client);
         let _ = driver.await;
-    }
-
-    pub(crate) fn temp_dir(prefix: &str) -> TempDir {
-        TempDir {
-            path: crate::store::testing::fresh_dir(prefix),
-        }
     }
 }

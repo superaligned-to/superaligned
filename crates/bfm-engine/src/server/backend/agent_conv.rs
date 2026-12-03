@@ -1,22 +1,4 @@
-use crate::core::json::num;
 use serde_json::Value;
-
-pub fn s(v: &str) -> Value {
-    Value::String(v.to_owned())
-}
-
-pub fn n(v: f64) -> Value {
-    num(v)
-}
-
-pub fn obj(entries: Vec<(&str, Value)>) -> Value {
-    Value::Object(
-        entries
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
-    )
-}
 
 pub fn bstr(body: &Value, k: &str) -> Option<String> {
     body.get(k).and_then(Value::as_str).map(str::to_owned)

@@ -1,6 +1,6 @@
 # Agents and MCP
 
-`superaligned connect <target>` registers Superaligned directly over Streamable HTTP MCP (`http://127.0.0.1:8787/mcp`, while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates) for `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, or `antigravity`, and writes the server URL (and optional `--token`) to `~/.superaligned/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients connect directly over HTTP:
+`superaligned connect --all` (or `superaligned connect <target>`) registers Superaligned directly over Streamable HTTP MCP (`http://127.0.0.1:8787/mcp`, while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates) for `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, or `antigravity`, and writes the server URL (and optional `--token`) to `~/.superaligned/harness.toml` (mode `600`, preserving an existing token when `--token` is omitted); `--dry-run` previews it, and `superaligned disconnect <target>` removes it (`install` and `uninstall` remain supported as aliases). Other MCP clients connect directly over HTTP:
 
 ```json
 {

@@ -324,8 +324,37 @@ mod tests {
             })
         }
 
-        fn mcp<'a>(&'a self, _call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
-            Box::pin(async { Err(Fail::other("unused MCP endpoint")) })
+        fn mcp<'a>(&'a self, call: &'a McpCall<'a>) -> Fut<'a, Result<Value, Fail>> {
+            Box::pin(async move {
+                struct NoopMcp;
+                impl crate::server::mcp::McpBackend for NoopMcp {
+                    async fn route(
+                        &self,
+                        _ctx: &crate::server::mcp::Ctx<'_>,
+                        _call: &crate::server::mcp::RouteCall<'_>,
+                    ) -> crate::server::mcp::McpResult {
+                        Ok(Value::Null)
+                    }
+                }
+                let id = call.rpc.get("id").cloned().unwrap_or(Value::Null);
+                let method = call
+                    .rpc
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let ctx = crate::server::mcp::Ctx {
+                    access: call.access,
+                    graph: call.graph,
+                };
+                Ok(crate::server::mcp::dispatch_mcp(
+                    &NoopMcp,
+                    &ctx,
+                    &id,
+                    method,
+                    call.rpc.get("params"),
+                )
+                .await)
+            })
         }
     }
 
@@ -525,6 +554,62 @@ mod tests {
         assert!(buf[..n].starts_with(b"HTTP/1.1 504"));
         assert!(String::from_utf8_lossy(&buf[..n]).contains("\"code\":\"unavailable\""));
         assert_eq!(backend.active.load(Ordering::SeqCst), 0);
+        assert!(stop.send(()).is_ok());
+        tokio::time::timeout(Duration::from_secs(1), task).await??;
+        Ok(())
+    }
+
+    async fn exchange_once(address: SocketAddr, wire: &str) -> Result<String, BoxErr> {
+        let mut stream = TcpStream::connect(address).await?;
+        stream.write_all(wire.as_bytes()).await?;
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(2), stream.read_to_string(&mut response))
+            .await??;
+        Ok(response)
+    }
+
+    #[tokio::test]
+    async fn mcp_streamable_http_handles_notifications_ping_and_disallowed_methods()
+    -> Result<(), BoxErr> {
+        let (address, _backend, stop, task) = start(4, Duration::from_secs(1)).await?;
+
+        let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let notif_wire = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{notif}",
+            notif.len()
+        );
+        let notif_res = exchange_once(address, &notif_wire).await?;
+        assert!(notif_res.starts_with("HTTP/1.1 202"), "{notif_res}");
+        let (_, notif_body) = notif_res
+            .split_once("\r\n\r\n")
+            .unwrap_or_else(|| panic!("missing header boundary: {notif_res}"));
+        assert!(notif_body.is_empty(), "{notif_body:?}");
+
+        let ping = r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
+        let ping_wire = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ping}",
+            ping.len()
+        );
+        let ping_res = exchange_once(address, &ping_wire).await?;
+        assert!(ping_res.starts_with("HTTP/1.1 200"), "{ping_res}");
+        let (_, ping_body) = ping_res
+            .split_once("\r\n\r\n")
+            .unwrap_or_else(|| panic!("missing header boundary: {ping_res}"));
+        let parsed: Value = serde_json::from_str(ping_body)?;
+        assert_eq!(parsed["id"], 7);
+        assert_eq!(parsed["result"], serde_json::json!({}));
+
+        for method in ["GET", "DELETE"] {
+            let wire =
+                format!("{method} /mcp HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+            let res = exchange_once(address, &wire).await?;
+            assert!(res.starts_with("HTTP/1.1 405"), "{method}: {res}");
+            assert!(
+                res.to_ascii_lowercase().contains("\r\nallow: post\r\n"),
+                "{method}: {res}"
+            );
+        }
+
         assert!(stop.send(()).is_ok());
         tokio::time::timeout(Duration::from_secs(1), task).await??;
         Ok(())

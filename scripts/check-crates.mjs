@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MAX_RUNTIME_CRATES = 19;
+export const MAX_RUNTIME_CRATES = 18;
 
 export const MAX_LOCK_CRATES = 219;
 
@@ -54,7 +54,7 @@ export function checkCrates({ metadata = {}, manifests = {} } = {}) {
   const nodes = new Map((metadata.resolve?.nodes ?? []).map((n) => [n.id, n]));
 
   if (!metadata.resolve || !Array.isArray(metadata.resolve.nodes)) {
-    errors.push("cargo metadata must include the locked resolve graph (GEN-EP-005)");
+    errors.push("cargo metadata must include the locked resolve graph");
   }
   for (const name of memberNames) {
     const matches = packages.filter((pkg) => pkg.name === name && members.has(pkg.id));

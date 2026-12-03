@@ -2,7 +2,7 @@
   {
     "name": "recall_run",
     "scope": "read",
-    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search covers explicit lookups.",
+    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search_lexical covers explicit lookups.",
     "inputSchema": {
       "type": "object",
       "required": ["prompt"],

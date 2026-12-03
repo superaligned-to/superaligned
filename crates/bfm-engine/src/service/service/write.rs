@@ -3,35 +3,12 @@ use crate::core::types::{MemoryFile, MemoryLink};
 use crate::store::port::{MemoryPatch, StorageLike};
 use serde_json::{Map, Value};
 
-use crate::service::agent_identity::AgentIdentity;
 use crate::service::fault::Fault;
 use crate::service::provenance::{ATTRIBUTES_MAX, AttributePatch, LINKS_MAX};
 
 use super::MemoryService;
 
 pub(super) const ATTRIBUTE_EDITS_MAX: usize = 50;
-
-pub fn tag_of(agent: Option<&AgentIdentity>) -> Option<String> {
-    agent.map(|a| {
-        serde_json::Value::Object(
-            vec![
-                ("kind".to_owned(), serde_json::Value::String(a.kind.clone())),
-                ("id".to_owned(), serde_json::Value::String(a.id.clone())),
-                (
-                    "display_label".to_owned(),
-                    a.display_label
-                        .as_ref()
-                        .map_or(serde_json::Value::Null, |label| {
-                            serde_json::Value::String(label.clone())
-                        }),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        )
-        .to_string()
-    })
-}
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub(super) async fn link_target(
@@ -103,7 +80,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         id: &str,
         patch: &AttributePatch,
-        agent: Option<String>,
     ) -> Result<(MemoryFile, bool), Fault> {
         let missing = || Fault::not_found(format!("no such memory: {id}"));
         let file = self
@@ -146,9 +122,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now = self.now();
         let mut edit = Map::new();
         edit.insert("at".to_owned(), Value::String(now.clone()));
-        if let Some(agent) = agent {
-            edit.insert("agent".to_owned(), Value::String(agent));
-        }
         edit.insert("set".to_owned(), Value::Object(set));
         edit.insert("removed".to_owned(), Value::Array(removed));
         edit.insert("previous".to_owned(), Value::Object(previous));

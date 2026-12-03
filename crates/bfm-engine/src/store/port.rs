@@ -76,12 +76,6 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
-impl From<crate::core::frontmatter::FrontmatterParseError> for StoreError {
-    fn from(error: crate::core::frontmatter::FrontmatterParseError) -> Self {
-        StoreError::Message(error.to_string())
-    }
-}
-
 pub type LockedWork<'a, T> =
     std::pin::Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
 

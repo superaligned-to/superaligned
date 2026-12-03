@@ -92,7 +92,7 @@ pub(crate) mod validate;
 pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use parse::{
     AuthMode, Config, LogLevel, NO_DATABASE_URL, home_config_path, is_loopback_host,
-    is_private_host, load_config_file, parse_config, read_config_path, require_database_url,
+    load_config_file, parse_config, read_config_path, require_database_url,
 };
 pub use schema::{config_key_count, config_keys};
 

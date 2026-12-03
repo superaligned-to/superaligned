@@ -63,7 +63,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) recorder: recorder::Recorder,
-    pub(crate) warming: std::sync::atomic::AtomicBool,
     instance_id: u64,
 }
 
@@ -100,7 +99,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             ontology_cache: deps.ontology_cache,
             recorder,
-            warming: std::sync::atomic::AtomicBool::new(false),
             instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
     }
@@ -171,11 +169,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn storage(&self) -> &S {
         &self.storage
-    }
-
-    #[must_use]
-    pub fn storage_arc(&self) -> Arc<S> {
-        Arc::clone(&self.storage)
     }
 
     #[must_use]

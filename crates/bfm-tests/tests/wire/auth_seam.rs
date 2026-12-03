@@ -75,7 +75,6 @@ impl Auth for BearerAuth {
                             catalog: CatalogScopes::default(),
                             delegate: false,
                         },
-                        agent: None,
                         bearer: true,
                     })
                 }

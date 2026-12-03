@@ -4,7 +4,6 @@ use std::pin::Pin;
 use crate::core::access::{
     Access, Admin, CatalogPermit, Denied, GraphName, Need as Scoped, Permit,
 };
-use crate::service::agent_identity::AgentIdentity;
 use serde_json::Value;
 
 use crate::server::pipeline::Head;
@@ -82,7 +81,6 @@ pub struct Call<'a, P = ()> {
     pub principal: &'a P,
     pub access: &'a Access,
     pub graph: &'a GraphName,
-    pub agent: Option<&'a AgentIdentity>,
     pub body: &'a Value,
     pub url: &'a ParsedUrl,
 }
@@ -102,7 +100,6 @@ pub struct McpCall<'a, P = ()> {
     pub principal: &'a P,
     pub access: &'a Access,
     pub graph: &'a GraphName,
-    pub agent: Option<&'a AgentIdentity>,
     pub rpc: &'a Value,
 }
 
@@ -122,7 +119,6 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
 pub struct Admitted<P> {
     pub principal: P,
     pub access: Access,
-    pub agent: Option<AgentIdentity>,
     pub bearer: bool,
 }
 

@@ -7,7 +7,7 @@ targets = [
 
 [advisories]
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; bfm-reldate's public API takes chrono::NaiveDate, so a replacement is a breaking release. Review by 2027-02-01." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; used across bfm-engine for date and timestamp parsing and formatting. Review by 2027-02-01." },
 ]
 
 [licenses]
@@ -28,7 +28,7 @@ unused-allowed-license = "allow"
 multiple-versions = "deny"
 wildcards = "deny"
 skip = [
-  { crate = "base64@0.22.1", reason = "postgres-protocol's internal encoding; the workspace's own use is base64 0.23" },
+  { crate = "base64@0.22.1", reason = "postgres-protocol and reqwest use base64 0.22; hyper-util uses base64 0.23" },
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },

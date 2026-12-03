@@ -57,7 +57,6 @@ impl Auth for TokenAuth {
                 Ok(Some(caller)) => Ok(Admitted {
                     access: caller.access(),
                     principal: caller,
-                    agent: None,
                     bearer: true,
                 }),
                 Ok(None) => Err(refusal()),

@@ -15,10 +15,7 @@ export function countLines(source) {
 export function checkModuleSize(files) {
   const errors = files
     .filter((file) => file.lines > MAX_LINES)
-    .map(
-      (file) =>
-        `${file.path} is ${file.lines} nonblank lines, over the ${MAX_LINES}-nonblank-line ceiling (GEN-EP-006)`,
-    );
+    .map((file) => `${file.path} is ${file.lines} nonblank lines, over the ${MAX_LINES}-nonblank-line ceiling`);
   const largest = files.reduce((a, b) => (b.lines > (a?.lines ?? -1) ? b : a), undefined);
   return { ok: errors.length === 0, errors, largest };
 }

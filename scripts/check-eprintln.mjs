@@ -54,7 +54,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     findEprintln(relative(root, f), readFileSync(f, "utf8")),
   );
   if (hits.length > 0) {
-    for (const h of hits) console.error(`check:eprintln  ${h} uses eprintln!; call bfm_core::log instead`);
+    for (const h of hits) console.error(`check:eprintln  ${h} uses eprintln!; call bfm_engine::core::log instead`);
     process.exit(1);
   }
   console.log("check:eprintln  ok");

@@ -1,19 +1,9 @@
 use std::collections::BTreeMap;
 
 use bfm_engine::core::compat::{Env, env_of};
-use bfm_engine::service::config::{Config, parse_config};
-use serde_json::Value;
 
 use super::*;
 use crate::harness::plan::{InstallOpts, plan_for_env};
-
-fn cfg(extra: &str) -> Config {
-    let v = bfm_engine::core::toml_json::parse(extra).unwrap_or(Value::Null);
-    match parse_config(&v, &Env::new()) {
-        Ok(c) => c,
-        Err(e) => panic!("{}", e.text()),
-    }
-}
 
 const HOME: &str = "/home/op";
 
@@ -47,7 +37,7 @@ fn installed(harness: &str, env: &Env) -> BTreeMap<String, String> {
 #[test]
 fn a_default_run_checks_mcp_registration() {
     let env = Env::new();
-    let r = run_doctor_with(&cfg(""), &probe(installed("claude-code", &env), env));
+    let r = run_harness_doctor_with(&probe(installed("claude-code", &env), env));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = r.out.join("\n");
     assert!(

@@ -402,11 +402,6 @@ fn merge_settings_toml(path: &str, incoming: &str) -> Result<String, InstallErro
             if let Some(tok) = legacy.token {
                 fresh["token"] = toml_edit::value(tok);
             }
-            if legacy.timeout_ms != super::settings::DEFAULT_TIMEOUT_MS
-                && let Ok(ms) = i64::try_from(legacy.timeout_ms)
-            {
-                fresh["timeout_ms"] = toml_edit::value(ms);
-            }
             fresh
         }
         Some(r) => r.parse().map_err(|e: toml_edit::TomlError| {
@@ -467,10 +462,6 @@ fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallErro
     let existed = fs::symlink_metadata(&t.path).is_ok();
     let created = !existed;
     let key = match t.merge {
-        Merge::Replace => {
-            write_atomic(&t.path, &t.contents, t.mode)?;
-            return Ok((created, None));
-        }
         Merge::Settings => {
             let out = merge_settings_toml(&t.path, &t.contents)?;
             write_atomic(&t.path, &out, t.mode)?;
@@ -513,10 +504,6 @@ fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallErro
 }
 
 pub fn apply(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
-    apply_with(plan)
-}
-
-pub fn apply_with(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
     let mut written = Vec::new();
     let mut created = Vec::new();
     let mut notes = Vec::new();

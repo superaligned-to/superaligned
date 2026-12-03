@@ -6,11 +6,8 @@ use serde_json::Value;
 pub mod dispatch;
 pub mod tools;
 
-pub use dispatch::{
-    RpcOutcome, call_tool, consume_list_budget, dispatch_mcp, handle_body, list_budget_remaining,
-    reset_list_budgets,
-};
-pub use tools::{LIST_BUDGET_WINDOW_MS, LIST_PAGE_MAX, LIST_ROW_BUDGET, tools};
+pub use dispatch::{call_tool, dispatch_mcp};
+pub use tools::tools;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceCode {
@@ -116,8 +113,4 @@ pub struct RouteCall<'a> {
 
 pub trait McpBackend: Send + Sync {
     fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> impl Future<Output = McpResult> + Send;
-
-    fn instance_id(&self) -> u64 {
-        0
-    }
 }

@@ -21,7 +21,6 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
             exit_code: 1,
             out: uninstall_usage(),
             err: Vec::new(),
-            linger: false,
         };
     };
     if harness == "--help" || harness == "-h" {

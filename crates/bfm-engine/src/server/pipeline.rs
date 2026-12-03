@@ -331,7 +331,6 @@ impl<G: Auth> Server<G> {
             principal: &admitted.principal,
             access: &admitted.access,
             graph,
-            agent: admitted.agent.as_ref(),
             rpc: body,
         };
         self.backend.mcp(&call).await
@@ -376,6 +375,9 @@ impl<G: Auth> Server<G> {
             Ok(admitted) => admitted,
             Err(reply) => return Ok(reply),
         };
+        if url.pathname == "/mcp" && method != "POST" {
+            return Ok(err_reply(405, "method not allowed").with_header("allow", "POST"));
+        }
         let rpc = key == "POST /mcp";
         let hit = match_route(self.backend.routes(), key).filter(|_| !rpc);
         let effective_graph = match hit.as_ref().and_then(|(_, params)| params.graph()) {
@@ -425,6 +427,9 @@ impl<G: Auth> Server<G> {
                     ),
                 ));
             }
+            if body.get("id").is_none() {
+                return Ok(Reply::empty(202));
+            }
             return match self.run_rpc(&admitted, &effective_graph, &body).await {
                 Ok(out) => Ok(Reply::json(200, &out)),
                 Err(fail) if fail.status == 403 => Ok(refuse(true, &body, &fail)),
@@ -441,7 +446,6 @@ impl<G: Auth> Server<G> {
             principal: &admitted.principal,
             access: &admitted.access,
             graph: &effective_graph,
-            agent: admitted.agent.as_ref(),
             body: &body,
             url,
         };

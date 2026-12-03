@@ -41,7 +41,9 @@ pub fn is_interactive(env: &Env) -> bool {
     {
         return false;
     }
-    if env.get("BFM_NO_PROMPT").is_some_and(|v| v == "1") {
+    if env.get("SUPERALIGNED_NO_PROMPT").is_some_and(|v| v == "1")
+        || env.get("BFM_NO_PROMPT").is_some_and(|v| v == "1")
+    {
         return false;
     }
     #[cfg(unix)]
@@ -186,7 +188,6 @@ fn silent_exit(code: u32) -> CommandResult {
         exit_code: code,
         out: Vec::new(),
         err: Vec::new(),
-        linger: false,
     }
 }
 

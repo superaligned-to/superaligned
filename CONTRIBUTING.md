@@ -47,16 +47,18 @@ with `cargo build -p superaligned-cli --bin superaligned`. `docs/openapi.json` i
 
 ## Releases
 
-`node scripts/release-prepare.mjs X.Y.Z` bumps the one workspace version in
-`Cargo.toml`, refreshes `Cargo.lock` and commits `chore(release): prepare
-X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that equals the workspace
+`node scripts/release-prepare.mjs X.Y.Z` bumps the workspace version in
+`Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
+files, and commits `chore(release): prepare X.Y.Z`. It does not tag or push.
+After bumping, regenerate `docs/openapi.json` and run
+`node scripts/sync-sdk-contracts.mjs`. A `vX.Y.Z` tag that equals the workspace
 version runs `release.yml` and `image.yml`; both fail on a mismatch. The SDKs
 version on their own with `sdk-<lang>-v` tags, such as `sdk-ts-v`. See
 [RELEASING.md](RELEASING.md).
 
 ## Changelog
 
-`git cliff -o CHANGELOG.md` regenerates `CHANGELOG.md` from the commit history
+`git-cliff -o CHANGELOG.md` regenerates `CHANGELOG.md` from the commit history
 and reads `cliff.toml`. The `type(scope): summary` commit title becomes the
 changelog line. git-cliff is a developer tool (`brew install git-cliff` or
 `cargo install git-cliff --locked`, tested with 2.14.2). It is not part of the
@@ -76,7 +78,7 @@ a field.
 | Ceiling                                 | Guard                           |
 | --------------------------------------- | ------------------------------- |
 | 1,500 nonblank module lines             | `scripts/check-module-size.mjs` |
-| 18 direct and 218 locked runtime crates | `scripts/check-crates.mjs`      |
+| 18 direct and 219 locked runtime crates | `scripts/check-crates.mjs`      |
 
 A ceiling raise needs its reason and the rejected alternative beside the
 constant. Ratchet baselines only shrink. Split a module at a meaningful

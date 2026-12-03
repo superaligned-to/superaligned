@@ -2,8 +2,7 @@ use std::path::Path;
 
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::{
-    self, expand_tilde_in, home_config_path, is_loopback_host, is_private_host, load_config_file,
-    parse_config,
+    self, expand_tilde_in, home_config_path, is_loopback_host, load_config_file, parse_config,
 };
 use bfm_tests::temp_dir;
 use serde_json::Value;
@@ -62,11 +61,6 @@ fn the_recorded_tilde_and_host_cases_hold() {
             is_loopback_host(host),
             field(case, "loopback").as_bool().unwrap_or(false),
             "{host}: loopback"
-        );
-        assert_eq!(
-            is_private_host(host),
-            field(case, "private").as_bool().unwrap_or(false),
-            "{host}: private"
         );
     }
     assert_eq!(

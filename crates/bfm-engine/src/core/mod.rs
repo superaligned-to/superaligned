@@ -1,17 +1,14 @@
 pub mod access;
-pub mod base64url;
 pub mod compat;
 pub mod content_hash;
 pub mod entity_alias;
 pub mod entity_index;
 pub mod entity_type;
-pub mod frontmatter;
 pub mod graph;
 pub mod importance;
 pub mod json;
 pub mod log;
 pub mod ontology;
-pub mod pagination;
 pub mod rank;
 pub mod scrub;
 pub mod search;
@@ -23,5 +20,4 @@ pub mod types;
 pub mod vocab;
 pub mod write_envelope;
 
-pub use base64url::{base64_url_decode, base64_url_encode};
 pub use temporal::iso_instant;

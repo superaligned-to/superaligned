@@ -4,6 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ENGINE_MODS = ["crates/bfm-engine/src"];
+export const ENGINE_MANIFESTS = ["crates/bfm-engine/Cargo.toml"];
 
 export const FORBIDDEN = [
   /\bbfm_worker\b/,
@@ -34,9 +35,12 @@ function walk(dir, acc) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const hits = ENGINE_MODS.flatMap((dir) =>
-    walk(join(root, dir), []).flatMap((f) => findImports(relative(root, f), readFileSync(f, "utf8"))),
-  );
+  const hits = [
+    ...ENGINE_MODS.flatMap((dir) =>
+      walk(join(root, dir), []).flatMap((f) => findImports(relative(root, f), readFileSync(f, "utf8"))),
+    ),
+    ...ENGINE_MANIFESTS.flatMap((manifest) => findManifestDeps(manifest, readFileSync(join(root, manifest), "utf8"))),
+  ];
   if (hits.length > 0) {
     for (const h of hits) console.error(`check:engine-imports  ${h} reaches the worker or the LLM client`);
     process.exit(1);

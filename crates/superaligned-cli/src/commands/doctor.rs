@@ -36,7 +36,6 @@ pub fn run_harness_doctor_with(deps: &HarnessProbe) -> CommandResult {
         exit_code: u32::from(failed),
         out,
         err,
-        linger: false,
     }
 }
 
@@ -44,13 +43,9 @@ pub fn run_harness_doctor(sys: &Sys) -> CommandResult {
     run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env))
 }
 
-pub fn run_doctor_with(_cfg: &Config, harness: &HarnessProbe) -> CommandResult {
-    run_harness_doctor_with(harness)
-}
-
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
     let fix = has(argv, "--fix");
-    let mut res = run_doctor_with(cfg, &real_harness_probe(&sys.home, &sys.env));
+    let mut res = run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env));
     let r = storage::report(cfg, &sys.home, fix).await;
     res.out.extend(r.out);
     if !r.err.is_empty() {

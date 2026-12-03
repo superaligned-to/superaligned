@@ -202,13 +202,15 @@ pub async fn run_init(argv: &[String], sys: &Sys) -> CommandResult {
             Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
         },
     };
-    let _ = yes;
     if normalized.is_empty() && crate::commands::init_wizard::is_interactive(&sys.env) {
         return crate::commands::init_wizard::run_interactive(&target, sys).await;
     }
 
     let target_path = Path::new(&target);
     if target_path.exists() && !force {
+        if yes {
+            return CommandResult::ok(vec![format!("keeping existing {target}")]);
+        }
         return CommandResult::fail(vec![format!(
             "{target} already exists; pass --force to overwrite"
         )]);
@@ -284,5 +286,49 @@ mod tests {
             "{:?}",
             res.err
         );
+    }
+
+    #[tokio::test]
+    async fn init_yes_keeps_existing_config_while_plain_init_refuses() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-init-idempotent-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let cfg_path = dir.join("bfm.toml");
+        let original = "listen_port = 8787\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
+        std::fs::write(&cfg_path, original).unwrap_or_else(|e| panic!("{e}"));
+        let target = cfg_path.to_string_lossy().into_owned();
+        let sys = Sys {
+            home: dir.to_string_lossy().into_owned(),
+            cwd: dir.to_string_lossy().into_owned(),
+            env: bfm_engine::core::compat::Env::new(),
+        };
+
+        let kept = run_init(
+            &["--yes".to_owned(), "--path".to_owned(), target.clone()],
+            &sys,
+        )
+        .await;
+        assert_eq!(kept.exit_code, 0, "{:?}", kept.err);
+        assert_eq!(kept.out, vec![format!("keeping existing {target}")]);
+        assert_eq!(
+            std::fs::read_to_string(&cfg_path).unwrap_or_default(),
+            original
+        );
+
+        let refused = run_init(&["--path".to_owned(), target], &sys).await;
+        assert_eq!(refused.exit_code, 1);
+        assert!(
+            refused
+                .err
+                .iter()
+                .any(|l| l.contains("already exists; pass --force to overwrite")),
+            "{:?}",
+            refused.err
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

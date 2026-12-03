@@ -26,7 +26,6 @@ pub fn is_toml_harness(harness: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merge {
-    Replace,
     Settings,
     Json(&'static [&'static str]),
     Toml(&'static [&'static str]),
@@ -36,7 +35,6 @@ impl Merge {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Merge::Replace => "replace",
             Merge::Settings => "settings",
             Merge::Json(_) => "json-merge-mcp",
             Merge::Toml(_) => "toml-merge-mcp",

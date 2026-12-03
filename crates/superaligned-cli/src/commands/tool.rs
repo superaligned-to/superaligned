@@ -433,7 +433,6 @@ pub async fn run(argv: &[String], sys: &Sys) -> Option<CommandResult> {
                     exit_code: 1,
                     out: graph_help(),
                     err: Vec::new(),
-                    linger: false,
                 });
             }
             Some("--help" | "-h") => return Some(CommandResult::ok(graph_help())),

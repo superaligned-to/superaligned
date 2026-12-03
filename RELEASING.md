@@ -6,12 +6,18 @@ Only a maintainer cuts a tag.
 
 One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
 
-1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps the version,
-   refreshes `Cargo.lock` and commits `chore(release): prepare X.Y.Z`.
-2. Generate the changelog with `git-cliff -o CHANGELOG.md`.
-3. Tag `vX.Y.Z`. `.github/workflows/release.yml` builds and smokes `superaligned`
-   and `bfm`, uploads `superaligned-<target>.tar.gz` and `checksums.txt`, and
-   `.github/workflows/image.yml` builds and publishes the container image.
+1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps `[workspace.package]` in
+   `Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
+   files, and commits `chore(release): prepare X.Y.Z`.
+2. Regenerate the OpenAPI contract and SDK copies so `info.version` matches
+   `X.Y.Z`:
+   `cargo run -p bfm-engine --example openapi > docs/openapi.json && node scripts/sync-sdk-contracts.mjs`
+3. Generate the changelog with `git-cliff -o CHANGELOG.md`.
+4. Tag `vX.Y.Z`. `.github/workflows/release.yml` builds and smokes `superaligned`,
+   `bfm`, and `bfm-worker` across `darwin-arm64`, `linux-x86_64`,
+   `linux-aarch64`, and `windows-x86_64`, uploads `superaligned-<target>.tar.gz`
+   and `checksums.txt`, and `.github/workflows/image.yml` builds and publishes
+   the container image.
 
 ## Packages
 

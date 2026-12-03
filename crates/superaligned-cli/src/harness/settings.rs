@@ -1,19 +1,15 @@
 use std::fs;
 
 use bfm_engine::core::compat::{Env, env_value};
-use bfm_engine::core::json::to_num;
 use bfm_engine::core::toml_json;
 use serde_json::{Map, Value};
 
 use super::plan::path_join;
 
-pub const DEFAULT_TIMEOUT_MS: u64 = 8000;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessSettings {
     pub url: Option<String>,
     pub token: Option<String>,
-    pub timeout_ms: u64,
 }
 
 pub fn settings_path(env: &Env, home: &str) -> String {
@@ -36,16 +32,8 @@ fn as_object(raw: Option<&str>) -> Map<String, Value> {
     }
 }
 
-fn pick<'a>(file: &'a Map<String, Value>, k: &str) -> Option<&'a Value> {
-    let camel = match k {
-        "timeout_ms" => "timeoutMs",
-        other => other,
-    };
-    file.get(k).or_else(|| file.get(camel))
-}
-
 fn str_of(file: &Map<String, Value>, k: &str) -> Option<String> {
-    match pick(file, k) {
+    match file.get(k) {
         Some(Value::String(s)) => Some(s.clone()),
         _ => None,
     }
@@ -53,21 +41,12 @@ fn str_of(file: &Map<String, Value>, k: &str) -> Option<String> {
 
 pub fn parse_settings_with(env: &Env, raw: Option<&str>) -> HarnessSettings {
     let file = as_object(raw);
-    let timeout = match env_value(env, "BFM_TIMEOUT_MS") {
-        Some(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
-        None => pick(&file, "timeout_ms").map_or(f64::NAN, to_num),
-    };
     HarnessSettings {
         url: env_value(env, "BFM_URL").or_else(|| str_of(&file, "url")),
         token: env_value(env, "BFM_TOKEN")
             .or_else(|| str_of(&file, "token"))
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty()),
-        timeout_ms: if timeout.is_finite() && timeout.fract() == 0.0 && timeout > 0.0 {
-            timeout as u64
-        } else {
-            DEFAULT_TIMEOUT_MS
-        },
     }
 }
 

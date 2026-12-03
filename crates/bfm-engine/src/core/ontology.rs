@@ -599,16 +599,6 @@ impl CompiledOntology {
             vocab: Vocabulary::default(),
         }
     }
-
-    #[must_use]
-    pub fn from_vocab(vocab: Vocabulary) -> Self {
-        Self {
-            ontology_graph: None,
-            ontology_revision: None,
-            schema: OntologySchema::schemaless(),
-            vocab,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

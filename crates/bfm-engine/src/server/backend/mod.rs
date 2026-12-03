@@ -71,7 +71,6 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
                 principal: &(),
                 access: call.access,
                 graph: call.graph,
-                agent: call.agent,
                 body: call.body,
                 url: call.url,
             };

@@ -31,6 +31,56 @@
   <sub>and any MCP client, SDK, or HTTP caller.</sub>
 </p>
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
+```
+
+For non-interactive setup (local PostgreSQL 18 without Docker, background service, and auto-connecting every installed agent harness):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
+export PATH="$HOME/.local/bin:$PATH"
+superaligned init --yes && superaligned service install && superaligned connect --all
+```
+
+Building from source (Rust 1.98+ or a private checkout): `git clone git@github.com:superaligned-to/superaligned.git && cd superaligned && cargo build --release --locked -p superaligned-cli`, then add `target/release` to `PATH`. See [docs/quickstart.md](docs/quickstart.md).
+
+## Agent setup prompt (copy and paste)
+
+Paste this into Claude Code, Codex, OpenCode, Cursor, Gemini CLI, OpenClaw, Hermes, Antigravity, or any agent with a shell:
+
+```text
+Install and connect Superaligned as my local persistent memory graph:
+
+1. Install the binary non-interactively:
+   curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
+   export PATH="$HOME/.local/bin:$PATH"
+   Verify `superaligned --version` works. If `~/.local/bin` is not in the shell profile (`~/.zshrc` or `~/.bashrc`), add `export PATH="$HOME/.local/bin:$PATH"`.
+   If a release binary is unavailable (unsupported platform or private checkout), clone the repo, run `cargo build --release --locked -p superaligned-cli`, and add `target/release` to PATH.
+
+2. Initialize local PostgreSQL 18 (Docker-free, idempotent) and install the background service:
+   superaligned init --yes
+   superaligned service install
+
+3. Verify the local engine is healthy:
+   curl -fsS http://127.0.0.1:8787/healthz
+   curl -fsS http://127.0.0.1:8787/readyz
+
+4. Connect every detected agent harness over Streamable HTTP MCP:
+   superaligned connect --all
+   If your own harness was not auto-detected, configure a Streamable HTTP MCP server named `superaligned` at `http://127.0.0.1:8787/mcp` (or use the `superaligned` CLI directly).
+
+5. Verify CLI and recall work end to end:
+   superaligned graph list
+   superaligned recall "sanity check"
+
+6. Optionally add a short note to your instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or local skills) reminding yourself to call `recall_run` (or `superaligned recall`) before answering project/history questions and `graph_apply` (or `superaligned graph apply`) when recording durable decisions, facts, preferences, or corrections.
+
+Report back: installed version, `/healthz` and `/readyz` status, which harnesses were connected, and whether a restart is needed to load the MCP server.
+```
+
 ## Two parts
 
 Superaligned is deterministic graph storage and retrieval; model-driven extraction is an API client:
@@ -77,21 +127,18 @@ The injected lines are real output from a generated team store. The replies are 
 ## Quickstart
 
 ```bash
-git clone git@github.com:superaligned-to/superaligned.git && cd superaligned
-cargo build --release --locked -p superaligned-cli
-export PATH="$PWD/target/release:$PATH"
-
-superaligned init    # interactive setup (PG18, background service, agents) -> ~/.superaligned/bfm.toml
-superaligned serve   # engine on that PostgreSQL, no LLM required
+superaligned init --yes          # local PG18 -> ~/.superaligned/bfm.toml (omit --yes for interactive wizard)
+superaligned service install     # background service on 127.0.0.1:8787 (or run `superaligned serve`)
+superaligned connect --all       # connect every installed agent harness over HTTP MCP
 
 superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
 superaligned recall "How do we ship Orbit?"
 superaligned recall "How do we ship Orbit?" --json
-superaligned graph --help   # every graph command, the same set MCP clients get
+superaligned graph --help        # every graph command, the same set MCP clients get
 ```
 
-Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned connect <harness>` configures `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, and `antigravity` directly over HTTP MCP.
+Every MCP tool, its `superaligned` command (`bfm` remains available as a compatibility alias), and its HTTP route: [docs/tools.md](docs/tools.md). `superaligned connect --all` (or `superaligned connect <harness>`) configures `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, and `antigravity` directly over Streamable HTTP MCP.
 
-`install.sh` installs a release binary once the repository is public. See [docs/quickstart.md](docs/quickstart.md) for setup details, agent setup, and background services.
+See [docs/quickstart.md](docs/quickstart.md) for setup details, source builds, agent setup, and background services.
 
 MIT licensed. See [LICENSE](LICENSE).

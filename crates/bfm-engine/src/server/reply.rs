@@ -38,6 +38,15 @@ impl Reply {
     }
 
     #[must_use]
+    pub fn empty(status: u16) -> Self {
+        Self {
+            status,
+            headers: vec![("content-length".to_owned(), "0".to_owned())],
+            body: Vec::new(),
+        }
+    }
+
+    #[must_use]
     pub fn with_header(mut self, name: &str, val: &str) -> Self {
         self.headers.push((name.to_owned(), val.to_owned()));
         self

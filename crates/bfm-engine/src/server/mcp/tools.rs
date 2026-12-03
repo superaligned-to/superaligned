@@ -6,10 +6,6 @@ use crate::server::routes::Need;
 
 const TOOLS_JSON: &str = include_str!("tools.json");
 
-pub const LIST_PAGE_MAX: usize = 50;
-pub const LIST_ROW_BUDGET: usize = 500;
-pub const LIST_BUDGET_WINDOW_MS: u64 = 60_000;
-
 pub fn tools() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
     TOOLS.get_or_init(|| match serde_json::from_str::<Value>(TOOLS_JSON) {

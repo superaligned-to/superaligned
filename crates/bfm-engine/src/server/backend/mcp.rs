@@ -14,7 +14,6 @@ use crate::server::transport::ParsedUrl;
 struct Adapter<'a, S: StorageLike + 'static, P: Send + Sync + 'static> {
     b: &'a ServiceBackend<S>,
     principal: &'a P,
-    agent: Option<&'a crate::service::agent_identity::AgentIdentity>,
 }
 
 fn fail_err(f: Fail) -> McpError {
@@ -107,7 +106,6 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
             principal: self.principal,
             access: ctx.access,
             graph: &effective_graph,
-            agent: self.agent,
             body: &rc.body,
             url: &url,
         };
@@ -125,10 +123,6 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> McpBackend for Adapter<
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
         self.call(ctx, call).await
     }
-
-    fn instance_id(&self) -> u64 {
-        self.b.svc.instance_id()
-    }
 }
 
 pub(super) async fn dispatch<S: StorageLike + 'static, P: Send + Sync + 'static>(
@@ -138,7 +132,6 @@ pub(super) async fn dispatch<S: StorageLike + 'static, P: Send + Sync + 'static>
     let adapter = Adapter {
         b,
         principal: call.principal,
-        agent: call.agent,
     };
     let rpc = call.rpc;
     let id = rpc.get("id").cloned().unwrap_or(Value::Null);

@@ -27,7 +27,6 @@ impl Auth for LocalAuth {
             Ok(Admitted {
                 principal: (),
                 access: Access::full(LOCAL),
-                agent: None,
                 bearer: false,
             })
         })

@@ -1,4 +1,3 @@
-use crate::core::pagination::PagingError;
 use crate::store::port::StoreError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,16 +127,6 @@ impl std::fmt::Display for Fault {
 }
 
 impl std::error::Error for Fault {}
-
-impl From<PagingError> for Fault {
-    fn from(err: PagingError) -> Self {
-        if err.is_cursor() {
-            Fault::cursor_invalid(err.message)
-        } else {
-            Fault::Range(err.message)
-        }
-    }
-}
 
 impl From<StoreError> for Fault {
     fn from(err: StoreError) -> Self {

@@ -19,13 +19,6 @@ pub fn memory_id_shape(id: &str) -> bool {
     (8..=64).contains(&hex.len()) && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub fn assert_safe_id(id: &Value) -> Result<String, Fault> {
-    match id {
-        Value::String(s) if memory_id_shape(s) => Ok(s.clone()),
-        _ => Err(Fault::bad_request("memory id must match mem-<hex>")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

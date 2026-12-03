@@ -23,9 +23,6 @@ pub async fn run(argv: &[String]) -> i32 {
     let sys = sys::Sys::process();
     let res = dispatch::main_fn(argv, &sys).await;
     emit(&res);
-    if res.linger {
-        std::future::pending::<()>().await;
-    }
     i32::try_from(res.exit_code).unwrap_or(1)
 }
 

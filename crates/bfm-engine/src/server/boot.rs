@@ -133,7 +133,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
             crate::service::config::NO_DATABASE_URL.to_owned(),
         ));
     }
-    log::reset_problems();
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     let env = opts.env.clone().unwrap_or_else(process_env);
     opts.env = Some(env);
@@ -235,7 +234,6 @@ async fn assemble(
     let graphs = Arc::new(GraphServices::new(catalog, deps));
     graphs.ensure_default_ontology().await.map_err(fail)?;
     let svc: Arc<MemoryService<PostgresStorage>> = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
-    svc.begin_warm();
     phase("service", &mut at);
 
     let port = opts

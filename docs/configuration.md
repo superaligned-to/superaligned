@@ -9,7 +9,7 @@ listen_port = 8787
 ```
 
 ```bash
-superaligned init               # interactive setup -> ~/.superaligned/bfm.toml
+superaligned init               # interactive setup -> ~/.superaligned/bfm.toml (--yes for defaults)
 superaligned serve              # run the engine
 superaligned doctor             # check config, storage, MCP registration
 ```
@@ -18,7 +18,7 @@ Every config file of a local install is TOML: `bfm.toml` (the install, default `
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `bfm.toml`, PostgreSQL connectivity and schema state, which harnesses have Superaligned registered as an MCP server (`superaligned`, `bfm`, or `memory`), and whether the daemon named in `~/.superaligned/harness.toml` is reachable. Pass `--fix` to install or upgrade local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `bfm.toml`, which harnesses have Superaligned registered as an MCP server (`superaligned`, `superaligned-local`, `bfm`, or `memory`), PostgreSQL binaries, cluster version, and database connectivity, plus launchd service status on macOS. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 
@@ -28,7 +28,8 @@ At startup Superaligned imports the bundled `default` ontology into the `ontolog
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
 - **4 entity prefixes:** `person`, `project`, `company`, `agent`.
-- **7 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`. The engine manages `supersedes` internally to track replacements.
+- **2 auxiliary node types:** `turn`, `alias`.
+- **8 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`. The engine manages `supersedes` internally to track replacements.
 
 No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime.
 

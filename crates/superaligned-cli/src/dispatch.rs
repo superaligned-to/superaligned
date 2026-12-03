@@ -13,7 +13,7 @@ pub fn usage() -> Vec<String> {
         "  init                  interactive setup wizard (PG18, background service, agents; --yes for defaults)",
         "  serve                 run the server in the foreground",
         "  service <action>      manage launchd/systemd agent (install|uninstall|restart|status)",
-        "  connect <harness>     register the Superaligned MCP server with an agent harness",
+        "  connect <harness>     register the Superaligned MCP server with an agent harness (--all)",
         "  disconnect <harness>  remove the Superaligned MCP server from an agent harness",
         "  doctor                check config, storage, and MCP registration (--fix)",
         "  recall <prompt>       recall relevant memories for a prompt (--json, --trace)",
@@ -52,7 +52,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             exit_code: 1,
             out: usage(),
             err: Vec::new(),
-            linger: false,
         };
     };
     if command == "--help" || command == "-h" {
@@ -119,7 +118,6 @@ async fn run_bound(
                 exit_code: 1,
                 out: Vec::new(),
                 err: e,
-                linger: false,
             }
         }
     }

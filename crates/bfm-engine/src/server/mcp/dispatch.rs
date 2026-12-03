@@ -1,26 +1,14 @@
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
-
 use crate::core::access::GraphName;
 use crate::core::json::obj;
 use serde_json::{Map, Value};
 
-use super::tools::{
-    LIST_BUDGET_WINDOW_MS, LIST_ROW_BUDGET, find_tool, has_graph_arg, known_args, need_of, tools,
-};
+use super::tools::{find_tool, has_graph_arg, known_args, need_of, tools};
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 
 const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const REFUSED: i64 = -32000;
-const INVALID_REQUEST: i64 = -32600;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RpcOutcome {
-    pub status: u16,
-    pub body: Value,
-}
 
 fn text(s: &str) -> Value {
     Value::String(s.to_owned())
@@ -386,11 +374,17 @@ pub async fn dispatch_mcp<B: McpBackend>(
                 ("protocolVersion", text("2025-03-26")),
                 (
                     "serverInfo",
-                    obj(vec![("name", text("bfm")), ("version", text("0.0.0"))]),
+                    obj(vec![
+                        ("name", text("superaligned")),
+                        ("version", text(env!("CARGO_PKG_VERSION"))),
+                    ]),
                 ),
                 ("capabilities", obj(vec![("tools", obj(vec![]))])),
             ]),
         );
+    }
+    if method == "ping" {
+        return reply(id, obj(vec![]));
     }
     if method == "tools/list" {
         let access = principal.access;
@@ -511,114 +505,10 @@ async fn run_tool<B: McpBackend>(
     }
 }
 
-static WINDOWS: LazyLock<Mutex<HashMap<String, Vec<u64>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn prune(windows: &mut HashMap<String, Vec<u64>>, token_id: &str, now: u64) -> usize {
-    let fresh: Vec<u64> = windows
-        .get(token_id)
-        .map(|w| {
-            w.iter()
-                .copied()
-                .filter(|at| now.saturating_sub(*at) < LIST_BUDGET_WINDOW_MS)
-                .collect()
-        })
-        .unwrap_or_default();
-    let remaining = LIST_ROW_BUDGET.saturating_sub(fresh.len());
-    if fresh.is_empty() {
-        windows.remove(token_id);
-    } else {
-        windows.insert(token_id.to_owned(), fresh);
-    }
-    remaining
-}
-
-#[must_use]
-pub fn list_budget_remaining(token_id: &str, now: u64) -> usize {
-    let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
-    prune(&mut windows, token_id, now)
-}
-
-pub fn consume_list_budget(token_id: &str, rows: usize, now: u64) -> Result<(), McpError> {
-    let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
-    let remaining = prune(&mut windows, token_id, now);
-    if rows > remaining {
-        return Err(McpError::new(
-            ErrKind::Service(ServiceCode::RateLimited),
-            format!(
-                "list budget is {LIST_ROW_BUDGET} rows per {}s; {remaining} remain in this window",
-                LIST_BUDGET_WINDOW_MS / 1000
-            ),
-        ));
-    }
-    windows
-        .entry(token_id.to_owned())
-        .or_default()
-        .extend(std::iter::repeat_n(now, rows));
-    Ok(())
-}
-
-pub fn reset_list_budgets() {
-    WINDOWS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
-}
-
-fn http_error(status: u16, msg: &str) -> RpcOutcome {
-    RpcOutcome {
-        status,
-        body: obj(vec![(
-            "error",
-            obj(vec![
-                ("code", text(crate::server::seam::code_of(status))),
-                ("message", text(msg)),
-            ]),
-        )]),
-    }
-}
-
-pub async fn handle_body<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    raw: &[u8],
-) -> RpcOutcome {
-    let body = if raw.is_empty() {
-        obj(vec![])
-    } else {
-        match std::str::from_utf8(raw)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        {
-            Some(parsed) => parsed,
-            None => return http_error(400, "request body is not valid JSON"),
-        }
-    };
-    if body == Value::Null {
-        return http_error(500, "Cannot read properties of null (reading 'params')");
-    }
-    let id = body.get("id").cloned().unwrap_or(Value::Null);
-    let method = body.get("method").and_then(Value::as_str);
-    let versioned = body.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
-    let Some(method) = method.filter(|_| versioned) else {
-        return RpcOutcome {
-            status: 400,
-            body: fail(
-                &Value::Null,
-                INVALID_REQUEST,
-                "invalid request",
-                "invalid_request",
-            ),
-        };
-    };
-    RpcOutcome {
-        status: 200,
-        body: dispatch_mcp(backend, principal, &id, method, body.get("params")).await,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, PoisonError};
+
     use super::*;
     use crate::core::access::{Access, Actor, CatalogScopes, Grants, Scope, Scopes};
     use crate::server::routes::ROUTES;
@@ -811,5 +701,26 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn initialize_reports_superaligned_version_and_ping_returns_empty_object() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        let init = dispatch_mcp(&DummyBackend, &ctx, &Value::from(1), "initialize", None).await;
+        assert_eq!(init["result"]["serverInfo"]["name"], "superaligned");
+        assert_eq!(
+            init["result"]["serverInfo"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+
+        let pong = dispatch_mcp(&DummyBackend, &ctx, &Value::from(2), "ping", None).await;
+        assert_eq!(pong["jsonrpc"], "2.0");
+        assert_eq!(pong["id"], 2);
+        assert_eq!(pong["result"], obj(vec![]));
     }
 }

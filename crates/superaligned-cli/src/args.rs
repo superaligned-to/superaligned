@@ -6,17 +6,6 @@ pub fn has(argv: &[String], name: &str) -> bool {
     index_of(argv, name).is_some()
 }
 
-pub fn read_flag(argv: &[String], name: &str) -> Result<Option<String>, String> {
-    let flag = format!("--{name}");
-    let Some(i) = index_of(argv, &flag) else {
-        return Ok(None);
-    };
-    match argv.get(i + 1) {
-        Some(v) if !v.starts_with("--") => Ok(Some(v.clone())),
-        _ => Err(format!("--{name} requires a value")),
-    }
-}
-
 pub fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }

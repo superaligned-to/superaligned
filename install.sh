@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eu
+if (set -o pipefail) 2>/dev/null; then
+  set -o pipefail
+fi
 
 REPO_URL="https://github.com/superaligned-to/superaligned"
-VERSION="${BFM_VERSION:-latest}"
-INSTALL_DIR="${BFM_INSTALL_DIR:-${HOME}/.local/bin}"
-RELEASE_BASE_URL="${BFM_RELEASE_BASE_URL:-}"
-NO_PROMPT="${BFM_NO_PROMPT:-}"
+VERSION="${SUPERALIGNED_VERSION:-${BFM_VERSION:-latest}}"
+INSTALL_DIR="${SUPERALIGNED_INSTALL_DIR:-${BFM_INSTALL_DIR:-${HOME}/.local/bin}}"
+RELEASE_BASE_URL="${SUPERALIGNED_RELEASE_BASE_URL:-${BFM_RELEASE_BASE_URL:-}}"
+NO_PROMPT="${SUPERALIGNED_NO_PROMPT:-${BFM_NO_PROMPT:-}}"
 
 if [ -n "${RELEASE_BASE_URL}" ]; then
   BASE_URL="${RELEASE_BASE_URL%/}"
@@ -85,7 +88,7 @@ case ":${PATH}:" in
 esac
 
 if [ "${NO_PROMPT}" = "1" ]; then
-  echo "skipping init (BFM_NO_PROMPT=1); run: ${INSTALL_DIR}/superaligned init"
+  echo "skipping init (SUPERALIGNED_NO_PROMPT=1); run: ${INSTALL_DIR}/superaligned init"
   exit 0
 fi
 
