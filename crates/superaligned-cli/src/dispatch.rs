@@ -3,7 +3,7 @@ use std::path::Path;
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
-use crate::commands::{doctor, init, install, serve, service, tool, uninstall};
+use crate::commands::{doctor, init, install, serve, service, tool, uninstall, update};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -17,6 +17,7 @@ pub fn usage() -> Vec<String> {
         "  connect <harness>     connect agent harnesses",
         "  disconnect <harness>  disconnect agent harnesses",
         "  doctor                check local setup",
+        "  update                update superaligned to the latest release",
         "  recall <prompt>       recall memories for a prompt",
         "  graph <action>        manage and query knowledge graphs",
         "",
@@ -68,6 +69,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     let rest = &stripped[1..];
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "update" {
+        return update::run_update(rest, explicit_config.as_deref(), sys).await;
     }
     if !BOUND.contains(&command)
         && let Some(res) = tool::run(&stripped, explicit_config.as_deref(), sys).await
@@ -190,6 +194,7 @@ mod tests {
         assert!(text.contains("  connect <harness>     connect agent harnesses"));
         assert!(text.contains("  disconnect <harness>  disconnect agent harnesses"));
         assert!(text.contains("  doctor                check local setup"));
+        assert!(text.contains("  update                update superaligned to the latest release"));
         assert!(text.contains("  recall <prompt>       recall memories for a prompt"));
         assert!(text.contains("  graph <action>        manage and query knowledge graphs"));
         assert!(!text.contains("mcp-bridge"), "{text}");
@@ -230,6 +235,7 @@ mod tests {
             &["connect", "--help"],
             &["disconnect", "--help"],
             &["init", "--help"],
+            &["update", "--help"],
         ] {
             let res = main_fn(&strs(cmd), &sys).await;
             assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
@@ -240,6 +246,7 @@ mod tests {
             &["doctor", "--bogus"],
             &["service", "status", "--bogus"],
             &["init", "--path", &target],
+            &["update", "--bogus"],
         ] {
             let res = main_fn(&strs(bad), &sys).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");

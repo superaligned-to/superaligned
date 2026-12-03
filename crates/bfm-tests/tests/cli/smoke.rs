@@ -293,6 +293,7 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["serve", "--help"],
         &["service", "--help"],
         &["doctor", "--help"],
+        &["update", "--help"],
         &["graph", "--help"],
         &["graph", "create", "--help"],
         &["graph", "ontology", "--help"],

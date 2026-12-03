@@ -126,4 +126,27 @@ jobs:
         run: |
           cd out
           cat darwin-arm64.sha256 linux-x86_64.sha256 linux-aarch64.sha256 windows-x86_64.sha256 > checksums.txt
-          gh release create "$REF_NAME" --verify-tag --generate-notes ./*.tar.gz checksums.txt --repo "$REPO"
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const tag = process.env.REF_NAME;
+          const version = tag.replace(/^v/, "");
+          const targets = ["darwin-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64"];
+          const assets = {};
+          for (const target of targets) {
+            const line = fs.readFileSync(target + ".sha256", "utf8").trim();
+            const [sha256, rawFile] = line.split(/\s+/);
+            const file = (rawFile || "superaligned-" + target + ".tar.gz").replace(/^\*/, "");
+            if (!sha256 || !/^[0-9a-fA-F]{64}$/.test(sha256)) {
+              throw new Error("invalid sha256 in " + target + ".sha256: " + line);
+            }
+            assets[target] = { file, sha256: sha256.toLowerCase() };
+          }
+          const manifest = {
+            version,
+            tag,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+            assets,
+          };
+          fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          EOF
+          gh release create "$REF_NAME" --verify-tag --generate-notes ./*.tar.gz checksums.txt latest.json --repo "$REPO"

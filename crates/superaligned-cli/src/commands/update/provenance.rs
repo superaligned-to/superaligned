@@ -1,0 +1,107 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use bfm_engine::core::compat::state_dir;
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    Desktop,
+    Homebrew,
+    Cargo,
+    Standalone,
+}
+
+impl Provenance {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Homebrew => "homebrew",
+            Self::Cargo => "cargo",
+            Self::Standalone => "standalone",
+        }
+    }
+
+    #[must_use]
+    pub const fn refusal_message(self) -> Option<&'static str> {
+        match self {
+            Self::Desktop => Some(
+                "superaligned is managed by Superaligned Desktop; update from Superaligned Desktop, or pass --force to replace it with a standalone install",
+            ),
+            Self::Homebrew => {
+                Some("superaligned was installed via Homebrew; run: brew upgrade superaligned")
+            }
+            Self::Cargo => Some(
+                "superaligned was installed via Cargo; pass --force to replace it with a release binary",
+            ),
+            Self::Standalone => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvenanceInfo {
+    pub provenance: Provenance,
+    pub install_target: PathBuf,
+    pub marker_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedMarker {
+    target: Option<String>,
+}
+
+fn slash_path(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+fn paths_match(a: &Path, b: &Path) -> bool {
+    let na: PathBuf = a.components().collect();
+    let nb: PathBuf = b.components().collect();
+    if na == nb {
+        return true;
+    }
+    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+        return ca == cb;
+    }
+    false
+}
+
+#[must_use]
+pub fn detect_provenance(exe: &Path, home: &str) -> ProvenanceInfo {
+    let canonical = fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let marker_file = Path::new(&state_dir(home)).join("cli-managed.json");
+    if let Ok(raw) = fs::read_to_string(&marker_file)
+        && let Ok(marker) = serde_json::from_str::<ManagedMarker>(&raw)
+        && let Some(target) = marker.target.as_deref().filter(|t| !t.is_empty())
+    {
+        let target_path = Path::new(target);
+        if paths_match(target_path, exe) || paths_match(target_path, &canonical) {
+            return ProvenanceInfo {
+                provenance: Provenance::Desktop,
+                install_target: target_path.to_path_buf(),
+                marker_path: Some(marker_file),
+            };
+        }
+    }
+    let raw_s = slash_path(exe);
+    let can_s = slash_path(&canonical);
+    let has_any = |needle: &str| raw_s.contains(needle) || can_s.contains(needle);
+    let provenance =
+        if has_any(".app/Contents/MacOS/superaligned") || has_any(".app/Contents/MacOS/bfm") {
+            Provenance::Desktop
+        } else if has_any("/Cellar/superaligned/") || has_any("/homebrew/") {
+            Provenance::Homebrew
+        } else if has_any("/.cargo/bin/") {
+            Provenance::Cargo
+        } else {
+            Provenance::Standalone
+        };
+    ProvenanceInfo {
+        provenance,
+        install_target: exe.to_path_buf(),
+        marker_path: None,
+    }
+}
