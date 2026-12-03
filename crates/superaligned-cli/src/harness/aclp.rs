@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use aclp_hooks::{
     ALL_HARNESSES, ChangeAction, HarnessId, HarnessScope, HookEnv, HookRuntime, Plan, PlanOptions,
-    Scope, ServerAuth, ServerEntry, add_server, describe, find_server, install, load_registry,
-    plan, remove_server, status, uninstall, validate_endpoint, validate_name,
+    Scope, ServerAuth, ServerEntry, Support, adapter_for, add_server, describe, find_server,
+    install, load_registry, plan, remove_server, status, uninstall, validate_endpoint,
+    validate_name,
 };
 use bfm_engine::core::compat::state_dir;
 use serde_json::Value;
@@ -287,4 +288,18 @@ pub fn prune_harness_from_registry(
         add_server(env, entry).map_err(|e| e.to_string())?;
     }
     Ok(true)
+}
+
+#[must_use]
+pub fn is_hook_installed(harness: HarnessId, sys: &Sys) -> bool {
+    let (_, p) = plan_for_sys(harness, sys);
+    has_installed_hook(&p)
+}
+
+#[must_use]
+pub fn kind_of(id: &str) -> &'static str {
+    match HarnessId::parse(id).map(|h| adapter_for(h).support()) {
+        Some(Support::Lifecycle | Support::Observe) => "hook",
+        _ => "mcp",
+    }
 }

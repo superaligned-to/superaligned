@@ -7,13 +7,13 @@ use bfm_engine::service::config::Config;
 use crate::args::{has, last_of, parse_long, strs};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
-    DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_supported_harness,
-    preview_connect, resolve_aclp_url, validate_server_name,
+    DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_hook_installed,
+    is_supported_harness, kind_of, preview_connect, resolve_aclp_url, validate_server_name,
 };
-use crate::harness::detect::{detect_harness, path_with};
-use crate::harness::install::apply;
+use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
+use crate::harness::install::{apply, is_registered_in_raw};
 use crate::harness::plan::{
-    InstallOpts, InstallPlan, is_harness_id, mcp_endpoint_url, plan_for_env,
+    InstallOpts, InstallPlan, is_harness_id, mcp_config_path_in, mcp_endpoint_url, plan_for_env,
 };
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -22,9 +22,11 @@ use crate::sys::Sys;
 
 pub fn install_usage() -> Vec<String> {
     strs(&[
-        "usage: superaligned connect <harness|--all> [options]",
+        "usage: superaligned connect <harness|--all|--list> [options]",
         "",
         "  --all                 connect every detected agent harness",
+        "  --list                list supported agent harnesses and connection status",
+        "  --json                output JSON (with --list)",
         "  --url <url>           server base URL",
         "  --mcp-only            configure MCP only and skip ACLP hooks",
         "  --aclp-url <url>      ACLP worker endpoint URL",
@@ -45,6 +47,17 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             err: Vec::new(),
         };
     };
+    if first == "--list" || (first.starts_with('-') && argv.iter().any(|a| a == "--list")) {
+        let rest: Vec<String> = argv
+            .iter()
+            .filter(|a| a.as_str() != "--list")
+            .cloned()
+            .collect();
+        return match list_harnesses(&rest, sys) {
+            Ok(r) => r,
+            Err(e) => fail(vec![e]),
+        };
+    }
     if first == "--all" || (first.starts_with('-') && argv.iter().any(|a| a == "--all")) {
         let rest: Vec<String> = argv
             .iter()
@@ -123,6 +136,74 @@ fn app_dirs(home: &str) -> Vec<PathBuf> {
     } else {
         Vec::new()
     }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedHarness {
+    id: &'static str,
+    name: &'static str,
+    kind: &'static str,
+    found: bool,
+    connected: bool,
+    mcp: bool,
+    version: Option<String>,
+}
+
+fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
+    let parsed = parse_long(rest, &[], &["--json"])?;
+    let json_out = parsed.iter().any(|(k, _)| k == "--json");
+    let cur = env_value(&sys.env, "PATH").unwrap_or_default();
+    let path = path_with(&cur, crate::platform::EXTRA_BIN_DIRS);
+    let apps = app_dirs(&sys.home);
+    let mcp_detected = detect_all(&apps, &path, true);
+    let hook_env = hook_env_from_sys(sys);
+    let aclp_found = aclp_hooks::detect_all(&hook_env);
+    let items: Vec<ListedHarness> = all_connectable_harnesses()
+        .into_iter()
+        .map(|id| {
+            let mcp = is_harness_id(id);
+            let mcp_det = mcp_detected.get(id);
+            let aclp_hid = HarnessId::parse(id);
+            let found = mcp_det.is_some_and(|d| d.found)
+                || aclp_hid.is_some_and(|h| aclp_found.contains(&h));
+            let mcp_connected = mcp && {
+                let p = mcp_config_path_in(id, &sys.home, &sys.env);
+                std::fs::read_to_string(&p)
+                    .ok()
+                    .is_some_and(|raw| is_registered_in_raw(id, &raw))
+            };
+            let hook_connected = aclp_hid.is_some_and(|h| is_hook_installed(h, sys));
+            let version = mcp_det.and_then(|d| d.version.clone());
+            ListedHarness {
+                id,
+                name: display_name(id).unwrap_or(id),
+                kind: kind_of(id),
+                found,
+                connected: mcp_connected || hook_connected,
+                mcp,
+                version,
+            }
+        })
+        .collect();
+    if json_out {
+        let body = serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?;
+        return Ok(ok(vec![body]));
+    }
+    let lines = items
+        .iter()
+        .map(|item| {
+            let state = if item.connected {
+                "connected"
+            } else if item.found {
+                "detected"
+            } else {
+                "not found"
+            };
+            format!("{:<18} {:<6} {state}", item.id, item.kind)
+        })
+        .collect();
+    Ok(ok(lines))
 }
 
 fn install_all(cfg: Option<&Config>, rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
@@ -675,6 +756,46 @@ mod tests {
         let saved =
             std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
         assert!(saved.contains(&format!("Bearer {secret}")), "{saved}");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_list_json_reports_all_harnesses_and_connection_state() {
+        let sys = home("list-json");
+        let r = run_install(None, &args(&["--list", "--json"]), &sys);
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let items: serde_json::Value =
+            serde_json::from_str(&r.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        let arr = items.as_array().unwrap_or_else(|| panic!("expected array"));
+        assert!(
+            arr.len() >= 27,
+            "expected >=27 harnesses, got {}",
+            arr.len()
+        );
+        let claude = arr
+            .iter()
+            .find(|v| v["id"] == "claude-code")
+            .unwrap_or_else(|| panic!("missing claude-code"));
+        assert_eq!(claude["kind"], "hook");
+        assert_eq!(claude["mcp"], true);
+        assert_eq!(claude["connected"], false);
+
+        let conn = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(conn.exit_code, 0, "{:?}", conn.err);
+        let r2 = run_install(None, &args(&["--list", "--json"]), &sys);
+        assert_eq!(r2.exit_code, 0, "{:?}", r2.err);
+        let items2: serde_json::Value =
+            serde_json::from_str(&r2.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        let claude2 = items2
+            .as_array()
+            .and_then(|a| a.iter().find(|v| v["id"] == "claude-code"))
+            .unwrap_or_else(|| panic!("missing claude-code"));
+        assert_eq!(claude2["connected"], true);
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
