@@ -156,7 +156,7 @@ pub(crate) async fn extract_verify_and_install(
     let extract_dir = staging.path().join("extract");
     crate::platform::create_private_dir(&extract_dir)
         .map_err(|e| format!("{}: {e}", extract_dir.display()))?;
-    let tar_out = tokio::process::Command::new("tar")
+    let tar_out = tokio::process::Command::new(crate::platform::tar_program())
         .args(["-xzf"])
         .arg(&archive_path)
         .arg("-C")
@@ -185,6 +185,12 @@ pub(crate) async fn extract_verify_and_install(
     crate::platform::set_mode(&staged_main, 0o755)
         .map_err(|e| format!("{}: {e}", staged_main.display()))?;
     smoke_test_binary(&staged_main).await?;
+    let staged_worker = extract_dir.join(&worker_name);
+    if is_regular_non_symlink(&staged_worker) {
+        crate::platform::set_mode(&staged_worker, 0o755)
+            .map_err(|e| format!("{}: {e}", staged_worker.display()))?;
+        smoke_test_binary(&staged_worker).await?;
+    }
     if windows_rename_dance {
         cleanup_stale_backups(target_dir, exe_suffix);
     }

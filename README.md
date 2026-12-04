@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> |
+  <a href="docs/cheatsheet.md">Cheatsheet</a> |
   <a href="docs/agents.md">Agents</a> |
   <a href="docs/ontologies/README.md">Ontologies</a> |
   <a href="docs/api.md">API</a> |
@@ -31,8 +32,16 @@
 
 ## Install
 
+macOS and Linux:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
 For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + ACLP worker background service, and auto-connecting every installed agent harness):
@@ -43,7 +52,7 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
-Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). Building from source (Rust 1.98+): `git clone git@github.com:superaligned-to/superaligned.git && cd superaligned && cargo build --release --locked -p superaligned-cli`, then add `target/release` to `PATH`. See [docs/quickstart.md](docs/quickstart.md).
+Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). Building from source (Rust 1.98+): `git clone https://github.com/superaligned-to/superaligned.git && cd superaligned && cargo build --release --locked -p superaligned-cli && cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml`, then add `target/release` and `workers/bfm-worker/target/release` to `PATH`. See [docs/quickstart.md](docs/quickstart.md).
 
 ## Agent setup prompt
 
@@ -86,6 +95,59 @@ superaligned worker status
 superaligned import openclaw
 ```
 
-Full docs live in [docs/](docs/quickstart.md): [tools](docs/tools.md), [API](docs/api.md), [SDKs](docs/sdks.md), [agents](docs/agents.md), [worker](docs/worker.md), and [self-hosting](docs/self-hosting.md).
+## Cheatsheet
+
+### CLI Commands
+
+| Command                                                               | Description                                                                  |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `superaligned init`                                                   | Set up local PostgreSQL storage, `bfm.toml`, and `worker.toml`               |
+| `superaligned serve`                                                  | Run the local HTTP and MCP memory server in the foreground                   |
+| `superaligned service <install\|uninstall\|restart\|status>`          | Manage background server and worker services (launchd / systemd)             |
+| `superaligned connect <harness\|--all\|--list>`                       | Connect one or all detected agent harnesses (MCP and ACLP hooks)             |
+| `superaligned disconnect <harness\|--all>`                            | Remove MCP entries and ACLP hooks from one or all agent harnesses            |
+| `superaligned worker <status\|setup\|check\|logs\|retry>`             | Configure, inspect, check, and retry the background extraction worker        |
+| `superaligned import <openclaw\|file...>`                             | Backfill OpenClaw memory/sessions or ingest local markdown/text files        |
+| `superaligned recall <prompt>`                                        | Recall token-budgeted ontology-aware memories for a prompt                   |
+| `superaligned graph <list\|create\|get\|delete\|stats\|use\|current>` | Manage named graphs, stats, and the active CLI graph                         |
+| `superaligned graph ontology <list\|create\|get\|import\|bind>`       | Manage and bind YAML/JSON ontology profiles                                  |
+| `superaligned graph apply <operations>`                               | Apply an atomic batch of graph and memory mutations                          |
+| `superaligned graph <nodes list\|node get\|node erase>`               | List, inspect, or permanently erase graph nodes                              |
+| `superaligned graph <edges list\|edge get>`                           | List or inspect directed graph edges                                         |
+| `superaligned graph search lexical <text>`                            | Run BM25 lexical search over nodes                                           |
+| `superaligned graph query`                                            | Run a structured property query over nodes                                   |
+| `superaligned graph traverse <seeds>`                                 | Traverse a bounded k-hop neighborhood from seed nodes                        |
+| `superaligned mcp [harness]`                                          | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server               |
+| `superaligned hook <harness> <event>`                                 | Execute an ACLP lifecycle hook for an agent harness                          |
+| `superaligned doctor`                                                 | Check PostgreSQL storage, server, background services, worker, and harnesses |
+| `superaligned update`                                                 | Download and atomically install the latest release binaries                  |
+| `superaligned help [command...]`                                      | Show grouped command help or version                                         |
+
+### MCP Tools
+
+| Tool                    | Description                                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recall_run`            | Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search_lexical covers explicit lookups.                    |
+| `graph_list`            | List all graphs and their ontology bindings.                                                                                                                   |
+| `graph_create`          | Create a named graph with an optional ontology binding.                                                                                                        |
+| `graph_get`             | Read metadata, ontology binding, and current revision of one graph.                                                                                            |
+| `graph_delete`          | Delete a named graph and all of its stored schema state.                                                                                                       |
+| `graph_stats`           | Read exact live node and edge counts grouped by type for one graph.                                                                                            |
+| `graph_ontology_get`    | Inspect the effective node and edge type definitions of a graph's ontology.                                                                                    |
+| `graph_ontology_bind`   | Bind a graph to an ontology profile or schemaless mode.                                                                                                        |
+| `graph_ontology_import` | Import node and edge type definitions into an ontology graph.                                                                                                  |
+| `graph_nodes_list`      | List nodes in a graph, optionally filtered by type, revision, or validity instant.                                                                             |
+| `graph_node_get`        | Read a single node by id in a graph, optionally at a specific revision or validity instant.                                                                    |
+| `graph_node_erase`      | Permanently erase a node and its edges across all revisions, leaving a tombstone.                                                                              |
+| `graph_edges_list`      | List edges in a graph, optionally filtered by type, endpoints, revision, or validity instant.                                                                  |
+| `graph_edge_get`        | Read a single edge by id in a graph, optionally at a specific revision or validity instant.                                                                    |
+| `graph_apply`           | Apply an atomic batch of operations (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph. |
+| `graph_search_lexical`  | Run a lexical BM25 search over nodes in a graph.                                                                                                               |
+| `graph_query`           | Run a structured property query over nodes in a graph.                                                                                                         |
+| `graph_traverse`        | Traverse a bounded k-hop neighborhood from seed nodes in a graph.                                                                                              |
+
+See [docs/cheatsheet.md](docs/cheatsheet.md) for the full table reference with flags, schemas, extraction providers, and environment variables.
+
+Full docs live in [docs/](docs/quickstart.md): [cheatsheet](docs/cheatsheet.md), [tools](docs/tools.md), [API](docs/api.md), [SDKs](docs/sdks.md), [agents](docs/agents.md), [worker](docs/worker.md), and [self-hosting](docs/self-hosting.md).
 
 MIT licensed. See [LICENSE](LICENSE).

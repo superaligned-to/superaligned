@@ -327,22 +327,29 @@ pub fn status_all(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
+    #[cfg(unix)]
     use super::*;
+    #[cfg(unix)]
     use crate::harness::install::connect;
+    #[cfg(unix)]
     use crate::harness::plan::InstallOpts;
 
+    #[cfg(unix)]
     struct Tmp(PathBuf);
 
+    #[cfg(unix)]
     impl Drop for Tmp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(unix)]
     impl Tmp {
         fn new() -> Self {
             let p = std::env::temp_dir().join(format!("bfm-detect-{}", uuid::Uuid::new_v4()));

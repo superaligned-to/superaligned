@@ -129,7 +129,7 @@ pub fn unpack(archive: &Path, staging: &Path, dst: &Path) -> Result<(), String> 
         std::fs::remove_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     }
     private_dir(staging)?;
-    let out = std::process::Command::new("tar")
+    let out = std::process::Command::new(crate::platform::tar_program())
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
@@ -184,10 +184,11 @@ mod tests {
         let top = d.join("src").join("postgresql-18.6.1-test");
         let _ = std::fs::create_dir_all(top.join("bin"));
         for b in bins {
-            let _ = std::fs::write(top.join("bin").join(b), "#!/bin/sh\n");
+            let name = format!("{b}{}", std::env::consts::EXE_SUFFIX);
+            let _ = std::fs::write(top.join("bin").join(name), "#!/bin/sh\n");
         }
         let out = d.join("pg.tar.gz");
-        let ok = std::process::Command::new("tar")
+        let ok = std::process::Command::new(crate::platform::tar_program())
             .arg("-czf")
             .arg(&out)
             .arg("-C")

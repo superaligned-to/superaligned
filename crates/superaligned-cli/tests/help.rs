@@ -67,6 +67,7 @@ fn run_cli(home: &PathBuf, args: &[&str]) -> R<Output> {
     Ok(Command::new(env!("CARGO_BIN_EXE_superaligned"))
         .args(args)
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("SUPERALIGNED_NO_UPDATE_CHECK", "1")

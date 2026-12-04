@@ -22,7 +22,6 @@ serde_yaml_ng = { workspace = true }
 toml_edit = { workspace = true }
 sha2 = { workspace = true }
 chrono = { workspace = true }
-regex = { workspace = true }
 tokio = { workspace = true }
 tokio-postgres = { workspace = true }
 tokio-postgres-rustls = { workspace = true }

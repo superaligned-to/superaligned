@@ -1,8 +1,5 @@
-#!/usr/bin/env bash
+#!/bin/sh
 set -eu
-if (set -o pipefail) 2>/dev/null; then
-  set -o pipefail
-fi
 
 REPO_URL="https://github.com/superaligned-to/superaligned"
 VERSION="${SUPERALIGNED_VERSION:-${BFM_VERSION:-latest}}"
@@ -23,6 +20,15 @@ arch_name="$(uname -m)"
 case "${os_name}/${arch_name}" in
   Darwin/arm64)
     target="darwin-arm64"
+    ;;
+  Darwin/x86_64)
+    if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = "1" ]; then
+      target="darwin-arm64"
+    else
+      echo "Superaligned's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
+      echo "Build from a checkout instead: ${REPO_URL}#install" >&2
+      exit 1
+    fi
     ;;
   Linux/x86_64|Linux/amd64)
     target="linux-x86_64"
@@ -51,6 +57,23 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! command -v tar >/dev/null 2>&1; then
+  echo "tar was not found on PATH." >&2
+  exit 1
+fi
+
+install_bin() {
+  src="$1"
+  name="$2"
+  stage="${INSTALL_DIR}/.${name}.tmp.$$"
+  rm -f "${stage}"
+  if cp "${src}" "${stage}" && chmod 0755 "${stage}" && mv -f "${stage}" "${INSTALL_DIR}/${name}"; then
+    return 0
+  fi
+  rm -f "${stage}"
+  return 1
+}
+
 archive="superaligned-${target}.tar.gz"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
@@ -72,13 +95,19 @@ fi
 
 tar -xzf "${tmp}/${archive}" -C "${tmp}"
 mkdir -p "${INSTALL_DIR}"
-install -m 0755 "${tmp}/superaligned" "${INSTALL_DIR}/superaligned"
-install -m 0755 "${tmp}/bfm" "${INSTALL_DIR}/bfm"
+install_bin "${tmp}/superaligned" "superaligned"
+install_bin "${tmp}/bfm" "bfm"
+worker_installed=0
 if [ -f "${tmp}/bfm-worker" ]; then
-  install -m 0755 "${tmp}/bfm-worker" "${INSTALL_DIR}/bfm-worker"
+  install_bin "${tmp}/bfm-worker" "bfm-worker"
+  worker_installed=1
 fi
 
-echo "installed ${INSTALL_DIR}/superaligned (and compat alias ${INSTALL_DIR}/bfm)"
+if [ "${worker_installed}" = "1" ]; then
+  echo "installed ${INSTALL_DIR}/superaligned, ${INSTALL_DIR}/bfm, and ${INSTALL_DIR}/bfm-worker"
+else
+  echo "installed ${INSTALL_DIR}/superaligned (and compat alias ${INSTALL_DIR}/bfm)"
+fi
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;
@@ -87,9 +116,18 @@ case ":${PATH}:" in
     ;;
 esac
 
-if [ "${NO_PROMPT}" = "1" ]; then
-  echo "skipping init (SUPERALIGNED_NO_PROMPT=1); run: ${INSTALL_DIR}/superaligned init"
-  exit 0
+case "${NO_PROMPT}" in
+  1|[Tt][Rr][Uu][Ee])
+    echo "skipping init (SUPERALIGNED_NO_PROMPT=${NO_PROMPT}); run: ${INSTALL_DIR}/superaligned init"
+    exit 0
+    ;;
+esac
+
+rm -rf "${tmp}"
+trap - EXIT
+
+if [ ! -t 1 ]; then
+  exec "${INSTALL_DIR}/superaligned" init --yes
 fi
 
 exec "${INSTALL_DIR}/superaligned" init

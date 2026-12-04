@@ -74,15 +74,22 @@ jobs:
     timeout-minutes: 90
     defaults:
       run:
-        shell: bash
+        shell: pwsh
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Install the pinned Rust toolchain
         run: |
-          channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
-          rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
+          $channels = @('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') | ForEach-Object {
+            $m = Select-String -Path $_ -Pattern '^channel\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if (-not $m) { throw "channel not found in $_" }
+            $m.Matches[0].Groups[1].Value
+          } | Select-Object -Unique
+          foreach ($channel in $channels) {
+            rustup toolchain install $channel --profile minimal --component clippy --no-self-update
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Cache Cargo downloads and build artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -91,13 +98,29 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+            workers/bfm-worker/target
+            sdks/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'workers/bfm-worker/Cargo.lock', 'sdks/rust/Cargo.lock') }}
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
         run: cargo test --workspace --locked
+
+      - name: Worker Clippy
+        run: cargo clippy --manifest-path workers/bfm-worker/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Worker Test
+        run: cargo test --manifest-path workers/bfm-worker/Cargo.toml --locked
+
+      - name: Rust SDK Clippy
+        working-directory: sdks/rust
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+
+      - name: Rust SDK Test
+        working-directory: sdks/rust
+        run: cargo test --all-features --locked
 
   worker:
     runs-on: ubuntu-24.04

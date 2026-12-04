@@ -1234,7 +1234,10 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
     let task = tokio::spawn(bfm_worker::serve(config, listener, async {
         let _ = stop_rx.await;
     }));
-    let http = reqwest::Client::new();
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(bfm_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("build test http client: {e}"));
 
     for mcp_id in ALL_HARNESSES
         .into_iter()

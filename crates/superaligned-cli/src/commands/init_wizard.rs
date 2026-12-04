@@ -1,18 +1,27 @@
 use std::io::{self, IsTerminal};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 
-use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::compat::{Env, env_value, home_dir};
+#[cfg(unix)]
 use bfm_engine::service::config::load_config_file;
+#[cfg(unix)]
+use rprompts::{LiveTerminal, cancel, outro, spinner};
 use rprompts::{
-    LiveTerminal, LogOptions, MessageOptions, OptionItem, PromptError, Style, TerminalIo, cancel,
-    confirm, intro_to, log, multiselect, outro, password, select, spinner, text,
+    LogOptions, MessageOptions, OptionItem, PromptError, Style, TerminalIo, confirm, intro_to, log,
+    multiselect, password, select, text,
 };
 
-use crate::commands::init::WorkerProviderChoice;
-use crate::commands::{init, install, service};
-use crate::harness::detect::{HarnessStatus, display_name, path_with, status_all};
+use crate::commands::init::{self, WorkerProviderChoice};
+#[cfg(unix)]
+use crate::commands::{install, service};
+use crate::harness::detect::HarnessStatus;
+#[cfg(unix)]
+use crate::harness::detect::{display_name, status_all};
+#[cfg(unix)]
 use crate::install_paths::default_url;
 use crate::platform;
+#[cfg(unix)]
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -103,6 +112,7 @@ fn validate_non_empty(raw: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(unix)]
 fn app_dirs(home: &str) -> Vec<PathBuf> {
     if cfg!(target_os = "macos") {
         vec![
@@ -114,9 +124,9 @@ fn app_dirs(home: &str) -> Vec<PathBuf> {
     }
 }
 
+#[cfg(unix)]
 fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
-    let cur = env_value(&sys.env, "PATH").unwrap_or_default();
-    let path = path_with(&cur, platform::EXTRA_BIN_DIRS);
+    let path = platform::cli_search_path(&sys.home, &sys.env);
     let apps = app_dirs(&sys.home);
     let mut list = status_all(&sys.home, &sys.env, &apps, &path, false);
     list.sort_by_key(|h| (!h.found, !h.registered));
@@ -124,15 +134,29 @@ fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
 }
 
 #[must_use]
-pub fn detect_worker_cli_harnesses(env: &Env) -> Vec<(&'static str, bool)> {
-    let cur = env_value(env, "PATH").unwrap_or_default();
-    let path = path_with(&cur, platform::EXTRA_BIN_DIRS);
+pub fn detect_worker_cli_harnesses_in(home: &str, env: &Env) -> Vec<(&'static str, bool)> {
+    let path = platform::cli_search_path(home, env);
     let mut entries: Vec<(&'static str, bool)> = init::WORKER_HARNESS_PROVIDERS
         .into_iter()
         .map(|(id, bin)| (id, platform::find_bin(bin, &path).is_some()))
         .collect();
     entries.sort_by_key(|(_, found)| !*found);
     entries
+}
+
+#[must_use]
+pub fn detect_worker_cli_harnesses(env: &Env) -> Vec<(&'static str, bool)> {
+    let home = home_dir(env).unwrap_or_default();
+    detect_worker_cli_harnesses_in(&home, env)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn systemd_available(env: &Env) -> bool {
+    if std::path::Path::new("/run/systemd/system").is_dir() {
+        return true;
+    }
+    let path = env_value(env, "PATH").unwrap_or_default();
+    platform::find_bin("systemctl", &path).is_some()
 }
 
 pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
@@ -324,12 +348,21 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
         }
     };
 
-    let svc_title = if cfg!(target_os = "macos") {
-        "Run Superaligned automatically in the background? (launchd)"
+    let install_service = if cfg!(target_os = "windows") {
+        false
+    } else if cfg!(target_os = "macos") {
+        confirm("Run Superaligned automatically in the background? (launchd)")
+            .initial_value(true)
+            .interact_with(io)?
     } else {
-        "Run Superaligned automatically in the background? (systemd)"
+        #[cfg(target_os = "linux")]
+        let default_yes = systemd_available(env);
+        #[cfg(not(target_os = "linux"))]
+        let default_yes = false;
+        confirm("Run Superaligned automatically in the background? (systemd)")
+            .initial_value(default_yes)
+            .interact_with(io)?
     };
-    let install_service = confirm(svc_title).initial_value(true).interact_with(io)?;
 
     let worker_provider = prompt_worker_provider(io, env, detected_cli_harnesses)?;
 
@@ -361,6 +394,7 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     })
 }
 
+#[cfg(unix)]
 fn silent_exit(code: u32) -> CommandResult {
     CommandResult {
         exit_code: code,
@@ -372,7 +406,7 @@ fn silent_exit(code: u32) -> CommandResult {
 #[cfg(unix)]
 pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     let harnesses = detect_harnesses(sys);
-    let cli_harnesses = detect_worker_cli_harnesses(&sys.env);
+    let cli_harnesses = detect_worker_cli_harnesses_in(&sys.home, &sys.env);
     let config_exists = Path::new(target).exists();
 
     let plan = {
@@ -597,7 +631,19 @@ mod tests {
     fn fresh_wizard_defaults_to_local_pg_service_openrouter_and_detected_agents() {
         let mut env = Env::new();
         env.insert("OPENROUTER_API_KEY".to_owned(), "sk-or-env".to_owned());
-        let mut io = TestIo::new(b"\r\r\r\r\r\r".to_vec());
+        let keys: &[u8] = if cfg!(target_os = "windows") {
+            b"\r\r\r\r\r"
+        } else {
+            b"\r\r\r\r\r\r"
+        };
+        let expected_service = if cfg!(target_os = "macos") {
+            true
+        } else if cfg!(target_os = "linux") {
+            systemd_available(&env)
+        } else {
+            false
+        };
+        let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
@@ -611,7 +657,7 @@ mod tests {
             plan,
             Some(WizardPlan {
                 storage: StorageChoice::LocalPg,
-                install_service: true,
+                install_service: expected_service,
                 worker_provider: WorkerProviderChoice::OpenAi {
                     base_url: OPENROUTER_BASE_URL.to_owned(),
                     model: OPENROUTER_DEFAULT_MODEL.to_owned(),
@@ -633,7 +679,12 @@ mod tests {
 
     #[test]
     fn existing_config_can_be_kept_with_ollama_and_custom_agents_picked() {
-        let mut io = TestIo::new(b"\rn\r\x1b[B\x1b[B\r\r\x1b[B \r".to_vec());
+        let keys: &[u8] = if cfg!(target_os = "windows") {
+            b"\r\x1b[B\x1b[B\r\r\x1b[B \r"
+        } else {
+            b"\rn\r\x1b[B\x1b[B\r\r\x1b[B \r"
+        };
+        let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
@@ -660,10 +711,12 @@ mod tests {
 
     #[test]
     fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli() {
-        let mut io = TestIo::new(
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
-                .to_vec(),
-        );
+        let keys: &[u8] = if cfg!(target_os = "windows") {
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
+        } else {
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\ry\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
+        };
+        let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/bfm.toml",
@@ -677,7 +730,7 @@ mod tests {
             plan,
             Some(WizardPlan {
                 storage: StorageChoice::ExistingUrl("postgres://u@127.0.0.1:5432/bfm".to_owned()),
-                install_service: true,
+                install_service: !cfg!(target_os = "windows"),
                 worker_provider: WorkerProviderChoice::Harness("codex".to_owned()),
                 harnesses: vec!["claude-code", "codex"],
             })
@@ -727,5 +780,26 @@ mod tests {
             &sample_cli_harnesses(),
         );
         assert!(rprompts::is_cancel(&res));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_cli_detection_searches_user_bin_dirs() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("sa-wiz-bins-{}", uuid::Uuid::new_v4()));
+        let opencode_dir = root.join(".opencode").join("bin");
+        let local_dir = root.join(".local").join("bin");
+        std::fs::create_dir_all(&opencode_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&local_dir).unwrap_or_else(|e| panic!("{e}"));
+        for bin in [opencode_dir.join("opencode"), local_dir.join("claude")] {
+            std::fs::write(&bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let entries = detect_worker_cli_harnesses_in(&root.to_string_lossy(), &Env::new());
+        assert!(entries.contains(&("opencode", true)), "{entries:?}");
+        assert!(entries.contains(&("claude-code", true)), "{entries:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

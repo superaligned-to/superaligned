@@ -7,6 +7,7 @@ use tokio::net::TcpListener;
 use super::install::old_backup_path;
 use super::*;
 use crate::args::strs;
+#[cfg(unix)]
 use crate::pg::dist::sha256_file;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -80,23 +81,30 @@ fn write_exec_script(path: &Path, body: &str) {
 }
 
 #[cfg(unix)]
-fn make_release_archive(root: &Path, version: &str, fail_version: bool) -> (Vec<u8>, String) {
+fn make_release_archive_opts(
+    root: &Path,
+    version: &str,
+    fail_main: bool,
+    fail_worker: bool,
+) -> (Vec<u8>, String) {
     let stage = root.join(format!("stage-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&stage).unwrap_or_else(|e| panic!("{e}"));
-    let main_script = if fail_version {
+    let main_script = if fail_main {
         "#!/bin/sh\necho broken >&2\nexit 1\n".to_owned()
     } else {
         format!("#!/bin/sh\necho \"superaligned {version}\"\n")
+    };
+    let worker_script = if fail_worker {
+        "#!/bin/sh\necho broken worker >&2\nexit 1\n".to_owned()
+    } else {
+        format!("#!/bin/sh\necho \"bfm-worker {version}\"\n")
     };
     write_exec_script(&stage.join("superaligned"), &main_script);
     write_exec_script(
         &stage.join("bfm"),
         &format!("#!/bin/sh\necho \"bfm {version}\"\n"),
     );
-    write_exec_script(
-        &stage.join("bfm-worker"),
-        &format!("#!/bin/sh\necho \"bfm-worker {version}\"\n"),
-    );
+    write_exec_script(&stage.join("bfm-worker"), &worker_script);
     let archive = root.join(format!("archive-{}.tar.gz", uuid::Uuid::new_v4().simple()));
     let status = std::process::Command::new("tar")
         .arg("-czf")
@@ -112,6 +120,11 @@ fn make_release_archive(root: &Path, version: &str, fail_version: bool) -> (Vec<
     let sha = sha256_file(&archive).unwrap_or_else(|e| panic!("{e}"));
     let bytes = fs::read(&archive).unwrap_or_else(|e| panic!("{e}"));
     (bytes, sha)
+}
+
+#[cfg(unix)]
+fn make_release_archive(root: &Path, version: &str, fail_version: bool) -> (Vec<u8>, String) {
+    make_release_archive_opts(root, version, fail_version, false)
 }
 
 #[cfg(unix)]
@@ -600,6 +613,36 @@ async fn checksum_mismatch_and_broken_binary_refuse_to_touch_installed_files() {
         broken.err[0].contains("failed --version"),
         "{:?}",
         broken.err
+    );
+
+    let (broken_worker_bytes, broken_worker_sha) =
+        make_release_archive_opts(&root, "0.9.2", false, true);
+    let broken_worker_manifest = json!({
+        "version": "0.9.2",
+        "tag": "v0.9.2",
+        "assets": {
+            target: { "file": archive_name, "sha256": broken_worker_sha }
+        }
+    })
+    .to_string();
+    let mut broken_worker_routes = HashMap::new();
+    broken_worker_routes.insert(
+        "/latest.json".to_owned(),
+        (200, "application/json", broken_worker_manifest.into_bytes()),
+    );
+    broken_worker_routes.insert(
+        format!("/{archive_name}"),
+        (200, "application/gzip", broken_worker_bytes),
+    );
+    let broken_worker_url = start_bytes_server(broken_worker_routes).await;
+
+    let broken_worker =
+        run_update_with(&[], None, &sys_for(&home, Some(&broken_worker_url)), &rt).await;
+    assert_eq!(broken_worker.exit_code, 1);
+    assert!(
+        broken_worker.err[0].contains("failed --version"),
+        "{:?}",
+        broken_worker.err
     );
 
     let out = std::process::Command::new(&main_bin)

@@ -1,12 +1,18 @@
 # Quickstart
 
-`install.sh` downloads release binaries (`superaligned`, its `bfm` compatibility alias, and `bfm-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
+On macOS and Linux, `install.sh` downloads release binaries (`superaligned`, its `bfm` compatibility alias, and `bfm-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
 ```
 
-For non-interactive setup (local PostgreSQL 18 without Docker, background service, and connecting every installed harness):
+On Windows (PowerShell), `install.ps1` downloads `superaligned-windows-x86_64.tar.gz`, verifies its SHA-256 checksum, installs `superaligned.exe`, `bfm.exe`, and `bfm-worker.exe` to `%LOCALAPPDATA%\superaligned\bin`, adds it to your user `Path`, and runs `superaligned init --yes`:
+
+```powershell
+irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
+```
+
+For non-interactive setup on macOS and Linux (local PostgreSQL 18 without Docker, background service, and connecting every installed harness):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
@@ -14,24 +20,25 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
-Environment overrides supported by `install.sh`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (the legacy `BFM_*` names also work).
+Environment overrides supported by `install.sh` and `install.ps1`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (`1` or `true`; the legacy `BFM_*` names also work).
 
 ## Build from source
 
 To build from a source checkout with [rustup](https://rustup.rs/):
 
 ```bash
-git clone git@github.com:superaligned-to/superaligned.git
+git clone https://github.com/superaligned-to/superaligned.git
 cd superaligned
 cargo build --release --locked -p superaligned-cli
-export PATH="$PWD/target/release:$PATH"
+cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml
+export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
 
 superaligned init
 superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1` / `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on Apple Silicon require macOS 15 or newer; on older macOS releases, pass `--docker` or `--database-url <url>`. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1` / `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 

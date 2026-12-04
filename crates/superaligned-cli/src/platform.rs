@@ -165,6 +165,81 @@ pub fn join_path(parts: impl IntoIterator<Item = PathBuf>) -> String {
         .into_owned()
 }
 
+#[must_use]
+pub fn user_bin_dirs(home: &str) -> Vec<PathBuf> {
+    if home.trim().is_empty() {
+        return Vec::new();
+    }
+    let h = Path::new(home);
+    vec![
+        h.join(".local").join("bin"),
+        h.join(".opencode").join("bin"),
+        h.join(".bun").join("bin"),
+        h.join(".cargo").join("bin"),
+    ]
+}
+
+#[must_use]
+pub fn merge_paths(parts: impl IntoIterator<Item = PathBuf>) -> String {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for dir in parts {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if !seen.contains(&dir) {
+            seen.push(dir);
+        }
+    }
+    join_path(seen)
+}
+
+#[must_use]
+pub fn cli_search_path(home: &str, env: &Env) -> String {
+    let mut parts: Vec<PathBuf> = env_value(env, "PATH")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default();
+    parts.extend(user_bin_dirs(home));
+    parts.extend(EXTRA_BIN_DIRS.iter().map(PathBuf::from));
+    if cfg!(unix) {
+        parts.push(PathBuf::from("/usr/local/bin"));
+    }
+    merge_paths(parts)
+}
+
+#[must_use]
+pub fn service_path(home: &str, exe: &str, env: &Env) -> String {
+    let mut parts: Vec<PathBuf> = env_value(env, "PATH")
+        .map(|raw| std::env::split_paths(&raw).collect())
+        .unwrap_or_default();
+    if let Some(parent) = Path::new(exe).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        parts.push(parent.to_path_buf());
+    }
+    parts.extend(user_bin_dirs(home));
+    parts.extend(EXTRA_BIN_DIRS.iter().map(PathBuf::from));
+    if cfg!(unix) {
+        for dir in ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+            parts.push(PathBuf::from(dir));
+        }
+    }
+    merge_paths(parts)
+}
+
+#[must_use]
+pub fn tar_program() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot").filter(|v| !v.is_empty()) {
+            let sys_tar = PathBuf::from(root).join("System32").join("tar.exe");
+            if sys_tar.is_file() {
+                return sys_tar;
+            }
+        }
+    }
+    PathBuf::from("tar")
+}
+
 #[cfg(unix)]
 #[must_use]
 pub fn login_shell_path(env: &Env) -> Option<std::process::Command> {
@@ -210,5 +285,27 @@ mod tests {
     fn non_unix_reports_no_uid() {
         let m = std::fs::metadata(std::env::temp_dir()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(uid(&m), None);
+    }
+
+    #[test]
+    fn service_path_deduplicates_and_includes_exe_and_user_bins() {
+        let mut env = Env::new();
+        let existing = join_path([PathBuf::from("/custom/bin"), PathBuf::from("/usr/bin")]);
+        env.insert("PATH".to_owned(), existing);
+        let merged = service_path("/home/dev", "/opt/sa/bin/superaligned", &env);
+        let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert_eq!(dirs[0], PathBuf::from("/custom/bin"));
+        assert_eq!(dirs[1], PathBuf::from("/usr/bin"));
+        assert!(dirs.contains(&PathBuf::from("/opt/sa/bin")));
+        assert!(dirs.contains(&Path::new("/home/dev").join(".local").join("bin")));
+        assert!(dirs.contains(&Path::new("/home/dev").join(".opencode").join("bin")));
+        assert!(dirs.contains(&Path::new("/home/dev").join(".bun").join("bin")));
+        assert!(dirs.contains(&Path::new("/home/dev").join(".cargo").join("bin")));
+        assert_eq!(
+            dirs.iter()
+                .filter(|d| d.as_path() == Path::new("/usr/bin"))
+                .count(),
+            1
+        );
     }
 }

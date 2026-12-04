@@ -24,6 +24,21 @@ use crate::buffer::{Buffer, Turn};
 use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
 
+#[must_use]
+pub fn tls_config() -> rustls::ClientConfig {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(cert);
+    }
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    cfg
+}
+
 pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     let mut b = Client::builder(&cfg.server_url);
     if let Some(tok) = &cfg.token {
@@ -221,6 +236,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
 
 pub async fn probe_health(url: &str) -> Result<(), String> {
     let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(tls_config())
         .no_proxy()
         .timeout(Duration::from_secs(3))
         .build()

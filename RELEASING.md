@@ -4,40 +4,43 @@ Only a maintainer cuts a tag.
 
 ## Product
 
-One SemVer product version lives in `[workspace.package]` in `Cargo.toml`.
+One SemVer product version lives in `[workspace.package]` in `Cargo.toml` and is mirrored in `workers/bfm-worker/Cargo.toml`.
 
 1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps `[workspace.package]` in
    `Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
-   files, and commits `chore(release): prepare X.Y.Z`.
-2. Regenerate the OpenAPI contract and SDK copies so `info.version` matches
-   `X.Y.Z`:
-   `cargo run -p bfm-engine --example openapi > docs/openapi.json && node scripts/sync-sdk-contracts.mjs`
-3. Generate the changelog with `git-cliff -o CHANGELOG.md`.
-4. Tag `vX.Y.Z`. `.github/workflows/release.yml` builds and smokes `superaligned`,
+   files, regenerates `docs/openapi.json` and the SDK contract copies
+   (`sdks/*/contracts/*`), and commits `chore(release): prepare X.Y.Z`.
+2. Generate the changelog for the release tag with
+   `git-cliff --tag vX.Y.Z -o CHANGELOG.md` and commit the updated `CHANGELOG.md`.
+3. Tag `vX.Y.Z`. `.github/workflows/release.yml` verifies both `Cargo.toml` and
+   `workers/bfm-worker/Cargo.toml` match the tag, builds and smokes `superaligned`,
    `bfm`, and `bfm-worker` across `darwin-arm64`, `linux-x86_64`,
-   `linux-aarch64`, and `windows-x86_64`, uploads `superaligned-<target>.tar.gz`
-   and `checksums.txt`, and `.github/workflows/image.yml` builds and publishes
-   the container image.
+   `linux-aarch64`, and `windows-x86_64`, uploads `superaligned-<target>.tar.gz`,
+   `checksums.txt`, and `latest.json` (used by `superaligned update` to discover
+   the latest version and per-target SHA-256 digests), and
+   `.github/workflows/image.yml` builds and publishes the container image.
 
 ## Packages
 
-The SDKs are the only published packages and version on their own. Each has a
-tag prefix: `sdk-rs-v`, `sdk-ts-v` or `sdk-py-v`.
+The SDKs and native harness plugins version independently of the product. Each
+has its own tag prefix.
 
 1. Bump the version in the package manifest.
 2. Generate its changelog from the package directory:
-   `git-cliff --include-path '<path>/**' --tag-pattern '<prefix>[0-9].*' -o <path>/CHANGELOG.md`
+   `git-cliff --include-path '<path>/**' --tag-pattern '<prefix>[0-9].*' --tag <prefix>X.Y.Z -o <path>/CHANGELOG.md`
 3. Commit `chore(release): prepare <name> X.Y.Z`.
 4. Tag `<prefix>X.Y.Z`.
 
-| Package             | Path              | Tag prefix |
-| ------------------- | ----------------- | ---------- |
-| `superaligned`      | `sdks/rust`       | `sdk-rs-v` |
-| `@superaligned/sdk` | `sdks/typescript` | `sdk-ts-v` |
-| `superaligned`      | `sdks/python`     | `sdk-py-v` |
+| Package                  | Path               | Tag prefix                 |
+| ------------------------ | ------------------ | -------------------------- |
+| `superaligned`           | `sdks/rust`        | `sdk-rs-v`                 |
+| `@superaligned/sdk`      | `sdks/typescript`  | `sdk-ts-v`                 |
+| `superaligned`           | `sdks/python`      | `sdk-py-v`                 |
+| `@superaligned/openclaw` | `plugins/openclaw` | `openclaw-plugin-v`        |
+| `superaligned-hermes`    | `plugins/hermes`   | `hermes-plugin-v` (manual) |
 
 ## Internal crates
 
-`bfm-engine`, `superaligned-cli` and `bfm-tests` set `publish = false` and keep the
-workspace version.
+`bfm-engine`, `superaligned-cli`, `bfm-worker`, and `bfm-tests` set `publish = false`
+and keep the workspace version.
 They are never published.

@@ -708,12 +708,33 @@ pub async fn run_service_with<O: Ops>(
     }
 }
 
+pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
+    let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) else {
+        return Err(format!("{WORKER_LABEL} is not loaded"));
+    };
+    let w_kicked = (c.run)(&[
+        "kickstart".to_owned(),
+        "-k".to_owned(),
+        format!("{w_domain}/{w_label}"),
+    ]);
+    if ok(&w_kicked) {
+        Ok(())
+    } else {
+        Err(format!(
+            "launchctl kickstart ({w_label}) failed: {}",
+            w_kicked.stderr.trim()
+        ))
+    }
+}
+
 pub fn real_ctx(sys: &Sys) -> SvcCtx<'static, RealOps> {
+    let exe = crate::install_paths::hook_binary_path();
+    let env_path = crate::platform::service_path(&sys.home, &exe, &sys.env);
     SvcCtx {
         home: sys.home.clone(),
         uid: current_uid(),
-        exe: crate::install_paths::hook_binary_path(),
-        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        exe,
+        env_path,
         run: &launchctl,
         ops: &RealOps,
     }
@@ -728,7 +749,10 @@ pub async fn run_service(
     if let Some(early) = check_args(argv) {
         return early;
     }
-    if !cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
+        return run_service_with(cfg, argv, config_path, &real_ctx(sys)).await;
+    }
+    if cfg!(target_os = "linux") {
         let sub = argv.first().map(String::as_str);
         let linux = super::systemd::real_ctx(sys);
         return match super::systemd::run(cfg, sub, config_path, &linux).await {
@@ -740,7 +764,12 @@ pub async fn run_service(
             }
         };
     }
-    run_service_with(cfg, argv, config_path, &real_ctx(sys)).await
+    let msg = if cfg!(target_os = "windows") {
+        "background service management is not yet supported on Windows; run `superaligned serve` and `bfm-worker` directly"
+    } else {
+        "background service management is only supported on macOS (launchd) and Linux (systemd); run `superaligned serve` and `bfm-worker` directly"
+    };
+    CommandResult::fail(vec![msg.to_owned()])
 }
 
 #[cfg(test)]
@@ -995,10 +1024,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
     }
 
+    #[cfg(unix)]
     struct LiveOps {
         worker_listening: bool,
     }
 
+    #[cfg(unix)]
     impl Ops for LiveOps {
         async fn probe(&self, _a: &str, _p: u16) -> Health {
             Health::Answering

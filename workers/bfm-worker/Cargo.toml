@@ -22,13 +22,16 @@ chrono = { version = "0.4", features = ["serde"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls-native-certs = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "process", "io-util"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 url = "2"
 uuid = { version = "1.28", features = ["v4"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 axum = "0.8"

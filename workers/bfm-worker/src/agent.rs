@@ -1,5 +1,6 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -226,6 +227,114 @@ pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
     }
 }
 
+#[cfg(any(windows, test))]
+fn default_pathext() -> Vec<String> {
+    vec![
+        ".COM".to_owned(),
+        ".EXE".to_owned(),
+        ".BAT".to_owned(),
+        ".CMD".to_owned(),
+    ]
+}
+
+#[cfg(any(windows, test))]
+fn parse_pathext(raw: Option<&str>) -> Vec<String> {
+    let exts: Vec<String> = raw
+        .unwrap_or_default()
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.starts_with('.') {
+                s.to_owned()
+            } else {
+                format!(".{s}")
+            }
+        })
+        .collect();
+    if exts.is_empty() {
+        default_pathext()
+    } else {
+        exts
+    }
+}
+
+#[cfg(any(windows, test))]
+fn resolve_program_with_dirs(program: &str, dirs: &[PathBuf], pathext: Option<&str>) -> PathBuf {
+    if program.is_empty()
+        || program.contains('/')
+        || program.contains('\\')
+        || program.contains(':')
+        || Path::new(program).extension().is_some()
+    {
+        return PathBuf::from(program);
+    }
+    let exts = parse_pathext(pathext);
+    for dir in dirs {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        for ext in &exts {
+            let lower = ext.to_ascii_lowercase();
+            let candidate = dir.join(format!("{program}{lower}"));
+            if candidate.is_file() {
+                return candidate;
+            }
+            if lower != *ext {
+                let raw_candidate = dir.join(format!("{program}{ext}"));
+                if raw_candidate.is_file() {
+                    return raw_candidate;
+                }
+            }
+        }
+    }
+    PathBuf::from(program)
+}
+
+fn resolve_program(program: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect())
+            .unwrap_or_default();
+        let pathext = std::env::var("PATHEXT").ok();
+        resolve_program_with_dirs(program, &dirs, pathext.as_deref())
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(program)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_batch_script(program: &Path) -> bool {
+    program
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+}
+
+#[cfg(any(windows, test))]
+fn normalize_windows_copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<'a, str> {
+    if is_batch_script(program) && prompt.contains(['\r', '\n']) {
+        Cow::Owned(prompt.replace("\r\n", " ").replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(prompt)
+    }
+}
+
+fn copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<'a, str> {
+    #[cfg(windows)]
+    {
+        normalize_windows_copilot_prompt(program, prompt)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = program;
+        Cow::Borrowed(prompt)
+    }
+}
+
 pub fn command(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -233,7 +342,8 @@ pub fn command(
     mcp: &Mcp,
     dir: &Path,
 ) -> Result<Command, String> {
-    let mut cmd = Command::new(bin.unwrap_or(kind.default_bin()));
+    let program = resolve_program(bin.unwrap_or(kind.default_bin()));
+    let mut cmd = Command::new(&program);
     match kind {
         HarnessKind::ClaudeCode => {
             let mut server = json!({"type": "http", "url": mcp.url});
@@ -501,7 +611,9 @@ async fn spawn(
     let name = kind.as_str();
     let mut cmd = command(kind, bin, model, mcp, dir)?;
     if kind == HarnessKind::Copilot {
-        cmd.args(["-p", prompt]);
+        let program = PathBuf::from(cmd.as_std().get_program());
+        let arg = copilot_prompt(&program, prompt);
+        cmd.arg("-p").arg(arg.as_ref());
     }
     let mut child = cmd.spawn().map_err(|e| format!("spawn {name}: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -612,6 +724,7 @@ impl Agent {
         instructions: BTreeMap<String, String>,
     ) -> Result<Self, String> {
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(crate::tls_config())
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| format!("build llm http client: {e}"))?;
@@ -658,8 +771,6 @@ impl Agent {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     type Envs = Vec<(String, Option<String>)>;
@@ -995,5 +1106,86 @@ mod tests {
             t
         ));
         assert!(!called(&h(HarnessKind::OpenCode), "done", t));
+    }
+
+    #[test]
+    fn resolves_bare_program_via_path_and_pathext_and_keeps_explicit_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "bfm-agent-resolve-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&first).unwrap_or_else(|e| panic!("mkdir first: {e}"));
+        std::fs::create_dir_all(&second).unwrap_or_else(|e| panic!("mkdir second: {e}"));
+
+        let copilot_cmd = first.join("copilot.cmd");
+        let codex_cmd = second.join("codex.cmd");
+        let codex_exe = second.join("codex.exe");
+        std::fs::write(&copilot_cmd, b"@echo off\r\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&codex_cmd, b"@echo off\r\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&codex_exe, b"exe").unwrap_or_else(|e| panic!("{e}"));
+
+        let dirs = vec![first.clone(), second.clone()];
+        assert_eq!(
+            resolve_program_with_dirs("copilot", &dirs, None),
+            copilot_cmd
+        );
+        assert_eq!(
+            resolve_program_with_dirs("codex", &dirs, Some(".COM;.EXE;.BAT;.CMD")),
+            codex_exe
+        );
+        assert_eq!(
+            resolve_program_with_dirs("codex", &dirs, Some(".CMD;.EXE")),
+            codex_cmd
+        );
+        assert_eq!(
+            resolve_program_with_dirs("missing", &dirs, None),
+            PathBuf::from("missing")
+        );
+        assert_eq!(
+            resolve_program_with_dirs("copilot.cmd", &dirs, None),
+            PathBuf::from("copilot.cmd")
+        );
+        assert_eq!(
+            resolve_program_with_dirs(r"C:\tools\copilot", &dirs, None),
+            PathBuf::from(r"C:\tools\copilot")
+        );
+        assert_eq!(
+            resolve_program_with_dirs("/usr/local/bin/copilot", &dirs, None),
+            PathBuf::from("/usr/local/bin/copilot")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn windows_copilot_prompt_flattens_newlines_only_for_batch_wrappers() {
+        let multiline = "Line 1\r\nLine 2\nLine 3\rLine 4";
+        assert_eq!(
+            normalize_windows_copilot_prompt(Path::new(r"C:\npm\copilot.cmd"), multiline),
+            "Line 1 Line 2 Line 3 Line 4"
+        );
+        assert_eq!(
+            normalize_windows_copilot_prompt(Path::new(r"C:\npm\COPILOT.BAT"), multiline),
+            "Line 1 Line 2 Line 3 Line 4"
+        );
+        assert_eq!(
+            normalize_windows_copilot_prompt(Path::new(r"C:\bin\copilot.exe"), multiline),
+            multiline
+        );
+        assert_eq!(
+            normalize_windows_copilot_prompt(Path::new("/usr/bin/copilot"), multiline),
+            multiline
+        );
+        assert_eq!(
+            normalize_windows_copilot_prompt(Path::new(r"C:\npm\copilot.cmd"), "single line"),
+            "single line"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            copilot_prompt(Path::new("/tmp/copilot.cmd"), multiline),
+            multiline
+        );
     }
 }

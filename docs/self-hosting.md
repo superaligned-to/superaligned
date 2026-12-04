@@ -7,7 +7,7 @@ Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db
 The repository ships a `compose.yml` with `db` (`postgres:18-alpine`), `bfm` (`bfm-server`), and `worker` (`bfm-worker`). With the default `SUPERALIGNED_PROVIDER=passthrough`, it needs no LLM provider keys and serves all graph, lexical search, query, traversal, recall, and ACLP hook endpoints directly.
 
 ```bash
-git clone git@github.com:superaligned-to/superaligned.git
+git clone https://github.com/superaligned-to/superaligned.git
 cd superaligned
 export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 export SUPERALIGNED_ADMIN_TOKEN="$(openssl rand -hex 32)"
@@ -135,19 +135,19 @@ For `bfm-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bea
 
 `bfm-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`.
 
-| Variable                            | Default   | Rule                                                                                                               |
-| ----------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `SUPERALIGNED_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                           |
-| `SUPERALIGNED_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                                              |
-| `SUPERALIGNED_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                                              |
-| `SUPERALIGNED_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                |
-| `SUPERALIGNED_ADMIN_TOKEN`          | none      | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                   |
-| `SUPERALIGNED_PUBLIC_URL`           | none      | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                          |
+| Variable                            | Default   | Rule                                                                                                                    |
+| ----------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `SUPERALIGNED_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                                |
+| `SUPERALIGNED_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                                                   |
+| `SUPERALIGNED_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                                                   |
+| `SUPERALIGNED_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                     |
+| `SUPERALIGNED_ADMIN_TOKEN`          | none      | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                        |
+| `SUPERALIGNED_PUBLIC_URL`           | none      | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                               |
 | `SUPERALIGNED_ALLOWED_HOSTS`        | none      | Comma-separated extra `Host` names accepted alongside loopback and `SUPERALIGNED_PUBLIC_URL` (`compose.yml` sets `bfm`) |
-| `SUPERALIGNED_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                                                 |
-| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                  |
-| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                 |
-| `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                      |
+| `SUPERALIGNED_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                                                      |
+| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                       |
+| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                      |
+| `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                           |
 
 To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).
 
@@ -210,8 +210,8 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 
 ### Worker (`bfm-worker`)
 
-| Path       | Meaning                                                                                        |
-| ---------- | ---------------------------------------------------------------------------------------------- |
+| Path       | Meaning                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------- |
 | `/healthz` | Liveness and spool stats (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_*`, `failed_turns`) |
 | `/readyz`  | Readiness. Checks engine `/v1/health` and returns `200` `{"ok":true}` or `503` `{"ok":false,"error":"..."}` |
 

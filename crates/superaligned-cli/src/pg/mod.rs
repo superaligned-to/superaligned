@@ -267,6 +267,7 @@ pub fn write_install(l: &Layout, i: &Install) -> Result<(), String> {
     std::io::Write::write_all(&mut f, body.as_bytes()).map_err(err)?;
     crate::platform::set_file_mode(&f, 0o600).map_err(err)?;
     f.sync_all().map_err(err)?;
+    drop(f);
     std::fs::rename(&tmp, &path).map_err(err)
 }
 
@@ -398,6 +399,48 @@ pub async fn attached(l: &Layout) -> Result<Option<String>, String> {
     Ok(Some(cluster::dsn(&addr, &cluster::NEW)))
 }
 
+#[cfg(any(unix, test))]
+fn parse_proc_uid_is_root(status: &str) -> Option<bool> {
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let mut fields = rest.split_whitespace();
+            let real = fields.next();
+            let effective = fields.next();
+            return Some(effective == Some("0") || real == Some("0"));
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn is_root_user() -> bool {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status")
+        && let Some(root) = parse_proc_uid_is_root(&status)
+    {
+        return root;
+    }
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "0")
+}
+
+#[cfg(not(unix))]
+fn is_root_user() -> bool {
+    false
+}
+
+pub(crate) fn refuse_root_for_local_pg() -> Result<(), String> {
+    if is_root_user() {
+        return Err(
+            "local PostgreSQL cannot run as root; run as a non-root user, or pass --docker or --database-url <url>"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     let inst = read_install(l)?.ok_or_else(not_installed)?;
     let dist = l.dist(&inst.pg, &inst.target);
@@ -414,6 +457,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
                     l.data().display()
                 ));
             }
+            refuse_root_for_local_pg()?;
             private_dir(&l.cluster)?;
             let pw = l.init_auth()?;
             cluster::initdb(&dist, &l.data(), cluster::USER, pw.as_deref(), &[]).await?;
@@ -426,6 +470,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
         }
         Plan::Refuse(e) => return Err(e),
     }
+    refuse_root_for_local_pg()?;
     let data = l.data();
     if cluster::running(&dist, &data).await {
         let addr = l
@@ -511,6 +556,7 @@ pub fn http_client() -> Result<reqwest::Client, String> {
 }
 
 pub async fn run_install(l: &Layout) -> Result<Vec<String>, String> {
+    refuse_root_for_local_pg()?;
     let pin = host_pin()?;
     if !dist::installed(&l.dist(pin.version, pin.target)) {
         eprintln!(

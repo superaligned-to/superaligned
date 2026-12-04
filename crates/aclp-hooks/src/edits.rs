@@ -55,8 +55,9 @@ fn clean_bin_name(token: &str) -> &str {
 }
 
 fn is_aclp_bin(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
-        name,
+        lower.as_str(),
         "aclp"
             | "aclp-hook"
             | "aclp.exe"
@@ -77,8 +78,9 @@ fn is_aclp_bin(name: &str) -> bool {
 }
 
 fn is_hook_subcommand_bin(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
     matches!(
-        name,
+        lower.as_str(),
         "superaligned"
             | "superaligned.exe"
             | "bfm"
@@ -454,4 +456,21 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
     set_nested_section(&mut doc, &segments, current);
     write_json(&edit.path, &doc, 0o644)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owns_command_matches_windows_executable_case_insensitively() {
+        assert!(owns_command(
+            "\"C:\\Users\\dev\\.local\\bin\\SUPERALIGNED.EXE\" hook claude-code SessionStart",
+            "claude-code"
+        ));
+        assert!(owns_command(
+            "\"C:\\Program Files\\Superaligned\\Superaligned.Exe\" hook cursor Stop",
+            "cursor"
+        ));
+    }
 }

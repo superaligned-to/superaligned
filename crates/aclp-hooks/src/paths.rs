@@ -35,8 +35,16 @@ pub struct HookEnv {
 impl HookEnv {
     #[must_use]
     pub fn current() -> Self {
-        let vars: BTreeMap<String, String> = std::env::vars().collect();
         let platform = Platform::current();
+        let vars: BTreeMap<String, String> = std::env::vars()
+            .map(|(k, v)| {
+                if platform == Platform::Windows {
+                    (k.to_ascii_uppercase(), v)
+                } else {
+                    (k, v)
+                }
+            })
+            .collect();
         let home = home_from_vars(&vars, platform);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
@@ -71,10 +79,7 @@ impl HookEnv {
 
     #[must_use]
     pub fn var(&self, name: &str) -> Option<&str> {
-        self.vars
-            .get(name)
-            .map(String::as_str)
-            .filter(|v| !v.trim().is_empty())
+        lookup_var(&self.vars, name, self.platform)
     }
 
     #[must_use]
@@ -159,12 +164,30 @@ pub fn is_absolute_for(path: &Path, raw: &str, platform: Platform) -> bool {
     false
 }
 
+fn lookup_var<'a>(
+    vars: &'a BTreeMap<String, String>,
+    name: &str,
+    platform: Platform,
+) -> Option<&'a str> {
+    if let Some(val) = vars
+        .get(name)
+        .map(String::as_str)
+        .filter(|v| !v.trim().is_empty())
+    {
+        return Some(val);
+    }
+    if platform == Platform::Windows {
+        return vars
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.trim().is_empty());
+    }
+    None
+}
+
 fn home_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> PathBuf {
-    let non_empty = |k: &str| {
-        vars.get(k)
-            .map(String::as_str)
-            .filter(|v| !v.trim().is_empty())
-    };
+    let non_empty = |k: &str| lookup_var(vars, k, platform);
     if platform == Platform::Windows {
         if let Some(profile) = non_empty("USERPROFILE") {
             return PathBuf::from(profile);
@@ -210,4 +233,28 @@ pub fn health_path(env: &HookEnv) -> PathBuf {
 #[must_use]
 pub fn credentials_path(env: &HookEnv) -> PathBuf {
     env.credentials_path()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_env_lookup_is_case_insensitive() {
+        let env = HookEnv::with_paths("C:\\Users\\dev", "C:\\work")
+            .with_platform(Platform::Windows)
+            .with_var("AppData", "C:\\Users\\dev\\AppData\\Roaming")
+            .with_var("xdg_config_home", "C:\\Users\\dev\\.config");
+        assert_eq!(env.var("APPDATA"), Some("C:\\Users\\dev\\AppData\\Roaming"));
+        assert_eq!(env.var("XDG_CONFIG_HOME"), Some("C:\\Users\\dev\\.config"));
+        assert_eq!(
+            env.appdata_dir(),
+            PathBuf::from("C:\\Users\\dev\\AppData\\Roaming")
+        );
+
+        let unix = HookEnv::with_paths("/home/dev", "/work")
+            .with_platform(Platform::Linux)
+            .with_var("xdg_config_home", "/tmp/xdg");
+        assert_eq!(unix.var("XDG_CONFIG_HOME"), None);
+    }
 }

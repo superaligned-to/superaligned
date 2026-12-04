@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookSpec, MapOptions, claude_input, extract_workspace_structured, grouped,
-    hook_line, merge_structured_content, non_empty_str, quiet, quote_unix, to_messages,
+    hook_line, merge_structured_content, non_empty_str, quiet, quote_arg, to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::HookEnv;
@@ -193,7 +193,7 @@ impl Adapter for CrushAdapter {
                 format!(
                     "hook add {} --name aclp --command {} --timeout {}",
                     h.event,
-                    quote_unix(&cmd),
+                    quote_arg(&cmd, env.platform, true),
                     h.timeout
                 )
             })
@@ -239,5 +239,49 @@ impl Adapter for CrushAdapter {
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
         quiet()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::Platform;
+    use crate::types::{HookRuntime, Scope};
+
+    #[test]
+    fn crush_uses_windows_quoting_on_windows_and_unix_quoting_on_unix() {
+        let runtime =
+            HookRuntime::superaligned("C:\\Program Files\\Superaligned\\superaligned.exe");
+        let opts = PlanOptions {
+            scope: Scope::User,
+            runtime,
+        };
+        let win_env =
+            HookEnv::with_paths("C:\\Users\\dev", "C:\\work").with_platform(Platform::Windows);
+        let win_plan = CRUSH.plan(&win_env, &opts);
+        let Edit::Block(win_block) = &win_plan.edits[0] else {
+            panic!("expected block edit");
+        };
+        assert!(
+            win_block.content.contains("--command \""),
+            "{}",
+            win_block.content
+        );
+        assert!(
+            !win_block.content.contains("--command '"),
+            "{}",
+            win_block.content
+        );
+
+        let linux_env = HookEnv::with_paths("/home/dev", "/work").with_platform(Platform::Linux);
+        let linux_plan = CRUSH.plan(&linux_env, &opts);
+        let Edit::Block(linux_block) = &linux_plan.edits[0] else {
+            panic!("expected block edit");
+        };
+        assert!(
+            linux_block.content.contains("--command '"),
+            "{}",
+            linux_block.content
+        );
     }
 }

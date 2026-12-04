@@ -24,7 +24,7 @@ path = "src/bin/bfm-server/main.rs"
 workspace = true
 
 [dependencies]
-aclp-hooks = { workspace = true }
+aclp-hooks = { workspace = true, features = ["tls"] }
 bfm-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -37,4 +37,6 @@ uuid = { workspace = true }
 toml_edit = { workspace = true }
 chrono = { workspace = true }
 rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+webpki-roots = { workspace = true }
 rprompts = { workspace = true }

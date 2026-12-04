@@ -1,7 +1,3 @@
-use std::sync::LazyLock;
-
-use regex::{Regex, RegexBuilder};
-
 use crate::core::types::{ImportanceLevel, ImportanceScore};
 use crate::core::vocab::Vocabulary;
 
@@ -46,24 +42,115 @@ pub const DAMPS: [(&str, f64, &str); 2] = [
     ),
 ];
 
-fn compile_table<const N: usize>(
-    table: [(&str, f64, &'static str); N],
-) -> Vec<(Regex, f64, &'static str)> {
-    table
-        .into_iter()
-        .map(|(src, delta, why)| {
-            let re = RegexBuilder::new(src)
-                .case_insensitive(true)
-                .build()
-                .unwrap_or_else(|err| panic!("an importance pattern must compile: {err}"));
-            (re, delta, why)
-        })
-        .collect()
+struct Rule {
+    terms: &'static [&'static str],
+    prefixes: &'static [&'static str],
+    delta: f64,
+    why: &'static str,
 }
 
-static BOOST_RES: LazyLock<Vec<(Regex, f64, &'static str)>> =
-    LazyLock::new(|| compile_table(BOOSTS));
-static DAMP_RES: LazyLock<Vec<(Regex, f64, &'static str)>> = LazyLock::new(|| compile_table(DAMPS));
+const BOOST_RULES: [Rule; 5] = [
+    Rule {
+        terms: &[
+            "security",
+            "credential",
+            "auth",
+            "permission",
+            "privacy",
+            "compliance",
+        ],
+        prefixes: &[],
+        delta: 0.15,
+        why: "security-relevant",
+    },
+    Rule {
+        terms: &[
+            "deadline",
+            "due",
+            "by monday",
+            "by tuesday",
+            "by wednesday",
+            "by thursday",
+            "by friday",
+            "next week",
+        ],
+        prefixes: &[],
+        delta: 0.1,
+        why: "time-bound",
+    },
+    Rule {
+        terms: &["never", "always", "must", "required", "mandatory"],
+        prefixes: &[],
+        delta: 0.1,
+        why: "stated as a rule",
+    },
+    Rule {
+        terms: &["production", "prod", "outage", "incident", "postmortem"],
+        prefixes: &[],
+        delta: 0.1,
+        why: "production-relevant",
+    },
+    Rule {
+        terms: &[
+            "deprecate",
+            "deprecated",
+            "deprecates",
+            "deprecating",
+            "deprecation",
+            "breaking change",
+        ],
+        prefixes: &["migrat"],
+        delta: 0.08,
+        why: "migration-relevant",
+    },
+];
+
+const DAMP_RULES: [Rule; 2] = [
+    Rule {
+        terms: &[
+            "maybe", "might", "perhaps", "not sure", "i think", "possibly", "could be",
+        ],
+        prefixes: &[],
+        delta: -0.2,
+        why: "speculative",
+    },
+    Rule {
+        terms: &["for now", "temporarily", "as a stopgap", "quick hack"],
+        prefixes: &[],
+        delta: -0.12,
+        why: "explicitly temporary",
+    },
+];
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn has_bounded(lower: &str, needle: &str, prefix_word: bool) -> bool {
+    let mut offset = 0;
+    while let Some(rel) = lower[offset..].find(needle) {
+        let start = offset + rel;
+        let end = start + needle.len();
+        let before_ok = lower[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_word_char(c));
+        let after_ok = prefix_word || lower[end..].chars().next().is_none_or(|c| !is_word_char(c));
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = start + 1;
+        while offset < lower.len() && !lower.is_char_boundary(offset) {
+            offset += 1;
+        }
+    }
+    false
+}
+
+fn rule_matches(rule: &Rule, lower: &str) -> bool {
+    rule.terms.iter().any(|t| has_bounded(lower, t, false))
+        || rule.prefixes.iter().any(|p| has_bounded(lower, p, true))
+}
 
 fn level_for(score: f64) -> ImportanceLevel {
     if score >= 0.8 {
@@ -95,16 +182,17 @@ pub fn score_importance_in(
     }
     let mut score = vocab.base_importance(name);
 
-    for (re, delta, why) in BOOST_RES.iter() {
-        if re.is_match(content) {
-            score += *delta;
-            reasons.push((*why).to_owned());
+    let lower = content.to_ascii_lowercase();
+    for rule in &BOOST_RULES {
+        if rule_matches(rule, &lower) {
+            score += rule.delta;
+            reasons.push(rule.why.to_owned());
         }
     }
-    for (re, delta, why) in DAMP_RES.iter() {
-        if re.is_match(content) {
-            score += *delta;
-            reasons.push((*why).to_owned());
+    for rule in &DAMP_RULES {
+        if rule_matches(rule, &lower) {
+            score += rule.delta;
+            reasons.push(rule.why.to_owned());
         }
     }
     if tags.len() >= 3 {

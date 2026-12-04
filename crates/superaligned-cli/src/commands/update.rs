@@ -112,8 +112,8 @@ pub fn release_base_url(env: &Env) -> Option<String> {
 }
 
 pub(crate) fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    bfm_engine::service::tls::install_crypto_provider();
     reqwest::Client::builder()
+        .tls_backend_preconfigured(crate::http::tls_config())
         .user_agent(USER_AGENT)
         .timeout(timeout)
         .build()
@@ -273,20 +273,44 @@ async fn restart_service_if_loaded(
     if let ServiceHook::Stub(f) = hook {
         return f();
     }
-    let loaded = if cfg!(target_os = "macos") {
+    let (server_loaded, worker_loaded) = if cfg!(target_os = "macos") {
+        let ctx = service::real_ctx(sys);
         let plist = service::plist_path(&sys.home);
-        Path::new(&plist).exists() && service::find(&service::real_ctx(sys)).is_some()
+        let worker_plist = service::worker_plist_path(&sys.home);
+        (
+            Path::new(&plist).exists() && service::find(&ctx).is_some(),
+            Path::new(&worker_plist).exists()
+                && service::locate_label(&ctx.uid, service::WORKER_LABEL, ctx.run).is_some(),
+        )
     } else if cfg!(target_os = "linux") {
-        let unit = systemd::unit_path(&sys.home);
-        Path::new(&unit).exists() && {
-            let active = systemd::exec("systemctl", &["--user", "is-active", systemd::UNIT]);
+        let unit = systemd::unit_path_in(&sys.home, &sys.env);
+        let worker_unit = systemd::worker_unit_path_in(&sys.home, &sys.env);
+        let is_active = |u: &str| {
+            let active = systemd::exec("systemctl", &["--user", "is-active", u]);
             active.status == Some(0) && active.stdout.trim() == "active"
-        }
+        };
+        (
+            Path::new(&unit).exists() && is_active(systemd::UNIT),
+            Path::new(&worker_unit).exists() && is_active(systemd::WORKER_UNIT),
+        )
     } else {
-        false
+        (false, false)
     };
-    if !loaded {
+    if !server_loaded && !worker_loaded {
         return ServiceRestart::NotLoaded;
+    }
+    if !server_loaded {
+        let worker_res = if cfg!(target_os = "macos") {
+            service::restart_worker_only(&service::real_ctx(sys))
+        } else if cfg!(target_os = "linux") {
+            systemd::restart_worker_only(&systemd::real_ctx(sys))
+        } else {
+            return ServiceRestart::NotLoaded;
+        };
+        return match worker_res {
+            Ok(()) => ServiceRestart::Restarted,
+            Err(msg) => ServiceRestart::Failed(msg),
+        };
     }
     let config_path = match explicit_config {
         Some(p) => p.to_owned(),

@@ -180,6 +180,13 @@ async fn halt(live: Live) {
     let _ = live.task.await;
 }
 
+fn test_http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(bfm_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("build test http client: {e}"))
+}
+
 fn event<T: serde::de::DeserializeOwned>(v: Value) -> T {
     serde_json::from_value(v).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -397,7 +404,7 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
     let mut config = cfg(&url, &dir, Duration::from_secs(600));
     config.workspace_graphs = BTreeMap::from([("/Users/alice/work".to_owned(), "work".to_owned())]);
     let live = start(config).await;
-    let http = reqwest::Client::new();
+    let http = test_http();
 
     let disc = http
         .get(format!("{}/.well-known/aclp", live.base_url))
@@ -761,7 +768,7 @@ async fn healthz_readyz_probe_and_bearer_auth_work_end_to_end() {
     let mut config = cfg(&url, &dir, Duration::from_secs(600));
     config.aclp_token = Some("worker-secret-token".to_owned());
     let live = start(config).await;
-    let http = reqwest::Client::new();
+    let http = test_http();
 
     let health = http
         .get(format!("{}/healthz", live.base_url))
@@ -890,7 +897,7 @@ async fn openclaw_capture_only_tools_and_assistant_messages_behave_correctly() {
     let mut config = cfg(&url, &dir, Duration::from_secs(600));
     config.capture_tools = vec!["custom_deploy".to_owned()];
     let live = start(config).await;
-    let http = reqwest::Client::new();
+    let http = test_http();
     let schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
 
     let resp = http
@@ -1075,7 +1082,7 @@ async fn openclaw_routes_agent_graphs_and_isolates_group_recall_from_dm_memories
     config.default_graph = "personal".to_owned();
     config.agent_graphs = BTreeMap::from([("work".to_owned(), "work_graph".to_owned())]);
     let live = start(config).await;
-    let http = reqwest::Client::new();
+    let http = test_http();
 
     let dm_resp = http
         .post(format!(
@@ -1259,7 +1266,7 @@ async fn enriched_scoped_engine() -> (String, Calls) {
 #[tokio::test]
 async fn group_recall_uses_inline_workspace_without_node_fetches_and_formats_enriched_memories() {
     let (url, calls) = enriched_scoped_engine().await;
-    let http = reqwest::Client::new();
+    let http = test_http();
 
     let dir_enriched = tmp();
     let mut enriched_cfg = cfg(&url, &dir_enriched, Duration::from_secs(600));

@@ -25,6 +25,7 @@ pub struct Mcp {
 impl Mcp {
     pub fn new(server_url: &str, token: Option<String>) -> Result<Self, String> {
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(crate::tls_config())
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| format!("build mcp http client: {e}"))?;

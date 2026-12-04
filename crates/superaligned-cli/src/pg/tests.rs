@@ -12,6 +12,7 @@ fn home() -> PathBuf {
     p
 }
 
+#[cfg(unix)]
 fn mode(p: &Path) -> u32 {
     crate::platform::mode(p).unwrap_or(0)
 }
@@ -327,10 +328,11 @@ fn mock_tarball(d: &Path) -> Vec<u8> {
     let top = d.join("src/postgresql-18.6.1-test");
     std::fs::create_dir_all(top.join("bin")).unwrap_or_else(|e| panic!("{e}"));
     for b in ["postgres", "initdb", "pg_ctl", "psql"] {
-        std::fs::write(top.join("bin").join(b), "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        let name = format!("{b}{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(top.join("bin").join(name), "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
     }
     let out = d.join("pg.tar.gz");
-    let ok = std::process::Command::new("tar")
+    let ok = std::process::Command::new(crate::platform::tar_program())
         .arg("-czf")
         .arg(&out)
         .arg("-C")
@@ -467,4 +469,21 @@ async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(attached(&l).await, Ok(None));
     let _ = std::fs::remove_dir_all(&h);
+}
+
+#[test]
+fn proc_status_uid_parser_detects_root_and_non_root() {
+    assert_eq!(
+        parse_proc_uid_is_root("Name:\tsuperaligned\nUid:\t0\t0\t0\t0\n"),
+        Some(true)
+    );
+    assert_eq!(
+        parse_proc_uid_is_root("Name:\tsuperaligned\nUid:\t1000\t0\t0\t0\n"),
+        Some(true)
+    );
+    assert_eq!(
+        parse_proc_uid_is_root("Name:\tsuperaligned\nUid:\t1000\t1000\t1000\t1000\n"),
+        Some(false)
+    );
+    assert_eq!(parse_proc_uid_is_root("Name:\tsuperaligned\n"), None);
 }

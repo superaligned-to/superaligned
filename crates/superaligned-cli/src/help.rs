@@ -173,7 +173,9 @@ pub fn render_page_with(p: Paint, pg: &Page) -> Vec<String> {
     if let Some(example) = pg.example {
         out.push(String::new());
         out.push(p.bold("Example:"));
-        out.push(format!("  {example}"));
+        for line in example.lines() {
+            out.push(format!("  {line}"));
+        }
     }
     if let Some(footer) = pg.footer {
         out.push(String::new());
@@ -450,7 +452,9 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned worker setup --provider openai --llm-model gpt-4.1-mini"),
+            example: Some(
+                "superaligned worker setup --provider openai \\\n  --llm-base-url https://api.openai.com/v1 --llm-model gpt-4.1-mini",
+            ),
             footer: None,
         },
         "worker check" => Page {

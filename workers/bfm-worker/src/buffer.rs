@@ -50,7 +50,7 @@ struct Pending {
 }
 
 struct State {
-    file: File,
+    file: Option<File>,
     sessions: BTreeMap<String, Pending>,
 }
 
@@ -107,7 +107,7 @@ impl Buffer {
         let sessions = replay(&path)?;
         let buf = Self {
             state: Mutex::new(State {
-                file: append(&path)?,
+                file: None,
                 sessions,
             }),
             path,
@@ -120,6 +120,16 @@ impl Buffer {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn ensure_file<'a>(&self, st: &'a mut State) -> Result<&'a mut File, String> {
+        if st.file.is_none() {
+            let file = append(&self.path)?;
+            return Ok(st.file.insert(file));
+        }
+        st.file
+            .as_mut()
+            .ok_or_else(|| format!("open spool {}", self.path.display()))
+    }
+
     fn rewrite(&self, st: &mut State) -> Result<(), String> {
         let tmp = self.path.with_extension("jsonl.tmp");
         let mut body = String::new();
@@ -129,18 +139,29 @@ impl Buffer {
                 body.push('\n');
             }
         }
-        std::fs::write(&tmp, body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|e| format!("replace {}: {e}", self.path.display()))?;
-        st.file = append(&self.path)?;
+        let mut f = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        f.write_all(body.as_bytes())
+            .and_then(|()| f.sync_all())
+            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        drop(f);
+        st.file = None;
+        if let Err(err) = std::fs::rename(&tmp, &self.path)
+            .map_err(|e| format!("replace {}: {e}", self.path.display()))
+        {
+            let _ = std::fs::remove_file(&tmp);
+            st.file = append(&self.path).ok();
+            return Err(err);
+        }
+        st.file = Some(append(&self.path)?);
         Ok(())
     }
 
     pub fn push(&self, session: &str, turn: Turn) -> Result<(), String> {
         let line = encode(session, &turn)?;
         let mut st = self.lock();
-        writeln!(st.file, "{line}")
-            .and_then(|()| st.file.flush())
+        let file = self.ensure_file(&mut st)?;
+        writeln!(file, "{line}")
+            .and_then(|()| file.flush())
             .map_err(|e| format!("append spool: {e}"))?;
         let p = st.sessions.entry(session.to_owned()).or_insert(Pending {
             turns: Vec::new(),
@@ -214,6 +235,7 @@ impl Buffer {
             writeln!(f, "{}", encode(session, t)?)
                 .map_err(|e| format!("append {}: {e}", path.display()))?;
         }
+        drop(f);
         self.rewrite(&mut st)?;
         Ok(true)
     }

@@ -171,7 +171,11 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     .await;
     assert_eq!(res.exit_code, 0, "{:?}", res.err);
     assert!(!res.out.join("\n").contains("sk-or-123"));
-    assert!(res.out.join("\n").contains("superaligned service restart"));
+    if cfg!(unix) {
+        assert!(res.out.join("\n").contains("superaligned service restart"));
+    } else {
+        assert!(res.out.join("\n").contains("restart `bfm-worker`"));
+    }
 
     let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
     assert!(

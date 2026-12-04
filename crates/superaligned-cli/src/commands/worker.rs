@@ -16,13 +16,12 @@ use crate::commands::init::{
     DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerProviderChoice, listen_port_from_config,
     parse_worker_harness_provider, validate_llm_base_url, write_worker_config_preserving,
 };
-use crate::commands::init_wizard::{
-    detect_worker_cli_harnesses, is_interactive, prompt_worker_provider,
-};
+use crate::commands::init_wizard::is_interactive;
+#[cfg(unix)]
+use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, prompt_worker_provider};
 use crate::commands::service::find_worker_binary;
 use crate::daemon::worker_log_path;
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, worker_config_path};
-use crate::harness::detect::path_with;
 use crate::harness::settings::{read_settings, read_worker_token};
 use crate::http::{client, failure_text};
 use crate::install_paths::hook_binary_path;
@@ -433,8 +432,13 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
             ));
         }
         Err(_) => {
+            let start_hint = if cfg!(unix) {
+                "start with `superaligned service install` or `bfm-worker`"
+            } else {
+                "start with `bfm-worker`"
+            };
             out.push(format!(
-                "worker: not reachable at {endpoint}/healthz (provider: {}; start with `superaligned service install` or `bfm-worker`)",
+                "worker: not reachable at {endpoint}/healthz (provider: {}; {start_hint})",
                 cfg.provider_display()
             ));
         }
@@ -698,7 +702,7 @@ fn resolved_listen_port(explicit_config: Option<&str>, sys: &Sys) -> u16 {
 
 #[cfg(unix)]
 fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let cli_harnesses = detect_worker_cli_harnesses(&sys.env);
+    let cli_harnesses = detect_worker_cli_harnesses_in(&sys.home, &sys.env);
     let choice = {
         let mut term = match rprompts::LiveTerminal::enter() {
             Ok(t) => t,
@@ -798,7 +802,12 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
         Err(e) => return CommandResult::fail(vec![e]),
     };
 
-    let mut out = vec![format!("wrote {wp} (mode 600)")];
+    let wrote = if cfg!(unix) {
+        format!("wrote {wp} (mode 600)")
+    } else {
+        format!("wrote {wp}")
+    };
+    let mut out = vec![wrote];
     if let Some(ref choice) = provider_choice {
         match choice {
             WorkerProviderChoice::OpenAi {
@@ -824,8 +833,12 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
         out.push(format!("allow_dm_in_groups: {allow}"));
     }
     out.push(
-        "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
-            .to_owned(),
+        if cfg!(unix) {
+            "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
+        } else {
+            "next: restart `bfm-worker` to apply changes"
+        }
+        .to_owned(),
     );
     CommandResult::ok(out)
 }
@@ -881,8 +894,7 @@ async fn check_provider_directly(
         other => match parse_worker_harness_provider(other) {
             Some((canonical, default_bin)) => {
                 let bin = cfg.harness_bin.as_deref().unwrap_or(default_bin);
-                let cur_path = env_value(&sys.env, "PATH").unwrap_or_default();
-                let search_path = path_with(&cur_path, platform::EXTRA_BIN_DIRS);
+                let search_path = platform::cli_search_path(&sys.home, &sys.env);
                 let found = if Path::new(bin).is_absolute() {
                     platform::is_executable(Path::new(bin)).then(|| PathBuf::from(bin))
                 } else {
@@ -1066,7 +1078,7 @@ fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
         let mut out = vec![format!("no worker log found at {path}")];
         if cfg!(target_os = "linux") {
             out.push(
-                "hint: on systemd systems, check `journalctl --user -u superaligned-worker` or `journalctl --user -u bfm-worker.service`"
+                "hint: on systemd systems, check `journalctl --user -u bfm-worker.service`"
                     .to_owned(),
             );
         }
@@ -1224,8 +1236,12 @@ fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         out.push(format!("skipped {skipped_dups} duplicate turn(s)"));
     }
     out.push(
-        "hint: run `superaligned service restart` if the worker daemon is already running so it reloads the spool"
-            .to_owned(),
+        if cfg!(unix) {
+            "hint: run `superaligned service restart` if the worker daemon is already running so it reloads the spool"
+        } else {
+            "hint: restart `bfm-worker` if the worker daemon is already running so it reloads the spool"
+        }
+        .to_owned(),
     );
     CommandResult::ok(out)
 }

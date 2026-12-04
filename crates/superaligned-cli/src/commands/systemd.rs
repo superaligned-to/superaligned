@@ -1,5 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use bfm_engine::core::compat::{Env, env_value};
 use bfm_engine::service::config::Config;
 
 use super::init;
@@ -16,6 +17,7 @@ const START_TIMEOUT_MS: f64 = 30_000.0;
 
 pub struct Linux<'a, O: Ops> {
     pub home: String,
+    pub xdg_config_home: Option<String>,
     pub user: String,
     pub exe: String,
     pub env_path: String,
@@ -23,17 +25,54 @@ pub struct Linux<'a, O: Ops> {
     pub ops: &'a O,
 }
 
+impl<O: Ops> Linux<'_, O> {
+    fn unit_path(&self) -> String {
+        systemd_user_dir(&self.home, self.xdg_config_home.as_deref())
+            .join(UNIT)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn worker_unit_path(&self) -> String {
+        systemd_user_dir(&self.home, self.xdg_config_home.as_deref())
+            .join(WORKER_UNIT)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn systemd_user_dir(home: &str, xdg_config_home: Option<&str>) -> PathBuf {
+    match xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(xdg) => Path::new(xdg).join("systemd/user"),
+        None => Path::new(home).join(".config/systemd/user"),
+    }
+}
+
+pub fn unit_path_in(home: &str, env: &Env) -> String {
+    let xdg = env_value(env, "XDG_CONFIG_HOME");
+    systemd_user_dir(home, xdg.as_deref())
+        .join(UNIT)
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn worker_unit_path_in(home: &str, env: &Env) -> String {
+    let xdg = env_value(env, "XDG_CONFIG_HOME");
+    systemd_user_dir(home, xdg.as_deref())
+        .join(WORKER_UNIT)
+        .to_string_lossy()
+        .into_owned()
+}
+
 pub fn unit_path(home: &str) -> String {
-    Path::new(home)
-        .join(".config/systemd/user")
+    systemd_user_dir(home, None)
         .join(UNIT)
         .to_string_lossy()
         .into_owned()
 }
 
 pub fn worker_unit_path(home: &str) -> String {
-    Path::new(home)
-        .join(".config/systemd/user")
+    systemd_user_dir(home, None)
         .join(WORKER_UNIT)
         .to_string_lossy()
         .into_owned()
@@ -136,7 +175,14 @@ pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
 }
 
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
-    (!lingering(c)).then(|| {
+    let shown = (c.run)(
+        "loginctl",
+        &["show-user", &c.user, "--property=Linger", "--value"],
+    );
+    if shown.status != Some(0) {
+        return None;
+    }
+    (shown.stdout.trim() != "yes").then(|| {
         format!(
             "Superaligned starts when you log in; run `loginctl enable-linger {}` to start it at boot",
             c.user
@@ -152,12 +198,18 @@ fn listening(cfg: &Config) -> String {
 }
 
 async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
+    let probe = systemctl(c, &["show-environment"]);
+    if probe.status != Some(0) {
+        return res(1, Vec::new(), vec![failed("show-environment", &probe)]);
+    }
+
     let target = std::path::absolute(config_path)
         .unwrap_or_else(|_| config_path.into())
         .to_string_lossy()
         .into_owned();
     let log_path = server_log_path(&c.home);
-    let unit = unit_path(&c.home);
+    let unit = c.unit_path();
+    let unit_existed = Path::new(&unit).exists();
 
     for p in [&log_path, &unit] {
         if let Some(d) = Path::new(p).parent() {
@@ -181,7 +233,14 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
         let done = systemctl(c, step);
 
         if done.status != Some(0) {
-            return res(1, wrote, vec![failed(&step.join(" "), &done)]);
+            if !unit_existed {
+                let _ = std::fs::remove_file(&unit);
+            }
+            return res(
+                1,
+                if unit_existed { wrote } else { Vec::new() },
+                vec![failed(&step.join(" "), &done)],
+            );
         }
     }
 
@@ -227,7 +286,8 @@ fn install_worker<O: Ops>(
         .to_string_lossy()
         .into_owned();
     let worker_log = worker_log_path(&c.home);
-    let worker_unit = worker_unit_path(&c.home);
+    let worker_unit = c.worker_unit_path();
+    let worker_existed = Path::new(&worker_unit).exists();
     for p in [&worker_log, &worker_unit] {
         if let Some(d) = Path::new(p).parent() {
             let _ = std::fs::create_dir_all(d);
@@ -242,6 +302,9 @@ fn install_worker<O: Ops>(
     ] {
         let done = systemctl(c, step);
         if done.status != Some(0) {
+            if !worker_existed {
+                let _ = std::fs::remove_file(&worker_unit);
+            }
             return Err(failed(&step.join(" "), &done));
         }
     }
@@ -256,10 +319,10 @@ fn install_worker<O: Ops>(
 
 fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
     let disabled = systemctl(c, &["disable", "--now", UNIT]);
-    let unit = unit_path(&c.home);
+    let unit = c.unit_path();
     let _ = std::fs::remove_file(&unit);
 
-    let worker_unit = worker_unit_path(&c.home);
+    let worker_unit = c.worker_unit_path();
     let has_worker = Path::new(&worker_unit).exists();
     let worker_disabled = if has_worker {
         let d = systemctl(c, &["disable", "--now", WORKER_UNIT]);
@@ -291,7 +354,7 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
 }
 
 async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    if !Path::new(&unit_path(&c.home)).exists() {
+    if !Path::new(&c.unit_path()).exists() {
         let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
 
         return res(1, Vec::new(), vec![msg]);
@@ -314,7 +377,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     }
 
     let mut out = vec![format!("restarted {UNIT}"), listening(cfg)];
-    if Path::new(&worker_unit_path(&c.home)).exists() {
+    if Path::new(&c.worker_unit_path()).exists() {
         let w_done = systemctl(c, &["restart", WORKER_UNIT]);
         if w_done.status != Some(0) {
             return res(1, out, vec![failed("restart", &w_done)]);
@@ -324,8 +387,17 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
     res(0, out, Vec::new())
 }
 
+pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
+    let w_done = systemctl(c, &["restart", WORKER_UNIT]);
+    if w_done.status == Some(0) {
+        Ok(())
+    } else {
+        Err(failed("restart", &w_done))
+    }
+}
+
 async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -> Option<bool> {
-    if !Path::new(&worker_unit_path(&c.home)).exists() {
+    if !Path::new(&c.worker_unit_path()).exists() {
         return None;
     }
     let port = read_worker_aclp_port(&c.home);
@@ -349,7 +421,7 @@ async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -
 }
 
 async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    let unit = unit_path(&c.home);
+    let unit = c.unit_path();
 
     if !Path::new(&unit).exists() {
         let mut out = vec![format!("{UNIT} is not installed"), format!("unit: {unit}")];
@@ -387,7 +459,7 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 }
 
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> (Vec<String>, Vec<String>) {
-    let unit = unit_path(&c.home);
+    let unit = c.unit_path();
     if !Path::new(&unit).exists() {
         return (Vec::new(), Vec::new());
     }
@@ -443,11 +515,14 @@ fn current_user(sys: &Sys) -> String {
 }
 
 pub fn real_ctx(sys: &Sys) -> Linux<'static, RealOps> {
+    let exe = crate::install_paths::hook_binary_path();
+    let env_path = crate::platform::service_path(&sys.home, &exe, &sys.env);
     Linux {
         home: sys.home.clone(),
+        xdg_config_home: env_value(&sys.env, "XDG_CONFIG_HOME"),
         user: current_user(sys),
-        exe: crate::install_paths::hook_binary_path(),
-        env_path: sys.env.get("PATH").cloned().unwrap_or_default(),
+        exe,
+        env_path,
         run: &exec,
         ops: &RealOps,
     }
@@ -548,6 +623,7 @@ mod tests {
         };
         let c = Linux {
             home: home.clone(),
+            xdg_config_home: None,
             user: "rob".to_owned(),
             exe: "/opt/bfm".to_owned(),
             env_path: "/usr/bin".to_owned(),
@@ -637,6 +713,7 @@ mod tests {
         };
         let c = Linux {
             home: home.clone(),
+            xdg_config_home: None,
             user: "rob".to_owned(),
             exe: sa_exe.to_string_lossy().into_owned(),
             env_path: "/usr/bin".to_owned(),
@@ -755,6 +832,7 @@ mod tests {
         let ops = PortOps { listening: false };
         let c = Linux {
             home: home_str,
+            xdg_config_home: None,
             user: "rob".to_owned(),
             exe: "/opt/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
@@ -798,6 +876,7 @@ mod tests {
             &cfg,
             &Linux {
                 home: home_str.clone(),
+                xdg_config_home: None,
                 user: "rob".to_owned(),
                 exe: "/opt/superaligned".to_owned(),
                 env_path: "/usr/bin".to_owned(),
@@ -832,6 +911,7 @@ mod tests {
             &cfg,
             &Linux {
                 home: home_str.clone(),
+                xdg_config_home: None,
                 user: "rob".to_owned(),
                 exe: "/opt/superaligned".to_owned(),
                 env_path: "/usr/bin".to_owned(),
@@ -853,6 +933,7 @@ mod tests {
             &cfg,
             &Linux {
                 home: home_str.clone(),
+                xdg_config_home: None,
                 user: "rob".to_owned(),
                 exe: "/opt/superaligned".to_owned(),
                 env_path: "/usr/bin".to_owned(),
@@ -890,6 +971,7 @@ mod tests {
             &cfg,
             &Linux {
                 home: home_str.clone(),
+                xdg_config_home: None,
                 user: "rob".to_owned(),
                 exe: "/opt/superaligned".to_owned(),
                 env_path: "/usr/bin".to_owned(),
@@ -906,5 +988,115 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn install_probes_systemctl_before_writing_and_honors_xdg_and_missing_loginctl() {
+        let root = std::env::temp_dir().join(format!("bfm-unit-probe-{}", uuid::Uuid::new_v4()));
+        let home = root.join("home").to_string_lossy().into_owned();
+        let xdg = root.join("xdg").to_string_lossy().into_owned();
+        let mut env = Env::new();
+        env.insert("XDG_CONFIG_HOME".to_owned(), xdg.clone());
+        assert_eq!(
+            unit_path_in(&home, &env),
+            Path::new(&xdg)
+                .join("systemd/user")
+                .join(UNIT)
+                .to_string_lossy()
+        );
+        assert_eq!(
+            worker_unit_path_in(&home, &env),
+            Path::new(&xdg)
+                .join("systemd/user")
+                .join(WORKER_UNIT)
+                .to_string_lossy()
+        );
+
+        let no_systemd = |_p: &str, _a: &[&str]| Exec {
+            status: None,
+            stdout: String::new(),
+            stderr: "No such file or directory".to_owned(),
+        };
+        let c_missing = Linux {
+            home: home.clone(),
+            xdg_config_home: Some(xdg.clone()),
+            user: "rob".to_owned(),
+            exe: "/opt/bfm".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &no_systemd,
+            ops: &Quiet,
+        };
+        let failed = super::run(&test_cfg(), Some("install"), "/x.toml", &c_missing)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(failed.exit_code, 1);
+        assert!(!Path::new(&unit_path_in(&home, &env)).exists());
+
+        let fail_enable = |p: &str, a: &[&str]| {
+            if p == "systemctl" && a.get(1) == Some(&"enable") {
+                Exec {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: "failed to enable".to_owned(),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let c_rollback = Linux {
+            home: home.clone(),
+            xdg_config_home: Some(xdg.clone()),
+            user: "rob".to_owned(),
+            exe: "/opt/bfm".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fail_enable,
+            ops: &Quiet,
+        };
+        let rolled = super::run(&test_cfg(), Some("install"), "/x.toml", &c_rollback)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(rolled.exit_code, 1);
+        assert!(!Path::new(&unit_path_in(&home, &env)).exists());
+
+        let no_loginctl = |p: &str, _a: &[&str]| {
+            if p == "loginctl" {
+                Exec {
+                    status: None,
+                    stdout: String::new(),
+                    stderr: "not found".to_owned(),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let c_ok = Linux {
+            home: home.clone(),
+            xdg_config_home: Some(xdg.clone()),
+            user: "rob".to_owned(),
+            exe: "/opt/bfm".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &no_loginctl,
+            ops: &Quiet,
+        };
+        let ok = super::run(&test_cfg(), Some("install"), "/x.toml", &c_ok)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(ok.exit_code, 0, "{:?}", ok.err);
+        assert!(Path::new(&unit_path_in(&home, &env)).exists());
+        assert!(
+            !ok.out.iter().any(|l| l.contains("enable-linger")),
+            "{:?}",
+            ok.out
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

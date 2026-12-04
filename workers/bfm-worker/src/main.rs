@@ -61,7 +61,15 @@ fn done(res: Result<Vec<String>, String>) -> i32 {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env: BTreeMap<String, String> = std::env::vars()
+        .map(|(k, v)| {
+            if cfg!(windows) {
+                (k.to_ascii_uppercase(), v)
+            } else {
+                (k, v)
+            }
+        })
+        .collect();
     let code = match parse_args(&args, &env) {
         Ok(ParseOutcome::Run(cfg)) => done(
             bfm_worker::run(*cfg, shutdown_signal())

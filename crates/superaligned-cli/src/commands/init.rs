@@ -289,6 +289,14 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn wrote_line(path: &str) -> String {
+    if cfg!(unix) {
+        format!("wrote {path} (mode 600)")
+    } else {
+        format!("wrote {path}")
+    }
+}
+
 pub(crate) fn render_config(url: &str) -> String {
     format!("{DEFAULT_CONFIG}database_url = {}\n", toml_str(url))
 }
@@ -595,7 +603,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     None,
                     None,
                 ) {
-                    Ok(wp) => out.push(format!("wrote {wp} (mode 600)")),
+                    Ok(wp) => out.push(wrote_line(&wp)),
                     Err(e) => return CommandResult::fail(vec![e]),
                 }
                 if *choice == WorkerProviderChoice::Passthrough {
@@ -608,7 +616,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     &WorkerProviderChoice::Passthrough,
                     false,
                 ) {
-                    Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+                    Ok(Some(wp)) => out.push(wrote_line(&wp)),
                     Ok(None) => {}
                     Err(e) => return CommandResult::fail(vec![e]),
                 }
@@ -652,13 +660,13 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         }
     };
     let body = match &url {
-        Ok(u) => format!("{DEFAULT_CONFIG}database_url = {}\n", toml_str(u)),
+        Ok(u) => render_config(u),
         Err(_) => format!("{DEFAULT_CONFIG}{NO_URL}"),
     };
     if let Err(e) = write_private(&target, &body) {
         return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
     }
-    out.push(format!("wrote {target} (mode 600)"));
+    out.push(wrote_line(&target));
     if let Some(ref choice) = provider_choice {
         match write_worker_config_preserving(
             &sys.home,
@@ -668,7 +676,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             None,
             None,
         ) {
-            Ok(wp) => out.push(format!("wrote {wp} (mode 600)")),
+            Ok(wp) => out.push(wrote_line(&wp)),
             Err(e) => return CommandResult::fail(vec![e]),
         }
         if *choice == WorkerProviderChoice::Passthrough {
@@ -681,7 +689,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             &WorkerProviderChoice::Passthrough,
             force,
         ) {
-            Ok(Some(wp)) => out.push(format!("wrote {wp} (mode 600)")),
+            Ok(Some(wp)) => out.push(wrote_line(&wp)),
             Ok(None) => {}
             Err(e) => return CommandResult::fail(vec![e]),
         }
@@ -691,8 +699,12 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     }
     match url {
         Ok(_) => out.push(
-            "next: edit bfm.toml if needed, then run `superaligned service install` or `superaligned serve`"
-                .to_owned(),
+            if cfg!(unix) {
+                "next: edit bfm.toml if needed, then run `superaligned service install` or `superaligned serve`"
+            } else {
+                "next: edit bfm.toml if needed, then run `superaligned serve` and `bfm-worker`"
+            }
+            .to_owned(),
         ),
         Err(e) => {
             out.push(format!("no local database: {e}"));

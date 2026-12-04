@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -50,20 +51,31 @@ async fn start() -> Server {
         ),
     )
     .expect("write the config");
+    #[cfg(unix)]
     std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o600))
         .expect("chmod the config");
-    let child = Command::new(bin)
-        .arg("serve")
+    let mut cmd = Command::new(bin);
+    cmd.arg("serve")
         .arg("--config")
         .arg(&cfg)
         .env_clear()
         .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("USERPROFILE", &home)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("start the server");
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        if let Some(path) = std::env::var_os("PATH") {
+            cmd.env("PATH", path);
+        }
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", system_root);
+        }
+    }
+    #[cfg(not(windows))]
+    cmd.env("PATH", "/usr/bin:/bin");
+    let child = cmd.spawn().expect("start the server");
     let server = Server {
         url: format!("http://127.0.0.1:{port}"),
         dir,

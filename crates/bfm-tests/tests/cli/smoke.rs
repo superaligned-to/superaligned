@@ -1,6 +1,8 @@
 #![recursion_limit = "256"]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use bfm_engine::core::compat::Env;
 use bfm_tests::{TempDir, temp_dir};

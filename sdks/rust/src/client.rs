@@ -8,6 +8,20 @@ use crate::error::Error;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(crate) fn tls_config() -> rustls::ClientConfig {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(cert);
+    }
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    cfg
+}
+
 pub(crate) struct Config {
     pub(crate) base: Url,
     pub(crate) bearer: Option<String>,
@@ -145,6 +159,7 @@ impl ClientBuilder {
             return Err(Error::config("the timeout is zero"));
         }
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config())
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("superaligned-rs/", env!("CARGO_PKG_VERSION")))
             .build()

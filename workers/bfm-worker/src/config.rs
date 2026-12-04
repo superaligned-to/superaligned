@@ -365,11 +365,26 @@ fn env_first(env: &BTreeMap<String, String>, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| non_empty(env.get(*k).cloned()))
 }
 
-fn expand(raw: &str, env: &BTreeMap<String, String>) -> PathBuf {
-    match (raw.strip_prefix("~/"), env.get("HOME")) {
-        (Some(rest), Some(home)) => Path::new(home).join(rest),
-        _ => PathBuf::from(raw),
+fn home_dir(env: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(home) = env_first(env, &["HOME", "USERPROFILE"]) {
+        return Some(home);
     }
+    let drive = env_first(env, &["HOMEDRIVE"])?;
+    let path = env_first(env, &["HOMEPATH"])?;
+    Some(format!("{drive}{path}"))
+}
+
+fn expand(raw: &str, env: &BTreeMap<String, String>) -> PathBuf {
+    let Some(home) = home_dir(env) else {
+        return PathBuf::from(raw);
+    };
+    if raw == "~" {
+        return PathBuf::from(home);
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return Path::new(&home).join(rest);
+    }
+    PathBuf::from(raw)
 }
 
 fn positive<T: std::str::FromStr + PartialEq + Default>(
@@ -529,11 +544,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 "invalid graph name for workspace {ws_trimmed:?} in worker config: {target}"
             ));
         }
-        let key = if ws_trimmed.starts_with("~/") {
-            expand(ws_trimmed, env).to_string_lossy().into_owned()
-        } else {
-            ws_trimmed.to_owned()
-        };
+        let key =
+            if ws_trimmed == "~" || ws_trimmed.starts_with("~/") || ws_trimmed.starts_with("~\\") {
+                expand(ws_trimmed, env).to_string_lossy().into_owned()
+            } else {
+                ws_trimmed.to_owned()
+            };
         workspace_graphs.insert(key, target.to_owned());
     }
 
@@ -1338,5 +1354,51 @@ main = "personal_main"
         assert_eq!(paths, ["history.md"]);
         assert_eq!(session_key.as_deref(), Some("agent:main:whatsapp:dm:42"));
         assert_eq!(workspace.as_deref(), Some("openclaw:dm:main"));
+    }
+
+    #[test]
+    fn expands_tilde_with_userprofile_homedrive_and_backslash() {
+        let userprofile_env =
+            BTreeMap::from([("USERPROFILE".to_owned(), r"C:\Users\alice".to_owned())]);
+        assert_eq!(
+            expand("~", &userprofile_env),
+            PathBuf::from(r"C:\Users\alice")
+        );
+        assert_eq!(
+            expand(r"~\.superaligned\worker", &userprofile_env),
+            Path::new(r"C:\Users\alice").join(r".superaligned\worker")
+        );
+        assert_eq!(
+            expand("~/.superaligned/worker", &userprofile_env),
+            Path::new(r"C:\Users\alice").join(".superaligned/worker")
+        );
+        assert_eq!(
+            expand("~other/dir", &userprofile_env),
+            PathBuf::from("~other/dir")
+        );
+
+        let homedrive_env = BTreeMap::from([
+            ("HOME".to_owned(), "   ".to_owned()),
+            ("HOMEDRIVE".to_owned(), "C:".to_owned()),
+            ("HOMEPATH".to_owned(), r"\Users\bob".to_owned()),
+        ]);
+        assert_eq!(
+            expand(r"~\spool", &homedrive_env),
+            Path::new(r"C:\Users\bob").join("spool")
+        );
+
+        let (dir, args) =
+            write_cfg("state_dir = '~\\spool'\n\n[workspaces]\n'~\\sandbox' = \"sandbox\"\n");
+        let ParseOutcome::Run(cfg) =
+            parse_args(&args, &userprofile_env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.state_dir, Path::new(r"C:\Users\alice").join("spool"));
+        assert_eq!(
+            cfg.graph_for(Some(r"C:\Users\alice\sandbox\repo")),
+            "sandbox"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
