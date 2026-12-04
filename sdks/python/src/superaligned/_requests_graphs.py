@@ -20,6 +20,10 @@ class BindGraphOntologyRequest(GraphModel):
     ontology: str | GraphOntologyRef
 
 
+class GraphGcRequest(GraphModel):
+    dry_run: bool | None = None
+
+
 class ApplyBatchRequest(GraphModel):
     idempotency_key: str | None = None
     session_key: str | None = None

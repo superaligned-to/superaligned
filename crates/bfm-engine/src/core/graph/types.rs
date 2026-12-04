@@ -141,6 +141,26 @@ pub struct GraphStats {
     pub edge_types: BTreeMap<String, u64>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GraphGcReport {
+    pub orphan_turns_pruned: u64,
+    pub co_occurs_edges_removed: u64,
+    pub duplicate_nodes_merged: u64,
+    pub prefixed_nodes_normalized: u64,
+    pub edges_rewired: u64,
+    pub edges_deduplicated: u64,
+}
+
+impl GraphGcReport {
+    #[must_use]
+    pub fn has_changes(&self) -> bool {
+        self.orphan_turns_pruned > 0
+            || self.co_occurs_edges_removed > 0
+            || self.duplicate_nodes_merged > 0
+            || self.prefixed_nodes_normalized > 0
+    }
+}
+
 pub const ENTITY_PREFIX: &str = "entity:";
 
 #[must_use]

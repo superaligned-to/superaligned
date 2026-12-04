@@ -433,7 +433,10 @@ impl GraphServices {
             name,
             Arc::clone(&self.budget),
         )?);
-        svc.storage().materialize(svc.vocab()).await?;
+        let pinned = matches!(meta.ontology_ref, GraphOntology::Pinned(_));
+        svc.storage()
+            .materialize_with_schema(svc.vocab(), pinned)
+            .await?;
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

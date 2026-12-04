@@ -469,6 +469,13 @@ impl StorageLike for Counted {
     async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
         self.inner.graph_stats().await
     }
+    async fn graph_gc(
+        &self,
+        vocab: &crate::core::vocab::Vocabulary,
+        dry_run: bool,
+    ) -> Result<crate::core::graph::types::GraphGcReport, StoreError> {
+        self.inner.graph_gc(vocab, dry_run).await
+    }
     async fn node_kinds(&self, ids: &[String]) -> Result<BTreeMap<String, String>, StoreError> {
         self.inner.node_kinds(ids).await
     }
@@ -657,4 +664,287 @@ async fn a_single_node_apply_reads_only_the_nodes_it_names() {
         .to_string();
     assert!(err.contains("n-missing is not an open node"), "{err}");
     assert_eq!(st.full.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn entity_node_names_normalize_matching_prefixes_on_add_and_set() {
+    let dir = temp_dir("bfm-batch-norm-entity-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut add_props = Map::new();
+    add_props.insert("name".to_owned(), Value::String("project:bfm".to_owned()));
+    let mut mismatch_props = Map::new();
+    mismatch_props.insert("name".to_owned(), Value::String("person:bfm".to_owned()));
+
+    let added = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        kind: "project".to_owned(),
+                        properties: add_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        kind: "project".to_owned(),
+                        properties: mismatch_props,
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let (id_norm, id_mismatch) = match (&added.results[0], &added.results[1]) {
+        (BatchOpResult::NodeAdded { id: a, .. }, BatchOpResult::NodeAdded { id: b, .. }) => {
+            (a.clone(), b.clone())
+        }
+        other => panic!("unexpected results: {other:?}"),
+    };
+
+    let n1 = svc
+        .storage
+        .node_by_id(&id_norm, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("node missing"));
+    assert_eq!(
+        n1.properties.get("name").and_then(Value::as_str),
+        Some("bfm")
+    );
+
+    let n2 = svc
+        .storage
+        .node_by_id(&id_mismatch, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("node missing"));
+    assert_eq!(
+        n2.properties.get("name").and_then(Value::as_str),
+        Some("person:bfm")
+    );
+
+    let mut set_props = Map::new();
+    set_props.insert(
+        "name".to_owned(),
+        Value::String("  PROJECT: orbit ".to_owned()),
+    );
+    let updated = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::SetNode(BatchSetNodeOp {
+                    id: id_norm.clone(),
+                    kind: "project".to_owned(),
+                    properties: set_props,
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        updated.results[0],
+        BatchOpResult::NodeUpdated { changed: true, .. }
+    ));
+    let after = svc
+        .storage
+        .node_by_id(&id_norm, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("node missing"));
+    assert_eq!(
+        after.properties.get("name").and_then(Value::as_str),
+        Some("orbit")
+    );
+}
+
+#[tokio::test]
+async fn uncited_turn_batches_are_rejected_while_cited_turn_batches_succeed() {
+    let dir = temp_dir("bfm-batch-turns-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let make_turn = |ref_id: &str, session: &str, content: &str| {
+        let mut properties = Map::new();
+        properties.insert("session".to_owned(), Value::String(session.to_owned()));
+        properties.insert("content".to_owned(), Value::String(content.to_owned()));
+        BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(ref_id.to_owned()),
+            kind: "turn".to_owned(),
+            properties,
+            ..Default::default()
+        })
+    };
+
+    let uncited = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    make_turn("t0", "s1", "hello"),
+                    make_turn("t1", "s1", "world"),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected uncited turn batch rejection"));
+    assert_eq!(fault_code(&uncited), Some(ServiceCode::BadRequest));
+    assert!(
+        uncited
+            .message()
+            .contains("uncited turn nodes cannot be written without a source edge"),
+        "{uncited}"
+    );
+
+    let mut w = BatchWriteOp::new("Cited memory fact", "fact");
+    w.ref_id = Some("m1".to_owned());
+    let mixed_sessions = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    make_turn("t0", "s1", "cited session"),
+                    make_turn("t_other", "s2", "uncited session"),
+                    BatchOp::Write(w.clone()),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "source".to_owned(),
+                        from: "m1".to_owned(),
+                        to: "t0".to_owned(),
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected mixed session rejection"));
+    assert_eq!(fault_code(&mixed_sessions), Some(ServiceCode::BadRequest));
+
+    let cited = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    make_turn("t0", "s1", "context before"),
+                    make_turn("t1", "s1", "cited turn"),
+                    BatchOp::Write(w),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "source".to_owned(),
+                        from: "m1".to_owned(),
+                        to: "t1".to_owned(),
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("cited batch must succeed: {e}"));
+    assert_eq!(cited.results.len(), 4);
+}
+
+#[tokio::test]
+async fn strict_pinned_ontology_without_fallback_entity_rejects_untyped_entity_refs() {
+    use crate::core::ontology::{GraphOntology, OntologyDocument, OntologyRef};
+    use crate::service::ontology::compile_document;
+
+    let dir = temp_dir("bfm-batch-strict-entity-");
+    let raw = serde_json::json!({});
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+    let doc: OntologyDocument = serde_json::from_value(serde_json::json!({
+        "name": "strict",
+        "node_types": [
+            {"name": "fact", "kind": "category", "base_importance": 0.4, "fallback": true},
+            {"name": "project", "kind": "entity"}
+        ],
+        "edge_types": [
+            {"name": "about", "role": "mention", "weight": 0.7, "timeless": true}
+        ]
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let compiled = compile_document(&doc).unwrap_or_else(|e| panic!("{e}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    deps.ontology = Some((
+        Arc::new(compiled),
+        GraphOntology::Pinned(OntologyRef {
+            graph: "onto_strict".to_owned(),
+            revision: 1,
+        }),
+    ));
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut untyped = BatchWriteOp::new("Untyped entity claim", "fact");
+    untyped.entity_ref = Some("bfm".to_owned());
+    let err = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::Write(untyped)],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected untyped entityRef rejection"));
+    assert_eq!(fault_code(&err), Some(ServiceCode::BadRequest));
+    assert!(
+        err.message().contains("explicit entity type prefix"),
+        "{err}"
+    );
+
+    let mut untyped_rel = BatchWriteOp::new("Typed entity with untyped relation", "fact");
+    untyped_rel.entity_ref = Some("project:bfm".to_owned());
+    untyped_rel.relations = vec![("depends_on".to_owned(), "postgres".to_owned())];
+    let rel_err = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::Write(untyped_rel)],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected untyped relation target rejection"));
+    assert_eq!(fault_code(&rel_err), Some(ServiceCode::BadRequest));
+    assert!(
+        rel_err.message().contains("explicit entity type prefix"),
+        "{rel_err}"
+    );
+
+    let mut typed = BatchWriteOp::new("Typed entity claim", "fact");
+    typed.entity_ref = Some("project:bfm".to_owned());
+    typed.relations = vec![("depends_on".to_owned(), "project:core".to_owned())];
+    let ok = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::Write(typed)],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("typed write must succeed: {e}"));
+    assert_eq!(ok.results.len(), 1);
 }

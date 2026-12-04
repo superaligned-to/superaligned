@@ -419,16 +419,7 @@
   },
   "GraphStats": {
     "type": "object",
-    "required": [
-      "graph",
-      "revision",
-      "ontology",
-      "nodes",
-      "edges",
-      "untyped_nodes",
-      "node_types",
-      "edge_types"
-    ],
+    "required": ["graph", "revision", "ontology", "nodes", "edges", "untyped_nodes", "node_types", "edge_types"],
     "properties": {
       "graph": {
         "type": "string"
@@ -465,6 +456,67 @@
           "type": "integer",
           "minimum": 0
         }
+      }
+    },
+    "additionalProperties": false
+  },
+  "GraphGcRequest": {
+    "type": "object",
+    "properties": {
+      "dry_run": {
+        "type": "boolean",
+        "description": "When true, reports what would change without modifying the graph or bumping revision."
+      }
+    },
+    "additionalProperties": false
+  },
+  "GraphGcResponse": {
+    "type": "object",
+    "required": [
+      "graph",
+      "dry_run",
+      "revision",
+      "orphan_turns_pruned",
+      "co_occurs_edges_removed",
+      "duplicate_nodes_merged",
+      "prefixed_nodes_normalized",
+      "edges_rewired",
+      "edges_deduplicated"
+    ],
+    "properties": {
+      "graph": {
+        "type": "string"
+      },
+      "dry_run": {
+        "type": "boolean"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "orphan_turns_pruned": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "co_occurs_edges_removed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "duplicate_nodes_merged": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "prefixed_nodes_normalized": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "edges_rewired": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "edges_deduplicated": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "additionalProperties": false

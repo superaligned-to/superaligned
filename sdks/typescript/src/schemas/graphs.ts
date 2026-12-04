@@ -83,6 +83,24 @@ export const GraphStats = Schema.Struct({
 })
 export type GraphStats = typeof GraphStats.Type
 
+export const GraphGcRequest = Schema.Struct({
+  dry_run: Schema.optionalKey(Schema.Boolean),
+})
+export type GraphGcRequest = typeof GraphGcRequest.Type
+
+export const GraphGcResponse = Schema.Struct({
+  graph: Schema.String,
+  dry_run: Schema.Boolean,
+  revision: nonNegative,
+  orphan_turns_pruned: nonNegative,
+  co_occurs_edges_removed: nonNegative,
+  duplicate_nodes_merged: nonNegative,
+  prefixed_nodes_normalized: nonNegative,
+  edges_rewired: nonNegative,
+  edges_deduplicated: nonNegative,
+})
+export type GraphGcResponse = typeof GraphGcResponse.Type
+
 export const GraphNodeRecord = Schema.Struct({
   id: Schema.String,
   type: Schema.String,

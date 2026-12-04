@@ -291,4 +291,56 @@ describe('graphs API', () => {
     expect(m.calls[0]?.method).toBe('GET')
     expect(m.calls[0]?.url.pathname).toBe('/v1/graphs/team%2Fa/stats')
   })
+
+  it('runs graph gc with encoded graph name and optional dry_run', async () => {
+    let idx = 0
+    const replies = [
+      {
+        graph: 'team/a',
+        dry_run: true,
+        revision: 42,
+        orphan_turns_pruned: 12,
+        co_occurs_edges_removed: 85,
+        duplicate_nodes_merged: 3,
+        prefixed_nodes_normalized: 1,
+        edges_rewired: 7,
+        edges_deduplicated: 2,
+      },
+      {
+        graph: 'team/a',
+        dry_run: false,
+        revision: 43,
+        orphan_turns_pruned: 0,
+        co_occurs_edges_removed: 0,
+        duplicate_nodes_merged: 0,
+        prefixed_nodes_normalized: 0,
+        edges_rewired: 0,
+        edges_deduplicated: 0,
+      },
+    ]
+    const m = mockFetch(() => json(replies[idx++] ?? replies[0]))
+    const c = await clientOf(m.fetch)
+
+    const preview = await Effect.runPromise(c.graphs.gc('team/a', { dry_run: true }))
+    expect(preview.graph).toBe('team/a')
+    expect(preview.dry_run).toBe(true)
+    expect(preview.revision).toBe(42)
+    expect(preview.orphan_turns_pruned).toBe(12)
+    expect(preview.co_occurs_edges_removed).toBe(85)
+    expect(preview.duplicate_nodes_merged).toBe(3)
+    expect(preview.prefixed_nodes_normalized).toBe(1)
+    expect(preview.edges_rewired).toBe(7)
+    expect(preview.edges_deduplicated).toBe(2)
+
+    const applied = await Effect.runPromise(c.graphs.gc('team/a'))
+    expect(applied.dry_run).toBe(false)
+    expect(applied.revision).toBe(43)
+
+    expect(m.calls[0]?.method).toBe('POST')
+    expect(m.calls[0]?.url.pathname).toBe('/v1/graphs/team%2Fa/gc')
+    expect(m.calls[0]?.body).toEqual({ dry_run: true })
+    expect(m.calls[1]?.method).toBe('POST')
+    expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/team%2Fa/gc')
+    expect(m.calls[1]?.body).toEqual({})
+  })
 })

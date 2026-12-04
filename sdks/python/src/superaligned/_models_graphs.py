@@ -11,6 +11,7 @@ __all__ = [
     "EdgeList",
     "GraphDeleted",
     "GraphEdgeRecord",
+    "GraphGcResponse",
     "GraphInfo",
     "GraphList",
     "GraphNodeRecord",
@@ -65,6 +66,18 @@ class GraphStats(GraphModel):
     untyped_nodes: int = Field(ge=0)
     node_types: dict[str, int]
     edge_types: dict[str, int]
+
+
+class GraphGcResponse(GraphModel):
+    graph: str
+    dry_run: bool
+    revision: int = Field(ge=0)
+    orphan_turns_pruned: int = Field(ge=0)
+    co_occurs_edges_removed: int = Field(ge=0)
+    duplicate_nodes_merged: int = Field(ge=0)
+    prefixed_nodes_normalized: int = Field(ge=0)
+    edges_rewired: int = Field(ge=0)
+    edges_deduplicated: int = Field(ge=0)
 
 
 class GraphNodeRecord(GraphModel):

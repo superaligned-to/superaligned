@@ -4,7 +4,7 @@ use serde_json::json;
 use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
     BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology, Client, CreateGraph,
-    EdgeListQuery, GraphDirection, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView,
+    EdgeListQuery, GraphDirection, GraphGc, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView,
     LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall,
     Source, SupersessionCause,
 };
@@ -524,4 +524,68 @@ async fn graph_stats_gets_named_graph_and_decodes_counts() {
     let seen = mock.only();
     assert_eq!(seen.method, "GET");
     assert_eq!(seen.path, "/v1/graphs/team%2Fa/stats");
+}
+
+#[tokio::test]
+async fn graph_gc_posts_to_named_graph_and_decodes_counts() {
+    let mock = Mock::start(vec![
+        Reply::json(
+            200,
+            &json!({
+                "graph": "team/a",
+                "dry_run": true,
+                "revision": 42,
+                "orphan_turns_pruned": 12,
+                "co_occurs_edges_removed": 85,
+                "duplicate_nodes_merged": 3,
+                "prefixed_nodes_normalized": 1,
+                "edges_rewired": 7,
+                "edges_deduplicated": 2
+            }),
+        ),
+        Reply::json(
+            200,
+            &json!({
+                "graph": "team/a",
+                "dry_run": false,
+                "revision": 43,
+                "orphan_turns_pruned": 0,
+                "co_occurs_edges_removed": 0,
+                "duplicate_nodes_merged": 0,
+                "prefixed_nodes_normalized": 0,
+                "edges_rewired": 0,
+                "edges_deduplicated": 0
+            }),
+        ),
+    ])
+    .await;
+    let c = client(&mock);
+
+    let preview = c
+        .graphs()
+        .gc("team/a", &GraphGc::new().dry_run(true))
+        .await
+        .unwrap();
+    assert_eq!(preview.graph, "team/a");
+    assert!(preview.dry_run);
+    assert_eq!(preview.revision, 42);
+    assert_eq!(preview.orphan_turns_pruned, 12);
+    assert_eq!(preview.co_occurs_edges_removed, 85);
+    assert_eq!(preview.duplicate_nodes_merged, 3);
+    assert_eq!(preview.prefixed_nodes_normalized, 1);
+    assert_eq!(preview.edges_rewired, 7);
+    assert_eq!(preview.edges_deduplicated, 2);
+
+    let applied = c.graphs().gc("team/a", &GraphGc::new()).await.unwrap();
+    assert!(!applied.dry_run);
+    assert_eq!(applied.revision, 43);
+
+    let seen = mock.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path, "/v1/graphs/team%2Fa/gc");
+    assert_eq!(seen[0].json(), json!({"dry_run": true}));
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path, "/v1/graphs/team%2Fa/gc");
+    assert_eq!(seen[1].json(), json!({}));
 }

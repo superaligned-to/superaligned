@@ -556,6 +556,34 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
+        "POST /v1/graphs/{graph}/gc" => {
+            async {
+                let erase = c.permit::<Erase>()?;
+                let dry_run = match c.body {
+                    Value::Null => false,
+                    Value::Object(map) => match map.get("dry_run") {
+                        None | Some(Value::Null) => false,
+                        Some(Value::Bool(flag)) => *flag,
+                        Some(_) => return Err(Fail::range("dry_run must be a boolean")),
+                    },
+                    _ => return Err(Fail::range("request body must be a JSON object")),
+                };
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let (rev, report) = svc.gc(erase, dry_run).await.map_err(fault)?;
+                Ok(Out::Json(json!({
+                    "graph": graph_name,
+                    "dry_run": dry_run,
+                    "revision": rev,
+                    "orphan_turns_pruned": report.orphan_turns_pruned,
+                    "co_occurs_edges_removed": report.co_occurs_edges_removed,
+                    "duplicate_nodes_merged": report.duplicate_nodes_merged,
+                    "prefixed_nodes_normalized": report.prefixed_nodes_normalized,
+                    "edges_rewired": report.edges_rewired,
+                    "edges_deduplicated": report.edges_deduplicated,
+                })))
+            }
+            .await
+        }
         "GET /v1/graphs/{graph}/nodes" => {
             async {
                 let _read = c.permit::<Read>()?;

@@ -1,4 +1,5 @@
 use crate::core::access::{Erase, Permit};
+use crate::core::graph::types::GraphGcReport;
 use crate::store::port::StorageLike;
 use serde_json::Value;
 
@@ -34,5 +35,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.projections.evict_namespace(&namespace).await;
         self.reindex(&namespace);
         Ok(true)
+    }
+
+    pub async fn gc(
+        &self,
+        p: Permit<'_, Erase>,
+        dry_run: bool,
+    ) -> Result<(u64, GraphGcReport), Fault> {
+        self.check_graph(p)?;
+        let report = self.storage.graph_gc(&self.vocab, dry_run).await?;
+        if !dry_run && report.has_changes() {
+            self.invalidate_ontology_cache();
+            if let Ok(mut guard) = self.node_bm25.lock() {
+                *guard = None;
+            }
+            let namespace = self.graph().as_str();
+            self.projections.evict_namespace(namespace).await;
+            self.reindex(namespace);
+        }
+        let rev = self.storage.graph_revision().await?.unwrap_or(0);
+        Ok((u64::try_from(rev).unwrap_or(0), report))
     }
 }

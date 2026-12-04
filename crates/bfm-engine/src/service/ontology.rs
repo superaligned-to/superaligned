@@ -351,6 +351,7 @@ mod tests {
         let v = &default_ontology().vocab;
         assert_eq!(v.names().len(), 10);
         assert_eq!(v.fallback(), "fact");
+        assert_eq!(v.fallback_entity(), Some("topic"));
         assert_eq!(v.base_importance("decision"), 0.75);
         assert_eq!(v.entities().len(), 7);
         assert!(v.is_actor("person"));

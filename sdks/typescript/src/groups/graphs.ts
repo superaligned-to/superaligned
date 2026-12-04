@@ -10,6 +10,8 @@ import {
   EdgeList,
   GraphDeleted,
   GraphEdgeRecord,
+  GraphGcRequest,
+  GraphGcResponse,
   GraphInfo,
   GraphList,
   GraphNodeRecord,
@@ -164,6 +166,26 @@ export const graphs = (settings: Settings) => {
           response: GraphStats,
         },
         opts,
+      ),
+
+    gc: (
+      graph: string,
+      input: GraphGcRequest = {},
+      opts?: RequestOptions,
+    ): Effect.Effect<GraphGcResponse, BfmError> =>
+      validated(GraphGcRequest, input, 'gc request').pipe(
+        Effect.flatMap((body) =>
+          call(
+            settings,
+            {
+              op: OPERATIONS.graphsGc,
+              path: graphPathOf(OPERATIONS.graphsGc, graph),
+              body,
+              response: GraphGcResponse,
+            },
+            opts,
+          ),
+        ),
       ),
 
     apply: (

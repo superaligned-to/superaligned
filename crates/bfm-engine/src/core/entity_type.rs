@@ -40,6 +40,27 @@ pub fn bare_entity_name_in<'a>(vocab: &Vocabulary, name: &'a str) -> &'a str {
 }
 
 #[must_use]
+pub fn normalize_entity_name_for_type<'a>(
+    vocab: &Vocabulary,
+    kind: &str,
+    name: &'a str,
+) -> &'a str {
+    let name = name.trim();
+    let norm_kind = normalize_entity(kind);
+    if vocab.entity(&norm_kind).is_none() {
+        return name;
+    }
+    match name.split_once(':') {
+        Some((qualifier, rest))
+            if normalize_entity(qualifier) == norm_kind && !rest.trim().is_empty() =>
+        {
+            rest.trim()
+        }
+        _ => name,
+    }
+}
+
+#[must_use]
 pub fn majority_subtype(vocab: &Vocabulary, declared: &[String]) -> Option<String> {
     let mut best: Option<&str> = None;
     let mut best_count = 0usize;
@@ -251,6 +272,36 @@ mod tests {
         assert_eq!(
             majority_subtype(&x, &names(&["module", "module", "file"])),
             some_name("module")
+        );
+    }
+
+    #[test]
+    fn normalize_entity_name_for_type_strips_only_matching_entity_prefix() {
+        let d = defaults();
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "project", "project:bfm"),
+            "bfm"
+        );
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "project", "  PROJECT: bfm  "),
+            "bfm"
+        );
+        assert_eq!(normalize_entity_name_for_type(&d, "project", "bfm"), "bfm");
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "project", "person:bfm"),
+            "person:bfm"
+        );
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "project", "project:"),
+            "project:"
+        );
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "project", "project:   "),
+            "project:"
+        );
+        assert_eq!(
+            normalize_entity_name_for_type(&d, "unknown", "unknown:bfm"),
+            "unknown:bfm"
         );
     }
 }

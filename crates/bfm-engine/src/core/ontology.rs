@@ -412,6 +412,11 @@ impl OntologySchema {
     }
 
     #[must_use]
+    pub fn enforces_types(&self) -> bool {
+        !self.schemaless && !self.metamodel
+    }
+
+    #[must_use]
     pub fn node_types(&self) -> &BTreeMap<String, NodeTypeDef> {
         &self.node_types
     }
@@ -1179,6 +1184,7 @@ fn build_vocabulary(
     let mut categories = Vec::new();
     let mut fallback = String::new();
     let mut entities = Vec::new();
+    let mut fallback_entity: Option<String> = None;
 
     for nt in node_types.values() {
         match nt.kind.as_deref() {
@@ -1194,6 +1200,15 @@ fn build_vocabulary(
                 }
             }
             Some("entity") => {
+                if nt.fallback {
+                    if let Some(prev) = &fallback_entity {
+                        return Err(format!(
+                            "ontology declares multiple fallback entity types: {prev:?} and {:?}",
+                            nt.name
+                        ));
+                    }
+                    fallback_entity = Some(nt.name.clone());
+                }
                 entities.push(EntityDef {
                     prefix: nt.name.clone(),
                     actor: nt.actor.unwrap_or(false),
@@ -1237,7 +1252,11 @@ fn build_vocabulary(
         });
     }
 
-    Vocabulary::new(categories, &fallback, entities, edges)
+    let mut vocab = Vocabulary::new(categories, &fallback, entities, edges)?;
+    if let Some(fe) = fallback_entity {
+        vocab = vocab.with_fallback_entity(fe)?;
+    }
+    Ok(vocab)
 }
 
 #[must_use]
@@ -1265,226 +1284,5 @@ fn prop_bool(props: &Map<String, Value>, key: &str) -> Option<bool> {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn meta_node(id: &str, kind: &str, props: Value) -> Node {
-        let properties = props.as_object().cloned().unwrap_or_default();
-        Node {
-            id: id.to_owned(),
-            kind: kind.to_owned(),
-            properties,
-            ..Node::default()
-        }
-    }
-
-    fn meta_edge(id: &str, kind: &str, from: &str, to: &str) -> Edge {
-        Edge {
-            id: id.to_owned(),
-            kind: kind.to_owned(),
-            from: from.to_owned(),
-            to: to.to_owned(),
-            ..Edge::default()
-        }
-    }
-
-    #[test]
-    fn compiles_extends_properties_and_domain_range() {
-        let nodes = vec![
-            meta_node(
-                "n_person",
-                META_NODE_TYPE,
-                json!({"name": "person", "kind": "entity", "actor": true}),
-            ),
-            meta_node(
-                "n_emp",
-                META_NODE_TYPE,
-                json!({"name": "employee", "kind": "entity", "actor": true}),
-            ),
-            meta_node(
-                "n_comp",
-                META_NODE_TYPE,
-                json!({"name": "company", "kind": "entity"}),
-            ),
-            meta_node(
-                "e_works",
-                META_EDGE_TYPE,
-                json!({"name": "works_at", "weight": 0.7, "role": "label"}),
-            ),
-            meta_node(
-                "p_name",
-                META_PROPERTY_DEF,
-                json!({"name": "name", "value_type": "string", "required": true}),
-            ),
-            meta_node(
-                "p_age",
-                META_PROPERTY_DEF,
-                json!({"name": "age", "value_type": "integer"}),
-            ),
-            meta_node(
-                "p_since",
-                META_PROPERTY_DEF,
-                json!({"name": "since", "value_type": "timestamp"}),
-            ),
-        ];
-        let edges = vec![
-            meta_edge("e1", META_EXTENDS, "n_emp", "n_person"),
-            meta_edge("e2", META_HAS_PROPERTY, "n_person", "p_name"),
-            meta_edge("e3", META_HAS_PROPERTY, "n_emp", "p_age"),
-            meta_edge("e4", META_DOMAIN, "e_works", "n_person"),
-            meta_edge("e5", META_RANGE, "e_works", "n_comp"),
-            meta_edge("e6", META_HAS_PROPERTY, "e_works", "p_since"),
-        ];
-
-        let compiled = compile_ontology(&nodes, &edges, Some("onto"), Some(3))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(compiled.ontology_graph.as_deref(), Some("onto"));
-        assert_eq!(compiled.ontology_revision, Some(3));
-        assert!(compiled.schema.is_node_subtype("employee", "person"));
-        assert!(!compiled.schema.is_node_subtype("person", "employee"));
-        assert!(compiled.vocab.is_actor("person"));
-        assert!(compiled.vocab.is_actor("employee"));
-
-        let ok_emp = json!({"name": "Ada", "age": 36})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        assert!(compiled.schema.validate_node("employee", &ok_emp).is_ok());
-
-        let missing_name = json!({"age": 36}).as_object().cloned().unwrap_or_default();
-        assert!(
-            compiled
-                .schema
-                .validate_node("employee", &missing_name)
-                .is_err()
-        );
-
-        let bad_age = json!({"name": "Ada", "age": "thirty"})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        assert!(compiled.schema.validate_node("employee", &bad_age).is_err());
-
-        assert!(compiled.schema.validate_node("alien", &Map::new()).is_err());
-
-        let ok_edge = json!({"since": "2024-01-01T00:00:00Z"})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        assert!(
-            compiled
-                .schema
-                .validate_edge("works_at", "employee", "company", &ok_edge)
-                .is_ok()
-        );
-
-        assert!(
-            compiled
-                .schema
-                .validate_edge("works_at", "company", "employee", &ok_edge)
-                .is_err()
-        );
-
-        let bad_edge = json!({"since": "not-a-timestamp"})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        assert!(
-            compiled
-                .schema
-                .validate_edge("works_at", "employee", "company", &bad_edge)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn rejects_extends_cycles() {
-        let nodes = vec![
-            meta_node("a", META_NODE_TYPE, json!({"name": "a"})),
-            meta_node("b", META_NODE_TYPE, json!({"name": "b"})),
-            meta_node("c", META_NODE_TYPE, json!({"name": "c"})),
-        ];
-        let edges = vec![
-            meta_edge("e1", META_EXTENDS, "a", "b"),
-            meta_edge("e2", META_EXTENDS, "b", "c"),
-            meta_edge("e3", META_EXTENDS, "c", "a"),
-        ];
-        let Err(err) = compile_ontology(&nodes, &edges, None, None) else {
-            panic!("expected cycle error");
-        };
-        assert!(err.contains("cycle"), "{err}");
-    }
-
-    #[test]
-    fn enforces_type_property_and_depth_caps() {
-        let limits = OntologyLimits {
-            max_node_types: 2,
-            max_edge_types: 2,
-            max_properties: 2,
-            max_inheritance_depth: 1,
-        };
-
-        let nodes = vec![
-            meta_node("a", META_NODE_TYPE, json!({"name": "a"})),
-            meta_node("b", META_NODE_TYPE, json!({"name": "b"})),
-            meta_node("c", META_NODE_TYPE, json!({"name": "c"})),
-        ];
-        let edges = vec![
-            meta_edge("e1", META_EXTENDS, "a", "b"),
-            meta_edge("e2", META_EXTENDS, "b", "c"),
-        ];
-        let Err(err) = compile_ontology_with_limits(
-            &nodes,
-            &edges,
-            None,
-            None,
-            OntologyLimits {
-                max_node_types: 10,
-                ..limits
-            },
-        ) else {
-            panic!("expected depth cap error");
-        };
-        assert!(err.contains("inheritance depth"), "{err}");
-
-        let Err(err) = compile_ontology_with_limits(&nodes, &[], None, None, limits) else {
-            panic!("expected node type cap error");
-        };
-        assert!(err.contains("max node types"), "{err}");
-
-        let pnodes = vec![
-            meta_node(
-                "p1",
-                META_PROPERTY_DEF,
-                json!({"name": "p1", "value_type": "string"}),
-            ),
-            meta_node(
-                "p2",
-                META_PROPERTY_DEF,
-                json!({"name": "p2", "value_type": "string"}),
-            ),
-            meta_node(
-                "p3",
-                META_PROPERTY_DEF,
-                json!({"name": "p3", "value_type": "string"}),
-            ),
-        ];
-        let Err(err) = compile_ontology_with_limits(&pnodes, &[], None, None, limits) else {
-            panic!("expected property cap error");
-        };
-        assert!(err.contains("max properties"), "{err}");
-    }
-
-    #[test]
-    fn schemaless_accepts_arbitrary_valid_types() {
-        let s = OntologySchema::schemaless();
-        assert!(s.validate_node("anything", &Map::new()).is_ok());
-        assert!(
-            s.validate_edge("any_link", "foo", "bar", &Map::new())
-                .is_ok()
-        );
-        assert!(s.validate_node("Bad Name", &Map::new()).is_err());
-    }
-}
+#[path = "ontology_tests.rs"]
+mod tests;

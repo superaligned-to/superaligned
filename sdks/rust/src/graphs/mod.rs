@@ -14,10 +14,10 @@ pub use apply::{
 pub use links::{Link, LinkKind, Source};
 pub use types::{
     BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord,
-    GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit,
-    GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphStats, GraphView, LexicalSearch,
-    NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome,
-    QueryOrder,
+    GraphGc, GraphGcResponse, GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding,
+    GraphOntologyInit, GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphStats,
+    GraphView, LexicalSearch, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
+    OntologyImportOutcome, QueryOrder,
 };
 
 use crate::client::Client;
@@ -76,6 +76,12 @@ impl Graphs<'_> {
     pub async fn stats(&self, graph: &str) -> Result<GraphStats, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_STATS).param(graph))
+            .await
+    }
+
+    pub async fn gc(&self, graph: &str, req: &GraphGc) -> Result<GraphGcResponse, Error> {
+        self.client
+            .send(Call::new(ops::GRAPHS_GC).param(graph).json(req)?)
             .await
     }
 

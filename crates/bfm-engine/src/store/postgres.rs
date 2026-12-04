@@ -9,6 +9,7 @@ mod derive;
 mod derive_tests;
 mod edges;
 mod encoding;
+mod gc;
 mod graph;
 mod graphs;
 #[cfg(test)]
@@ -1036,6 +1037,14 @@ impl StorageLike for PostgresStorage {
 
     async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
         self.graph_stats().await
+    }
+
+    async fn graph_gc(
+        &self,
+        vocab: &crate::core::vocab::Vocabulary,
+        dry_run: bool,
+    ) -> Result<crate::core::graph::types::GraphGcReport, StoreError> {
+        self.graph_gc(vocab, dry_run).await
     }
 
     async fn node_kinds(

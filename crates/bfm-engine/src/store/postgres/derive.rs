@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::core::entity_alias::{AliasEntry, AliasTable, build_alias_table};
+use crate::core::entity_type::{bare_entity_name_in, normalize_entity_name_for_type};
 use crate::core::graph::build::{GraphFacts, assemble};
 use crate::core::graph::types::{
     Edge, GraphEdge, Node, NodeKind, entity_node_id, resolved_entity_ref,
@@ -16,6 +17,7 @@ use crate::store::port::StoreError;
 
 pub const DERIVED: &str = "derived";
 
+const DERIVE_VERSION: &str = "derive-v2";
 const MIGRATION: &str = "migration";
 const ASSEMBLY: &str = "assembly";
 
@@ -33,6 +35,7 @@ or exists (select 1 from entity_relations x where x.memory_id = n.id and x.targe
 
 pub(super) struct Ontology {
     vocab: Vocabulary,
+    pinned: bool,
     pub(super) mark: String,
 }
 
@@ -47,11 +50,29 @@ pub(super) enum Scope<'a> {
 
 #[derive(Default)]
 struct Reach {
-    names: BTreeSet<String>,
+    raw_names: BTreeSet<String>,
+    bare_names: BTreeSet<String>,
     threads: BTreeSet<(String, String)>,
 }
 
+impl Reach {
+    fn query_names(&self, vocab: &Vocabulary) -> Vec<String> {
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for name in &self.raw_names {
+            names.insert(name.clone());
+        }
+        for bare in &self.bare_names {
+            names.insert(bare.clone());
+            for entity in vocab.entities() {
+                names.insert(format!("{}:{bare}", entity.prefix));
+            }
+        }
+        names.into_iter().collect()
+    }
+}
+
 type EdgeKey = (String, String, String, Option<String>, Option<String>);
+type EntityKey = (String, String);
 
 fn key_of(edge: &Edge) -> EdgeKey {
     let text = |key: &str| {
@@ -128,10 +149,14 @@ fn derived_edge(edge: &GraphEdge, from: &str, to: &str, provenance: &Map<String,
 }
 
 impl Ontology {
-    pub(super) fn new(vocab: &Vocabulary) -> Self {
+    pub(super) fn new(vocab: &Vocabulary, pinned: bool) -> Self {
         Self {
-            mark: crate::core::content_hash::sha256_hex(&format!("{vocab:?}")),
+            mark: crate::core::content_hash::sha256_hex(&format!(
+                "{DERIVE_VERSION}:{pinned}:{:?}:{vocab:?}",
+                vocab.fallback_entity()
+            )),
             vocab: vocab.clone(),
+            pinned,
         }
     }
 }
@@ -156,6 +181,7 @@ impl Backend {
         scope: &Scope<'_>,
         reach: &Reach,
         aliases: &AliasTable,
+        vocab: &Vocabulary,
     ) -> Result<Vec<GraphFacts>, StoreError> {
         let resolve = |name: &str| aliases.resolve(name);
         let Scope::Around { id, after, .. } = scope else {
@@ -165,7 +191,7 @@ impl Backend {
         ids.extend(after.and_then(|f| f.superseded_by.clone()));
         let threads: Vec<&str> = reach.threads.iter().map(|(_, t)| t.as_str()).collect();
         let mut spellings: Vec<String> = Vec::new();
-        if !reach.names.is_empty() {
+        if !reach.bare_names.is_empty() || !reach.raw_names.is_empty() {
             let rows = self
                 .active_client()?
                 .query(SPELLINGS, &[])
@@ -175,9 +201,9 @@ impl Backend {
                 .iter()
                 .map(|row| row.get::<_, String>(0))
                 .filter(|spelling| {
-                    reach
-                        .names
-                        .contains(&resolved_entity_ref(spelling, Some(&resolve)))
+                    let resolved = resolved_entity_ref(spelling, Some(&resolve));
+                    let bare = bare_entity_name_in(vocab, &resolved);
+                    reach.bare_names.contains(bare) || reach.raw_names.contains(&resolved)
                 })
                 .collect();
         }
@@ -189,7 +215,8 @@ impl Backend {
         &self,
         scope: &Scope<'_>,
         reach: &Reach,
-    ) -> Result<HashMap<String, Node>, StoreError> {
+        vocab: &Vocabulary,
+    ) -> Result<HashMap<EntityKey, Vec<Node>>, StoreError> {
         let client = self.active_client()?;
         let base = format!(
             "select {NODE_COLUMNS} from nodes where revision_to is null and content is null and provenance ? '{DERIVED}'"
@@ -197,28 +224,88 @@ impl Backend {
         let rows = match scope {
             Scope::All => client.query(&base, &[]).await,
             Scope::Around { .. } => {
-                let names: Vec<&str> = reach.names.iter().map(String::as_str).collect();
+                let query_names = reach.query_names(vocab);
+                let names: Vec<&str> = query_names.iter().map(String::as_str).collect();
                 client
                     .query(
-                        &format!("{base} and properties->>'name' = any($1)"),
+                        &format!("{base} and lower(btrim(properties->>'name')) = any($1)"),
                         &[&names],
                     )
                     .await
             }
         }
         .map_err(store_error)?;
-        let mut out = HashMap::new();
+        let mut out: HashMap<EntityKey, Vec<Node>> = HashMap::new();
         for row in &rows {
             let node = node_of(row)?;
-            let name = node
+            let raw = node
                 .properties
                 .get("name")
                 .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            out.insert(name, node);
+                .unwrap_or_default();
+            let lower = raw.trim().to_lowercase();
+            let bare = bare_entity_name_in(vocab, &lower).to_owned();
+            out.entry((node.kind.clone(), bare)).or_default().push(node);
+        }
+        for ((_, bare), list) in &mut out {
+            list.sort_by(|a, b| {
+                let a_clean =
+                    a.properties.get("name").and_then(Value::as_str) == Some(bare.as_str());
+                let b_clean =
+                    b.properties.get("name").and_then(Value::as_str) == Some(bare.as_str());
+                b_clean.cmp(&a_clean).then_with(|| a.id.cmp(&b.id))
+            });
         }
         Ok(out)
+    }
+
+    async fn explicit_nodes(
+        &self,
+        scope: &Scope<'_>,
+        reach: &Reach,
+        vocab: &Vocabulary,
+    ) -> Result<HashMap<EntityKey, String>, StoreError> {
+        let client = self.active_client()?;
+        let base = format!(
+            "select {NODE_COLUMNS} from nodes where revision_to is null and content is null and not (provenance ? '{DERIVED}') and jsonb_typeof(properties->'name') = 'string'"
+        );
+        let rows = match scope {
+            Scope::All => client.query(&base, &[]).await,
+            Scope::Around { .. } => {
+                let query_names = reach.query_names(vocab);
+                let names: Vec<&str> = query_names.iter().map(String::as_str).collect();
+                client
+                    .query(
+                        &format!("{base} and lower(btrim(properties->>'name')) = any($1)"),
+                        &[&names],
+                    )
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        let mut best: HashMap<EntityKey, (bool, String)> = HashMap::new();
+        for row in &rows {
+            let node = node_of(row)?;
+            let Some(raw) = node.properties.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            let norm = normalize_entity_name_for_type(vocab, &node.kind, trimmed);
+            let bare = norm.to_lowercase();
+            if bare.is_empty() {
+                continue;
+            }
+            let has_prefix = norm.len() != trimmed.len();
+            let key = (node.kind.clone(), bare);
+            let candidate = (has_prefix, node.id);
+            match best.get(&key) {
+                Some(existing) if existing <= &candidate => {}
+                _ => {
+                    best.insert(key, candidate);
+                }
+            }
+        }
+        Ok(best.into_iter().map(|(k, (_, id))| (k, id)).collect())
     }
 
     async fn held_edges(
@@ -277,15 +364,17 @@ impl Backend {
         let mut reach = Reach::default();
         if let Scope::Around { before, after, .. } = &scope {
             for f in before.iter().chain(after.iter()) {
-                reach
-                    .names
-                    .extend(named(f, &resolve).into_iter().map(|(_, name)| name));
+                for (_, name) in named(f, &resolve) {
+                    let bare = bare_entity_name_in(vocab, &name).to_owned();
+                    reach.raw_names.insert(name);
+                    reach.bare_names.insert(bare);
+                }
                 if let Some(thread) = &f.thread {
                     reach.threads.insert((f.namespace.clone(), thread.clone()));
                 }
             }
         }
-        let mut corpus = self.corpus(&scope, &reach, &aliases).await?;
+        let mut corpus = self.corpus(&scope, &reach, &aliases, vocab).await?;
         corpus.sort_by(|a, b| (&a.namespace, &a.id).cmp(&(&b.namespace, &b.id)));
         let built = assemble(&corpus, Some(&resolve), vocab);
         let names: HashMap<String, String> =
@@ -314,9 +403,17 @@ impl Backend {
         let provenance: Map<String, Value> =
             std::iter::once((DERIVED.to_owned(), Value::from(origin))).collect();
 
-        let mut held = self.held_nodes(&scope, &reach).await?;
-        let entities: Vec<String> = held.values().map(|node| node.id.clone()).collect();
-        let entities: Vec<&str> = entities.iter().map(String::as_str).collect();
+        let mut held = self.held_nodes(&scope, &reach, vocab).await?;
+        let explicit = self.explicit_nodes(&scope, &reach, vocab).await?;
+        let mut entity_ids: Vec<String> = held
+            .values()
+            .flatten()
+            .map(|node| node.id.clone())
+            .chain(explicit.values().cloned())
+            .collect();
+        entity_ids.sort();
+        entity_ids.dedup();
+        let entities: Vec<&str> = entity_ids.iter().map(String::as_str).collect();
         let mut old: HashMap<EdgeKey, Edge> = HashMap::new();
         let mut gone: Vec<String> = Vec::new();
         for edge in self.held_edges(&scope, thread, &members, &entities).await? {
@@ -325,53 +422,149 @@ impl Backend {
             }
         }
 
-        let mut ids: HashMap<&str, String> = HashMap::new();
-        let (mut nodes, mut edges) = (0, 0);
+        let mut wanted: Vec<(&str, String, String)> = Vec::new();
+        let mut skipped: HashSet<&str> = HashSet::new();
         for node in built.nodes.values() {
             if node.kind != NodeKind::Entity {
                 continue;
             }
-            let Some(name) = names.get(&node.id) else {
+            let Some(raw_name) = names.get(&node.id) else {
                 continue;
             };
-            if matches!(scope, Scope::Around { .. }) && !reach.names.contains(name) {
+            let bare_name = bare_entity_name_in(vocab, raw_name).to_owned();
+            if matches!(scope, Scope::Around { .. })
+                && !reach.bare_names.contains(&bare_name)
+                && !reach.raw_names.contains(raw_name)
+            {
                 continue;
             }
-            let kind = node.subtype.clone().unwrap_or_default();
-            let id = match held.remove(name.as_str()) {
-                Some(mut row) => {
-                    if row.kind != kind {
-                        row.kind = kind;
-                        row.provenance = provenance.clone();
-                        self.replace_node(&row).await?;
-                        nodes += 1;
-                    }
-                    row.id
-                }
-                None => {
-                    let row = Node {
-                        id: uuid::Uuid::new_v4().to_string(),
-                        kind,
-                        properties: std::iter::once(("name".to_owned(), Value::from(name.clone())))
-                            .collect(),
-                        provenance: provenance.clone(),
-                        ..Node::default()
-                    };
-                    self.insert_node(&row).await?;
-                    nodes += 1;
-                    row.id
-                }
+            let kind = match node.subtype.clone() {
+                Some(subtype) => Some(subtype),
+                None if ontology.pinned => vocab.fallback_entity().map(str::to_owned),
+                None => Some(String::new()),
             };
-            ids.insert(node.id.as_str(), id);
+            let Some(kind) = kind else {
+                skipped.insert(node.id.as_str());
+                continue;
+            };
+            wanted.push((node.id.as_str(), kind, bare_name));
         }
 
-        let end = |id: &str| ids.get(id).cloned().unwrap_or_else(|| id.to_owned());
+        if matches!(scope, Scope::Around { .. }) {
+            let needs_full = wanted.iter().any(|(_, kind, bare_name)| {
+                let key = (kind.clone(), bare_name.clone());
+                (explicit.contains_key(&key) && held.contains_key(&key))
+                    || held.get(&key).is_some_and(|rows| rows.len() > 1)
+            });
+            if needs_full {
+                return Box::pin(self.derive_as(ontology, Scope::All, origin)).await;
+            }
+        }
+
+        let mut ids: HashMap<&str, String> = HashMap::new();
+        let mut canonical_ids: HashMap<EntityKey, String> = HashMap::new();
+        let mut unmatched: Vec<EntityKey> = Vec::new();
+        let mut extra_close: Vec<Node> = Vec::new();
+        let (mut nodes, mut edges) = (0, 0);
+
+        let mut unique_keys: BTreeSet<EntityKey> = BTreeSet::new();
+        for (_, kind, bare_name) in &wanted {
+            unique_keys.insert((kind.clone(), bare_name.clone()));
+        }
+
+        for key in unique_keys {
+            let (kind, bare_name) = key.clone();
+            if let Some(explicit_id) = explicit.get(&key) {
+                canonical_ids.insert(key, explicit_id.clone());
+            } else if let Some(mut rows) = held.remove(&key)
+                && !rows.is_empty()
+            {
+                let mut row = rows.remove(0);
+                extra_close.extend(rows);
+                let current_name = row.properties.get("name").and_then(Value::as_str);
+                if row.kind != kind || current_name != Some(bare_name.as_str()) {
+                    row.kind = kind;
+                    row.properties
+                        .insert("name".to_owned(), Value::from(bare_name));
+                    row.provenance = provenance.clone();
+                    self.replace_node(&row).await?;
+                    nodes += 1;
+                }
+                canonical_ids.insert(key, row.id);
+            } else {
+                unmatched.push(key);
+            }
+        }
+
+        for key in unmatched {
+            let (kind, bare_name) = key.clone();
+            let same_bare_key = held
+                .keys()
+                .filter(|(_, held_bare)| held_bare == &bare_name)
+                .min()
+                .cloned();
+            if let Some(old_key) = same_bare_key
+                && let Some(mut rows) = held.remove(&old_key)
+                && !rows.is_empty()
+            {
+                let mut row = rows.remove(0);
+                extra_close.extend(rows);
+                row.kind = kind;
+                row.properties
+                    .insert("name".to_owned(), Value::from(bare_name));
+                row.provenance = provenance.clone();
+                self.replace_node(&row).await?;
+                nodes += 1;
+                canonical_ids.insert(key, row.id);
+            } else {
+                let row = Node {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    kind,
+                    properties: std::iter::once(("name".to_owned(), Value::from(bare_name)))
+                        .collect(),
+                    provenance: provenance.clone(),
+                    ..Node::default()
+                };
+                self.insert_node(&row).await?;
+                nodes += 1;
+                canonical_ids.insert(key, row.id);
+            }
+        }
+
+        for (built_id, kind, bare_name) in wanted {
+            if let Some(id) = canonical_ids.get(&(kind, bare_name)) {
+                ids.insert(built_id, id.clone());
+            }
+        }
+
+        let resolve_end = |id: &str| -> Option<String> {
+            if skipped.contains(id) {
+                return None;
+            }
+            if built
+                .nodes
+                .get(id)
+                .is_some_and(|n| n.kind == NodeKind::Entity)
+            {
+                return ids.get(id).cloned();
+            }
+            Some(id.to_owned())
+        };
         let mut fresh: Vec<Edge> = Vec::new();
         for edge in &built.edges {
-            if (edge.label.is_none() && vocab.is_link(&edge.kind)) || !covers(edge) {
+            if (edge.label.is_none() && vocab.is_link(&edge.kind))
+                || (edge.label.is_none() && !thread.is_empty() && edge.kind == thread)
+                || !covers(edge)
+            {
                 continue;
             }
-            let mut want = derived_edge(edge, &end(&edge.from), &end(&edge.to), &provenance);
+            let (Some(from), Some(to)) = (resolve_end(&edge.from), resolve_end(&edge.to)) else {
+                continue;
+            };
+            if from == to {
+                continue;
+            }
+            let mut want = derived_edge(edge, &from, &to, &provenance);
             match old.remove(&key_of(&want)) {
                 Some(row) if same(&row, &want) => {}
                 Some(row) => {
@@ -387,10 +580,11 @@ impl Backend {
         for batch in fresh.chunks(EDGE_BATCH) {
             self.add_edges(batch).await?;
         }
-        for node in held.values() {
+        let leftover: Vec<Node> = held.into_values().flatten().chain(extra_close).collect();
+        for node in &leftover {
             self.close_entity(&node.id).await?;
         }
-        nodes += held.len();
+        nodes += leftover.len();
         edges += fresh.len() + gone.len();
         if nodes + edges > 0 {
             self.mark_versions();
@@ -399,8 +593,12 @@ impl Backend {
         Ok((nodes, edges))
     }
 
-    async fn materialize(&self, vocab: &Vocabulary) -> Result<bool, StoreError> {
-        let ontology = Arc::new(Ontology::new(vocab));
+    async fn materialize_with_schema(
+        &self,
+        vocab: &Vocabulary,
+        pinned: bool,
+    ) -> Result<bool, StoreError> {
+        let ontology = Arc::new(Ontology::new(vocab, pinned));
         *self
             .ontology
             .write()
@@ -443,6 +641,14 @@ impl Backend {
 
 impl PostgresStorage {
     pub async fn materialize(&self, vocab: &Vocabulary) -> Result<bool, StoreError> {
-        self.backend.materialize(vocab).await
+        self.backend.materialize_with_schema(vocab, false).await
+    }
+
+    pub async fn materialize_with_schema(
+        &self,
+        vocab: &Vocabulary,
+        pinned: bool,
+    ) -> Result<bool, StoreError> {
+        self.backend.materialize_with_schema(vocab, pinned).await
     }
 }

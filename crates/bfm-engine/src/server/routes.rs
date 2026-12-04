@@ -104,7 +104,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 20] = [
+pub const ROUTES: [Route; 21] = [
     open("GET /v1/health"),
     read("POST /v1/recalls"),
     admin("GET /v1/graphs"),
@@ -112,6 +112,7 @@ pub const ROUTES: [Route; 20] = [
     read("GET /v1/graphs/{graph}"),
     admin("DELETE /v1/graphs/{graph}"),
     read("GET /v1/graphs/{graph}/stats"),
+    erase("POST /v1/graphs/{graph}/gc"),
     read("GET /v1/graphs/{graph}/nodes"),
     read("GET /v1/graphs/{graph}/nodes/{id}"),
     erase("DELETE /v1/graphs/{graph}/nodes/{id}"),
@@ -232,6 +233,11 @@ mod tests {
 
         let (k, p) = hit("GET /v1/graphs/alpha/stats").unwrap_or_else(|| panic!("match"));
         assert_eq!(k, "GET /v1/graphs/{graph}/stats");
+        assert_eq!(p.graph(), Some("alpha"));
+        assert_eq!(p.id(), None);
+
+        let (k, p) = hit("POST /v1/graphs/alpha/gc").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "POST /v1/graphs/{graph}/gc");
         assert_eq!(p.graph(), Some("alpha"));
         assert_eq!(p.id(), None);
     }

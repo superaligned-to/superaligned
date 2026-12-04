@@ -557,6 +557,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     assert!(!names_alpha.contains(&"graph_ontology_bind"));
     assert!(!names_alpha.contains(&"graph_ontology_import"));
     assert!(!names_alpha.contains(&"graph_node_erase"));
+    assert!(!names_alpha.contains(&"graph_gc"));
     assert!(!names_alpha.contains(&"graph_list"));
 
     let list_beta = mcp_rpc(
@@ -712,6 +713,26 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     )
     .await;
     assert_eq!(err_erase["error"]["data"]["code"], "forbidden");
+
+    let err_gc = call_err(
+        port,
+        ALPHA_RW_TOK,
+        "graph_gc",
+        json!({"graph": "alpha", "dry_run": true}),
+    )
+    .await;
+    assert_eq!(err_gc["error"]["data"]["code"], "forbidden");
+
+    let ok_gc = call_ok(
+        port,
+        ADMIN_TOK,
+        "graph_gc",
+        json!({"graph": "alpha", "dry_run": true}),
+    )
+    .await;
+    assert_eq!(ok_gc["graph"], "alpha", "{ok_gc}");
+    assert_eq!(ok_gc["dry_run"], true, "{ok_gc}");
+    assert_eq!(ok_gc["orphan_turns_pruned"], 0, "{ok_gc}");
 
     let err_admin = call_err(port, ALPHA_RW_TOK, "graph_create", json!({"name": "gamma"})).await;
     assert_eq!(err_admin["error"]["data"]["code"], "forbidden");

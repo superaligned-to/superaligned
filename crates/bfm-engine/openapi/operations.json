@@ -143,6 +143,37 @@
     },
     "errors": [400, 401, 403, 404]
   },
+  "POST /v1/graphs/{graph}/gc": {
+    "operationId": "graphs.gc",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, and prefixed duplicate entity nodes",
+    "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, and merges or normalizes type-prefixed entity nodes. Set dry_run to preview counts without modifying the graph.",
+    "body": {
+      "ref": "GraphGcRequest",
+      "required": false,
+      "example": {
+        "dry_run": true
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphGcResponse",
+        "example": {
+          "graph": "default",
+          "dry_run": true,
+          "revision": 42,
+          "orphan_turns_pruned": 12,
+          "co_occurs_edges_removed": 85,
+          "duplicate_nodes_merged": 3,
+          "prefixed_nodes_normalized": 1,
+          "edges_rewired": 7,
+          "edges_deduplicated": 2
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404]
+  },
   "GET /v1/graphs/{graph}/nodes": {
     "operationId": "graphs.nodes.list",
     "tag": "graphs",

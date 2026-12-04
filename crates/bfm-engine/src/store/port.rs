@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
-use crate::core::graph::types::{Edge, GraphStats, Node};
+use crate::core::graph::types::{Edge, GraphGcReport, GraphStats, Node};
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
+use crate::core::vocab::Vocabulary;
 use serde_json::Value;
 
 #[derive(Debug)]
@@ -353,6 +354,17 @@ pub trait StorageLike: Send + Sync {
             }
             Ok(stats)
         }
+    }
+
+    fn graph_gc(
+        &self,
+        vocab: &Vocabulary,
+        dry_run: bool,
+    ) -> impl Future<Output = Result<GraphGcReport, StoreError>> + Send {
+        let _ = (vocab, dry_run);
+        std::future::ready(Err(StoreError::message(
+            "graph gc is not supported by this backend",
+        )))
     }
 
     fn node_kinds(

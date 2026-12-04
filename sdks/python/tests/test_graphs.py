@@ -394,3 +394,58 @@ def test_graphs_stats(kind):
     assert stats.untyped_nodes == 5
     assert stats.node_types == {"": 5, "decision": 20, "fact": 80}
     assert stats.edge_types == {"about": 200, "co_occurs": 140}
+
+
+def test_graphs_gc(kind):
+    preview, seen_preview = run(
+        kind,
+        json_reply(
+            {
+                "graph": "my graph/1",
+                "dry_run": True,
+                "revision": 42,
+                "orphan_turns_pruned": 12,
+                "co_occurs_edges_removed": 85,
+                "duplicate_nodes_merged": 3,
+                "prefixed_nodes_normalized": 1,
+                "edges_rewired": 7,
+                "edges_deduplicated": 2,
+            }
+        ),
+        lambda c: c.graphs.gc("my graph/1", dry_run=True),
+    )
+    assert seen_preview.last.method == "POST"
+    assert seen_preview.last.url.raw_path == b"/v1/graphs/my%20graph%2F1/gc"
+    assert body_of(seen_preview.last) == {"dry_run": True}
+    assert preview.graph == "my graph/1"
+    assert preview.dry_run is True
+    assert preview.revision == 42
+    assert preview.orphan_turns_pruned == 12
+    assert preview.co_occurs_edges_removed == 85
+    assert preview.duplicate_nodes_merged == 3
+    assert preview.prefixed_nodes_normalized == 1
+    assert preview.edges_rewired == 7
+    assert preview.edges_deduplicated == 2
+
+    applied, seen_applied = run(
+        kind,
+        json_reply(
+            {
+                "graph": "my graph/1",
+                "dry_run": False,
+                "revision": 43,
+                "orphan_turns_pruned": 0,
+                "co_occurs_edges_removed": 0,
+                "duplicate_nodes_merged": 0,
+                "prefixed_nodes_normalized": 0,
+                "edges_rewired": 0,
+                "edges_deduplicated": 0,
+            }
+        ),
+        lambda c: c.graphs.gc("my graph/1"),
+    )
+    assert seen_applied.last.method == "POST"
+    assert seen_applied.last.url.raw_path == b"/v1/graphs/my%20graph%2F1/gc"
+    assert body_of(seen_applied.last) == {}
+    assert applied.dry_run is False
+    assert applied.revision == 43

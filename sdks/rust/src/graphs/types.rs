@@ -165,6 +165,38 @@ pub struct GraphStats {
     pub edge_types: BTreeMap<String, u64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GraphGc {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dry_run: Option<bool>,
+}
+
+impl GraphGc {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = Some(dry_run);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct GraphGcResponse {
+    pub graph: String,
+    pub dry_run: bool,
+    pub revision: i64,
+    pub orphan_turns_pruned: u64,
+    pub co_occurs_edges_removed: u64,
+    pub duplicate_nodes_merged: u64,
+    pub prefixed_nodes_normalized: u64,
+    pub edges_rewired: u64,
+    pub edges_deduplicated: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphView {
     pub(crate) revision: Option<u64>,

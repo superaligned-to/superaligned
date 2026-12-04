@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_type::{classify_entity_subtype_in, majority_subtype};
 use crate::core::graph::build::{
-    ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, chain_thread, entity_node,
-    raw_link,
+    ACTOR_IMPORTANCE, ENTITY_IMPORTANCE, GraphFacts, MENTION_STEP, entity_node, raw_link,
 };
 use crate::core::graph::traverse::GraphView;
 use crate::core::graph::types::{
@@ -15,7 +14,6 @@ use crate::core::vocab::{EdgeRole, Vocabulary};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Owner {
     Fact(String),
-    Thread(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -29,7 +27,6 @@ pub struct LiveGraph {
     by_entity: HashMap<String, BTreeSet<String>>,
     by_relto: HashMap<String, BTreeSet<String>>,
     by_target: HashMap<String, BTreeSet<String>>,
-    by_thread: HashMap<String, BTreeSet<String>>,
     view: GraphView,
 }
 
@@ -68,8 +65,7 @@ impl LiveGraph {
         for f in facts {
             g.index(f.clone());
         }
-        let mut owners: Vec<Owner> = g.facts.keys().cloned().map(Owner::Fact).collect();
-        owners.extend(g.by_thread.keys().cloned().map(Owner::Thread));
+        let owners: Vec<Owner> = g.facts.keys().cloned().map(Owner::Fact).collect();
         let mut touched = HashSet::new();
         for owner in owners {
             let fresh = g.owner_edges(&owner);
@@ -105,9 +101,6 @@ impl LiveGraph {
         let mut entities: HashSet<String> = HashSet::new();
         for id in changed {
             if let Some(old) = self.unindex(id) {
-                if let Some(t) = self.thread_of(&old) {
-                    owners.insert(Owner::Thread(t));
-                }
                 if let Some((e, _)) = self.entity_of(&old) {
                     entities.insert(e);
                 }
@@ -116,9 +109,6 @@ impl LiveGraph {
             self.view.nodes.remove(id);
         }
         for f in fresh {
-            if let Some(t) = self.thread_of(&f) {
-                owners.insert(Owner::Thread(t));
-            }
             if let Some((e, _)) = self.entity_of(&f) {
                 entities.insert(e);
             }
@@ -152,11 +142,6 @@ impl LiveGraph {
         true
     }
 
-    fn thread_of(&self, f: &GraphFacts) -> Option<String> {
-        self.view.thread_kind.as_ref()?;
-        f.thread.clone()
-    }
-
     fn index(&mut self, f: GraphFacts) {
         if let Some((e, _)) = self.entity_of(&f) {
             self.by_entity.entry(e).or_default().insert(f.id.clone());
@@ -169,9 +154,6 @@ impl LiveGraph {
                 .entry(t.clone())
                 .or_default()
                 .insert(f.id.clone());
-        }
-        if let Some(t) = self.thread_of(&f) {
-            self.by_thread.entry(t).or_default().insert(f.id.clone());
         }
         self.facts.insert(f.id.clone(), f);
     }
@@ -186,9 +168,6 @@ impl LiveGraph {
         }
         for t in targets(&f) {
             drop_member(&mut self.by_target, t, id);
-        }
-        if let Some(t) = self.thread_of(&f) {
-            drop_member(&mut self.by_thread, &t, id);
         }
         Some(f)
     }
@@ -266,19 +245,6 @@ impl LiveGraph {
                 {
                     add(GraphEdge::new(s, id.clone(), SUPERSEDES).stamped(&self.vocab));
                 }
-            }
-            Owner::Thread(thread) => {
-                let Some(kind) = self.view.thread_kind.as_deref() else {
-                    return Vec::new();
-                };
-                let mut bucket: Vec<&GraphFacts> = self
-                    .by_thread
-                    .get(thread)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| self.facts.get(id))
-                    .collect();
-                chain_thread(&mut bucket, kind, &self.vocab, add);
             }
         }
         out.into_values().collect()

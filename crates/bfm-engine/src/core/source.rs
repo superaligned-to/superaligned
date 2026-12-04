@@ -1,4 +1,20 @@
+use crate::core::temporal::{is_indexable, parse_instant};
 use crate::core::types::{MemoryFile, MemoryWrite};
+
+fn thread_key_of(file: &MemoryFile) -> Option<&str> {
+    file.frontmatter
+        .get("threadId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            file.frontmatter
+                .get("sessionKey")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+}
 
 pub trait MemorySource {
     fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile>;
@@ -7,6 +23,53 @@ pub trait MemorySource {
 
     fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
         std::borrow::Cow::Owned(self.read_all_memories(namespace))
+    }
+
+    fn adjacent_thread_memories(&self, file: &MemoryFile) -> Vec<MemoryFile> {
+        let Some(id) = file.frontmatter.id().filter(|s| !s.is_empty()) else {
+            return Vec::new();
+        };
+        let Some(thread) = thread_key_of(file) else {
+            return Vec::new();
+        };
+        let namespace = file
+            .frontmatter
+            .get("namespace")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let all = self.memories(namespace);
+        let mut siblings: Vec<&MemoryFile> = all
+            .iter()
+            .filter(|m| {
+                thread_key_of(m) == Some(thread)
+                    && (is_indexable(&m.frontmatter) || m.frontmatter.id() == Some(id))
+            })
+            .collect();
+        siblings.sort_by(|a, b| {
+            let at = a
+                .frontmatter
+                .created()
+                .and_then(parse_instant)
+                .unwrap_or(0.0);
+            let bt = b
+                .frontmatter
+                .created()
+                .and_then(parse_instant)
+                .unwrap_or(0.0);
+            at.total_cmp(&bt)
+                .then_with(|| a.frontmatter.id().cmp(&b.frontmatter.id()))
+        });
+        let Some(pos) = siblings.iter().position(|m| m.frontmatter.id() == Some(id)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(prev) = pos.checked_sub(1).and_then(|i| siblings.get(i)) {
+            out.push((*prev).clone());
+        }
+        if let Some(next) = siblings.get(pos + 1) {
+            out.push((*next).clone());
+        }
+        out
     }
 
     fn read_all_writes(&self, namespace: &str) -> Vec<MemoryWrite> {
@@ -198,5 +261,38 @@ mod tests {
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].content, "one");
         assert_eq!(writes[0].frontmatter.id(), Some("a"));
+    }
+
+    #[test]
+    fn adjacent_thread_memories_orders_by_created_then_id_and_falls_back_to_session_key() {
+        let make = |id: &str, created: &str, key: &str, val: &str| {
+            let mut f = file(id, "team", id);
+            f.frontmatter.set("created", created);
+            f.frontmatter.set(key, val);
+            f
+        };
+        let mut source = MapSource::new();
+        let t0 = make("t0", "2026-03-01T10:00:00.000Z", "threadId", "th-1");
+        let t1 = make("t1", "2026-03-01T10:01:00.000Z", "threadId", "th-1");
+        let t2 = make("t2", "2026-03-01T10:02:00.000Z", "threadId", "th-1");
+        let t3 = make("t3", "2026-03-01T10:03:00.000Z", "threadId", "th-1");
+        let s0 = make("s0", "2026-03-01T10:00:00.000Z", "sessionKey", "sk-1");
+        let s1 = make("s1", "2026-03-01T10:01:00.000Z", "sessionKey", "sk-1");
+        for f in [&t3, &t0, &t2, &t1, &s1, &s0] {
+            source.push(f.clone());
+        }
+        let adj: Vec<String> = source
+            .adjacent_thread_memories(&t1)
+            .into_iter()
+            .filter_map(|m| m.frontmatter.id().map(str::to_owned))
+            .collect();
+        assert_eq!(adj, ["t0", "t2"]);
+
+        let sess_adj: Vec<String> = source
+            .adjacent_thread_memories(&s0)
+            .into_iter()
+            .filter_map(|m| m.frontmatter.id().map(str::to_owned))
+            .collect();
+        assert_eq!(sess_adj, ["s1"]);
     }
 }

@@ -351,6 +351,75 @@
         "x-coverage": "full"
       }
     },
+    "/v1/graphs/{graph}/gc": {
+      "post": {
+        "operationId": "graphs.gc",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, and prefixed duplicate entity nodes",
+        "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, and merges or normalizes type-prefixed entity nodes. Set dry_run to preview counts without modifying the graph.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphGcRequest"
+              },
+              "example": {
+                "dry_run": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphGcResponse"
+                },
+                "example": {
+                  "graph": "default",
+                  "dry_run": true,
+                  "revision": 42,
+                  "orphan_turns_pruned": 12,
+                  "co_occurs_edges_removed": 85,
+                  "duplicate_nodes_merged": 3,
+                  "prefixed_nodes_normalized": 1,
+                  "edges_rewired": 7,
+                  "edges_deduplicated": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
+    },
     "/v1/graphs/{graph}/nodes": {
       "get": {
         "operationId": "graphs.nodes.list",
@@ -1880,6 +1949,67 @@
               "type": "integer",
               "minimum": 0
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphGcRequest": {
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "When true, reports what would change without modifying the graph or bumping revision."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphGcResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "dry_run",
+          "revision",
+          "orphan_turns_pruned",
+          "co_occurs_edges_removed",
+          "duplicate_nodes_merged",
+          "prefixed_nodes_normalized",
+          "edges_rewired",
+          "edges_deduplicated"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "orphan_turns_pruned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "co_occurs_edges_removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicate_nodes_merged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "prefixed_nodes_normalized": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges_rewired": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges_deduplicated": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false

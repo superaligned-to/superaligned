@@ -146,6 +146,12 @@ fn request_examples_are_what_the_builders_produce() {
         serde_json::to_value(traverse).ok(),
         Some(request_example("graphs.traverse"))
     );
+
+    let gc = crate::GraphGc::new().dry_run(true);
+    assert_eq!(
+        serde_json::to_value(gc).ok(),
+        Some(request_example("graphs.gc"))
+    );
 }
 
 #[test]
@@ -173,4 +179,16 @@ fn response_examples_decode_into_the_result_types() {
     assert_eq!(stats.untyped_nodes, 5);
     assert_eq!(stats.node_types.get("fact"), Some(&80));
     assert_eq!(stats.edge_types.get("about"), Some(&200));
+
+    let gc: crate::GraphGcResponse =
+        serde_json::from_value(response_example("graphs.gc", "200")).unwrap();
+    assert_eq!(gc.graph, "default");
+    assert!(gc.dry_run);
+    assert_eq!(gc.revision, 42);
+    assert_eq!(gc.orphan_turns_pruned, 12);
+    assert_eq!(gc.co_occurs_edges_removed, 85);
+    assert_eq!(gc.duplicate_nodes_merged, 3);
+    assert_eq!(gc.prefixed_nodes_normalized, 1);
+    assert_eq!(gc.edges_rewired, 7);
+    assert_eq!(gc.edges_deduplicated, 2);
 }

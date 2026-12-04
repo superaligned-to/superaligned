@@ -87,6 +87,7 @@ node_types:
     actor: false
     dashed: true
     extract: true
+    fallback: true
   - name: resource
     description: A repository, document, file, URL, or artifact
     kind: entity

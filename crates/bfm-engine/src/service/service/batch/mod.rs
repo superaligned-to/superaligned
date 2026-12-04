@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
 use crate::core::content_hash::{compute_hash, sha256_hex};
+use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name_for_type};
 use crate::core::graph::types::{Edge, Node};
 use crate::core::importance::score_importance_in;
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, compile_ontology};
@@ -505,9 +506,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     });
                 }
                 BatchOp::AddNode(node_op) => {
+                    let properties = normalize_entity_properties(
+                        &self.ontology.vocab,
+                        &node_op.kind,
+                        &node_op.properties,
+                    );
                     self.ontology
                         .schema
-                        .validate_node(&node_op.kind, &node_op.properties)
+                        .validate_node(&node_op.kind, &properties)
                         .map_err(Fault::bad_request)?;
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
@@ -516,7 +522,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .add_node(Node {
                             id: String::new(),
                             kind: node_op.kind.clone(),
-                            properties: node_op.properties.clone(),
+                            properties,
                             content: None,
                             valid_at: node_op.valid_at.clone(),
                             invalid_at: node_op.invalid_at.clone(),
@@ -538,9 +544,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if has_memory_ops {
                         corpus.pin_id(&*self.storage, &resolved_id).await?;
                     }
+                    let properties = normalize_entity_properties(
+                        &self.ontology.vocab,
+                        &node_op.kind,
+                        &node_op.properties,
+                    );
                     self.ontology
                         .schema
-                        .validate_node(&node_op.kind, &node_op.properties)
+                        .validate_node(&node_op.kind, &properties)
                         .map_err(Fault::bad_request)?;
                     self.load_kinds(&mut live_nodes, &mut seen, &[&resolved_id])
                         .await?;
@@ -552,7 +563,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .set_node(&Node {
                             id: resolved_id.clone(),
                             kind: node_op.kind.clone(),
-                            properties: node_op.properties.clone(),
+                            properties,
                             content: None,
                             valid_at: node_op.valid_at.clone(),
                             invalid_at: node_op.invalid_at.clone(),
@@ -1090,12 +1101,102 @@ fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map
     }
 }
 
+fn normalize_entity_properties(
+    vocab: &crate::core::vocab::Vocabulary,
+    kind: &str,
+    properties: &Map<String, Value>,
+) -> Map<String, Value> {
+    if vocab.entity(kind).is_none() {
+        return properties.clone();
+    }
+    let mut out = properties.clone();
+    if let Some(raw) = out.get("name").and_then(Value::as_str) {
+        let normalized = normalize_entity_name_for_type(vocab, kind, raw);
+        if normalized != raw {
+            out.insert("name".to_owned(), Value::String(normalized.to_owned()));
+        }
+    }
+    out
+}
+
+fn validate_entity_ref_typed(
+    vocab: &crate::core::vocab::Vocabulary,
+    label: &str,
+    raw: &str,
+) -> Result<(), Fault> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if classify_entity_subtype_in(vocab, trimmed).is_none() && vocab.fallback_entity().is_none() {
+        return Err(Fault::bad_request(format!(
+            "{label} {trimmed:?} requires an explicit entity type prefix because this ontology declares no fallback entity type"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_batch(
     req: &ApplyRequest,
     policy: &WritePolicy,
     vocab: &crate::core::vocab::Vocabulary,
     schema: &OntologySchema,
 ) -> Result<(), Fault> {
+    let mut cited_turn_refs: BTreeSet<&str> = BTreeSet::new();
+    let mut has_added_turns = false;
+    for op in &req.operations {
+        match op {
+            BatchOp::AddEdge(e) if e.kind == "source" => {
+                cited_turn_refs.insert(e.to.as_str());
+            }
+            BatchOp::AddNode(n) if n.kind == "turn" => {
+                has_added_turns = true;
+            }
+            _ => {}
+        }
+    }
+    if has_added_turns {
+        let mut cited_sessions: BTreeSet<&str> = BTreeSet::new();
+        for op in &req.operations {
+            if let BatchOp::AddNode(n) = op
+                && n.kind == "turn"
+                && n.ref_id
+                    .as_deref()
+                    .is_some_and(|r| cited_turn_refs.contains(r))
+                && let Some(session) = n
+                    .properties
+                    .get("session")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                cited_sessions.insert(session);
+            }
+        }
+        for op in &req.operations {
+            if let BatchOp::AddNode(n) = op
+                && n.kind == "turn"
+            {
+                let directly_cited = n
+                    .ref_id
+                    .as_deref()
+                    .is_some_and(|r| cited_turn_refs.contains(r));
+                let same_cited_session = n
+                    .properties
+                    .get("session")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_some_and(|s| cited_sessions.contains(s));
+                if !directly_cited && !same_cited_session {
+                    return Err(Fault::bad_request(
+                        "uncited turn nodes cannot be written without a source edge",
+                    ));
+                }
+            }
+        }
+    }
+
     for op in &req.operations {
         match op {
             BatchOp::Write(w) => {
@@ -1119,6 +1220,14 @@ fn validate_batch(
                     return Err(Fault::bad_request(
                         "supersede-by-key requires entityRef and structuredAttributes",
                     ));
+                }
+                if schema.enforces_types() {
+                    if let Some(raw_ref) = &w.entity_ref {
+                        validate_entity_ref_typed(vocab, "entityRef", raw_ref)?;
+                    }
+                    for (_, target) in &w.relations {
+                        validate_entity_ref_typed(vocab, "relation target", target)?;
+                    }
                 }
                 if let Some(links) = &w.links {
                     let _ = parse_links(links, vocab)?;
@@ -1145,16 +1254,18 @@ fn validate_batch(
                 let _ = parse_attribute_patch(&a.patch)?;
             }
             BatchOp::AddNode(n) => {
+                let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
-                    .validate_node(&n.kind, &n.properties)
+                    .validate_node(&n.kind, &properties)
                     .map_err(Fault::bad_request)?;
             }
             BatchOp::SetNode(n) => {
                 if n.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
+                let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
-                    .validate_node(&n.kind, &n.properties)
+                    .validate_node(&n.kind, &properties)
                     .map_err(Fault::bad_request)?;
             }
             BatchOp::CloseNode(c) => {

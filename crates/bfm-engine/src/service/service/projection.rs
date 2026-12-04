@@ -582,6 +582,13 @@ mod tests {
         async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
             self.inner.graph_stats().await
         }
+        async fn graph_gc(
+            &self,
+            vocab: &Vocabulary,
+            dry_run: bool,
+        ) -> Result<crate::core::graph::types::GraphGcReport, StoreError> {
+            self.inner.graph_gc(vocab, dry_run).await
+        }
     }
 
     #[tokio::test]

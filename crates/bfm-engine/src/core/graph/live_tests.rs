@@ -80,7 +80,7 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
         } else {
             assert_eq!(view.thread_kind.as_deref(), Some("nearby"));
             assert!(pairs.contains(&("names", "entity:acme")));
-            assert!(pairs.contains(&("nearby", "b")));
+            assert!(!pairs.contains(&("nearby", "b")));
             assert!(
                 disputes
                     .clone()

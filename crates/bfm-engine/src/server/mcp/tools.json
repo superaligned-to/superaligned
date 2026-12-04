@@ -129,6 +129,26 @@
     }
   },
   {
+    "name": "graph_gc",
+    "scope": "erase",
+    "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, and merge or normalize type-prefixed entity nodes.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name"
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "preview counts without modifying the graph (default false)"
+        }
+      }
+    }
+  },
+  {
     "name": "graph_ontology_get",
     "scope": "read",
     "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
@@ -515,10 +535,16 @@
                   "op": { "const": "write" },
                   "content": { "type": "string", "description": "memory body text" },
                   "category": { "type": "string", "description": "memory category name from graph ontology" },
-                  "ref_id": { "type": "string", "description": "symbolic id reference usable by later ops in the same batch as $ref_id" },
+                  "ref_id": {
+                    "type": "string",
+                    "description": "symbolic id reference usable by later ops in the same batch as $ref_id"
+                  },
                   "subject": { "type": "string" },
                   "session_key": { "type": "string" },
-                  "entity_ref": { "type": "string", "description": "typed entity reference such as person:alice or repository:orbit" },
+                  "entity_ref": {
+                    "type": "string",
+                    "description": "typed entity reference such as person:alice or repository:orbit"
+                  },
                   "structured_attributes": {
                     "type": "object",
                     "additionalProperties": { "type": "string" }

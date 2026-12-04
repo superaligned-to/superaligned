@@ -217,6 +217,8 @@ fn with_neighbours(
             continue;
         }
         let mut group = vec![winner.clone()];
+        let mut candidates: Vec<MemoryFile> = Vec::new();
+        let mut seen_candidates: HashSet<String> = HashSet::new();
         for edge in graph.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
             if edge.kind != thread_kind || edge.label.is_some() || edge.confidence < ADJACENT_TURN {
                 continue;
@@ -226,21 +228,38 @@ fn with_neighbours(
             } else {
                 &edge.from
             };
-            if emitted.contains(other.as_str()) {
+            if seen_candidates.insert(other.clone())
+                && let Some(file) = by_id
+                    .get(other.as_str())
+                    .map(|r| r.file.clone())
+                    .or_else(|| source.get_memory_by_id(other))
+            {
+                candidates.push(file);
+            }
+        }
+        for sibling in source.adjacent_thread_memories(&winner.file) {
+            let sib_id = sibling.frontmatter.id().unwrap_or_default();
+            if !sib_id.is_empty() && seen_candidates.insert(sib_id.to_owned()) {
+                candidates.push(sibling);
+            }
+        }
+        for file in candidates {
+            let other = file.frontmatter.id().unwrap_or_default();
+            if other.is_empty() || emitted.contains(other) {
                 continue;
             }
-            if let Some(existing) = by_id.get(other.as_str()) {
-                emitted.insert(other.clone());
+            if let Some(existing) = by_id.get(other) {
+                emitted.insert(other.to_owned());
                 group.push((*existing).clone());
                 continue;
             }
             if spare == Some(0) {
                 continue;
             }
-            let Some(file) = source.get_memory_by_id(other).filter(|f| admit(f)) else {
+            if !admit(&file) {
                 continue;
-            };
-            emitted.insert(other.clone());
+            }
+            emitted.insert(other.to_owned());
             if let Some(s) = &mut spare {
                 *s -= 1;
             }

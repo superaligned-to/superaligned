@@ -13,6 +13,7 @@ from ._models_graphs import (
     EdgeList,
     GraphDeleted,
     GraphEdgeRecord,
+    GraphGcResponse,
     GraphInfo,
     GraphList,
     GraphNodeRecord,
@@ -31,6 +32,7 @@ from ._requests_graphs import (
     ApplyBatchRequest,
     BindGraphOntologyRequest,
     CreateGraphRequest,
+    GraphGcRequest,
     GraphTraverseRequest,
     LexicalSearchRequest,
     NodeQueryRequest,
@@ -131,6 +133,24 @@ class Graphs:
             "GET",
             _graph_path(graph, "/stats"),
             GraphStats.model_validate_json,
+            on_behalf_of=on_behalf_of,
+        )
+        return self._c.call(call, timeout=timeout)
+
+    def gc(
+        self,
+        graph: str,
+        *,
+        dry_run: bool | None = None,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> GraphGcResponse:
+        payload = body(GraphGcRequest, dry_run=dry_run)
+        call = build_call(
+            "POST",
+            _graph_path(graph, "/gc"),
+            GraphGcResponse.model_validate_json,
+            body=payload,
             on_behalf_of=on_behalf_of,
         )
         return self._c.call(call, timeout=timeout)

@@ -1212,3 +1212,116 @@ async fn nodes_and_edges_paginate_with_offset_has_more_and_as_of() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_default_graph_derives_typed_bare_entities_and_gc_cleans_legacy_noise() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, bad_turn, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "t0", "type": "turn", "properties": {"session": "s-raw", "content": "raw dump"}}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{bad_turn}");
+
+    let (st, applied, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "ref_id": "proj", "type": "project", "properties": {"name": "project:bfm"}},
+                {"op": "add_node", "ref_id": "t0", "type": "turn", "properties": {"session": "s1", "content": "context turn"}},
+                {"op": "add_node", "ref_id": "t1", "type": "turn", "properties": {"session": "s1", "content": "cited turn"}},
+                {"op": "write", "ref_id": "m1", "content": "bfm runs deterministically", "category": "fact", "entity_ref": "project:bfm", "session_key": "s1"},
+                {"op": "write", "ref_id": "m2", "content": "rust_async uses tokio", "category": "fact", "entity_ref": "rust_async", "session_key": "s1"},
+                {"op": "add_edge", "type": "source", "from": "m1", "to": "t1"},
+                {"op": "add_edge", "type": "co_occurs", "from": "m1", "to": "m2"}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{applied}");
+    let proj_id = applied["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("proj id missing: {applied}"))
+        .to_owned();
+
+    let (st, stats_before, _) = req(port, "GET", "/v1/graphs/default/stats", None, None).await;
+    assert_eq!(st, 200, "{stats_before}");
+    assert_eq!(stats_before["untyped_nodes"], 0, "{stats_before}");
+    assert_eq!(stats_before["node_types"]["project"], 1, "{stats_before}");
+    assert_eq!(stats_before["node_types"]["topic"], 1, "{stats_before}");
+    assert_eq!(stats_before["edge_types"]["co_occurs"], 1, "{stats_before}");
+
+    let (st, proj_node, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{proj_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{proj_node}");
+    assert_eq!(proj_node["properties"]["name"], "bfm", "{proj_node}");
+
+    let rev_before = stats_before["revision"].as_u64().unwrap_or(0);
+    let (st, dry, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({"dry_run": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{dry}");
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["revision"], rev_before);
+    assert_eq!(dry["orphan_turns_pruned"], 1);
+    assert_eq!(dry["co_occurs_edges_removed"], 1);
+
+    let (st, ran, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({"dry_run": false})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{ran}");
+    assert_eq!(ran["dry_run"], false);
+    assert_eq!(ran["orphan_turns_pruned"], 1);
+    assert_eq!(ran["co_occurs_edges_removed"], 1);
+    let rev_after = ran["revision"].as_u64().unwrap_or(0);
+    assert_eq!(rev_after, rev_before + 1);
+
+    let (st, stats_after, _) = req(port, "GET", "/v1/graphs/default/stats", None, None).await;
+    assert_eq!(st, 200, "{stats_after}");
+    assert_eq!(stats_after["untyped_nodes"], 0);
+    assert_eq!(stats_after["node_types"]["turn"], 1);
+    assert!(stats_after["edge_types"].get("co_occurs").is_none());
+
+    let (st, noop, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{noop}");
+    assert_eq!(noop["revision"], rev_after);
+    assert_eq!(noop["orphan_turns_pruned"], 0);
+    assert_eq!(noop["co_occurs_edges_removed"], 0);
+
+    live.stop().await;
+}

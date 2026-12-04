@@ -45,6 +45,7 @@ pub struct Vocabulary {
     categories: Vec<CategoryDef>,
     fallback: String,
     entities: Vec<EntityDef>,
+    fallback_entity: Option<String>,
     edges: Vec<EdgeDef>,
 }
 
@@ -139,8 +140,23 @@ impl Vocabulary {
             categories,
             fallback: fallback.to_owned(),
             entities,
+            fallback_entity: None,
             edges,
         })
+    }
+
+    pub fn with_fallback_entity(mut self, name: impl Into<String>) -> Result<Self, String> {
+        let name = name.into();
+        if self.entity(&name).is_none() {
+            return Err(format!("fallback entity {name} is not defined"));
+        }
+        self.fallback_entity = Some(name);
+        Ok(self)
+    }
+
+    #[must_use]
+    pub fn fallback_entity(&self) -> Option<&str> {
+        self.fallback_entity.as_deref()
     }
 
     #[must_use]
@@ -567,5 +583,20 @@ mod tests {
         assert!(!v.is_actor("project"));
         assert!(!v.is_actor("company"));
         assert!(!v.is_actor("team"));
+    }
+
+    #[test]
+    fn fallback_entity_requires_a_declared_entity_prefix() {
+        let base = defaults();
+        assert_eq!(base.fallback_entity(), None);
+
+        let ok = base
+            .clone()
+            .with_fallback_entity("project")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ok.fallback_entity(), Some("project"));
+
+        let err = base.with_fallback_entity("topic");
+        assert!(err.is_err_and(|e| e.contains("not defined")));
     }
 }

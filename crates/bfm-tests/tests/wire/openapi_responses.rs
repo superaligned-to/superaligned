@@ -254,7 +254,7 @@ async fn real_responses_match_their_documented_schemas() {
             Some(&json!({
                 "name": "onto_oapi",
                 "node_types": [
-                    {"name": "person", "properties": [{"name": "name", "value_type": "string", "required": true}]}
+                    {"name": "person", "kind": "entity", "properties": [{"name": "name", "value_type": "string", "required": true}]}
                 ],
                 "edge_types": [
                     {"name": "knows", "domain": ["person"], "range": ["person"]}
@@ -327,6 +327,17 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "POST /v1/graphs/{graph}/gc",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/gc",
+            Some(&json!({"dry_run": true})),
+        )
+        .await,
+        &d,
+    );
+    run(
         "GET /v1/graphs/{graph}/nodes/{id}",
         call(
             port,
@@ -362,7 +373,7 @@ async fn real_responses_match_their_documented_schemas() {
                 "op": "write",
                 "content": "Amber cache runs on sqlite.",
                 "category": "fact",
-                "entity_ref": "amber",
+                "entity_ref": "person:amber",
                 "session_key": "sess-oapi",
                 "sources": [{"id": "obs-oapi-1", "observedAt": "2026-06-01T00:00:00.000Z"}]
             }]

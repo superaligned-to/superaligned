@@ -275,10 +275,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
         }
     }
 
-    for edge in thread_edges(facts, vocab) {
-        add(edge);
-    }
-
     let edges: Vec<GraphEdge> = seen.into_values().collect();
     let mut mentions: BTreeMap<&str, usize> = BTreeMap::new();
     for edge in edges
@@ -595,6 +591,42 @@ mod tests {
     #[test]
     fn a_memory_with_no_thread_id_joins_no_chain() {
         assert!(chain(&[mem("a", &[]), mem("b", &[])]).is_empty());
+    }
+
+    #[test]
+    fn assemble_never_emits_synthetic_co_occurs_edges() {
+        let g = build_graph(
+            &[
+                mem(
+                    "t0",
+                    &[
+                        ("threadId", "s-1".into()),
+                        ("created", "2026-03-01T00:00:00.000Z".into()),
+                    ],
+                ),
+                mem(
+                    "t1",
+                    &[
+                        ("threadId", "s-1".into()),
+                        ("created", "2026-03-01T00:00:01.000Z".into()),
+                    ],
+                ),
+                mem(
+                    "t2",
+                    &[
+                        ("threadId", "s-1".into()),
+                        ("created", "2026-03-01T00:00:02.000Z".into()),
+                    ],
+                ),
+            ],
+            None,
+            &FIXTURE,
+        );
+        assert!(
+            g.edges.iter().all(|edge| edge.kind != "co_occurs"),
+            "assemble must not emit synthetic co_occurs edges: {:?}",
+            g.edges
+        );
     }
 
     #[test]

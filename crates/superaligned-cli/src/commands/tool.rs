@@ -5,6 +5,7 @@ use bfm_engine::server::mcp::tools::find_tool;
 use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 use serde_json::{Map, Value, json};
 
+use super::gc;
 use super::ontology::{self, SCHEMA_FLAG, parse_ontology_value};
 use super::stats;
 use crate::args::{has, last_of, parse_long};
@@ -133,7 +134,10 @@ fn required(tool: &Value) -> Vec<&str> {
 }
 
 fn slots(tool: &Value) -> Vec<&str> {
-    let include_graph = matches!(name_of(tool), "graph_get" | "graph_delete" | "graph_stats");
+    let include_graph = matches!(
+        name_of(tool),
+        "graph_get" | "graph_delete" | "graph_stats" | "graph_gc"
+    );
     required(tool)
         .into_iter()
         .filter(|k| include_graph || *k != "graph")
@@ -979,6 +983,9 @@ pub async fn run(
             }
             Some("stats") => {
                 return Some(stats::run(&argv[2..], explicit_config, sys).await);
+            }
+            Some("gc") => {
+                return Some(gc::run(&argv[2..], explicit_config, sys).await);
             }
             _ => {}
         }
