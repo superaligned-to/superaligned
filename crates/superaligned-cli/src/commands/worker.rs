@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::args::{has, last_of, parse_long};
+use crate::commands::doctor::harness::missing_aclp_hooks;
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerProviderChoice, listen_port_from_config,
     parse_worker_harness_provider, validate_llm_base_url, write_worker_config_preserving,
@@ -37,6 +38,12 @@ const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+
+mod diagnostics;
+pub use diagnostics::{
+    RoutedGraphState, RoutedGraphStatus, WorkerLogSummary, inspect_routed_graphs,
+    inspect_worker_log,
+};
 
 pub fn worker_usage() -> Vec<String> {
     crate::help::for_topic("worker")
@@ -82,7 +89,9 @@ pub struct WorkerConfigSummary {
     pub allow_dm_in_groups: bool,
     pub workspace_routes: usize,
     pub agent_routes: usize,
+    pub routed_graphs: Vec<String>,
     pub graph_instructions: usize,
+    pub max_concurrency: Option<usize>,
 }
 
 impl WorkerConfigSummary {
@@ -167,6 +176,20 @@ fn table_keys(doc: &Value, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+fn table_string_values(doc: &Value, key: &str) -> BTreeSet<String> {
+    doc.get(key)
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.values()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn env_trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
@@ -208,7 +231,9 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
             allow_dm_in_groups: false,
             workspace_routes: 0,
             agent_routes: 0,
+            routed_graphs: Vec::new(),
             graph_instructions: 0,
+            max_concurrency: None,
         });
     }
     let raw = std::fs::read_to_string(&path)
@@ -265,10 +290,22 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
         .get("allow_dm_in_groups")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let parse_positive_usize = |key: &str| {
+        doc.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0)
+    };
+    let max_concurrency =
+        parse_positive_usize("max_concurrency").or_else(|| parse_positive_usize("concurrency"));
 
     let mut ws_keys = table_keys(&doc, "workspace_graphs");
     ws_keys.extend(table_keys(&doc, "workspaces"));
     let agent_keys = table_keys(&doc, "agent_graphs");
+    let mut routed = table_string_values(&doc, "workspace_graphs");
+    routed.extend(table_string_values(&doc, "workspaces"));
+    routed.extend(table_string_values(&doc, "agent_graphs"));
+    let routed_graphs: Vec<String> = routed.into_iter().collect();
     let mut instr_keys = table_keys(&doc, "graph_instructions");
     instr_keys.extend(table_keys(&doc, "graphs"));
 
@@ -291,7 +328,9 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
         allow_dm_in_groups,
         workspace_routes: ws_keys.len(),
         agent_routes: agent_keys.len(),
+        routed_graphs,
         graph_instructions: instr_keys.len(),
+        max_concurrency,
     })
 }
 
@@ -454,6 +493,19 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
             cfg.state_dir.join("failed.jsonl").display()
         ));
     }
+    if let Some(statuses) =
+        inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs).await
+    {
+        out.extend(diagnostics::routed_graph_warnings(
+            &statuses,
+            &cfg.server_url,
+            true,
+        ));
+    }
+    let log_summary = inspect_worker_log(home, &cfg.state_dir.to_string_lossy());
+    if let Some(warn) = diagnostics::worker_log_warning(&log_summary, true) {
+        out.push(warn);
+    }
     out
 }
 
@@ -507,7 +559,12 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let endpoint = cfg.aclp_endpoint();
     let health = probe_worker_healthz(&endpoint, cfg.aclp_token.as_deref()).await;
     let spool = inspect_spool(&cfg.state_dir);
-    let log_path = worker_log_path(&sys.home);
+    let default_log_path = worker_log_path(&sys.home);
+    let log_summary = inspect_worker_log(&sys.home, &cfg.state_dir.to_string_lossy());
+    let log_path = log_summary.path.clone().unwrap_or(default_log_path);
+    let routed_graphs =
+        inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs).await;
+    let missing_hooks = missing_aclp_hooks(&sys.home, &sys.env);
 
     let effective_provider = health
         .as_ref()
@@ -544,6 +601,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "failed_sessions": spool.failed_sessions,
             "failed_turns": spool.failed_turns,
             "log_path": log_path,
+            "routed_graphs": routed_graphs.as_deref().unwrap_or(&[]),
+            "log_errors": log_summary.error_count,
+            "last_log_error": log_summary.last_error,
+            "missing_aclp_hooks": missing_hooks,
         });
         let rendered = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned());
         return CommandResult::ok(vec![rendered]);
@@ -592,6 +653,34 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         failed_line.push_str(" (run `superaligned worker retry`)");
     }
     out.push(failed_line);
+    if let Some(ref statuses) = routed_graphs {
+        for item in statuses {
+            if let RoutedGraphState::Active {
+                nodes,
+                edges,
+                revision,
+            } = item.state
+            {
+                out.push(format!(
+                    "routed graph '{}': {nodes} node(s), {edges} edge(s) (rev {revision})",
+                    item.graph
+                ));
+            }
+        }
+        out.extend(diagnostics::routed_graph_warnings(
+            statuses,
+            &cfg.server_url,
+            false,
+        ));
+    }
+    if let Some(warn) = diagnostics::worker_log_warning(&log_summary, false) {
+        out.push(warn);
+    }
+    for h in &missing_hooks {
+        out.push(format!(
+            "warning: mcp server ({h}) has no aclp hook installed (run: superaligned connect {h})"
+        ));
+    }
     CommandResult::ok(out)
 }
 

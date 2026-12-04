@@ -135,6 +135,8 @@ struct ListedHarness {
     found: bool,
     connected: bool,
     mcp: bool,
+    mcp_connected: bool,
+    hook_connected: bool,
     version: Option<String>,
 }
 
@@ -170,6 +172,8 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
                 found,
                 connected: mcp_connected || hook_connected,
                 mcp,
+                mcp_connected,
+                hook_connected,
                 version,
             }
         })
@@ -181,7 +185,9 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let lines = items
         .iter()
         .map(|item| {
-            let state = if item.connected {
+            let state = if item.mcp_connected && item.kind == "hook" && !item.hook_connected {
+                "mcp only (missing aclp hook)"
+            } else if item.connected {
                 "connected"
             } else if item.found {
                 "detected"
@@ -784,6 +790,253 @@ mod tests {
             .and_then(|a| a.iter().find(|v| v["id"] == "claude-code"))
             .unwrap_or_else(|| panic!("missing claude-code"));
         assert_eq!(claude2["connected"], true);
+        assert_eq!(claude2["mcpConnected"], true);
+        assert_eq!(claude2["hookConnected"], true);
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_antigravity_upgrades_mcp_only_is_idempotent_and_preserves_siblings() {
+        let sys = home("ag-connect");
+        let cfg_dir = Path::new(&sys.home).join(".gemini").join("config");
+        std::fs::create_dir_all(&cfg_dir).unwrap_or_else(|e| panic!("{e}"));
+        let mcp_path = cfg_dir.join("mcp_config.json");
+        let hooks_path = cfg_dir.join("hooks.json");
+
+        std::fs::write(
+            &mcp_path,
+            r#"{"mcpServers":{"github":{"url":"https://mcp.example.com/mcp"}}}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let sibling_hook = serde_json::json!({
+            "PostToolUse": [{
+                "matcher": "run_command",
+                "hooks": [{ "type": "command", "command": "./lint.sh", "timeout": 10 }]
+            }]
+        });
+        std::fs::write(
+            &hooks_path,
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&serde_json::json!({ "lint-checker": sibling_hook }))
+                    .unwrap_or_default()
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let mcp_only = run_install(
+            None,
+            &args(&[
+                "antigravity",
+                "--url",
+                "http://127.0.0.1:8787",
+                "--mcp-only",
+            ]),
+            &sys,
+        );
+        assert_eq!(mcp_only.exit_code, 0, "{:?}", mcp_only.err);
+        let list_human = run_install(None, &args(&["--list"]), &sys);
+        assert_eq!(list_human.exit_code, 0, "{:?}", list_human.err);
+        let ag_line = list_human
+            .out
+            .iter()
+            .find(|l| l.starts_with("antigravity "))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            ag_line.contains("mcp only (missing aclp hook)"),
+            "{ag_line}"
+        );
+
+        let list_json = run_install(None, &args(&["--list", "--json"]), &sys);
+        let items: serde_json::Value =
+            serde_json::from_str(&list_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        let ag_item = items
+            .as_array()
+            .and_then(|a| a.iter().find(|v| v["id"] == "antigravity"))
+            .unwrap_or_else(|| panic!("missing antigravity"));
+        assert_eq!(ag_item["mcpConnected"], true);
+        assert_eq!(ag_item["hookConnected"], false);
+
+        let first = run_install(
+            None,
+            &args(&["antigravity", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(first.exit_code, 0, "{:?}", first.err);
+        let mcp_after_first = std::fs::read_to_string(&mcp_path).unwrap_or_default();
+        let hooks_after_first = std::fs::read_to_string(&hooks_path).unwrap_or_default();
+        let mcp_doc: serde_json::Value =
+            serde_json::from_str(&mcp_after_first).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            mcp_doc["mcpServers"]["github"]["url"],
+            "https://mcp.example.com/mcp"
+        );
+        assert_eq!(
+            mcp_doc["mcpServers"]["superaligned"]["serverUrl"],
+            "http://127.0.0.1:8787/mcp"
+        );
+        let hooks_doc: serde_json::Value =
+            serde_json::from_str(&hooks_after_first).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(hooks_doc["lint-checker"], sibling_hook);
+        assert!(hooks_doc["aclp"]["PreInvocation"].is_array());
+        assert!(hooks_doc["aclp"]["PostToolUse"].is_array());
+        assert!(hooks_doc["aclp"]["Stop"].is_array());
+
+        let second = run_install(
+            None,
+            &args(&["antigravity", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(second.exit_code, 0, "{:?}", second.err);
+        assert_eq!(
+            std::fs::read_to_string(&mcp_path).unwrap_or_default(),
+            mcp_after_first
+        );
+        assert_eq!(
+            std::fs::read_to_string(&hooks_path).unwrap_or_default(),
+            hooks_after_first
+        );
+
+        let env = hook_env_from_sys(&sys);
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm server"));
+        assert_eq!(
+            srv.harnesses,
+            HarnessScope::Only(vec![HarnessId::Antigravity])
+        );
+
+        let list_after = run_install(None, &args(&["--list"]), &sys);
+        let ag_line_after = list_after
+            .out
+            .iter()
+            .find(|l| l.starts_with("antigravity "))
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            ag_line_after.ends_with("connected") && !ag_line_after.contains("missing aclp hook"),
+            "{ag_line_after}"
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn connect_antigravity_delivers_live_turns_with_workspace_paths() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpListener;
+
+        let mut sys = home("ag-live");
+        let config_dir = Path::new(&sys.home).join(".gemini").join("config");
+        std::fs::create_dir_all(&config_dir).unwrap_or_else(|e| panic!("{e}"));
+        sys.cwd = config_dir.to_string_lossy().into_owned();
+
+        let received = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let sink = Arc::clone(&received);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let sink = Arc::clone(&sink);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16_384];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(&buf[..n]);
+                    let body_in = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+                    let rpc: serde_json::Value =
+                        serde_json::from_str(body_in).unwrap_or(serde_json::Value::Null);
+                    if let Ok(mut list) = sink.lock() {
+                        list.push(rpc.clone());
+                    }
+                    let response = match rpc.get("id").cloned() {
+                        Some(req_id) => {
+                            let body = serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": {"context": [{"content": "Remember Orbit uses Postgres."}]},
+                            })
+                            .to_string();
+                            format!(
+                                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
+                        None => "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned(),
+                    };
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let aclp_url = format!("http://{addr}/aclp");
+        let conn = run_install(
+            None,
+            &args(&[
+                "antigravity",
+                "--url",
+                "http://127.0.0.1:8787",
+                "--aclp-url",
+                &aclp_url,
+            ]),
+            &sys,
+        );
+        assert_eq!(conn.exit_code, 0, "{:?}", conn.err);
+
+        let pre = crate::commands::hook::run_hook_with_stdin(
+            &args(&["antigravity", "PreInvocation"]),
+            r#"{"conversationId":"ag-e2e","workspacePaths":["/Users/dev/repos/orbit"],"lastUserInput":"How does Orbit store state?"}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(pre.exit_code, 0, "{:?}", pre.err);
+        assert!(
+            pre.out.join("\n").contains("Remember Orbit uses Postgres."),
+            "{:?}",
+            pre.out
+        );
+
+        let post = crate::commands::hook::run_hook_with_stdin(
+            &args(&["antigravity", "PostToolUse"]),
+            r#"{"conversationId":"ag-e2e","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"ls"}},"toolOutput":"ok"}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(post.exit_code, 0, "{:?}", post.err);
+
+        let stop = crate::commands::hook::run_hook_with_stdin(
+            &args(&["antigravity", "Stop"]),
+            r#"{"conversationId":"ag-e2e","terminationReason":"NO_TOOL_CALL","final_response":"Orbit stores state in Postgres."}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(stop.exit_code, 0, "{:?}", stop.err);
+
+        let calls = received.lock().map(|g| g.clone()).unwrap_or_default();
+        let methods: Vec<&str> = calls
+            .iter()
+            .filter_map(|v| v.get("method").and_then(serde_json::Value::as_str))
+            .collect();
+        assert!(methods.contains(&"input.submitted"), "{methods:?}");
+        assert!(methods.contains(&"tool.finished"), "{methods:?}");
+        assert!(methods.contains(&"model.finished"), "{methods:?}");
+        let input_call = calls
+            .iter()
+            .find(|v| v["method"] == "input.submitted")
+            .unwrap_or_else(|| panic!("missing input.submitted call"));
+        assert_eq!(
+            input_call["params"]["structuredContent"],
+            serde_json::json!({ "cwd": "/Users/dev/repos/orbit", "repo": "orbit" })
+        );
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

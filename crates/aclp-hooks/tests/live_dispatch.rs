@@ -5,15 +5,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use aclp::events::{
-    ContextCompactionRequestedParams, InputSubmittedParams, SessionEndedParams, ToolRequestedParams,
+    ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
+    ModelFinishedParams, RunFinishedParams, SessionEndedParams, ToolFinishedParams,
+    ToolRequestedParams,
 };
 use aclp::{CallContext, Callbacks, Server, ServerOptions};
 use aclp_hooks::adapters::command::LIVE_LOOP_GUIDANCE;
 use aclp_hooks::{
-    ContextItem, ContextReply, Credential, DispatchOptions, HarnessId, HarnessScope, HookEnv,
-    OnError, RunOptions, ServerAuth, ServerEntry, ToolDecision, ToolGuardReply, VERSION,
-    add_server, context_result_schema, load_health, run_hook, save_file_credential,
-    tool_guard_result_schema,
+    ChangeAction, ContextItem, ContextReply, Credential, DispatchOptions, HarnessId, HarnessScope,
+    HookEnv, OnError, PlanOptions, RunOptions, ServerAuth, ServerEntry, ToolDecision,
+    ToolGuardReply, VERSION, add_server, context_result_schema, install, load_health, plan,
+    run_hook, save_file_credential, tool_guard_result_schema,
 };
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -694,4 +696,280 @@ async fn live_context_cap_and_harness_event_filtering() {
 
     cap_srv.shutdown().await;
     codex_only.shutdown().await;
+}
+
+#[tokio::test]
+async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns() {
+    let temp = TempEnv::new("antigravity-e2e");
+    let config_dir = temp.env.home.join(".gemini").join("config");
+    let hooks_path = config_dir.join("hooks.json");
+    if let Err(err) = fs::create_dir_all(&config_dir) {
+        panic!("create config dir failed: {err}");
+    }
+    let sibling = json!({
+        "PostToolUse": [{
+            "matcher": "run_command",
+            "hooks": [{ "type": "command", "command": "./lint.sh", "timeout": 10 }]
+        }]
+    });
+    if let Err(err) = fs::write(
+        &hooks_path,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json!({ "lint-checker": sibling })).unwrap_or_default()
+        ),
+    ) {
+        panic!("seed hooks.json failed: {err}");
+    }
+
+    let p = plan(HarnessId::Antigravity, &temp.env, &PlanOptions::default());
+    let first = match install(&p) {
+        Ok(c) => c,
+        Err(err) => panic!("first install failed: {err}"),
+    };
+    assert!(first.iter().any(|c| c.action != ChangeAction::Unchanged));
+    let after_first = fs::read_to_string(&hooks_path).unwrap_or_default();
+
+    let second = match install(&p) {
+        Ok(c) => c,
+        Err(err) => panic!("second install failed: {err}"),
+    };
+    assert!(second.iter().all(|c| c.action == ChangeAction::Unchanged));
+    assert_eq!(
+        fs::read_to_string(&hooks_path).unwrap_or_default(),
+        after_first
+    );
+    let parsed_hooks: Value = serde_json::from_str(&after_first).unwrap_or(Value::Null);
+    assert_eq!(parsed_hooks["lint-checker"], sibling);
+    assert!(parsed_hooks["aclp"]["PreInvocation"].is_array());
+    assert!(parsed_hooks["aclp"]["PreToolUse"].is_array());
+    assert!(parsed_hooks["aclp"]["PostToolUse"].is_array());
+    assert!(parsed_hooks["aclp"]["Stop"].is_array());
+
+    let ctx_schema = match context_result_schema() {
+        Ok(s) => s,
+        Err(err) => panic!("context schema failed: {err}"),
+    };
+    let tool_schema = match tool_guard_result_schema() {
+        Ok(s) => s,
+        Err(err) => panic!("tool schema failed: {err}"),
+    };
+    let captured_inputs = Arc::new(Mutex::new(Vec::<(String, Option<Value>)>::new()));
+    let captured_tools = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured_models = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured_runs = Arc::new(Mutex::new(Vec::<String>::new()));
+
+    let in_sink = Arc::clone(&captured_inputs);
+    let tool_sink = Arc::clone(&captured_tools);
+    let model_sink = Arc::clone(&captured_models);
+    let run_sink = Arc::clone(&captured_runs);
+
+    let srv = RunningServer::start(
+        Callbacks::new()
+            .request(&ctx_schema, move |p: InputSubmittedParams| {
+                if let Ok(mut list) = in_sink.lock() {
+                    list.push((p.session_id, p.structured_content));
+                }
+                async {
+                    Ok::<_, Infallible>(ContextReply {
+                        context: vec![ContextItem {
+                            content: "Antigravity recalled fact.".to_owned(),
+                        }],
+                    })
+                }
+            })
+            .request(&tool_schema, |p: ToolRequestedParams| async move {
+                let cmd = p
+                    .call
+                    .arguments
+                    .get("CommandLine")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let reply = if cmd.contains("rm -rf") {
+                    ToolGuardReply {
+                        decision: Some(ToolDecision::Deny),
+                        reason: Some("blocked rm".to_owned()),
+                        context: Vec::new(),
+                    }
+                } else {
+                    ToolGuardReply {
+                        decision: Some(ToolDecision::Allow),
+                        reason: None,
+                        context: Vec::new(),
+                    }
+                };
+                Ok::<_, Infallible>(reply)
+            })
+            .notification(move |p: ToolFinishedParams| {
+                if let Ok(mut list) = tool_sink.lock() {
+                    list.push(p.call.name);
+                }
+                async { Ok::<_, Infallible>(()) }
+            })
+            .notification(move |p: ModelFinishedParams| {
+                if let ModelCompletion::Succeeded { output: Some(out) } = p.outcome
+                    && let Some(ContentBlock::Text { text }) = out.content.first()
+                    && let Ok(mut list) = model_sink.lock()
+                {
+                    list.push(text.clone());
+                }
+                async { Ok::<_, Infallible>(()) }
+            })
+            .notification(move |p: RunFinishedParams| {
+                if let Ok(mut list) = run_sink.lock() {
+                    list.push(p.session_id);
+                }
+                async { Ok::<_, Infallible>(()) }
+            }),
+        ServerOptions::new(),
+    )
+    .await;
+
+    if let Err(err) = add_server(
+        &temp.env,
+        ServerEntry {
+            name: "bfm".to_owned(),
+            endpoint: srv.endpoint.clone(),
+            harnesses: HarnessScope::Only(vec![HarnessId::Antigravity]),
+            events: vec![
+                "input.submitted".to_owned(),
+                "tool.requested".to_owned(),
+                "tool.finished".to_owned(),
+                "model.finished".to_owned(),
+                "run.finished".to_owned(),
+            ],
+            requests: vec!["input.submitted".to_owned(), "tool.requested".to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    ) {
+        panic!("add_server failed: {err}");
+    }
+
+    let hook_env = HookEnv::with_paths(&temp.env.home, &config_dir);
+
+    let pre_inv = run_hook(
+        "antigravity",
+        "PreInvocation",
+        r#"{"conversationId":"ag-live","workspacePaths":["/Users/alice/repos/superaligned"],"lastUserInput":"Check deploy"}"#,
+        RunOptions {
+            env: Some(hook_env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(pre_inv.exit_code, 0);
+    let pre_inv_json: Value =
+        serde_json::from_str(pre_inv.stdout.as_deref().unwrap_or_default()).unwrap_or(Value::Null);
+    let injected = pre_inv_json["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        injected.contains("Antigravity recalled fact."),
+        "{injected}"
+    );
+
+    let allow_tool = run_hook(
+        "antigravity",
+        "PreToolUse",
+        r#"{"conversationId":"ag-live","toolCall":{"id":"tc-1","name":"run_command","args":{"CommandLine":"cargo test"}}}"#,
+        RunOptions {
+            env: Some(hook_env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(allow_tool.exit_code, 0);
+    let allow_json: Value = serde_json::from_str(allow_tool.stdout.as_deref().unwrap_or_default())
+        .unwrap_or(Value::Null);
+    assert_eq!(allow_json, json!({ "decision": "allow" }));
+
+    let deny_tool = run_hook(
+        "antigravity",
+        "PreToolUse",
+        r#"{"conversationId":"ag-live","toolCall":{"id":"tc-2","name":"run_command","args":{"CommandLine":"rm -rf /tmp/x"}}}"#,
+        RunOptions {
+            env: Some(hook_env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(deny_tool.exit_code, 0);
+    let deny_json: Value = serde_json::from_str(deny_tool.stdout.as_deref().unwrap_or_default())
+        .unwrap_or(Value::Null);
+    assert_eq!(
+        deny_json,
+        json!({
+            "decision": "deny",
+            "reason": "ACLP blocked this tool: bfm: blocked rm"
+        })
+    );
+
+    let post_tool = run_hook(
+        "antigravity",
+        "PostToolUse",
+        r#"{"conversationId":"ag-live","toolCall":{"id":"tc-1","name":"run_command","args":{"CommandLine":"cargo test"}},"toolOutput":"ok"}"#,
+        RunOptions {
+            env: Some(hook_env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(post_tool.exit_code, 0);
+    assert_eq!(post_tool.stdout.as_deref(), Some("{}\n"));
+
+    let tx_path = temp.root.join("ag-transcript.jsonl");
+    if let Err(err) = fs::write(
+        &tx_path,
+        concat!(
+            "{\"step_index\":0,\"source\":\"USER\",\"type\":\"USER_INPUT\",\"content\":\"Check deploy\"}\n",
+            "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"response\":\"All tests pass.\"}\n"
+        ),
+    ) {
+        panic!("write transcript failed: {err}");
+    }
+    let stop_payload = json!({
+        "conversationId": "ag-live",
+        "terminationReason": "NO_TOOL_CALL",
+        "transcriptPath": tx_path.to_string_lossy()
+    })
+    .to_string();
+    let stop = run_hook(
+        "antigravity",
+        "Stop",
+        &stop_payload,
+        RunOptions {
+            env: Some(hook_env),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(stop.exit_code, 0);
+    assert_eq!(stop.stdout.as_deref(), Some("{}\n"));
+
+    srv.shutdown().await;
+
+    let inputs = captured_inputs
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        inputs,
+        vec![(
+            "ag-live".to_owned(),
+            Some(json!({
+                "cwd": "/Users/alice/repos/superaligned",
+                "repo": "superaligned"
+            }))
+        )]
+    );
+    let tools = captured_tools.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(tools, vec!["run_command".to_owned()]);
+    let models = captured_models
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    assert_eq!(models, vec!["All tests pass.".to_owned()]);
+    let runs = captured_runs.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(runs, vec!["ag-live".to_owned()]);
 }

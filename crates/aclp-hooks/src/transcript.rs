@@ -280,8 +280,37 @@ pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
 }
 
 #[must_use]
+pub fn antigravity_last_assistant_text(path: &Path) -> Option<String> {
+    let entries = read_jsonl_objects(path);
+    let mut last_text: Option<String> = None;
+
+    for entry in &entries {
+        let entry_type = entry.get("type").and_then(Value::as_str);
+        let source = entry.get("source").and_then(Value::as_str);
+
+        if entry_type == Some("USER_INPUT") || source == Some("USER") {
+            last_text = None;
+            continue;
+        }
+
+        if entry_type == Some("PLANNER_RESPONSE")
+            && let Some(text) = transcript_content_text(entry.get("response"))
+                .or_else(|| transcript_content_text(entry.get("content")))
+                .or_else(|| trimmed_str(entry.get("text")))
+                .or_else(|| transcript_content_text(entry.get("message")))
+        {
+            last_text = Some(text);
+        }
+    }
+
+    last_text
+}
+
+#[must_use]
 pub fn transcript_last_assistant_text(path: &Path) -> Option<String> {
-    claude_last_assistant_text(path).or_else(|| codex_last_assistant_text(path))
+    claude_last_assistant_text(path)
+        .or_else(|| codex_last_assistant_text(path))
+        .or_else(|| antigravity_last_assistant_text(path))
 }
 
 #[must_use]

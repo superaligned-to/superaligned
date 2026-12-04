@@ -714,3 +714,112 @@ fn pi_extension_source_and_antigravity_stop_variants_match_spec() {
         AclpEvent::RunFinished(p) if matches!(p.outcome, RunCompletion::Failed { .. })
     ));
 }
+
+#[test]
+fn antigravity_pre_tool_use_render_workspace_paths_and_transcript_match_spec() {
+    let ag = adapter_for(HarnessId::Antigravity);
+
+    let allowed = ag.render("PreToolUse", &Outcome::default(), None);
+    assert_eq!(allowed.exit_code, 0);
+    assert!(allowed.stderr.is_none());
+    let allowed_json: Value = parse_json(&allowed.stdout.unwrap_or_default());
+    assert_eq!(allowed_json, json!({ "decision": "allow" }));
+
+    let blocked = ag.render(
+        "PreToolUse",
+        &Outcome {
+            context: Vec::new(),
+            blocked: Some("guard: rm forbidden".to_owned()),
+        },
+        None,
+    );
+    assert_eq!(blocked.exit_code, 0);
+    assert!(blocked.stderr.is_none());
+    let blocked_json: Value = parse_json(&blocked.stdout.unwrap_or_default());
+    assert_eq!(
+        blocked_json,
+        json!({
+            "decision": "deny",
+            "reason": "ACLP blocked this tool: guard: rm forbidden"
+        })
+    );
+
+    let hook_dir_env = HookEnv::with_paths("/Users/alice", "/Users/alice/.gemini/config");
+    let ws_msgs = ag.map_event(
+        "PreInvocation",
+        &json!({
+            "conversationId": "ag-ws",
+            "workspacePaths": ["", "  ", "/Users/alice/repos/orbit"],
+            "lastUserInput": "Check status"
+        }),
+        Some(&hook_dir_env),
+    );
+    assert_eq!(ws_msgs.len(), 1);
+    let ws_val = match ws_msgs[0].event.to_value() {
+        Ok(v) => v,
+        Err(err) => panic!("serialize failed: {err}"),
+    };
+    assert_eq!(
+        ws_val["structuredContent"],
+        json!({ "cwd": "/Users/alice/repos/orbit", "repo": "orbit" })
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "aclp-ag-tx-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let tx_path = tmp_dir.join("transcript.jsonl");
+    let tx_content = concat!(
+        "{\"step_index\":0,\"source\":\"USER\",\"type\":\"USER_INPUT\",\"content\":\"Old prompt\"}\n",
+        "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"response\":\"Old reply.\"}\n",
+        "{\"step_index\":2,\"source\":\"USER\",\"type\":\"USER_INPUT\",\"content\":\"New prompt\"}\n",
+        "{\"step_index\":3,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"thinking\":\"Checking files\",\"tool_calls\":[{\"name\":\"read_file\"}]}\n",
+        "{\"step_index\":4,\"source\":\"MODEL\",\"type\":\"GENERIC\",\"content\":\"raw tool output should be ignored\"}\n",
+        "{\"step_index\":5,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"response\":\"Deployed via systemd.\"}\n"
+    );
+    if let Err(err) = fs::write(&tx_path, tx_content) {
+        panic!("write transcript failed: {err}");
+    }
+    let stop_msgs = ag.map_event(
+        "Stop",
+        &json!({
+            "conversationId": "ag-tx",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": tx_path.to_string_lossy()
+        }),
+        Some(&hook_dir_env),
+    );
+    let methods: Vec<&str> = stop_msgs.iter().map(|m| m.method()).collect();
+    assert_eq!(methods, vec!["run.finished", "model.finished"]);
+    let model_val = match stop_msgs[1].event.to_value() {
+        Ok(v) => v,
+        Err(err) => panic!("serialize failed: {err}"),
+    };
+    assert_eq!(
+        model_val["outcome"]["output"]["content"][0]["text"],
+        json!("Deployed via systemd.")
+    );
+
+    let unknown_tx = tmp_dir.join("unknown.jsonl");
+    if let Err(err) = fs::write(&unknown_tx, "{\"foo\":\"bar\"}\nnot-json\n") {
+        panic!("write unknown transcript failed: {err}");
+    }
+    let stop_unknown = ag.map_event(
+        "Stop",
+        &json!({
+            "conversationId": "ag-tx-unknown",
+            "terminationReason": "NO_TOOL_CALL",
+            "transcriptPath": unknown_tx.to_string_lossy()
+        }),
+        Some(&hook_dir_env),
+    );
+    let unknown_methods: Vec<&str> = stop_unknown.iter().map(|m| m.method()).collect();
+    assert_eq!(unknown_methods, vec!["run.finished"]);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

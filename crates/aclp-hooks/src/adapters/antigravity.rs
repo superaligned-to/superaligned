@@ -65,7 +65,8 @@ fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         reason: non_empty_str(obj.get("terminationReason")),
         agent_id: None,
         agent_type: None,
-        transcript: None,
+        transcript: non_empty_str(obj.get("transcriptPath"))
+            .or_else(|| non_empty_str(obj.get("transcript_path"))),
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
         structured_content: extract_workspace_structured(payload, env),
@@ -212,13 +213,14 @@ impl Adapter for AntigravityAdapter {
             }
             return HookOutput::stdout("{}\n");
         }
-        if event == "PreToolUse"
-            && let Some(reason) = &outcome.blocked
-        {
-            let body = json!({
-                "injectSteps": [{ "errorMessage": { "userMessage": format!("ACLP blocked this tool: {reason}") } }],
-                "terminationBehavior": "terminate",
-            });
+        if event == "PreToolUse" {
+            let body = match &outcome.blocked {
+                Some(reason) => json!({
+                    "decision": "deny",
+                    "reason": format!("ACLP blocked this tool: {reason}"),
+                }),
+                None => json!({ "decision": "allow" }),
+            };
             return HookOutput::stdout(format!("{body}\n"));
         }
         if ANTIGRAVITY_EVENTS.contains(&event) {

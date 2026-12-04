@@ -195,3 +195,74 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
         "{hermes_text}"
     );
 }
+
+#[test]
+fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
+    let env = Env::new();
+    let mut files = installed("antigravity", &env);
+    files.extend(installed("zed", &env));
+    files.extend(installed("plasma", &env));
+
+    let mcp_only = run_harness_doctor_with(&probe(files.clone(), env.clone()));
+    assert_eq!(mcp_only.exit_code, 0, "{:?}", mcp_only.err);
+    let mcp_text = mcp_only.out.join("\n");
+    assert!(
+        mcp_text.contains(
+            "warning: mcp server (antigravity) has no aclp hook installed (run: superaligned connect antigravity)"
+        ),
+        "{mcp_text}"
+    );
+    assert!(
+        !mcp_text.contains("warning: mcp server (zed)"),
+        "MCP-only harness zed must not warn: {mcp_text}"
+    );
+    assert!(
+        !mcp_text.contains("warning: mcp server (plasma)"),
+        "MCP-only harness plasma must not warn: {mcp_text}"
+    );
+
+    files.insert(
+        "/home/op/.gemini/config/hooks.json".to_owned(),
+        r#"{"aclp":{"PreInvocation":[{"type":"command","command":"superaligned hook antigravity PreInvocation","timeout":15}]}}"#
+            .to_owned(),
+    );
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let uncovered = run_harness_doctor_with(&probe(files.clone(), env.clone()));
+    assert_eq!(uncovered.exit_code, 0, "{:?}", uncovered.err);
+    let uncovered_text = uncovered.out.join("\n");
+    assert!(
+        !uncovered_text.contains("warning: mcp server (antigravity) has no aclp hook installed"),
+        "{uncovered_text}"
+    );
+    assert!(
+        uncovered_text.contains("warning: aclp hook (antigravity) is not covered by any server in"),
+        "{uncovered_text}"
+    );
+
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code","antigravity"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let covered = run_harness_doctor_with(&probe(files.clone(), env.clone()));
+    assert_eq!(covered.exit_code, 0, "{:?}", covered.err);
+    let covered_text = covered.out.join("\n");
+    assert!(!covered_text.contains("warning:"), "{covered_text}");
+
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":"all","events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let wildcard = run_harness_doctor_with(&probe(files, env));
+    assert_eq!(wildcard.exit_code, 0, "{:?}", wildcard.err);
+    assert!(
+        !wildcard.out.join("\n").contains("warning:"),
+        "{:?}",
+        wildcard.out
+    );
+}

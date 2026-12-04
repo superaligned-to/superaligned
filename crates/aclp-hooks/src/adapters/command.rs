@@ -334,6 +334,11 @@ pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> O
                     .and_then(Value::as_array)
                     .and_then(|arr| arr.iter().find_map(|v| trimmed_str(Some(v))))
             })
+            .or_else(|| {
+                o.get("workspacePaths")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.iter().find_map(|v| trimmed_str(Some(v))))
+            })
             .or_else(|| trimmed_str(o.get("project_dir")))
             .or_else(|| trimmed_str(o.get("projectDir")))
             .or_else(|| trimmed_str(o.get("directory")))

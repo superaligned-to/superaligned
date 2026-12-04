@@ -413,3 +413,241 @@ fn superaligned_env_vars_override_worker_toml_and_legacy_fallbacks() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hooks() {
+    let sys = temp_sys("diagnostics");
+    let server = test_http::serve(|req| {
+        if !req
+            .to_ascii_lowercase()
+            .contains("authorization: bearer srv-tok-42")
+        {
+            return (401, r#"{"error":"unauthorized"}"#.to_owned());
+        }
+        if req.starts_with("GET /v1/graphs/missing_graph/stats ") {
+            (
+                404,
+                r#"{"error":"graph missing_graph does not exist"}"#.to_owned(),
+            )
+        } else if req.starts_with("GET /v1/graphs/empty_graph/stats ") {
+            (
+                200,
+                json!({
+                    "graph": "empty_graph",
+                    "revision": 0,
+                    "nodes": 0,
+                    "edges": 0
+                })
+                .to_string(),
+            )
+        } else if req.starts_with("GET /v1/graphs/active_graph/stats ") {
+            (
+                200,
+                json!({
+                    "graph": "active_graph",
+                    "revision": 5,
+                    "nodes": 12,
+                    "edges": 8
+                })
+                .to_string(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+
+    let worker_srv = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                r#"{"ok":true,"version":"0.2.1","provider":"openai","model":"gpt-4.1-mini"}"#
+                    .to_owned(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"{}\"\ntoken = \"srv-tok-42\"\naclp_port = {}\nprovider = \"openai\"\nllm_base_url = \"https://openrouter.ai/api/v1\"\nllm_model = \"gpt-4.1-mini\"\ndefault_graph = \"active_graph\"\n\n[workspaces]\n\"/tmp/one\" = \"missing_graph\"\n\n[workspace_graphs]\n\"/tmp/two\" = \"empty_graph\"\n\"/tmp/three\" = \"\"\n\n[agent_graphs]\n\"main\" = \"active_graph\"\n",
+            server.url,
+            port_of(&worker_srv.url)
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let ag_cfg = Path::new(&sys.home).join(".gemini").join("config");
+    std::fs::create_dir_all(&ag_cfg).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        ag_cfg.join("mcp_config.json"),
+        r#"{"mcpServers":{"superaligned":{"disabled":false,"serverUrl":"http://127.0.0.1:8787/mcp"}}}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let log_file = worker_log_path(&sys.home);
+    if let Some(parent) = Path::new(&log_file).parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(
+        &log_file,
+        concat!(
+            "bfm-worker listening on 127.0.0.1:8788\n",
+            "bfm-worker started with provider openai\n",
+            "bfm-worker ready (connection ok)\n",
+            "flushed 4 turns for session s0\n",
+            "bfm-worker: session s1: parse extraction JSON: expected value\n",
+            "bfm-worker: session s2: upstream returned status 502 bad gateway\n",
+            "bfm-worker: session s3: request timed out after 30s\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let status = run_worker(&strs(&["status"]), None, &sys).await;
+    assert_eq!(status.exit_code, 0, "{:?}", status.err);
+    let human = status.out.join("\n");
+    assert!(
+        human.contains("routed graph 'active_graph': 12 node(s), 8 edge(s) (rev 5)"),
+        "{human}"
+    );
+    assert!(
+        !human.contains("warning: routed graph 'active_graph'"),
+        "{human}"
+    );
+    assert!(
+        human.contains("warning: routed graph 'missing_graph' does not exist on server"),
+        "{human}"
+    );
+    assert!(
+        human.contains("warning: routed graph 'empty_graph' has 0 nodes (zero writes recorded)"),
+        "{human}"
+    );
+    assert!(
+        human.contains(
+            "has 3 recent error(s); last: bfm-worker: session s3: request timed out after 30s"
+        ),
+        "{human}"
+    );
+    assert!(
+        human.contains(
+            "warning: mcp server (antigravity) has no aclp hook installed (run: superaligned connect antigravity)"
+        ),
+        "{human}"
+    );
+
+    let status_json = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(status_json.exit_code, 0, "{:?}", status_json.err);
+    let doc: Value =
+        serde_json::from_str(&status_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["log_errors"], 3);
+    assert_eq!(
+        doc["last_log_error"],
+        "bfm-worker: session s3: request timed out after 30s"
+    );
+    assert_eq!(doc["missing_aclp_hooks"], json!(["antigravity"]));
+    assert_eq!(
+        doc["routed_graphs"],
+        json!([
+            {
+                "graph": "active_graph",
+                "state": "active",
+                "nodes": 12,
+                "edges": 8,
+                "revision": 5
+            },
+            {
+                "graph": "empty_graph",
+                "state": "empty"
+            },
+            {
+                "graph": "missing_graph",
+                "state": "missing"
+            }
+        ])
+    );
+
+    let doctor = doctor_report_in(&sys.home, &sys.env).await;
+    let doc_text = doctor.join("\n");
+    assert!(
+        doc_text.contains("worker: warning: routed graph 'missing_graph' does not exist on server"),
+        "{doc_text}"
+    );
+    assert!(
+        doc_text.contains(
+            "worker: warning: routed graph 'empty_graph' has 0 nodes (zero writes recorded)"
+        ),
+        "{doc_text}"
+    );
+    assert!(
+        !doc_text.contains("worker: warning: routed graph 'active_graph'"),
+        "{doc_text}"
+    );
+    assert!(
+        doc_text.contains(
+            "has 3 recent error(s); last: bfm-worker: session s3: request timed out after 30s"
+        ),
+        "{doc_text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_unavailable() {
+    let sys = temp_sys("fallback-log");
+    let state_dir = Path::new(&sys.home).join(".superaligned").join("worker");
+    std::fs::create_dir_all(&state_dir).unwrap_or_else(|e| panic!("{e}"));
+
+    let primary = worker_log_path(&sys.home);
+    if let Some(parent) = Path::new(&primary).parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(&primary, "bfm-worker listening on 127.0.0.1:8788\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        state_dir.join("worker.log"),
+        "bfm-worker: session s9: failed to write batch (connection refused)\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let summary = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(summary.error_count, 1);
+    assert_eq!(
+        summary.last_error.as_deref(),
+        Some("bfm-worker: session s9: failed to write batch (connection refused)")
+    );
+    assert_eq!(
+        summary.path.as_deref(),
+        Some(state_dir.join("worker.log").to_string_lossy().as_ref())
+    );
+
+    let auth_fail_srv = test_http::serve(|_| (401, r#"{"error":"unauthorized"}"#.to_owned())).await;
+    let unavail = inspect_routed_graphs(&auth_fail_srv.url, None, &["work".to_owned()]).await;
+    assert_eq!(
+        unavail,
+        Some(vec![RoutedGraphStatus {
+            graph: "work".to_owned(),
+            state: RoutedGraphState::Unavailable {
+                reason: "HTTP 401".to_owned()
+            }
+        }])
+    );
+
+    let empty_probe = inspect_routed_graphs("http://127.0.0.1:1", None, &[]).await;
+    assert_eq!(empty_probe, None);
+
+    let unreachable = inspect_routed_graphs(
+        "http://127.0.0.1:1",
+        None,
+        &["a".to_owned(), "b".to_owned()],
+    )
+    .await;
+    assert_eq!(unreachable, None);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

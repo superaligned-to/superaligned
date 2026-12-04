@@ -1,4 +1,7 @@
-use aclp_hooks::{ALL_HARNESSES, Edit, HookEnv, MANAGED, REGISTRY_VERSION, owns_command, plan};
+use aclp_hooks::{
+    ALL_HARNESSES, Edit, HarnessId, HookEnv, MANAGED, REGISTRY_VERSION, Support, adapter_for,
+    owns_command, plan,
+};
 use bfm_engine::core::compat::Env;
 use serde_json::Value;
 
@@ -173,13 +176,51 @@ fn format_scope(val: Option<&Value>) -> String {
     }
 }
 
+pub(crate) fn missing_aclp_hooks_from(
+    found: &[(&'static str, String, Vec<String>)],
+    aclp_found: &[(&'static str, Vec<String>, bool)],
+) -> Vec<String> {
+    found
+        .iter()
+        .filter_map(|(h, _, _)| {
+            let hid = HarnessId::parse(h)?;
+            if adapter_for(hid).support() == Support::Mcp {
+                return None;
+            }
+            let has_complete_hook = aclp_found
+                .iter()
+                .any(|(ah, _, partial)| ah == h && !*partial);
+            (!has_complete_hook).then(|| (*h).to_owned())
+        })
+        .collect()
+}
+
+pub(crate) fn missing_aclp_hooks(home: &str, env: &Env) -> Vec<String> {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    let found = installed(home, env, &read);
+    let aclp_found = installed_aclp(home, env, &read);
+    missing_aclp_hooks_from(&found, &aclp_found)
+}
+
+fn server_covers_harness(obj: &serde_json::Map<String, Value>, harness: &str) -> bool {
+    match obj.get("harnesses") {
+        Some(Value::String(s)) => s == "all" || s == "*",
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|s| s == harness || s == "all" || s == "*"),
+        _ => false,
+    }
+}
+
 fn check_aclp_registry(
     hook_env: &HookEnv,
-    has_aclp_hooks: bool,
+    aclp_harnesses: &[&str],
     read: &dyn Fn(&str) -> Option<String>,
     out: &mut Vec<String>,
     err: &mut Vec<String>,
 ) -> bool {
+    let has_aclp_hooks = !aclp_harnesses.is_empty();
     let reg_path = hook_env.registry_path().to_string_lossy().into_owned();
     let Some(raw) = read(&reg_path) else {
         if has_aclp_hooks {
@@ -216,6 +257,7 @@ fn check_aclp_registry(
 
     let cred_path = hook_env.credentials_path().to_string_lossy().into_owned();
     let mut failed = false;
+    let mut valid_servers: Vec<&serde_json::Map<String, Value>> = Vec::new();
     for srv in servers {
         let Some(obj) = srv.as_object() else {
             continue;
@@ -226,6 +268,7 @@ fn check_aclp_registry(
         let Some(endpoint) = obj.get("endpoint").and_then(Value::as_str) else {
             continue;
         };
+        valid_servers.push(obj);
         let scope = format_scope(obj.get("harnesses"));
         out.push(format!(
             "aclp registry ({name}): {endpoint} ({scope}) in {reg_path}"
@@ -237,6 +280,16 @@ fn check_aclp_registry(
                 "aclp registry ({name}): token auth configured but credential missing in {cred_path}"
             ));
             failed = true;
+        }
+    }
+    for &h in aclp_harnesses {
+        let covered = valid_servers
+            .iter()
+            .any(|obj| server_covers_harness(obj, h));
+        if !covered {
+            out.push(format!(
+                "warning: aclp hook ({h}) is not covered by any server in {reg_path} (run: superaligned connect {h})"
+            ));
         }
     }
     failed
@@ -251,14 +304,16 @@ pub fn check_mcp(
 ) -> bool {
     let found = installed(home, env, read);
     let aclp_found = installed_aclp(home, env, read);
+    let aclp_harnesses: Vec<&str> = aclp_found.iter().map(|(h, _, _)| *h).collect();
     let hook_env = hook_env_for(home, env);
-    let reg_failed = check_aclp_registry(&hook_env, !aclp_found.is_empty(), read, out, err);
+    let reg_failed = check_aclp_registry(&hook_env, &aclp_harnesses, read, out, err);
     if found.is_empty() && aclp_found.is_empty() {
         err.push(format!(
             "mcp server: {MCP_NAME} is not registered with any harness. Run: superaligned connect claude-code"
         ));
         return true;
     }
+    let missing_hooks = missing_aclp_hooks_from(&found, &aclp_found);
     for (h, path, keys) in found {
         out.push(format!("mcp server ({h}): {} in {path}", keys.join(", ")));
     }
@@ -269,6 +324,11 @@ pub fn check_mcp(
             format!("aclp hook ({h})")
         };
         out.push(format!("{label}: {}", paths.join(", ")));
+    }
+    for h in missing_hooks {
+        out.push(format!(
+            "warning: mcp server ({h}) has no aclp hook installed (run: superaligned connect {h})"
+        ));
     }
     reg_failed
 }
