@@ -21,7 +21,7 @@ curl -s http://127.0.0.1:8787/v1/graphs -H "authorization: Bearer $SUPERALIGNED_
 
 `bfm` `/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `worker` starts after `bfm` is healthy; `/healthz` reports worker status and spool counters, and `/readyz` checks that `bfm` is reachable with `SUPERALIGNED_TOKEN`.
 
-`--build` builds the images locally as `ghcr.io/superaligned-to/superaligned:local` and `ghcr.io/superaligned-to/superaligned-worker:local`. To run released images instead, set `SUPERALIGNED_VERSION=0.3.0 docker compose up -d --no-build --wait`; releases are published for amd64 and arm64.
+`--build` builds the images locally as `ghcr.io/superaligned-to/superaligned:local` and `ghcr.io/superaligned-to/superaligned-worker:local`. To run released images instead, set `SUPERALIGNED_VERSION=0.3.1 docker compose up -d --no-build --wait`; releases are published for amd64 and arm64.
 
 Both ports are published on loopback (`127.0.0.1:8787` for `bfm` and `127.0.0.1:8788` for `worker`) by default. The engine runs with `SUPERALIGNED_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `SUPERALIGNED_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
 

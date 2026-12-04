@@ -2,17 +2,223 @@
 
 All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-04
+
+### Features
+
+- **ontology:** Enrich default and coding profiles and add founder preset
+- **cli:** Add graph stats endpoint/cli, live-loop recall framing, and concise setup prompt
+- **recall:** Add ontology-aware recall, indexed lookups, cached search, and pagination
+- **cli:** Add plasma-style help, paginated lists, 11 worker harnesses, and docs sync
+
+### Fixes
+
+- Harden cross-platform launch across windows, linux, macos and add cheatsheet tables
+
+### Chores
+
+- **release:** Prepare 0.3.1
+
+## [0.3.0] - 2026-12-03
+
+### Features
+
+- Fix mcp transport, add agent setup prompt, prune dead code
+- **sdks:** Add aclp integration helpers and worker compaction flush
+- **cli:** Add active graph selection and strip legacy harness flags
+- **ontology:** Add ontology profiles, safe graph rebinding, and starter schemas
+- **plugins:** Add openclaw plugin, hermes memory provider, and agent skills
+- **aclp-hooks:** Add zero-node rust aclp hooks crate for 27 harnesses
+- **cli:** Add superaligned update command and release latest.json manifest
+- **cli:** Unify service, zero-node aclp hooks, 20+ mcp targets, and worker routing
+- **cli:** Add superaligned connect --list --json for harness discovery
+- **ontology:** Switch ontology configs to yaml and add bind\_ontology to sdks
+- **harnesses:** Fix capture, cwd routing, and tests across all 27 harnesses
+- **worker:** Add llm setup, worker cli, openclaw import, docker stack, and superaligned env vars
+
+### Documentation
+
+- **readme:** Switch to cobalt designkit banner and refresh feature overview
+
+### Chores
+
+- **release:** Prepare 0.3.0
+
+## [0.2.1] - 2026-12-02
 
 ### Features
 
 - **server:** Let a host process supply the model transport and embeddings at boot
+- **reldate:** Re-export chrono so callers can name NaiveDate
+- **cli:** Build and run bfm on Windows
 - **api:** Add links to a stored memory with POST /v1/memories/{id}/links
+- **server:** Add serve --no-worker to run without ingestion or a model
+- **profile:** Load the default memory ontology from data
+- **core:** Add Personalized PageRank over a graph view
+- **core:** Add Leiden community detection over a weighted graph
+- **store:** Add the graph catalog with one PostgreSQL schema per graph
+- **server:** Record the ontology the default graph resolved at start
+- **service:** Add llm\_provider and llm\_command to the config
+- **worker:** Run harness CLIs as an inference transport
+- **cli:** Offer harness CLIs in init and check them in doctor
+- **service:** Hold projections per graph under one memory budget
+- **service:** Open one service per graph over the catalog
+- **server:** Take the default service from the graph registry
+- **store:** Add the users and tokens tables to the catalog
+- **api:** Name the caller with GET /v1/me
+- **auth:** Require a bearer token with auth\_mode "tokens" and drop allow\_open\_network
+- **auth:** Admit the caller of an ingest stream again for every batch
+- **store:** Store memories as node versions in schema version 7
+- **store:** Add typed node and edge writes that keep an edge inside its graph
+- **vectors:** Per-graph vector spaces and caller-supplied embeddings (END-3482)
+- **store:** Migrate v6 stores to schema v7
+- **config:** Refuse auth\_mode "none" with a public\_url off loopback
+- **auth:** Add graph scopes, token grants and the access a token resolves to
+- **auth:** Enforce per-graph token scopes across all surfaces
+- **service:** Add atomic conditional mutation batch with validation and screening (END-3486)
+- **erase:** Erase primitive with content-free tombstones and audit (END-3487)
+- **ontology:** Store ontology as a graph and validate mutations against it (END-3488)
+- **server:** Add graph-shaped routes under /v1/graphs/{graph} (END-3489)
+- **projections:** Add projection definitions per graph (END-3496)
+- **graph:** Add traverse, paths, and pagerank routes (END-3492)
+- **search:** Add lexical, vector, hybrid and structured query routes (END-3491)
+- **server:** Add graph-scoped worker routes and BFM-On-Behalf-Of attribution (END-3493)
+- **sdks:** Add graph API, as-of params, and BFM-On-Behalf-Of across SDKs
+- **mcp:** Route MCP through the public API with generic graph tools
+- **worker:** Standalone bfm-worker binary with own PostgreSQL schema (END-3499)
+- **communities:** Add derived community runs pinned to a graph revision (END-3500)
+- **worker:** Extract against destination graph ontology with pluggable connectors and harness providers (END-3501)
+- **retrieval:** Add community-aware retrieval expansion, filtering, and ranking weight (END-3503)
+- **mcp:** Expose community runs as MCP tools and CLI commands
+- **recall:** Add graph-scoped recalls and plain-postgres acceptance suite
+- **cli:** Provision local pg18, unify seven harnesses, preserve tokens, and scope worker tools
+- **cli:** Rebrand public surface to superaligned with bfm compatibility alias
+- **cli:** Tighten command surface and format recall output by default
+- **cli:** Add interactive init wizard and move state directory to ~/.superaligned
+- **cli:** Drop mcp-bridge and connect harnesses over direct http mcp
 
 ### Fixes
 
 - **aclp:** Bound recall embedding time
 - **cli:** Start embedded Postgres tools with a fixed locale
+- **cli:** Start the service at boot with --boot and find it in every launchd domain
+- **cli:** Own the boot service folder through the platform module
+- **cli:** Redact the embedded password and tighten the platform module
+- **cli:** Run PATHEXT names first, uppercase Windows env keys, narrow file mode before writing
+- **profile:** Preserve legacy relation labels and validate written links
+- **profile:** Preserve writes and corrections across ontology changes
+- **config:** Give projection\_memory\_mb its own read-only registry slot
+- **store:** Replace a stored token whose declared hash changed
+- **store:** Take link and endpoint locks in an order concurrent writers share
+- **audit:** Persist provenance actor, fix pre-upgrade vector backup, gate vector ops, and fix clippy
+- **tests:** Borrow GraphName in vectors\_by\_driver permits
+- **worker:** Screen observe turns and corrections before persistence
+- **server:** Require ontology graph Read and pinned revision on export
+- **ingest:** Close never-store bypasses in imports, ingest, write, and persist
+- **store:** Prevent dropped graph paths from falling back to default
+- **vectors:** Reject writes to configured embedding space and treat unhashed rows as unverified
+- **service:** Make erase and purge scrub all versions, vectors, ledgers, logs, and ontology cache
+- **service:** Validate ontology document limits in memory before mutating
+- **server:** Require admin auth on non-loopback metrics and clear dropped graph series
+- **server:** Filter MCP tools by graph grants, admit graph-create on POST /v1/graphs, key SNAPS by instance id
+- **cli:** Tighten usage help text to single-line aligned descriptions
+- **cli:** Detect service and serve instances in bfm status (END-3687)
+- **recall:** Abstain when recall degrades and drop packed items under the relevance floor
+- **worker:** Skip recall on low-information prompts and give it a 3s semantic budget
+- **worker:** Parse the first JSON object in a model answer and park sessions that fail three times
+- **worker:** Show the head of an unparsable model answer in the parse error
+- **worker:** Drop unsupported workspace.changed event from aclp install
+
+### Performance
+
+- **engine:** Load only the nodes and edges an apply batch references
+- **engine:** Deduplicate memory writes without loading the namespace
+
+### Refactors
+
+- **core:** Fold bfm-scrub into bfm-core as the scrub module
+- **cli:** Remove the replay-transcripts command
+- **recall:** Keep only the explain diagnosis and drop sweep, probe and the probe set
+- **server:** Remove the overview route, its stats timer, token usage and bfm stats rebuild
+- **service:** Remove per-agent settings
+- **config:** Move stored-only settings into the config file and drop the settings store
+- **core:** Resolve the home directory in one place
+- **worker:** Move agent, LLM client, extraction, observe and imports into bfm-worker
+- **service:** Narrow unreachable pub items and unused re-exports
+- **service:** Split service/mod.rs into clock, deps and ids
+- **service:** Group correction, embeddings, ingest log, recall and sources by use case
+- **core:** Replace closed memory types with a compiled vocabulary
+- **recall:** Drop the keep set and stage wrappers the removed sweep left behind
+- **core:** Rank candidates in one call with request-supplied weights
+- **service:** Rank in one engine call and record what a recall served
+- **recall:** Move packing, sections, surfaces and recall settings into a bfm-memory crate
+- **store:** Drop the namespace columns in schema version 7
+- **core:** Tell an entity node by its kind instead of its id prefix
+- **service:** Split batch.rs tests into batch/tests.rs under module-size ceiling
+- **engine:** Remove memory-shaped HTTP routes and wire MemoryFile schemas (END-3502)
+- **tests:** Split acceptance\_isolation.rs under module-size ceiling
+- Retire legacy crates/bfm-worker in favor of standalone workers/bfm-worker
+- **engine:** Consolidate engine crates and libs into publishable bfm-engine
+- Consolidate into bfm-engine and prune dead correction, store, llm, daemon, and config code
+- Make bfm core a model-free graph engine on a PostgreSQL DSN
+- **sdks:** Align the SDKs with the slimmer core API
+- **worker:** Make bfm-worker the standalone ACLP and extraction service
+- Rename graph mutate to apply across API, MCP, CLI, SDKs and worker
+- Replace the state-store emulation with an idempotency table and cut cache, data\_dir and namespace sets
+- **worker:** Extract through allowlisted MCP graph tools instead of a JSON plan
+- Cut community detection, named projections, pagerank and paths
+- Cut embeddings and pgvector, add bm25 abstain gate and cap recall limit
+- **cli:** Rename bfm-cli crate to superaligned-cli and add pty stdin fallback
+- **cli:** Replace hand-rolled tui with rprompts 0.1.1
+
+### Documentation
+
+- **release:** Start the public changelog at 0.2.0
+- **service:** Add a use-case header to every module
+- **config:** List the default ontology environment variable
+- **config:** Describe the harness inference providers
+- Rewrite docs for graph engine, ontology, worker, and SDKs (END-3504)
+- Describe the DSN-only core, the CLI tools and the separate worker
+- Add the MCP tool and CLI command tables
+
+### Tests
+
+- **graph:** Check supersession as an engine lifecycle edge
+- **bench:** Add the PostgreSQL recall latency runner and record its baseline
+- **store:** Cover concurrent writers and counter bumps on one record
+- **acceptance:** Add END-3497 two-graph isolation, temporal stability, erase, credential, and v6 recall suite
+- Prune tests that guard no behavior
+- Prune tests and test-only seams that guard no behavior
+
+### Build and CI
+
+- **release:** Bundle bfm-worker and add windows target
+
+### Chores
+
+- **license:** Name Superaligned as the copyright holder
+- Format after the diagnostics cuts
+- Remove dead code, stale config and redundant check lanes
+- Finish dead code removal, refuse profile color and narrow unreachable pub
+- **service:** Delete the cost ledger
+- **lint:** Satisfy strict workspace clippy lints in tests
+- **tests:** Prune 12 legacy port-golden and bench test targets
+- **cli:** Prune 10 legacy/internal CLI commands, dead stubs, and 8 orphaned fixtures
+- Remove dead backfill module, clean stale comments/docs, and format workspace
+- Remove dead embeddings rebuild, doctor probe-hooks, and TUI init wizard
+- **cli:** Unify daemon lifecycle on OS service + status, remove PID daemon/
+- **mcp:** Remove legacy memory\_\* MCP shims and dead admin/changes module
+- Remove 11 legacy non-graph HTTP routes, dead activity/queue code, and jargon
+- Remove dead MemoryStats, ingest rollups, purge/confirm/undo, and orphan modules
+- Close standalone worker parity gaps, remove dead store/memory/server code, fix stale refs
+- Cut orphaned fixtures, dead CLI/worker code, and pre-rename memory migration compat
+- Cut dead engine pipelines, pre-v7 migrations, and direct form\_urlencoded dep
+- Cut write-only recall feedback and dead llm\_concurrency/judge\_model/model\_deep config keys
+- Drop the openclaw plugin, embedded-pg CI and guards for removed code
+- **repo:** Update repository and image references to superaligned-to/superaligned
+- **deps:** Bump rprompts to 0.1.2
+- Strip comments, slop, and dead code
+- **release:** Prepare 0.2.1
 
 ## [0.2.0] - 2026-11-18
 
