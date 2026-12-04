@@ -2,6 +2,23 @@
 
 All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.3.2] - 2026-12-04
+
+### Features
+
+- **engine:** Normalize entity prefixes, drop co\_occurs chaining, and add graph gc
+- **worker:** Filter read-only shell noise, raise chunk cap, and add bounded concurrency
+- **cli:** Add graph stats --all, fix bar scaling, and speed up openclaw import
+
+### Fixes
+
+- **cli:** Repair antigravity aclp hook and surface empty routed graphs in doctor
+
+### Chores
+
+- **ci:** Update deny allowlist, boot\_admin test keys, and biome formatting
+- **release:** Prepare 0.3.2
+
 ## [0.3.1] - 2026-12-04
 
 ### Features
@@ -14,6 +31,10 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 ### Fixes
 
 - Harden cross-platform launch across windows, linux, macos and add cheatsheet tables
+
+### Documentation
+
+- **release:** Update changelog and self-hosting version for 0.3.1
 
 ### Chores
 
