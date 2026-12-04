@@ -303,6 +303,7 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
         &["graph", "stats", "--help"],
+        &["graph", "gc", "--help"],
         &["init", "--help"],
         &["hook", "--help"],
         &["hook", "-h"],
@@ -728,6 +729,164 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     assert_eq!(stats_val["nodes"], 0);
     assert_eq!(stats_val["edges"], 0);
     assert_eq!(stats_val["untyped_nodes"], 0);
+
+    let stats_all_json = ws
+        .run(&["graph", "stats", "--all", "--json", "--url", &url])
+        .await;
+    assert_eq!(stats_all_json.exit_code, 0, "{:?}", stats_all_json.err);
+    let all_val: Value = serde_json::from_str(&stats_all_json.out[0]).unwrap_or(Value::Null);
+    let all_graphs = all_val["graphs"].as_array().cloned().unwrap_or_default();
+    let all_names: Vec<&str> = all_graphs
+        .iter()
+        .filter_map(|g| g.get("graph").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        all_names,
+        vec![
+            "cloned_def",
+            "coding_prof",
+            "crm_app",
+            "crm_app_ontology",
+            "default",
+            "eng_app",
+            "ontology_default",
+        ],
+        "{all_val}"
+    );
+    let by_name = |name: &str| -> &Value {
+        all_graphs
+            .iter()
+            .find(|g| g.get("graph").and_then(Value::as_str) == Some(name))
+            .unwrap_or_else(|| panic!("missing graph {name} in {all_val}"))
+    };
+    let crm_stats = by_name("crm_app");
+    assert_eq!(crm_stats["revision"], 0);
+    assert_eq!(crm_stats["ontology"]["mode"], "pinned");
+    assert_eq!(crm_stats["ontology"]["graph"], "crm_app_ontology");
+    assert_eq!(crm_stats["ontology"]["revision"], 1);
+    assert_eq!(crm_stats["nodes"], 0);
+    assert_eq!(crm_stats["untyped_nodes"], 0);
+    assert_eq!(crm_stats["edges"], 0);
+
+    let eng_stats = by_name("eng_app");
+    assert_eq!(eng_stats["revision"], 0);
+    assert_eq!(eng_stats["ontology"]["mode"], "pinned");
+    assert_eq!(eng_stats["ontology"]["graph"], "cloned_def");
+    assert_eq!(eng_stats["ontology"]["revision"], 1);
+    assert_eq!(eng_stats["nodes"], 0);
+    assert_eq!(eng_stats["untyped_nodes"], 0);
+    assert_eq!(eng_stats["edges"], 0);
+
+    let default_stats = by_name("default");
+    assert_eq!(default_stats["revision"], 0);
+    assert_eq!(default_stats["ontology"]["mode"], "pinned");
+    assert_eq!(default_stats["ontology"]["graph"], "ontology_default");
+    assert_eq!(default_stats["nodes"], 0);
+    assert_eq!(default_stats["untyped_nodes"], 0);
+    assert_eq!(default_stats["edges"], 0);
+
+    let cloned_stats = by_name("cloned_def");
+    assert_eq!(cloned_stats["revision"], 2);
+    assert_eq!(cloned_stats["ontology"]["mode"], "metamodel");
+    assert!(
+        cloned_stats["nodes"].as_u64().is_some_and(|n| n > 0),
+        "{cloned_stats}"
+    );
+
+    let coding_stats = by_name("coding_prof");
+    assert_eq!(coding_stats["revision"], 1);
+    assert_eq!(coding_stats["ontology"]["mode"], "metamodel");
+    assert!(
+        coding_stats["nodes"].as_u64().is_some_and(|n| n > 0),
+        "{coding_stats}"
+    );
+
+    let crm_onto_stats = by_name("crm_app_ontology");
+    assert_eq!(crm_onto_stats["revision"], 1);
+    assert_eq!(crm_onto_stats["ontology"]["mode"], "metamodel");
+    assert!(
+        crm_onto_stats["nodes"].as_u64().is_some_and(|n| n > 0),
+        "{crm_onto_stats}"
+    );
+
+    let onto_def_stats = by_name("ontology_default");
+    assert!(
+        onto_def_stats["revision"].as_i64().is_some_and(|r| r >= 1),
+        "{onto_def_stats}"
+    );
+    assert_eq!(onto_def_stats["ontology"]["mode"], "metamodel");
+    assert!(
+        onto_def_stats["nodes"].as_u64().is_some_and(|n| n > 0),
+        "{onto_def_stats}"
+    );
+
+    let stats_all_human = ws.run(&["graph", "stats", "--all", "--url", &url]).await;
+    assert_eq!(stats_all_human.exit_code, 0, "{:?}", stats_all_human.err);
+    assert_eq!(
+        stats_all_human.out.len(),
+        all_graphs.len() + 1,
+        "{:?}",
+        stats_all_human.out
+    );
+    let header_cols: Vec<&str> = stats_all_human.out[0].split_whitespace().collect();
+    assert_eq!(
+        header_cols,
+        vec!["GRAPH", "REV", "ONTOLOGY", "NODES", "UNTYPED", "EDGES"]
+    );
+    for (idx, entry) in all_graphs.iter().enumerate() {
+        let expected_onto = match entry["ontology"]["mode"].as_str() {
+            Some("pinned") => {
+                let g = entry["ontology"]["graph"].as_str().unwrap_or("unknown");
+                match entry["ontology"]["revision"].as_i64() {
+                    Some(rev) => format!("{g}@{rev}"),
+                    None => g.to_owned(),
+                }
+            }
+            Some(mode) => mode.to_owned(),
+            None => "unset".to_owned(),
+        };
+        let expected_cols = vec![
+            entry["graph"].as_str().unwrap_or_default().to_owned(),
+            entry["revision"].as_i64().unwrap_or(0).to_string(),
+            expected_onto,
+            entry["nodes"].as_u64().unwrap_or(0).to_string(),
+            entry["untyped_nodes"].as_u64().unwrap_or(0).to_string(),
+            entry["edges"].as_u64().unwrap_or(0).to_string(),
+        ];
+        let actual_cols: Vec<String> = stats_all_human.out[idx + 1]
+            .split_whitespace()
+            .map(ToOwned::to_owned)
+            .collect();
+        assert_eq!(actual_cols, expected_cols, "row {idx} mismatch");
+    }
+
+    let gc_dry_json = ws
+        .run(&[
+            "graph",
+            "gc",
+            "default",
+            "--dry-run",
+            "--json",
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(gc_dry_json.exit_code, 0, "{:?}", gc_dry_json.err);
+    let gc_val: Value = serde_json::from_str(&gc_dry_json.out[0]).unwrap_or(Value::Null);
+    assert_eq!(gc_val["graph"], "default");
+    assert_eq!(gc_val["dry_run"], true);
+    assert_eq!(gc_val["orphan_turns_pruned"], 0);
+    assert_eq!(gc_val["co_occurs_edges_removed"], 0);
+
+    let gc_dry_human = ws
+        .run(&["graph", "gc", "default", "--dry-run", "--url", &url])
+        .await;
+    assert_eq!(gc_dry_human.exit_code, 0, "{:?}", gc_dry_human.err);
+    assert!(
+        gc_dry_human.out.iter().any(|line| line.contains("dry-run")),
+        "{:?}",
+        gc_dry_human.out
+    );
 
     live.stop().await;
 }

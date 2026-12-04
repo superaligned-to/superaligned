@@ -431,3 +431,492 @@ async fn configured_llm_worker_invokes_bfm_worker_import_with_session_key_and_wo
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[test]
+fn openclaw_agent_filter_inherits_default_workspaces_and_isolates_explicit_agents() {
+    let sys = temp_sys("agent-inherit");
+    let root = Path::new(&sys.home);
+    let oc = root.join(".openclaw");
+    let root_ws = oc.join("workspace");
+    let default_ws = root.join("default-clawd");
+    let case_ws = root.join("case-workspace");
+    let isolated_ws = oc.join("agents/isolated/workspace");
+
+    std::fs::create_dir_all(root_ws.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(default_ws.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(case_ws.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(isolated_ws.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(oc.join("agents/main/sessions")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(oc.join("agents/case/sessions")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(oc.join("agents/helper/sessions")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(oc.join("agents/isolated/sessions")).unwrap_or_else(|e| panic!("{e}"));
+
+    std::fs::write(root_ws.join("MEMORY.md"), "Root workspace memory.\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root_ws.join("USER.md"), "Root workspace user profile.\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        default_ws.join("MEMORY.md"),
+        "Configured default workspace memory.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        default_ws.join("memory/2026-12-01.md"),
+        "Configured default daily note.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(case_ws.join("MEMORY.md"), "Case exclusive memory.\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        isolated_ws.join("MEMORY.md"),
+        "Isolated agent directory memory.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    std::fs::write(
+        oc.join("agents/main/sessions/main_dm.jsonl"),
+        "{\"type\":\"session\",\"key\":\"agent:main:dm:1\"}\n{\"role\":\"user\",\"content\":\"Main turn\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        oc.join("agents/case/sessions/case_dm.jsonl"),
+        "{\"type\":\"session\",\"key\":\"agent:case:dm:1\"}\n{\"role\":\"user\",\"content\":\"Case turn\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        oc.join("agents/helper/sessions/helper_dm.jsonl"),
+        "{\"type\":\"session\",\"key\":\"agent:helper:dm:1\"}\n{\"role\":\"user\",\"content\":\"Helper turn\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        oc.join("agents/isolated/sessions/iso_dm.jsonl"),
+        "{\"type\":\"session\",\"key\":\"agent:isolated:dm:1\"}\n{\"role\":\"user\",\"content\":\"Isolated turn\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let cfg = json!({
+        "agents": {
+            "defaults": {
+                "workspace": default_ws.display().to_string()
+            },
+            "list": [
+                {"id": "case", "workspace": case_ws.display().to_string()},
+                {"id": "helper"},
+                {"id": "primary", "default": true}
+            ]
+        }
+    });
+    std::fs::write(oc.join("openclaw.json"), cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
+
+    let expected_default_ws = canonical_string(&default_ws);
+    let expected_case_ws = canonical_string(&case_ws);
+
+    let main_only =
+        discover_openclaw(&oc, &sys.home, Some("main"), false).unwrap_or_else(|e| panic!("{e}"));
+    let main_docs: Vec<&ImportItem> = main_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Doc)
+        .collect();
+    let main_sessions: Vec<&ImportItem> = main_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Session)
+        .collect();
+    assert_eq!(main_docs.len(), 4, "{main_docs:?}");
+    assert!(
+        main_docs
+            .iter()
+            .any(|d| d.text.contains("Root workspace memory.")),
+        "{main_docs:?}"
+    );
+    assert!(
+        main_docs
+            .iter()
+            .any(|d| d.text.contains("Configured default workspace memory.")),
+        "{main_docs:?}"
+    );
+    assert!(
+        main_docs
+            .iter()
+            .any(|d| d.text.contains("Configured default daily note.")),
+        "{main_docs:?}"
+    );
+    assert!(
+        main_docs
+            .iter()
+            .all(|d| !d.text.contains("Case exclusive memory.")),
+        "{main_docs:?}"
+    );
+    assert!(
+        main_docs
+            .iter()
+            .all(|d| d.session_key.starts_with("openclaw:doc:main:")),
+        "{main_docs:?}"
+    );
+    assert_eq!(main_sessions.len(), 1, "{main_sessions:?}");
+    assert_eq!(main_sessions[0].session_key, "agent:main:dm:1");
+    assert_eq!(
+        main_sessions[0].workspace.as_deref(),
+        Some(expected_default_ws.as_str())
+    );
+
+    let case_only =
+        discover_openclaw(&oc, &sys.home, Some("case"), false).unwrap_or_else(|e| panic!("{e}"));
+    let case_docs: Vec<&ImportItem> = case_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Doc)
+        .collect();
+    let case_sessions: Vec<&ImportItem> = case_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Session)
+        .collect();
+    assert_eq!(case_docs.len(), 1, "{case_docs:?}");
+    assert_eq!(case_docs[0].text, "Case exclusive memory.");
+    assert_eq!(
+        case_docs[0].workspace.as_deref(),
+        Some(expected_case_ws.as_str())
+    );
+    assert_eq!(case_sessions.len(), 1, "{case_sessions:?}");
+    assert_eq!(case_sessions[0].session_key, "agent:case:dm:1");
+    assert_eq!(
+        case_sessions[0].workspace.as_deref(),
+        Some(expected_case_ws.as_str())
+    );
+
+    let iso_only = discover_openclaw(&oc, &sys.home, Some("isolated"), false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let iso_docs: Vec<&ImportItem> = iso_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Doc)
+        .collect();
+    assert_eq!(iso_docs.len(), 1, "{iso_docs:?}");
+    assert_eq!(iso_docs[0].text, "Isolated agent directory memory.");
+
+    let helper_only =
+        discover_openclaw(&oc, &sys.home, Some("helper"), false).unwrap_or_else(|e| panic!("{e}"));
+    let helper_docs: Vec<&ImportItem> = helper_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Doc)
+        .collect();
+    let helper_sessions: Vec<&ImportItem> = helper_only
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Session)
+        .collect();
+    assert_eq!(helper_docs.len(), 4, "{helper_docs:?}");
+    assert!(
+        helper_docs
+            .iter()
+            .any(|d| d.text.contains("Configured default workspace memory.")),
+        "{helper_docs:?}"
+    );
+    assert!(
+        helper_docs
+            .iter()
+            .all(|d| d.session_key.starts_with("openclaw:doc:helper:")),
+        "{helper_docs:?}"
+    );
+    assert_eq!(helper_sessions.len(), 1, "{helper_sessions:?}");
+    assert_eq!(helper_sessions[0].session_key, "agent:helper:dm:1");
+    assert_eq!(
+        helper_sessions[0].workspace.as_deref(),
+        Some(expected_default_ws.as_str())
+    );
+
+    let primary_only =
+        discover_openclaw(&oc, &sys.home, Some("primary"), false).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(primary_only.items.len(), 4, "{:?}", primary_only.items);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn chunk_limit_is_16k_and_splits_cleanly_at_paragraph_boundaries() {
+    assert_eq!(MAX_CHUNK_CHARS, 16_000);
+
+    let medium = format!("{}\n\n{}", "a".repeat(6_000), "b".repeat(6_000));
+    let medium_chunks = chunk_text(&medium, MAX_CHUNK_CHARS);
+    assert_eq!(medium_chunks.len(), 1);
+    assert_eq!(medium_chunks[0], medium);
+
+    let p1 = "x".repeat(7_000);
+    let p2 = "y".repeat(7_000);
+    let p3 = "z".repeat(7_000);
+    let large = format!("{p1}\n\n{p2}\n\n{p3}");
+    let chunks = chunk_text(&large, MAX_CHUNK_CHARS);
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[0], format!("{p1}\n\n{p2}"));
+    assert_eq!(chunks[1], p3);
+    assert!(chunks.iter().all(|c| c.chars().count() <= MAX_CHUNK_CHARS));
+
+    let sys = temp_sys("chunk-16k");
+    let big_file = Path::new(&sys.home).join("big.md");
+    std::fs::write(&big_file, &large).unwrap_or_else(|e| panic!("{e}"));
+
+    let srv = test_http::serve(|req| {
+        if req.starts_with("POST /v1/graphs/default/apply ") {
+            (
+                200,
+                r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+            )
+        } else {
+            (404, "not found".to_owned())
+        }
+    })
+    .await;
+
+    let res = run_import(
+        &strs(&[&big_file.display().to_string(), "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let reqs = srv.requests();
+    assert_eq!(reqs.len(), 1);
+    let body = reqs[0].split_once("\r\n\r\n").map_or("", |(_, b)| b);
+    let parsed: Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    let ops = parsed["operations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing operations array: {parsed}"));
+    assert_eq!(ops.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[test]
+fn parse_import_args_validates_concurrency_flag() {
+    let ok_space = parse_import_args(&strs(&["openclaw", "--concurrency", "4"]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ok_space.concurrency, Some(4));
+
+    let ok_eq = parse_import_args(&strs(&["notes.md", "--concurrency=6"]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ok_eq.concurrency, Some(6));
+
+    let zero = parse_import_args(&strs(&["openclaw", "--concurrency", "0"]));
+    assert!(zero.is_err(), "zero concurrency must fail");
+
+    let zero_eq = parse_import_args(&strs(&["openclaw", "--concurrency=0"]));
+    assert!(zero_eq.is_err(), "zero concurrency must fail");
+
+    let non_num = parse_import_args(&strs(&["openclaw", "--concurrency", "abc"]));
+    assert!(non_num.is_err(), "non-numeric concurrency must fail");
+
+    let neg = parse_import_args(&strs(&["openclaw", "--concurrency", "-2"]));
+    assert!(neg.is_err(), "negative concurrency must fail");
+
+    let missing = parse_import_args(&strs(&["openclaw", "--concurrency"]));
+    assert!(missing.is_err(), "missing value must fail");
+}
+
+#[tokio::test]
+async fn worker_toml_max_concurrency_and_cli_override_apply_in_dry_run() {
+    let sys = temp_sys("worker-toml-conc");
+    let root = Path::new(&sys.home);
+    let sa_dir = root.join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\nprovider = \"passthrough\"\nmax_concurrency = 5\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let cfg = load_worker_config_summary(&sys.home).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cfg.max_concurrency, Some(5));
+
+    let mut file_args = Vec::new();
+    for idx in 0..10 {
+        let p = root.join(format!("doc_{idx}.md"));
+        std::fs::write(&p, format!("Content for document {idx}.\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        file_args.push(p.display().to_string());
+    }
+
+    let mut dry_argv = file_args.clone();
+    dry_argv.extend(strs(&["--url", "http://127.0.0.1:8787", "--dry-run"]));
+    let dry_from_toml = run_import(&dry_argv, None, &sys).await;
+    assert_eq!(dry_from_toml.exit_code, 0, "{:?}", dry_from_toml.err);
+    let text = dry_from_toml.out.join("\n");
+    assert!(
+        text.contains("concurrency: 5 (max 5 for 10 pending item(s))"),
+        "{text}"
+    );
+
+    let mut override_argv = file_args;
+    override_argv.extend(strs(&[
+        "--url",
+        "http://127.0.0.1:8787",
+        "--dry-run",
+        "--concurrency",
+        "2",
+    ]));
+    let dry_override = run_import(&override_argv, None, &sys).await;
+    assert_eq!(dry_override.exit_code, 0, "{:?}", dry_override.err);
+    let text2 = dry_override.out.join("\n");
+    assert!(
+        text2.contains("concurrency: 2 (max 2 for 10 pending item(s))"),
+        "{text2}"
+    );
+
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\nprovider = \"passthrough\"\nconcurrency = 3\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cfg_fallback = load_worker_config_summary(&sys.home).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cfg_fallback.max_concurrency, Some(3));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn passthrough_import_runs_bounded_parallel_requests_and_checkpoints_cleanly() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let url = format!("http://127.0.0.1:{port}");
+
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let max_in_flight = Arc::new(AtomicUsize::new(0));
+    let total_reqs = Arc::new(AtomicUsize::new(0));
+
+    let srv_in_flight = Arc::clone(&in_flight);
+    let srv_max = Arc::clone(&max_in_flight);
+    let srv_total = Arc::clone(&total_reqs);
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let cur_in_flight = Arc::clone(&srv_in_flight);
+            let cur_max = Arc::clone(&srv_max);
+            let cur_total = Arc::clone(&srv_total);
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                loop {
+                    let Ok(n) = sock.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf);
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len = text[..i]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= i + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                let active = cur_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                cur_max.fetch_max(active, Ordering::SeqCst);
+                cur_total.fetch_add(1, Ordering::SeqCst);
+
+                tokio::time::sleep(Duration::from_millis(80)).await;
+
+                cur_in_flight.fetch_sub(1, Ordering::SeqCst);
+
+                let body = r#"{"revision":1,"idempotent_replay":false,"results":[]}"#;
+                let res = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(res.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let sys = temp_sys("parallel-import");
+    let root = Path::new(&sys.home);
+    let mut argv = Vec::new();
+    for idx in 0..6 {
+        let p = root.join(format!("note_{idx}.md"));
+        std::fs::write(&p, format!("Parallel note {idx} content.\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        argv.push(p.display().to_string());
+    }
+    argv.extend(strs(&["--url", &url, "--passthrough"]));
+
+    let res = run_import(&argv, None, &sys).await;
+    server_task.abort();
+
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let out_text = res.out.join("\n");
+    assert!(out_text.contains("concurrency: 3 (max 8)"), "{out_text}");
+    assert!(out_text.contains("imported docs: 6"), "{out_text}");
+    assert_eq!(total_reqs.load(Ordering::SeqCst), 6);
+
+    let peak = max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        peak > 1 && peak <= 3,
+        "expected peak concurrency in 2..=3 for 6 pending docs, got {peak}"
+    );
+
+    let ckpt = load_checkpoint(&checkpoint_path(&sys.home)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ckpt.len(), 6, "all 6 docs should be checkpointed cleanly");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn parallel_import_handles_throttle_error_and_records_partial_checkpoint() {
+    let sys = temp_sys("throttle-partial");
+    let root = Path::new(&sys.home);
+    let mut argv = Vec::new();
+    for idx in 0..6 {
+        let p = root.join(format!("item_{idx}.md"));
+        std::fs::write(&p, format!("Payload item_{idx}\n")).unwrap_or_else(|e| panic!("{e}"));
+        argv.push(p.display().to_string());
+    }
+    let srv = test_http::serve(|req| {
+        if req.contains("Payload item_2") {
+            (
+                429,
+                r#"{"error":{"message":"too many requests"}}"#.to_owned(),
+            )
+        } else {
+            (
+                200,
+                r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+            )
+        }
+    })
+    .await;
+    argv.extend(strs(&["--url", &srv.url, "--passthrough"]));
+
+    let res = run_import(&argv, None, &sys).await;
+    assert_eq!(res.exit_code, 1);
+    let out_text = res.out.join("\n");
+    assert!(out_text.contains("imported docs: 5"), "{out_text}");
+    assert!(out_text.contains("failed: 1"), "{out_text}");
+    assert_eq!(res.err.len(), 1, "{:?}", res.err);
+    assert!(res.err[0].contains("item_2.md"), "{:?}", res.err);
+    assert!(res.err[0].contains("HTTP 429"), "{:?}", res.err);
+
+    let ckpt = load_checkpoint(&checkpoint_path(&sys.home)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ckpt.len(), 5);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

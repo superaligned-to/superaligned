@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bfm_engine::core::compat::{env_value, state_dir};
-use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
@@ -21,7 +20,10 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-const MAX_CHUNK_CHARS: usize = 4_000;
+mod concurrency;
+pub use concurrency::{AdaptiveWindow, effective_concurrency, is_throttle_error};
+
+const MAX_CHUNK_CHARS: usize = 16_000;
 const MAX_OPS_PER_BATCH: usize = 25;
 const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -46,6 +48,7 @@ struct ImportArgs {
     reset_checkpoint: bool,
     passthrough: bool,
     url: Option<String>,
+    concurrency: Option<usize>,
 }
 
 fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
@@ -53,6 +56,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
     let mut graph: Option<String> = None;
     let mut agent: Option<String> = None;
     let mut url: Option<String> = None;
+    let mut concurrency: Option<usize> = None;
     let mut include_groups = false;
     let mut dry_run = false;
     let mut reset_checkpoint = false;
@@ -73,7 +77,10 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
             name,
             "--include-groups" | "--dry-run" | "--reset-checkpoint" | "--passthrough"
         );
-        let is_valued = matches!(name, "--dir" | "--graph" | "--agent" | "--url");
+        let is_valued = matches!(
+            name,
+            "--dir" | "--graph" | "--agent" | "--url" | "--concurrency"
+        );
         if !is_bare && !is_valued {
             return Err(format!("unknown flag: {name}"));
         }
@@ -108,6 +115,15 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
             "--graph" => graph = Some(v),
             "--agent" => agent = Some(v),
             "--url" => url = Some(v),
+            "--concurrency" => {
+                let parsed = v.parse::<usize>().map_err(|_| {
+                    format!("--concurrency requires a positive integer >= 1, got {v:?}")
+                })?;
+                if parsed == 0 {
+                    return Err("--concurrency must be >= 1".to_owned());
+                }
+                concurrency = Some(parsed);
+            }
             _ => {}
         }
     }
@@ -142,6 +158,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
         reset_checkpoint,
         passthrough,
         url,
+        concurrency,
     })
 }
 
@@ -281,30 +298,36 @@ fn collect_markdown_in_dir(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn read_openclaw_config_workspaces(
-    openclaw_dir: &Path,
-    home: &str,
-) -> (Option<PathBuf>, Vec<(Option<String>, PathBuf)>) {
+#[derive(Default)]
+struct OpenClawConfigWorkspaces {
+    default_ws: Option<PathBuf>,
+    agent_ws: Vec<(Option<String>, PathBuf)>,
+    default_agents: BTreeSet<String>,
+    agents_without_ws: BTreeSet<String>,
+}
+
+fn read_openclaw_config_workspaces(openclaw_dir: &Path, home: &str) -> OpenClawConfigWorkspaces {
+    let mut out = OpenClawConfigWorkspaces::default();
     let cfg_path = openclaw_dir.join("openclaw.json");
     let Ok(raw) = std::fs::read_to_string(&cfg_path) else {
-        return (None, Vec::new());
+        return out;
     };
     let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
-        return (None, Vec::new());
+        return out;
     };
-    let default_ws = doc
+    out.default_ws = doc
         .pointer("/agents/defaults/workspace")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| expand_path(s, home, openclaw_dir));
 
-    let mut agent_list = Vec::new();
     if let Some(arr) = doc.pointer("/agents/list").and_then(Value::as_array) {
         for item in arr {
             let Some(obj) = item.as_object() else {
                 continue;
             };
+            let is_default = obj.get("default").and_then(Value::as_bool) == Some(true);
             let id = obj
                 .get("id")
                 .or_else(|| obj.get("name"))
@@ -318,11 +341,21 @@ fn read_openclaw_config_workspaces(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                agent_list.push((id, expand_path(ws, home, openclaw_dir)));
+                if let Some(ref agent_id) = id
+                    && is_default
+                {
+                    out.default_agents.insert(agent_id.clone());
+                }
+                out.agent_ws.push((id, expand_path(ws, home, openclaw_dir)));
+            } else if let Some(agent_id) = id {
+                if is_default {
+                    out.default_agents.insert(agent_id.clone());
+                }
+                out.agents_without_ws.insert(agent_id);
             }
         }
     }
-    (default_ws, agent_list)
+    out
 }
 
 fn looks_like_group_marker(s: &str) -> bool {
@@ -559,9 +592,9 @@ pub fn discover_openclaw(
     }
 
     let mut outcome = DiscoveryOutcome::default();
-    let (cfg_default_ws, cfg_agent_ws) = read_openclaw_config_workspaces(openclaw_dir, home);
+    let cfg = read_openclaw_config_workspaces(openclaw_dir, home);
     let mut agent_workspace_map: BTreeMap<String, String> = BTreeMap::new();
-    for (id, ws) in &cfg_agent_ws {
+    for (id, ws) in &cfg.agent_ws {
         if let Some(agent_id) = id {
             agent_workspace_map
                 .entry(agent_id.clone())
@@ -569,26 +602,64 @@ pub fn discover_openclaw(
         }
     }
 
+    let root_ws = openclaw_dir.join("workspace");
+    let inherited_default_ws = cfg
+        .default_ws
+        .as_ref()
+        .filter(|p| p.is_dir())
+        .map(|p| canonical_string(p))
+        .or_else(|| root_ws.is_dir().then(|| canonical_string(&root_ws)));
+    let inherits_default_ws = |agent_id: &str| -> bool {
+        let has_explicit_ws = agent_workspace_map.contains_key(agent_id)
+            || openclaw_dir
+                .join("agents")
+                .join(agent_id)
+                .join("workspace")
+                .is_dir();
+        !has_explicit_ws
+            && (agent_id == "main"
+                || cfg.default_agents.contains(agent_id)
+                || cfg.agents_without_ws.contains(agent_id))
+    };
+
     let mut doc_candidates: Vec<(PathBuf, Option<String>, Option<String>)> = Vec::new();
-    if agent_filter.is_none() {
-        let root_ws = openclaw_dir.join("workspace");
-        let mut found = Vec::new();
-        collect_markdown_in_dir(&root_ws, &mut found);
-        let ws_str = root_ws.is_dir().then(|| canonical_string(&root_ws));
-        for p in found {
-            doc_candidates.push((p, None, ws_str.clone()));
-        }
-        if let Some(ref def_ws) = cfg_default_ws {
+    match agent_filter {
+        None => {
             let mut found = Vec::new();
-            collect_markdown_in_dir(def_ws, &mut found);
-            let ws_str = def_ws.is_dir().then(|| canonical_string(def_ws));
+            collect_markdown_in_dir(&root_ws, &mut found);
+            let ws_str = root_ws.is_dir().then(|| canonical_string(&root_ws));
             for p in found {
                 doc_candidates.push((p, None, ws_str.clone()));
             }
+            if let Some(ref def_ws) = cfg.default_ws {
+                let mut found = Vec::new();
+                collect_markdown_in_dir(def_ws, &mut found);
+                let ws_str = def_ws.is_dir().then(|| canonical_string(def_ws));
+                for p in found {
+                    doc_candidates.push((p, None, ws_str.clone()));
+                }
+            }
         }
+        Some(filter) if inherits_default_ws(filter) => {
+            if let Some(ref def_ws) = cfg.default_ws {
+                let mut found = Vec::new();
+                collect_markdown_in_dir(def_ws, &mut found);
+                let ws_str = def_ws.is_dir().then(|| canonical_string(def_ws));
+                for p in found {
+                    doc_candidates.push((p, Some(filter.to_owned()), ws_str.clone()));
+                }
+            }
+            let mut found = Vec::new();
+            collect_markdown_in_dir(&root_ws, &mut found);
+            let ws_str = root_ws.is_dir().then(|| canonical_string(&root_ws));
+            for p in found {
+                doc_candidates.push((p, Some(filter.to_owned()), ws_str.clone()));
+            }
+        }
+        Some(_) => {}
     }
 
-    for (id, ws) in &cfg_agent_ws {
+    for (id, ws) in &cfg.agent_ws {
         if let Some(filter) = agent_filter
             && id.as_deref() != Some(filter)
         {
@@ -631,7 +702,12 @@ pub fn discover_openclaw(
         let default_ws = agent_workspace_map
             .get(agent_id)
             .cloned()
-            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)));
+            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)))
+            .or_else(|| {
+                inherits_default_ws(agent_id)
+                    .then(|| inherited_default_ws.clone())
+                    .flatten()
+            });
 
         let mut ws_found = Vec::new();
         collect_markdown_in_dir(&agent_ws, &mut ws_found);
@@ -714,7 +790,12 @@ pub fn discover_openclaw(
         let default_ws = agent_workspace_map
             .get(agent_id)
             .cloned()
-            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)));
+            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)))
+            .or_else(|| {
+                inherits_default_ws(agent_id)
+                    .then(|| inherited_default_ws.clone())
+                    .flatten()
+            });
 
         for file in files {
             let parsed = match parse_openclaw_session(&file, agent_id, default_ws.as_deref()) {
@@ -856,6 +937,7 @@ pub fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
     chunks
 }
 
+#[derive(Clone)]
 enum ExecutionMode {
     Worker {
         bin: String,
@@ -911,6 +993,7 @@ fn select_execution_mode(
 }
 
 async fn apply_passthrough(
+    shared_http: Option<&reqwest::Client>,
     server_url: &str,
     token: Option<&str>,
     graph: &str,
@@ -920,7 +1003,14 @@ async fn apply_passthrough(
     if chunks.is_empty() {
         return Ok(());
     }
-    let http = client()?;
+    let owned_http;
+    let http = match shared_http {
+        Some(c) => c,
+        None => {
+            owned_http = client()?;
+            &owned_http
+        }
+    };
     let url = format!(
         "{}/v1/graphs/{graph}/apply",
         server_url.trim_end_matches('/')
@@ -1032,6 +1122,41 @@ async fn apply_via_worker(
     }
 }
 
+async fn apply_item(
+    mode: &ExecutionMode,
+    shared_http: Option<&reqwest::Client>,
+    target_graph: &str,
+    item: &ImportItem,
+) -> Result<(), String> {
+    match mode {
+        ExecutionMode::Worker {
+            bin,
+            worker_config,
+            server_override,
+            ..
+        } => {
+            apply_via_worker(
+                bin,
+                worker_config,
+                server_override.as_deref(),
+                target_graph,
+                item,
+            )
+            .await
+        }
+        ExecutionMode::Passthrough { server_url, token } => {
+            apply_passthrough(
+                shared_http,
+                server_url,
+                token.as_deref(),
+                target_graph,
+                item,
+            )
+            .await
+        }
+    }
+}
+
 fn is_already_imported(checkpoint: &CheckpointMap, item: &ImportItem, graph: &str) -> bool {
     checkpoint
         .get(&item.source_key)
@@ -1106,15 +1231,10 @@ pub async fn run_import(
         Ok(m) => m,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    let worker_max_concurrency = worker_cfg.as_ref().and_then(|c| c.max_concurrency);
+    let cap = concurrency::resolve_max_concurrency(args.concurrency, worker_max_concurrency, &mode);
 
     if args.dry_run {
-        let mut out = vec![
-            format!("target graph: {target_graph}"),
-            format!("mode: {}", mode.label()),
-        ];
-        for w in &discovery.warnings {
-            out.push(format!("warning: {w}"));
-        }
         let mut doc_lines = Vec::new();
         let mut session_lines = Vec::new();
         let mut skipped_cached = 0usize;
@@ -1133,6 +1253,16 @@ pub async fn run_import(
                 }
             }
         }
+        let pending_count = discovery.items.len().saturating_sub(skipped_cached);
+        let effective = effective_concurrency(pending_count, cap);
+        let mut out = vec![
+            format!("target graph: {target_graph}"),
+            format!("mode: {}", mode.label()),
+            format!("concurrency: {effective} (max {cap} for {pending_count} pending item(s))"),
+        ];
+        for w in &discovery.warnings {
+            out.push(format!("warning: {w}"));
+        }
         out.push(format!("docs: {}", doc_lines.len()));
         out.extend(doc_lines);
         out.push(format!("sessions: {}", session_lines.len()));
@@ -1146,82 +1276,52 @@ pub async fn run_import(
         return CommandResult::ok(out);
     }
 
-    let mut imported_docs = 0usize;
-    let mut imported_sessions = 0usize;
-    let mut skipped_cached = 0usize;
-    let mut failures: Vec<String> = Vec::new();
     let mut out: Vec<String> = Vec::new();
     for w in &discovery.warnings {
         out.push(format!("warning: {w}"));
     }
 
-    for item in &discovery.items {
-        if !args.reset_checkpoint && is_already_imported(&checkpoint, item, &target_graph) {
+    let mut skipped_cached = 0usize;
+    let mut pending: VecDeque<(usize, ImportItem)> = VecDeque::new();
+    for (idx, item) in discovery.items.into_iter().enumerate() {
+        if !args.reset_checkpoint && is_already_imported(&checkpoint, &item, &target_graph) {
             skipped_cached += 1;
-            continue;
-        }
-        let res = match &mode {
-            ExecutionMode::Worker {
-                bin,
-                worker_config,
-                server_override,
-                ..
-            } => {
-                apply_via_worker(
-                    bin,
-                    worker_config,
-                    server_override.as_deref(),
-                    &target_graph,
-                    item,
-                )
-                .await
-            }
-            ExecutionMode::Passthrough { server_url, token } => {
-                apply_passthrough(server_url, token.as_deref(), &target_graph, item).await
-            }
-        };
-        match res {
-            Ok(()) => {
-                match item.kind {
-                    ItemKind::Doc => imported_docs += 1,
-                    ItemKind::Session => imported_sessions += 1,
-                }
-                checkpoint.insert(
-                    item.source_key.clone(),
-                    CheckpointEntry {
-                        sha256: item.sha256.clone(),
-                        graph: target_graph.clone(),
-                        imported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
-                    },
-                );
-                if let Err(e) = save_checkpoint(&ckpt_path, &checkpoint) {
-                    failures.push(format!(
-                        "checkpoint save failed after {}: {e}",
-                        item.display_path
-                    ));
-                }
-            }
-            Err(e) => {
-                failures.push(format!("{}: {e}", item.display_path));
-            }
+        } else {
+            pending.push_back((idx, item));
         }
     }
 
+    let effective = effective_concurrency(pending.len(), cap);
+    let exec = match concurrency::execute_pending_items(
+        pending,
+        effective,
+        &mode,
+        &target_graph,
+        &ckpt_path,
+        &mut checkpoint,
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+
     out.push(format!("target graph: {target_graph}"));
     out.push(format!("mode: {}", mode.label()));
-    out.push(format!("imported docs: {imported_docs}"));
-    out.push(format!("imported sessions: {imported_sessions}"));
+    out.push(format!("concurrency: {effective} (max {cap})"));
+    out.push(format!("imported docs: {}", exec.imported_docs));
+    out.push(format!("imported sessions: {}", exec.imported_sessions));
     out.push(format!("skipped (already imported): {skipped_cached}"));
     out.push(format!(
         "skipped (group chats): {}",
         discovery.skipped_groups
     ));
-    out.push(format!("failed: {}", failures.len()));
+    out.push(format!("failed: {}", exec.failures.len()));
 
     CommandResult {
-        exit_code: u32::from(!failures.is_empty()),
+        exit_code: u32::from(!exec.failures.is_empty()),
         out,
-        err: failures,
+        err: exec.failures,
     }
 }
 

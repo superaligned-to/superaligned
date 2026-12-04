@@ -355,6 +355,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "--passthrough",
                             "Write directly to graph without LLM worker extraction",
                         ),
+                        (
+                            "--concurrency <n>",
+                            "Max parallel import items (default: 4 harness, 8 API)",
+                        ),
                         URL_ROW,
                         CONFIG_ROW,
                         HELP_ROW,
@@ -573,7 +577,14 @@ pub fn page(topic: &str) -> Option<Page> {
                             "delete <graph>",
                             "Delete a graph and all of its stored state",
                         ),
-                        ("stats [graph]", "Show live node and edge counts by type"),
+                        (
+                            "stats [graph]",
+                            "Show live node and edge counts (or --all graphs)",
+                        ),
+                        (
+                            "gc [graph]",
+                            "Prune orphan turns, co_occurs edges, and duplicates",
+                        ),
                         ("use [name]", "Set or show the active graph"),
                         ("current", "Print the active graph name"),
                     ],
@@ -630,12 +641,16 @@ pub fn page(topic: &str) -> Option<Page> {
             footer: None,
         },
         "graph stats" => Page {
-            usage: &["graph stats [graph] [options]"],
-            about: "Show exact live node and edge counts grouped by type for a graph.",
+            usage: &[
+                "graph stats [graph] [options]",
+                "graph stats --all [options]",
+            ],
+            about: "Show exact live node and edge counts grouped by type for one graph, or a summary table across all graphs with --all.",
             sections: &[(
                 "Options",
                 &[
                     ("--graph <name>", "Graph name (default: active graph)"),
+                    ("--all", "Show summary stats for every graph"),
                     ("--json", "Print the full JSON response"),
                     URL_ROW,
                     CONFIG_ROW,
@@ -643,7 +658,25 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned graph stats default"),
+            example: Some("superaligned graph stats --all"),
+            footer: None,
+        },
+        "graph gc" => Page {
+            usage: &["graph gc [graph] [options]"],
+            about: "Prune uncited orphan turn nodes, remove synthetic co_occurs edges, and merge duplicate prefixed entity nodes.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Graph name (default: active graph)"),
+                    ("--dry-run", "Report changes without modifying the graph"),
+                    ("--json", "Print the full JSON response"),
+                    URL_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned graph gc default --dry-run"),
             footer: None,
         },
         "graph ontology" => Page {
@@ -814,6 +847,7 @@ mod tests {
         "graph use",
         "graph current",
         "graph stats",
+        "graph gc",
         "graph ontology",
         "graph ontology list",
         "graph ontology create",
