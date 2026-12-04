@@ -114,24 +114,24 @@ harness_bin = "/opt/bin/claude"              # optional harness CLI path
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
-| Key                   | Default                  | Flag / environment                                          |
-| --------------------- | ------------------------ | ----------------------------------------------------------- |
-| config file           | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`               |
-| `server_url`          | `http://127.0.0.1:8787`  | `--server`, `--server-url`, `SUPERALIGNED_URL`              |
-| `token`               | none                     | `--token`, `SUPERALIGNED_TOKEN`                             |
-| `aclp_listen_address` | `127.0.0.1`              | `--listen`, `--aclp-listen-address`                         |
-| `aclp_port`           | `8788`                   | `--port`, `--aclp-port`                                     |
-| `aclp_token`          | none                     | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`                 |
-| `state_dir`           | `~/.superaligned/worker` | `--state-dir`                                               |
-| `idle_flush_ms`       | `30000`                  | `--idle-flush-ms`                                           |
-| `default_graph`       | `default`                | `--default-graph`, `SUPERALIGNED_GRAPH`                     |
-| `allow_dm_in_groups`  | `false`                  | `--allow-dm-in-groups`                                      |
-| `provider`            | `passthrough`            | `--provider`, `SUPERALIGNED_PROVIDER`                       |
-| `llm_model`           | none                     | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                     |
-| `llm_base_url`        | none                     | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`               |
-| `llm_api_key`         | none                     | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`                 |
-| `harness_bin`         | the CLI on `PATH`        | `--harness-bin`                                             |
-| `[graphs.<g>]`        | none                     | `--graph-instructions <g>=<text>`                           |
+| Key                   | Default                       | Flag / environment                             |
+| --------------------- | ----------------------------- | ---------------------------------------------- |
+| config file           | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`       |
+| `server_url`          | `http://127.0.0.1:8787`       | `--server`, `--server-url`, `SUPERALIGNED_URL` |
+| `token`               | none                          | `--token`, `SUPERALIGNED_TOKEN`                |
+| `aclp_listen_address` | `127.0.0.1`                   | `--listen`, `--aclp-listen-address`            |
+| `aclp_port`           | `8788`                        | `--port`, `--aclp-port`                        |
+| `aclp_token`          | none                          | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`    |
+| `state_dir`           | `~/.superaligned/worker`      | `--state-dir`                                  |
+| `idle_flush_ms`       | `30000`                       | `--idle-flush-ms`                              |
+| `default_graph`       | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`        |
+| `allow_dm_in_groups`  | `false`                       | `--allow-dm-in-groups`                         |
+| `provider`            | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`          |
+| `llm_model`           | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`        |
+| `llm_base_url`        | none                          | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`  |
+| `llm_api_key`         | none                          | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`    |
+| `harness_bin`         | the CLI on `PATH`             | `--harness-bin`                                |
+| `[graphs.<g>]`        | none                          | `--graph-instructions <g>=<text>`              |
 
 Flags override the minimal `SUPERALIGNED_*` environment variables (`SUPERALIGNED_WORKER_CONFIG`, `SUPERALIGNED_URL`, `SUPERALIGNED_TOKEN`, `SUPERALIGNED_WORKER_TOKEN`, `SUPERALIGNED_GRAPH`, `SUPERALIGNED_PROVIDER`, `SUPERALIGNED_LLM_MODEL`, `SUPERALIGNED_LLM_BASE_URL`, `SUPERALIGNED_LLM_API_KEY`), which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
 
@@ -145,21 +145,21 @@ The agent works the graph only through these MCP tools on `<server_url>/mcp`, wi
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
-| Provider      | How the tools are wired                                                                                                                             |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds. |
-| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.                |
-| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.      |
-| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                        |
-| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `bfm` HTTP MCP server.                    |
-| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/bfm-tools.mjs` bridging only the allowlisted graph tools over MCP.              |
-| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.bfm]` tools and passing the token via env.   |
+| Provider      | How the tools are wired                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.     |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.                    |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.          |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                            |
+| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `bfm` HTTP MCP server.                        |
+| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/bfm-tools.mjs` bridging only the allowlisted graph tools over MCP.                  |
+| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.bfm]` tools and passing the token via env.       |
 | `gemini`      | `gemini --output-format stream-json --approval-mode yolo --allowed-mcp-server-names bfm` with a temporary `.gemini/settings.json` disabling core tools. |
-| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `bfm` HTTP MCP server.                           |
-| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `bfm` HTTP MCP server.                                   |
-| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `bfm` MCP endpoint.               |
-| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool bfm` scoped to the allowlisted tools.     |
-| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                               |
+| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `bfm` HTTP MCP server.                               |
+| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `bfm` HTTP MCP server.                                       |
+| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `bfm` MCP endpoint.                  |
+| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool bfm` scoped to the allowlisted tools.         |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                   |
 
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and BFM secrets removed from its environment.
 

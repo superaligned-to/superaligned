@@ -202,7 +202,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             .map(|o| o.keys().map(String::as_str).collect())
             .unwrap_or_default();
         keys.sort_unstable();
-        assert_eq!(keys, ["graph", "nodes", "revision"], "{page}");
+        assert_eq!(keys, ["graph", "has_more", "nodes", "revision"], "{page}");
 
         live.stop().await;
     });
