@@ -145,6 +145,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         capture_tools: Vec::new(),
         state_dir: dir.to_path_buf(),
         idle_flush: idle,
+        max_concurrency: None,
     }
 }
 

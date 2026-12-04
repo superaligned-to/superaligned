@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,11 +12,13 @@ use axum::routing::post;
 use axum::{Json, Router};
 use bfm_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
 use bfm_worker::check::{describe, probe};
+use bfm_worker::concurrency::effective_concurrency;
 use bfm_worker::config::{
     DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind, InferenceProvider, WorkerConfig,
 };
+use bfm_worker::document::MAX_CHUNK_CHARS;
 use bfm_worker::mcp::TOOLS;
-use bfm_worker::{Worker, flush};
+use bfm_worker::{Worker, flush, import_with};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -136,6 +139,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         capture_tools: Vec::new(),
         state_dir: dir,
         idle_flush: Duration::from_millis(1),
+        max_concurrency: None,
     }
 }
 
@@ -478,4 +482,213 @@ fn each_provider_is_described_without_its_key() {
     };
     assert_eq!(describe(&harness(None)), "opencode CLI");
     assert_eq!(describe(&harness(Some("m2"))), "opencode CLI, model m2");
+}
+
+#[derive(Clone, Default)]
+struct ConcurrentMock {
+    in_flight: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    applies: Arc<Mutex<Vec<String>>>,
+    events: Arc<Mutex<Vec<String>>>,
+    delay: Duration,
+}
+
+fn enter_flight(m: &ConcurrentMock) {
+    let now = m.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+    m.peak.fetch_max(now, Ordering::SeqCst);
+}
+
+fn leave_flight(m: &ConcurrentMock) {
+    m.in_flight.fetch_sub(1, Ordering::SeqCst);
+}
+
+async fn concurrent_mcp(Json(req): Json<Value>) -> Json<Value> {
+    let id = req["id"].clone();
+    match req["method"].as_str() {
+        Some("tools/list") => {
+            let tools: Vec<Value> = TOOLS
+                .iter()
+                .map(|n| json!({"name": n, "description": format!("{n} tool"), "inputSchema": {"type": "object"}}))
+                .collect();
+            Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+        }
+        _ => {
+            let text = json!({"ok": true}).to_string();
+            Json(
+                json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}], "isError": false}}),
+            )
+        }
+    }
+}
+
+async fn concurrent_apply(
+    State(m): State<ConcurrentMock>,
+    Path(_g): Path<String>,
+    Json(b): Json<Value>,
+) -> Json<Value> {
+    enter_flight(&m);
+    tokio::time::sleep(m.delay).await;
+    if let Some(sk) = b["session_key"].as_str()
+        && let Ok(mut list) = m.applies.lock()
+    {
+        list.push(sk.to_owned());
+    }
+    leave_flight(&m);
+    Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
+}
+
+async fn concurrent_chat(
+    State(m): State<ConcurrentMock>,
+    Json(req): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    enter_flight(&m);
+    let prompt = req["messages"][1]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let tag = if prompt.contains("large.md, part 1 of 2.") {
+        Some("large:part1")
+    } else if prompt.contains("large.md, part 2 of 2.") {
+        Some("large:part2")
+    } else {
+        None
+    };
+    if let Some(t) = tag
+        && let Ok(mut ev) = m.events.lock()
+    {
+        ev.push(format!("start:{t}"));
+    }
+    tokio::time::sleep(m.delay).await;
+    if let Some(t) = tag
+        && let Ok(mut ev) = m.events.lock()
+    {
+        ev.push(format!("end:{t}"));
+    }
+    leave_flight(&m);
+    (StatusCode::OK, Json(say("done")))
+}
+
+async fn spawn_concurrent_mock(delay: Duration) -> (String, ConcurrentMock) {
+    let m = ConcurrentMock {
+        delay,
+        ..ConcurrentMock::default()
+    };
+    let router = Router::new()
+        .route("/mcp", post(concurrent_mcp))
+        .route("/v1/chat/completions", post(concurrent_chat))
+        .route("/v1/graphs/{graph}/apply", post(concurrent_apply))
+        .with_state(m.clone());
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    (format!("http://{addr}"), m)
+}
+
+#[tokio::test]
+async fn flush_runs_multiple_due_sessions_with_bounded_concurrency() {
+    let (url, mock) = spawn_concurrent_mock(Duration::from_millis(100)).await;
+    let dir = tmp();
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let session_count = 6usize;
+    for i in 0..session_count {
+        buf.push(
+            &format!("s{i}"),
+            turn(&format!("t{i}"), "user", &format!("fact {i}")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let mut config = cfg(&url, InferenceProvider::Passthrough, dir.clone());
+    config.max_concurrency = Some(4);
+    let expected_cap = effective_concurrency(session_count, 4);
+    assert_eq!(expected_cap, 3);
+
+    let w = Worker::new(&config).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    flush(&w, &buf, Duration::from_millis(1)).await;
+
+    let peak = mock.peak.load(Ordering::SeqCst);
+    assert!(
+        peak > 1 && peak <= expected_cap,
+        "expected peak in 2..={expected_cap}, got {peak}"
+    );
+    assert_eq!(buf.pending(), 0);
+    let applies = lock(&mock.applies);
+    assert_eq!(applies.len(), session_count);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn import_with_runs_files_concurrently_preserving_output_and_chunk_order() {
+    let (url, mock) = spawn_concurrent_mock(Duration::from_millis(100)).await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+
+    let large_p1 = "x".repeat(9_000);
+    let large_p2 = "y".repeat(9_000);
+    let large_body = format!("{large_p1}\n\n{large_p2}");
+    assert!(large_body.len() > MAX_CHUNK_CHARS);
+
+    let medium_body = format!("{}\n\n{}", "m".repeat(5_000), "n".repeat(5_000));
+    assert!(medium_body.len() > 4_000 && medium_body.len() < MAX_CHUNK_CHARS);
+
+    let specs = [
+        ("f0.md", "short fact zero".to_owned(), 1usize),
+        ("large.md", large_body, 2usize),
+        ("medium.md", medium_body, 1usize),
+        ("f3.md", "short fact three".to_owned(), 1usize),
+        ("f4.md", "short fact four".to_owned(), 1usize),
+        ("f5.md", "short fact five".to_owned(), 1usize),
+    ];
+    let mut paths = Vec::with_capacity(specs.len());
+    let mut expected_out = Vec::with_capacity(specs.len());
+    for (name, body, expected_chunks) in &specs {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap_or_else(|e| panic!("write {name}: {e}"));
+        let p_str = p.display().to_string();
+        expected_out.push(format!(
+            "{p_str}: {expected_chunks} chunk(s) written to ops"
+        ));
+        paths.push(p_str);
+    }
+
+    let mut config = cfg(&url, openai(&url), dir.clone());
+    config.max_concurrency = Some(4);
+    let expected_cap = effective_concurrency(paths.len(), 4);
+    assert_eq!(expected_cap, 3);
+
+    let out = import_with(&config, "ops", &paths, None, None)
+        .await
+        .unwrap_or_else(|e| panic!("import_with failed: {e}"));
+    assert_eq!(out, expected_out);
+
+    let peak = mock.peak.load(Ordering::SeqCst);
+    assert!(
+        peak > 1 && peak <= expected_cap,
+        "expected peak in 2..={expected_cap}, got {peak}"
+    );
+
+    let events = lock(&mock.events);
+    assert_eq!(
+        events,
+        vec![
+            "start:large:part1",
+            "end:large:part1",
+            "start:large:part2",
+            "end:large:part2",
+        ]
+    );
+
+    let missing = dir.join("does_not_exist.md").display().to_string();
+    let bad_paths = vec![paths[0].clone(), missing.clone(), paths[3].clone()];
+    let err = import_with(&config, "ops", &bad_paths, None, None)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected missing file error"));
+    assert!(err.contains(&missing), "{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -163,6 +163,7 @@ pub struct WorkerConfig {
     pub capture_tools: Vec<String>,
     pub state_dir: PathBuf,
     pub idle_flush: Duration,
+    pub max_concurrency: Option<usize>,
 }
 
 impl WorkerConfig {
@@ -199,6 +200,21 @@ impl WorkerConfig {
             default_graph: self.default_graph.clone(),
             workspace_graphs: self.workspace_graphs.clone(),
             agent_graphs: self.agent_graphs.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn effective_max_concurrency(&self) -> usize {
+        if let Some(limit) = self.max_concurrency {
+            return limit.max(1);
+        }
+        match self.provider {
+            InferenceProvider::Harness { .. } => {
+                crate::concurrency::DEFAULT_HARNESS_MAX_CONCURRENCY
+            }
+            InferenceProvider::OpenAi { .. } | InferenceProvider::Passthrough => {
+                crate::concurrency::DEFAULT_API_MAX_CONCURRENCY
+            }
         }
     }
 }
@@ -243,6 +259,8 @@ struct WorkerFileConfig {
     capture_tools: Vec<String>,
     state_dir: Option<String>,
     idle_flush_ms: Option<u64>,
+    max_concurrency: Option<usize>,
+    concurrency: Option<usize>,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
     agent_graphs: BTreeMap<String, String>,
@@ -491,6 +509,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if file_cfg.idle_flush_ms == Some(0) {
         return Err("idle_flush_ms must be positive".to_owned());
     }
+    if file_cfg.max_concurrency == Some(0) {
+        return Err("max_concurrency must be a positive integer".to_owned());
+    }
+    if file_cfg.concurrency == Some(0) {
+        return Err("concurrency must be a positive integer".to_owned());
+    }
 
     let mut server_url = env_first(env, &["SUPERALIGNED_URL", "BFM_SERVER_URL"])
         .or_else(|| non_empty(file_cfg.server_url))
@@ -513,6 +537,16 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     let mut state_dir =
         non_empty(file_cfg.state_dir).unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned());
     let mut idle_ms = file_cfg.idle_flush_ms.unwrap_or(DEFAULT_IDLE_FLUSH_MS);
+    let mut max_concurrency = file_cfg.max_concurrency.or(file_cfg.concurrency);
+    for key in [
+        "SUPERALIGNED_WORKER_MAX_CONCURRENCY",
+        "BFM_WORKER_MAX_CONCURRENCY",
+    ] {
+        if let Some(raw) = non_empty(env.get(key).cloned()) {
+            max_concurrency = Some(positive(key, &raw)?);
+            break;
+        }
+    }
     let mut default_graph = env_first(env, &["SUPERALIGNED_GRAPH", "BFM_DEFAULT_GRAPH"])
         .or_else(|| non_empty(file_cfg.default_graph))
         .unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
@@ -616,6 +650,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--idle-flush-ms" => {
                 idle_ms = positive("--idle-flush-ms", &next_val(&mut i, "--idle-flush-ms")?)?;
             }
+            "--concurrency" => {
+                max_concurrency = Some(positive(
+                    "--concurrency",
+                    &next_val(&mut i, "--concurrency")?,
+                )?);
+            }
             "--default-graph" => {
                 default_graph = next_val(&mut i, "--default-graph")?;
             }
@@ -700,6 +740,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         capture_tools,
         state_dir: expand(&state_dir, env),
         idle_flush: Duration::from_millis(idle_ms),
+        max_concurrency,
     });
     if check {
         return Ok(ParseOutcome::Check(cfg));
@@ -773,7 +814,7 @@ pub fn usage() -> &'static str {
     "bfm-worker: serves ACLP for agent harnesses, buffers each session, extracts it, and writes to the engine over its HTTP API\n\n\
      USAGE:\n  \
        bfm-worker [OPTIONS]\n  \
-       bfm-worker import [--graph <NAME>] [--session-key <KEY>] [--workspace <WS>] <FILE>... | -\n  \
+       bfm-worker import [--graph <NAME>] [--session-key <KEY>] [--workspace <WS>] [--concurrency <N>] <FILE>... | -\n  \
        bfm-worker install <HARNESS> [--dry-run]\n  \
        bfm-worker probe [--port <PORT>] [--url <URL>]\n  \
        bfm-worker --check [OPTIONS]\n\n\
@@ -788,6 +829,7 @@ pub fn usage() -> &'static str {
        --allow-dm-in-groups             Allow DM memories to be recalled in group chats (default: false)\n  \
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
+       --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
        --provider <NAME>                passthrough|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
@@ -1400,5 +1442,119 @@ main = "personal_main"
             "sandbox"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrency_defaults_file_env_cli_and_validation() {
+        let env = BTreeMap::new();
+        let Ok(ParseOutcome::Run(passthrough)) = parse_args(&[], &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(passthrough.max_concurrency, None);
+        assert_eq!(passthrough.effective_max_concurrency(), 8);
+
+        let Ok(ParseOutcome::Run(openai)) = parse_args(
+            &[
+                "--provider".to_owned(),
+                "openai".to_owned(),
+                "--llm-base-url".to_owned(),
+                "http://127.0.0.1:8080/v1".to_owned(),
+                "--llm-model".to_owned(),
+                "gpt-4.1-mini".to_owned(),
+            ],
+            &env,
+        ) else {
+            panic!("expected Run");
+        };
+        assert_eq!(openai.effective_max_concurrency(), 8);
+
+        let Ok(ParseOutcome::Run(harness)) =
+            parse_args(&["--provider".to_owned(), "codex".to_owned()], &env)
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(harness.effective_max_concurrency(), 4);
+
+        let (dir_main, args_main) = write_cfg("max_concurrency = 6\nconcurrency = 2\n");
+        let Ok(ParseOutcome::Run(cfg_main)) = parse_args(&args_main, &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg_main.max_concurrency, Some(6));
+        assert_eq!(cfg_main.effective_max_concurrency(), 6);
+
+        let env_bfm = BTreeMap::from([("BFM_WORKER_MAX_CONCURRENCY".to_owned(), "5".to_owned())]);
+        let Ok(ParseOutcome::Run(cfg_bfm)) = parse_args(&args_main, &env_bfm) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg_bfm.max_concurrency, Some(5));
+
+        let env_both = BTreeMap::from([
+            (
+                "SUPERALIGNED_WORKER_MAX_CONCURRENCY".to_owned(),
+                "7".to_owned(),
+            ),
+            ("BFM_WORKER_MAX_CONCURRENCY".to_owned(), "5".to_owned()),
+        ]);
+        let Ok(ParseOutcome::Run(cfg_sa)) = parse_args(&args_main, &env_both) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg_sa.max_concurrency, Some(7));
+
+        let mut cli_args = args_main.clone();
+        cli_args.extend(["--concurrency".to_owned(), "3".to_owned()]);
+        let Ok(ParseOutcome::Run(cfg_cli)) = parse_args(&cli_args, &env_both) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg_cli.max_concurrency, Some(3));
+        let _ = std::fs::remove_dir_all(&dir_main);
+
+        let (dir_alias, args_alias) = write_cfg("concurrency = 3\n");
+        let Ok(ParseOutcome::Run(cfg_alias)) = parse_args(&args_alias, &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg_alias.max_concurrency, Some(3));
+        let _ = std::fs::remove_dir_all(&dir_alias);
+
+        let import_args: Vec<String> = ["import", "--concurrency", "6", "a.md", "b.md"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let Ok(ParseOutcome::Import { cfg, paths, .. }) = parse_args(&import_args, &env) else {
+            panic!("expected Import");
+        };
+        assert_eq!(cfg.max_concurrency, Some(6));
+        assert_eq!(paths, ["a.md", "b.md"]);
+
+        for body in [
+            "max_concurrency = 0\n",
+            "concurrency = 0\n",
+            "max_concurrency = -1\n",
+            "concurrency = -2\n",
+        ] {
+            let (dir_bad, args_bad) = write_cfg(body);
+            assert!(
+                parse_args(&args_bad, &env).is_err(),
+                "{body} should be rejected"
+            );
+            let _ = std::fs::remove_dir_all(&dir_bad);
+        }
+        assert!(parse_args(&["--concurrency".to_owned(), "0".to_owned()], &env).is_err());
+        assert!(
+            parse_args(
+                &[
+                    "import".to_owned(),
+                    "--concurrency".to_owned(),
+                    "0".to_owned(),
+                    "a.md".to_owned()
+                ],
+                &env
+            )
+            .is_err()
+        );
+        let bad_env = BTreeMap::from([(
+            "SUPERALIGNED_WORKER_MAX_CONCURRENCY".to_owned(),
+            "0".to_owned(),
+        )]);
+        assert!(parse_args(&[], &bad_env).is_err());
     }
 }

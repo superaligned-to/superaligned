@@ -128,6 +128,30 @@ const SUMMARY_KEYS: &[&str] = &[
     "file_paths",
 ];
 
+const SHELL_TOOLS: &[&str] = &[
+    "bash",
+    "exec_command",
+    "shell",
+    "exec",
+    "run_shell_command",
+    "run_command",
+    "execute_command",
+    "run_commands",
+    "execute_bash",
+    "terminal",
+    "run_terminal_command",
+    "run_terminal_cmd",
+    "launch-process",
+    "execute",
+    "shell_command",
+    "local_shell",
+    "run_in_terminal",
+    "powershell",
+    "developer__shell",
+];
+
+const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
+
 #[derive(Clone, Debug)]
 pub struct ServeMeta {
     pub provider: String,
@@ -212,6 +236,533 @@ pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String
     lines.join("\n")
 }
 
+struct ShellWord {
+    text: String,
+    quoted_before_eq: bool,
+    any_quoted: bool,
+}
+
+fn is_shell_tool(name: &str) -> bool {
+    let trimmed = name.trim();
+    SHELL_TOOLS.iter().any(|m| m.eq_ignore_ascii_case(trimmed))
+}
+
+fn skip_hspace(chars: &[char], i: &mut usize) {
+    while matches!(chars.get(*i), Some(' ' | '\t' | '\r')) {
+        *i += 1;
+    }
+}
+
+fn read_shell_word(chars: &[char], i: &mut usize) -> Option<ShellWord> {
+    let mut text = String::new();
+    let mut seen_eq = false;
+    let mut quoted_before_eq = false;
+    let mut any_quoted = false;
+    let mut saw_any = false;
+
+    while let Some(&c) = chars.get(*i) {
+        match c {
+            ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | '<' | '>' | '(' | ')' => break,
+            '`' => return None,
+            '$' if chars.get(*i + 1) == Some(&'(') => return None,
+            '\\' => {
+                *i += 1;
+                let next = *chars.get(*i)?;
+                *i += 1;
+                if next == '\n' {
+                    continue;
+                }
+                if !seen_eq {
+                    quoted_before_eq = true;
+                }
+                any_quoted = true;
+                saw_any = true;
+                text.push(next);
+            }
+            '\'' => {
+                *i += 1;
+                if !seen_eq {
+                    quoted_before_eq = true;
+                }
+                any_quoted = true;
+                saw_any = true;
+                let mut closed = false;
+                while let Some(&sc) = chars.get(*i) {
+                    *i += 1;
+                    if sc == '\'' {
+                        closed = true;
+                        break;
+                    }
+                    text.push(sc);
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            '"' => {
+                *i += 1;
+                if !seen_eq {
+                    quoted_before_eq = true;
+                }
+                any_quoted = true;
+                saw_any = true;
+                let mut closed = false;
+                while let Some(&dc) = chars.get(*i) {
+                    *i += 1;
+                    match dc {
+                        '"' => {
+                            closed = true;
+                            break;
+                        }
+                        '`' => return None,
+                        '$' if chars.get(*i) == Some(&'(') => return None,
+                        '\\' => {
+                            let next = *chars.get(*i)?;
+                            *i += 1;
+                            match next {
+                                '\n' => {}
+                                '"' | '\\' | '$' | '`' => text.push(next),
+                                other => {
+                                    text.push('\\');
+                                    text.push(other);
+                                }
+                            }
+                        }
+                        other => text.push(other),
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            other => {
+                *i += 1;
+                if other == '=' {
+                    seen_eq = true;
+                }
+                saw_any = true;
+                text.push(other);
+            }
+        }
+    }
+
+    saw_any.then_some(ShellWord {
+        text,
+        quoted_before_eq,
+        any_quoted,
+    })
+}
+
+fn consume_output_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) -> bool {
+    if fd.is_none() && chars.get(*i) == Some(&'&') && chars.get(*i + 1) == Some(&'>') {
+        *i += 2;
+        if chars.get(*i) == Some(&'>') {
+            *i += 1;
+        }
+        skip_hspace(chars, i);
+        return read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null");
+    }
+    if chars.get(*i) != Some(&'>') {
+        return false;
+    }
+    *i += 1;
+    match chars.get(*i) {
+        Some(&'(') => false,
+        Some(&'&') => {
+            *i += 1;
+            skip_hspace(chars, i);
+            let Some(target) = read_shell_word(chars, i) else {
+                return false;
+            };
+            (fd == Some("2") && target.text == "1") || (fd.is_none() && target.text == "/dev/null")
+        }
+        Some(&'>' | &'|') => {
+            *i += 1;
+            if !matches!(fd, None | Some("1") | Some("2")) {
+                return false;
+            }
+            skip_hspace(chars, i);
+            read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null")
+        }
+        _ => {
+            if !matches!(fd, None | Some("1") | Some("2")) {
+                return false;
+            }
+            skip_hspace(chars, i);
+            read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null")
+        }
+    }
+}
+
+fn consume_input_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) -> bool {
+    if !matches!(fd, None | Some("0")) || chars.get(*i) != Some(&'<') {
+        return false;
+    }
+    *i += 1;
+    if matches!(chars.get(*i), Some('<' | '>' | '(' | '&')) {
+        return false;
+    }
+    skip_hspace(chars, i);
+    read_shell_word(chars, i).is_some()
+}
+
+fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    let mut segments: Vec<Vec<ShellWord>> = Vec::new();
+    let mut current: Vec<ShellWord> = Vec::new();
+    let mut expect_segment = false;
+
+    while let Some(&c) = chars.get(i) {
+        match c {
+            ' ' | '\t' | '\r' => {
+                i += 1;
+            }
+            '\\' if chars.get(i + 1) == Some(&'\n') => {
+                i += 2;
+            }
+            '#' => {
+                while let Some(&ch) = chars.get(i) {
+                    if ch == '\n' {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            '\n' => {
+                i += 1;
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                    expect_segment = false;
+                }
+            }
+            ';' => {
+                if current.is_empty() || expect_segment {
+                    return None;
+                }
+                i += 1;
+                segments.push(std::mem::take(&mut current));
+            }
+            '|' => {
+                if current.is_empty() {
+                    return None;
+                }
+                segments.push(std::mem::take(&mut current));
+                expect_segment = true;
+                i += 1;
+                if matches!(chars.get(i), Some('|' | '&')) {
+                    i += 1;
+                }
+            }
+            '&' => {
+                if chars.get(i + 1) == Some(&'&') {
+                    if current.is_empty() {
+                        return None;
+                    }
+                    segments.push(std::mem::take(&mut current));
+                    expect_segment = true;
+                    i += 2;
+                } else if chars.get(i + 1) == Some(&'>') {
+                    if !consume_output_redirection(None, &chars, &mut i) {
+                        return None;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            '>' => {
+                if !consume_output_redirection(None, &chars, &mut i) {
+                    return None;
+                }
+            }
+            '<' => {
+                if !consume_input_redirection(None, &chars, &mut i) {
+                    return None;
+                }
+            }
+            '(' | ')' | '`' => return None,
+            '$' if chars.get(i + 1) == Some(&'(') => return None,
+            _ => {
+                let word = read_shell_word(&chars, &mut i)?;
+                let is_fd_prefix = !word.any_quoted
+                    && !word.text.is_empty()
+                    && word.text.bytes().all(|b| b.is_ascii_digit());
+                if is_fd_prefix && chars.get(i) == Some(&'>') {
+                    if !consume_output_redirection(Some(&word.text), &chars, &mut i) {
+                        return None;
+                    }
+                } else if is_fd_prefix && chars.get(i) == Some(&'<') {
+                    if !consume_input_redirection(Some(&word.text), &chars, &mut i) {
+                        return None;
+                    }
+                } else {
+                    current.push(word);
+                    expect_segment = false;
+                }
+            }
+        }
+    }
+
+    if expect_segment {
+        return None;
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    Some(segments)
+}
+
+fn is_env_assignment(word: &ShellWord) -> bool {
+    if word.quoted_before_eq {
+        return false;
+    }
+    let Some((name, _)) = word.text.split_once('=') else {
+        return false;
+    };
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn canonical_command_name(raw: &str) -> Option<&str> {
+    if !raw.contains('/') {
+        return Some(raw);
+    }
+    for prefix in [
+        "/bin/",
+        "/usr/bin/",
+        "/usr/local/bin/",
+        "/opt/homebrew/bin/",
+    ] {
+        if let Some(rest) = raw.strip_prefix(prefix)
+            && !rest.is_empty()
+            && !rest.contains('/')
+        {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn unwrap_segment(words: &[ShellWord]) -> Option<(&str, &[ShellWord])> {
+    let mut idx = 0;
+    loop {
+        while let Some(w) = words.get(idx) {
+            if is_env_assignment(w) {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        let first = words.get(idx)?;
+        let cmd = canonical_command_name(&first.text)?;
+        match cmd {
+            "command" | "time" => {
+                idx += 1;
+                while let Some(arg) = words.get(idx) {
+                    if arg.text == "--" {
+                        idx += 1;
+                        break;
+                    } else if arg.text == "-p" {
+                        idx += 1;
+                    } else if arg.text.starts_with('-') {
+                        return None;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "rtk" => {
+                idx += 1;
+                if words.get(idx).is_some_and(|w| w.text == "bypass") {
+                    idx += 1;
+                }
+            }
+            _ => return Some((cmd, words.get(idx + 1..).unwrap_or_default())),
+        }
+    }
+}
+
+fn is_read_only_rg(args: &[ShellWord]) -> bool {
+    for arg in args {
+        if arg.text == "--" {
+            break;
+        }
+        if arg.text == "--pre" || arg.text.starts_with("--pre=") {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_read_only_sed(args: &[ShellWord]) -> bool {
+    let mut has_quiet = false;
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--" {
+            break;
+        }
+        if let Some(long) = s.strip_prefix("--") {
+            if long == "quiet" || long == "silent" {
+                has_quiet = true;
+            } else if long == "in-place"
+                || long.starts_with("in-place=")
+                || long == "file"
+                || long.starts_with("file=")
+            {
+                return false;
+            } else if long == "expression" {
+                idx += 1;
+            }
+            idx += 1;
+            continue;
+        }
+        if let Some(short) = s.strip_prefix('-')
+            && !short.is_empty()
+        {
+            let mut chars = short.chars();
+            while let Some(ch) = chars.next() {
+                match ch {
+                    'i' | 'f' => return false,
+                    'n' => has_quiet = true,
+                    'e' | 'l' => {
+                        if chars.next().is_none() {
+                            idx += 1;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            idx += 1;
+            continue;
+        }
+        idx += 1;
+    }
+    has_quiet
+}
+
+fn is_read_only_find(args: &[ShellWord]) -> bool {
+    !args.iter().any(|arg| {
+        matches!(
+            arg.text.as_str(),
+            "-delete"
+                | "-exec"
+                | "-execdir"
+                | "-ok"
+                | "-okdir"
+                | "-fprint"
+                | "-fprint0"
+                | "-fprintf"
+                | "-fls"
+        )
+    })
+}
+
+fn is_read_only_git(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if matches!(
+            s,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+        ) {
+            if idx + 1 >= args.len() {
+                return false;
+            }
+            idx += 2;
+            continue;
+        }
+        if s.starts_with("--git-dir=")
+            || s.starts_with("--work-tree=")
+            || s.starts_with("--namespace=")
+            || s.starts_with("--config-env=")
+            || (s.starts_with("-C") && s.len() > 2)
+            || (s.starts_with("-c") && s.len() > 2)
+            || matches!(
+                s,
+                "--no-pager"
+                    | "-P"
+                    | "-p"
+                    | "--paginate"
+                    | "--bare"
+                    | "--no-replace-objects"
+                    | "--literal-pathspecs"
+                    | "--glob-pathspecs"
+                    | "--noglob-pathspecs"
+                    | "--icase-pathspecs"
+                    | "--no-optional-locks"
+            )
+        {
+            idx += 1;
+            continue;
+        }
+        if s.starts_with('-') {
+            return false;
+        }
+        let rest = args.get(idx + 1..).unwrap_or_default();
+        return match s {
+            "status" | "rev-parse" | "ls-files" | "blame" | "shortlog" => true,
+            "diff" | "log" | "show" => {
+                for r in rest {
+                    if r.text == "--" {
+                        break;
+                    }
+                    if r.text == "--output" || r.text.starts_with("--output=") {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+    }
+    false
+}
+
+fn is_read_only_segment(words: &[ShellWord]) -> bool {
+    let Some((cmd, args)) = unwrap_segment(words) else {
+        return false;
+    };
+    match cmd {
+        "grep" | "egrep" | "fgrep" => true,
+        "rg" => is_read_only_rg(args),
+        "sed" => is_read_only_sed(args),
+        "cat" | "ls" | "head" | "tail" | "pwd" | "wc" | "cd" => true,
+        "find" => is_read_only_find(args),
+        "git" => is_read_only_git(args),
+        _ => false,
+    }
+}
+
+#[must_use]
+pub fn is_read_only_shell_command(command: &str) -> bool {
+    let Some(segments) = tokenize_shell_segments(command) else {
+        return false;
+    };
+    !segments.is_empty() && segments.iter().all(|seg| is_read_only_segment(seg))
+}
+
+fn is_read_only_shell_call(name: &str, args: Option<&Value>) -> bool {
+    if !is_shell_tool(name) {
+        return false;
+    }
+    let mut found = false;
+    for &key in COMMAND_KEYS {
+        if let Some(cmd) = arg(args, key) {
+            found = true;
+            if !is_read_only_shell_command(cmd) {
+                return false;
+            }
+        }
+    }
+    found
+}
+
 #[must_use]
 pub fn tool_text(params: &ToolFinishedParams) -> Option<String> {
     tool_text_with(params, &[])
@@ -230,6 +781,9 @@ pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Op
         ToolCompletion::Unknown { .. } => None,
         ToolCompletion::Denied { .. } => return None,
     };
+    if is_read_only_shell_call(name, params.call.arguments.as_ref()) {
+        return None;
+    }
     Some(summary(name, params.call.arguments.as_ref(), status))
 }
 
@@ -955,5 +1509,307 @@ mod tests {
             format_recalled_memory(&relations_only),
             "Retries failed webhooks\n  -> about service:billing"
         );
+    }
+
+    fn tool_with_args(name: &str, args: Option<Value>) -> ToolFinishedParams {
+        ToolFinishedParams {
+            session_id: "s-shell".to_owned(),
+            run_id: None,
+            agent_id: None,
+            call: ObservedToolCall {
+                id: None,
+                name: name.to_owned(),
+                arguments: args,
+            },
+            outcome: ToolCompletion::Succeeded { output: None },
+        }
+    }
+
+    #[test]
+    fn read_only_shell_commands_are_recognized() {
+        for cmd in [
+            "grep foo src/main.rs",
+            "egrep -n 'foo|bar' src/lib.rs",
+            "fgrep -i needle Cargo.toml",
+            "rg \"pattern\" src/",
+            "rg 'foo > bar' src/",
+            "rg \"a && rm -rf /\" src/",
+            "grep '$(literal)' src/lib.rs",
+            "grep '`literal`' src/lib.rs",
+            "grep \"\\$(escaped)\" src/lib.rs",
+            "sed -n '1,50p' src/lib.rs",
+            "sed --quiet '10,20p' src/lib.rs",
+            "sed --silent '1p' src/lib.rs",
+            "sed -ne '1,20p' src/lib.rs",
+            "sed -rn '/fn /p' src/lib.rs",
+            "sed -En '10,30p' src/lib.rs",
+            "sed -n -e 's/init/start/p' src/lib.rs",
+            "sed -n -e's/init/start/p' src/lib.rs",
+            "sed -n '1,5p' -- -i",
+            "cat Cargo.toml",
+            "ls -la",
+            "head -n 40 src/main.rs",
+            "tail -n 20 src/main.rs",
+            "pwd",
+            "wc -l src/lib.rs",
+            "wc -l < Cargo.toml",
+            "cd /repo",
+            "cd /repo && ls -la",
+            "find . -maxdepth 2 -name '*.rs'",
+            "find . -name '*.rs' 2>/dev/null | head -n 20",
+            "git status",
+            "git status -sb",
+            "git diff",
+            "git diff --stat HEAD~1",
+            "git log -n 10 --oneline",
+            "git show HEAD:Cargo.toml",
+            "git rev-parse --abbrev-ref HEAD",
+            "git ls-files src/",
+            "git blame src/lib.rs",
+            "git shortlog -sn",
+            "git -C /repo status",
+            "git --git-dir /repo/.git --work-tree /repo diff",
+            "git --git-dir=/repo/.git --work-tree=/repo log -5",
+            "git --no-pager -P -c color.ui=never diff --stat",
+            "git status && git diff --stat",
+            "git status || git log -1",
+            "git status; ls -la;",
+            "git status &&\ngit diff --stat",
+            "rg \"foo\" src/ | head -n 20",
+            "git log --oneline | wc -l",
+            "rg foo src/ 2>&1 | head -n 10",
+            "rg foo src/ >/dev/null 2>&1",
+            "rg foo src/ 1>/dev/null",
+            "rg foo src/ 2>/dev/null",
+            "rg foo src/ &>/dev/null",
+            "rg foo src/ >>/dev/null",
+            "rg foo src/ >|/dev/null",
+            "GIT_PAGER=cat git diff",
+            "RG_COLOR=\"never\" rg foo src/",
+            "command ls -la",
+            "command -p grep foo Cargo.toml",
+            "time rg foo src/",
+            "rtk git status",
+            "rtk bypass git diff --stat",
+            "FOO=1 time rtk bypass GIT_PAGER=cat git log -5",
+            "/usr/bin/grep foo Cargo.toml",
+            "/bin/cat Cargo.toml",
+            "/opt/homebrew/bin/rg foo src/",
+            "# inspect status\ngit status",
+            "git \\\n status",
+        ] {
+            assert!(
+                is_read_only_shell_command(cmd),
+                "expected read-only command to be filtered: {cmd:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mutating_and_ambiguous_shell_commands_fail_open() {
+        for cmd in [
+            "",
+            "   ",
+            "# only a comment",
+            "sed 's/a/b/g' src/lib.rs",
+            "sed -i 's/a/b/g' src/lib.rs",
+            "sed -i '' 's/a/b/g' src/lib.rs",
+            "sed -i.bak 's/a/b/g' src/lib.rs",
+            "sed -ni '1,5p' src/lib.rs",
+            "sed -in '1,5p' src/lib.rs",
+            "sed -n --in-place '1,5p' src/lib.rs",
+            "sed -n --in-place=.bak '1,5p' src/lib.rs",
+            "sed -n '1,5p' -i src/lib.rs",
+            "sed -n -f script.sed src/lib.rs",
+            "find . -name '*.tmp' -delete",
+            "find . -type f -exec rm {} +",
+            "find . -type f -exec grep foo {} +",
+            "find . -execdir mv {} {}.bak \\;",
+            "find . -ok rm {} \\;",
+            "find . -okdir rm {} \\;",
+            "find . -fprint out.txt",
+            "find . -fprint0 out.txt",
+            "find . -fprintf out.txt '%p\\n'",
+            "find . -fls out.txt",
+            "cat foo.txt > bar.txt",
+            "cat foo.txt >> bar.txt",
+            "cat foo.txt >| bar.txt",
+            "cat foo.txt &> bar.txt",
+            "cat foo.txt 1> bar.txt",
+            "cat foo.txt 2> err.txt",
+            "cat foo.txt>bar.txt",
+            "cat foo.txt <> bar.txt",
+            "cat foo.txt | tee bar.txt",
+            "find . -name '*.tmp' | xargs rm",
+            "git status && rm -rf build",
+            "cd /repo && cargo test",
+            "git commit -m 'wip'",
+            "git checkout main",
+            "git switch -c feat",
+            "git push origin main",
+            "git pull",
+            "git merge main",
+            "git rebase main",
+            "git reset --hard HEAD",
+            "git add .",
+            "git rm foo.txt",
+            "git mv a.txt b.txt",
+            "git stash",
+            "git tag v1.0",
+            "git branch -D old",
+            "git diff --output=changes.patch",
+            "git -C",
+            "cargo test",
+            "cargo check",
+            "cargo build",
+            "pytest",
+            "npm test",
+            "go test ./...",
+            "make",
+            "just build",
+            "systemctl reload nginx",
+            "uname -a",
+            "sudo ls -la",
+            "sudo git status",
+            "rg --pre evil foo src/",
+            "cat $(rm -rf tmp)",
+            "grep \"$(date)\" file.log",
+            "grep \"\\\\$(date)\" file.log",
+            "cat `ls`",
+            "(git status)",
+            "cat <(ls)",
+            "cat <<EOF\nhello\nEOF",
+            "ls &",
+            "./git status",
+            "command -v git",
+            "FOO=bar",
+            "rg \"unclosed",
+            "rg 'unclosed",
+            "; git status",
+            "git status &&",
+            "git status |",
+            "git status; ; ls",
+        ] {
+            assert!(
+                !is_read_only_shell_command(cmd),
+                "expected command to fail open and remain captured: {cmd:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_text_filters_read_only_shell_calls_across_harnesses_and_keys() {
+        for (name, key, cmd) in [
+            ("Bash", "command", "rg foo src/ | head -n 20"),
+            ("shell", "cmd", "git status && git diff --stat"),
+            ("exec", "command", "sed -n '1,50p' src/lib.rs"),
+            ("run_command", "command_line", "find . -name '*.rs'"),
+            ("run_command", "CommandLine", "cat Cargo.toml"),
+            ("exec_command", "cmd", "ls -la"),
+            ("shell_command", "command", "git log -n 5 --oneline"),
+            ("run_shell_command", "command", "grep -n TODO src/main.rs"),
+            ("developer__shell", "command", "tail -n 30 app.log"),
+        ] {
+            let params = tool_with_args(name, Some(json!({ key: cmd })));
+            assert!(
+                tool_text(&params).is_none(),
+                "expected {name}({key}={cmd:?}) to be filtered"
+            );
+        }
+
+        for (name, key, cmd) in [
+            ("Bash", "command", "cargo test"),
+            ("shell", "cmd", "cat a.txt > b.txt"),
+            ("exec", "command", "git commit -m 'fix'"),
+            ("exec_command", "cmd", "uname -a"),
+            ("run_command", "CommandLine", "sed -i 's/a/b/' src/lib.rs"),
+            ("Write", "command", "git status"),
+        ] {
+            let params = tool_with_args(name, Some(json!({ key: cmd })));
+            assert!(
+                tool_text(&params).is_some(),
+                "expected {name}({key}={cmd:?}) to remain captured"
+            );
+        }
+
+        for args in [
+            None,
+            Some(json!({})),
+            Some(json!({"file_path": "src/a.rs"})),
+            Some(json!({"command": ""})),
+        ] {
+            assert!(
+                tool_text(&tool_with_args("Bash", args.clone())).is_some(),
+                "expected Bash without usable command ({args:?}) to fail open"
+            );
+        }
+    }
+
+    #[test]
+    fn hooks_buffer_skips_read_only_shell_calls_in_spool() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-filter-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let buf = Arc::new(Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}")));
+        let client = Client::builder("http://127.0.0.1:1")
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let hooks = Hooks {
+            client,
+            routes: GraphRouter {
+                default_graph: "default".to_owned(),
+                workspace_graphs: std::collections::BTreeMap::new(),
+                agent_graphs: std::collections::BTreeMap::new(),
+            },
+            buf: Arc::clone(&buf),
+            sessions: Sessions::default(),
+            wake: Arc::new(Notify::new()),
+            meta: ServeMeta {
+                provider: "passthrough".to_owned(),
+                model: None,
+                default_graph: "default".to_owned(),
+                aclp_token: None,
+                allow_dm_in_groups: false,
+                capture_tools: Vec::new(),
+            },
+        };
+
+        hooks.on_tool_finished(
+            &tool_with_args(
+                "Bash",
+                Some(json!({"command": "git status && rg foo src/ | head -n 20"})),
+            ),
+            None,
+            None,
+        );
+        hooks.on_tool_finished(
+            &tool_with_args(
+                "run_command",
+                Some(json!({"CommandLine": "sed -n '1,50p' src/lib.rs"})),
+            ),
+            None,
+            None,
+        );
+        hooks.on_tool_finished(
+            &tool_with_args("Bash", Some(json!({"command": "cargo test"}))),
+            None,
+            None,
+        );
+        hooks.on_tool_finished(
+            &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
+            None,
+            None,
+        );
+
+        assert_eq!(buf.pending(), 2);
+        let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL))
+            .unwrap_or_else(|e| panic!("read spool: {e}"));
+        assert!(spool.contains("cargo test"), "{spool}");
+        assert!(spool.contains("cat a.txt > b.txt"), "{spool}");
+        assert!(!spool.contains("git status"), "{spool}");
+        assert!(!spool.contains("sed -n"), "{spool}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

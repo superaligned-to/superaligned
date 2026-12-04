@@ -1221,6 +1221,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         capture_tools: Vec::new(),
         state_dir: dir.clone(),
         idle_flush: Duration::from_millis(250),
+        max_concurrency: None,
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

@@ -14,13 +14,13 @@ use crate::mcp::{Mcp, SERVER, TOOLS};
 
 pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the bfm graph tools; every call names the graph you are given.
 
-Keep: durable facts, decisions and their reasons, preferences, people, projects, services and other named things as entities, and corrections to what the graph already holds.
+Keep: durable facts, decisions and their reasons, preferences, named entities (people, projects, companies, tools, topics, resources), and updates or corrections to what the graph already holds.
 Skip: chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens and passwords.
 
-1. Call graph_ontology_get first and use only the node and edge types it declares.
+1. Call graph_ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse).
-3. Link new knowledge to existing nodes by id. When something changed or was wrong, update the node (set_node), close it, or retract it with a reason instead of adding a duplicate.
-4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"p\",\"type\":\"project\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"uses\",\"from\":\"p\",\"to\":\"<node id>\"}, {\"op\":\"set_node\",\"id\":\"<node id>\",\"type\":\"project\",\"properties\":{}}, {\"op\":\"retract\",\"target_id\":\"<id>\",\"reason\":\"...\"}. A ref_id names a node created in the same batch.
+3. Link new knowledge to existing nodes by id. When new turns update, replace, contradict, correct, or confirm existing memories, connect them with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge, and use supersede_by_key on write, set_node, close_node, or retract with a reason instead of leaving stale duplicates.
+4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<node id>\",\"type\":\"<declared type>\",\"properties\":{}}, {\"op\":\"retract\",\"target_id\":\"<id>\",\"reason\":\"...\"}. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
@@ -710,6 +710,7 @@ pub async fn chat(
     Ok(log)
 }
 
+#[derive(Clone)]
 pub struct Agent {
     pub provider: InferenceProvider,
     pub mcp: Mcp,
@@ -1187,5 +1188,33 @@ mod tests {
             copilot_prompt(Path::new("/tmp/copilot.cmd"), multiline),
             multiline
         );
+    }
+
+    #[test]
+    fn prompt_guides_entity_types_canonical_names_and_epistemic_edges() {
+        assert!(PROMPT.contains("graph_ontology_get"));
+        for entity_type in ["project", "tool", "resource", "topic", "person", "company"] {
+            assert!(
+                PROMPT.contains(entity_type),
+                "PROMPT missing entity type {entity_type}"
+            );
+        }
+        assert!(PROMPT.contains("worktree"));
+        assert!(PROMPT.contains("END-"));
+        assert!(PROMPT.contains("superaligned"));
+        for edge in [
+            "about",
+            "depends_on",
+            "supersedes",
+            "contradicts",
+            "corrects",
+            "supports",
+        ] {
+            assert!(PROMPT.contains(edge), "PROMPT missing edge guidance {edge}");
+        }
+        assert!(PROMPT.contains("supersede_by_key"));
+        assert!(!PROMPT.contains("\"type\":\"uses\""));
+        assert!(!PROMPT.contains('\u{2014}'), "PROMPT must not use em dash");
+        assert!(!PROMPT.contains('\u{2013}'), "PROMPT must not use en dash");
     }
 }

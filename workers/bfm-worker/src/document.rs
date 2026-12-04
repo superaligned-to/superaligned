@@ -1,4 +1,4 @@
-pub const MAX_CHUNK_CHARS: usize = 4_000;
+pub const MAX_CHUNK_CHARS: usize = 16_000;
 
 #[must_use]
 pub fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
@@ -79,5 +79,23 @@ mod tests {
         );
         assert!(chunk_text("  \n ", MAX_CHUNK_CHARS).is_empty());
         assert_eq!(chunk_text(&"x".repeat(25), 10).len(), 3);
+    }
+
+    #[test]
+    fn documents_between_4kb_and_16kb_stay_single_chunk_and_larger_split_on_paragraphs() {
+        let p1 = "a".repeat(5_000);
+        let p2 = "b".repeat(5_000);
+        let medium = format!("{p1}\n\n{p2}");
+        assert!(medium.len() > 4_000 && medium.len() < MAX_CHUNK_CHARS);
+        let medium_chunks = chunk_text(&medium, MAX_CHUNK_CHARS);
+        assert_eq!(medium_chunks, vec![medium]);
+
+        let q1 = "c".repeat(7_000);
+        let q2 = "d".repeat(7_000);
+        let q3 = "e".repeat(7_000);
+        let large = format!("{q1}\n\n{q2}\n\n{q3}");
+        assert!(large.len() > MAX_CHUNK_CHARS);
+        let large_chunks = chunk_text(&large, MAX_CHUNK_CHARS);
+        assert_eq!(large_chunks, vec![format!("{q1}\n\n{q2}"), q3]);
     }
 }

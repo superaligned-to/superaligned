@@ -3,12 +3,14 @@
 pub mod agent;
 pub mod buffer;
 pub mod check;
+pub mod concurrency;
 pub mod config;
 pub mod document;
 pub mod hook;
 pub mod install;
 pub mod mcp;
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io::Read as _;
 use std::sync::Arc;
@@ -18,9 +20,11 @@ use bfm::Client;
 use bfm::graphs::{ApplyBatch, BatchOp, BatchWrite, BatchWriteCondition};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 use crate::agent::{Agent, MAX_CHARS, transcript};
 use crate::buffer::{Buffer, Turn};
+use crate::concurrency::{AdaptiveConcurrency, effective_concurrency};
 use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
 
@@ -47,10 +51,12 @@ pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     b.build().map_err(|e| format!("build BFM SDK client: {e}"))
 }
 
+#[derive(Clone)]
 pub struct Worker {
     pub client: Client,
     pub agent: Agent,
     pub routes: GraphRouter,
+    max_concurrency: usize,
 }
 
 impl Worker {
@@ -60,7 +66,13 @@ impl Worker {
             client: client(cfg)?,
             agent: Agent::new(cfg.provider.clone(), mcp, cfg.graph_instructions.clone())?,
             routes: cfg.graph_router(),
+            max_concurrency: cfg.effective_max_concurrency(),
         })
+    }
+
+    #[must_use]
+    pub const fn max_concurrency(&self) -> usize {
+        self.max_concurrency
     }
 
     fn passthrough(&self) -> bool {
@@ -213,23 +225,74 @@ fn session_group_workspace(turns: &[Turn]) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), String>) {
+    let Err(e) = res.and_then(|()| buf.done(session, turn_count)) else {
+        return;
+    };
+    eprintln!("bfm-worker: session {session}: {e}");
+    match buf.failed(session, turn_count) {
+        Ok(true) => eprintln!(
+            "bfm-worker: session {session}: gave up after {} attempts; turns kept in {}",
+            buffer::MAX_TRIES,
+            buffer::FAILED
+        ),
+        Ok(false) => {}
+        Err(e) => eprintln!("bfm-worker: session {session}: {e}"),
+    }
+}
+
 pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
-    for (s, turns) in buf.due(idle) {
-        let (agent_id, ws_path, ws_name) = session_scope(&turns);
-        let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
-        let res = w.session(graph, &s, &turns).await;
-        let Err(e) = res.and_then(|()| buf.done(&s, turns.len())) else {
-            continue;
+    let due = buf.due(idle);
+    if due.is_empty() {
+        return;
+    }
+    let initial = effective_concurrency(due.len(), w.max_concurrency());
+    if initial <= 1 {
+        for (s, turns) in due {
+            let (agent_id, ws_path, ws_name) = session_scope(&turns);
+            let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
+            let res = w.session(graph, &s, &turns).await;
+            finish_flushed_session(buf, &s, turns.len(), res);
+        }
+        return;
+    }
+
+    let shared = Arc::new(w.clone());
+    let mut pending: VecDeque<(String, Vec<Turn>)> = due.into();
+    let mut adaptive = AdaptiveConcurrency::new(initial);
+    let mut tasks: JoinSet<(String, usize, Result<(), String>)> = JoinSet::new();
+
+    while !pending.is_empty() || !tasks.is_empty() {
+        while tasks.len() < adaptive.current_limit() {
+            let Some((s, turns)) = pending.pop_front() else {
+                break;
+            };
+            let worker = Arc::clone(&shared);
+            let (agent_id, ws_path, ws_name) = session_scope(&turns);
+            let graph = worker
+                .routes
+                .graph_for_scoped(agent_id, ws_path, ws_name)
+                .to_owned();
+            let turn_count = turns.len();
+            tasks.spawn(async move {
+                let res = worker.session(&graph, &s, &turns).await;
+                (s, turn_count, res)
+            });
+        }
+        let Some(joined) = tasks.join_next().await else {
+            break;
         };
-        eprintln!("bfm-worker: session {s}: {e}");
-        match buf.failed(&s, turns.len()) {
-            Ok(true) => eprintln!(
-                "bfm-worker: session {s}: gave up after {} attempts; turns kept in {}",
-                buffer::MAX_TRIES,
-                buffer::FAILED
-            ),
-            Ok(false) => {}
-            Err(e) => eprintln!("bfm-worker: session {s}: {e}"),
+        match joined {
+            Ok((s, turn_count, res)) => {
+                match &res {
+                    Ok(()) => adaptive.on_success(),
+                    Err(err) => adaptive.on_error(err),
+                }
+                finish_flushed_session(buf, &s, turn_count, res);
+            }
+            Err(err) => {
+                eprintln!("bfm-worker: session task join error: {err}");
+            }
         }
     }
 }
@@ -325,6 +388,43 @@ pub async fn import(
     import_with(cfg, graph, paths, None, None).await
 }
 
+enum ImportInput {
+    Stdin(String),
+    File(String),
+}
+
+enum ImportOutcome {
+    Ok(String),
+    IoErr(String),
+    WriteErr { formatted: String, raw: String },
+}
+
+async fn run_import_item(
+    w: &Worker,
+    graph: &str,
+    input: ImportInput,
+    session_key: Option<&str>,
+    workspace: Option<&str>,
+) -> ImportOutcome {
+    let (name, text) = match input {
+        ImportInput::Stdin(text) => ("stdin".to_owned(), text),
+        ImportInput::File(path) => match std::fs::read_to_string(&path) {
+            Ok(text) => (path, text),
+            Err(e) => return ImportOutcome::IoErr(format!("{path}: {e}")),
+        },
+    };
+    match w
+        .document_with(graph, &name, &text, session_key, workspace)
+        .await
+    {
+        Ok(n) => ImportOutcome::Ok(format!("{name}: {n} chunk(s) written to {graph}")),
+        Err(raw) => ImportOutcome::WriteErr {
+            formatted: format!("{name}: {raw}"),
+            raw,
+        },
+    }
+}
+
 pub async fn import_with(
     cfg: &WorkerConfig,
     graph: &str,
@@ -333,23 +433,106 @@ pub async fn import_with(
     workspace: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let w = Worker::new(cfg)?;
-    let mut out = Vec::new();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut inputs = Vec::with_capacity(paths.len());
     for p in paths {
-        let text = if p == "-" {
+        if p == "-" {
             let mut s = String::new();
             std::io::stdin()
                 .read_to_string(&mut s)
                 .map_err(|e| format!("stdin: {e}"))?;
-            s
+            inputs.push(ImportInput::Stdin(s));
         } else {
-            std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?
-        };
-        let name = if p == "-" { "stdin" } else { p.as_str() };
-        let n = w
-            .document_with(graph, name, &text, session_key, workspace)
-            .await
-            .map_err(|e| format!("{name}: {e}"))?;
-        out.push(format!("{name}: {n} chunk(s) written to {graph}"));
+            inputs.push(ImportInput::File(p.clone()));
+        }
     }
-    Ok(out)
+
+    let cap = cfg.effective_max_concurrency();
+    let initial = effective_concurrency(inputs.len(), cap);
+    if initial <= 1 {
+        let mut out = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            match run_import_item(&w, graph, input, session_key, workspace).await {
+                ImportOutcome::Ok(line) => out.push(line),
+                ImportOutcome::IoErr(err) | ImportOutcome::WriteErr { formatted: err, .. } => {
+                    return Err(err);
+                }
+            }
+        }
+        return Ok(out);
+    }
+
+    let shared = Arc::new(w);
+    let graph_owned = graph.to_owned();
+    let session_key_owned = session_key.map(str::to_owned);
+    let workspace_owned = workspace.map(str::to_owned);
+    let total = inputs.len();
+    let mut pending: VecDeque<(usize, ImportInput)> = inputs.into_iter().enumerate().collect();
+    let mut adaptive = AdaptiveConcurrency::new(initial);
+    let mut tasks: JoinSet<(usize, ImportOutcome)> = JoinSet::new();
+    let mut results: Vec<Option<String>> = vec![None; total];
+    let mut errors: Vec<(usize, String)> = Vec::new();
+
+    while !pending.is_empty() || !tasks.is_empty() {
+        while tasks.len() < adaptive.current_limit() {
+            let Some((idx, input)) = pending.pop_front() else {
+                break;
+            };
+            let worker = Arc::clone(&shared);
+            let graph_task = graph_owned.clone();
+            let session_task = session_key_owned.clone();
+            let workspace_task = workspace_owned.clone();
+            tasks.spawn(async move {
+                let outcome = run_import_item(
+                    &worker,
+                    &graph_task,
+                    input,
+                    session_task.as_deref(),
+                    workspace_task.as_deref(),
+                )
+                .await;
+                (idx, outcome)
+            });
+        }
+        let Some(joined) = tasks.join_next().await else {
+            break;
+        };
+        match joined {
+            Ok((idx, ImportOutcome::Ok(line))) => {
+                adaptive.on_success();
+                if let Some(slot) = results.get_mut(idx) {
+                    *slot = Some(line);
+                }
+            }
+            Ok((idx, ImportOutcome::IoErr(err))) => {
+                errors.push((idx, err));
+            }
+            Ok((idx, ImportOutcome::WriteErr { formatted, raw })) => {
+                adaptive.on_error(&raw);
+                errors.push((idx, formatted));
+            }
+            Err(err) => {
+                errors.push((usize::MAX, format!("import task failed: {err}")));
+            }
+        }
+    }
+
+    if !errors.is_empty() {
+        errors.sort_by_key(|(idx, _)| *idx);
+        let combined = errors
+            .into_iter()
+            .map(|(_, msg)| msg)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(combined);
+    }
+
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| line.ok_or_else(|| format!("missing import output for index {idx}")))
+        .collect()
 }
