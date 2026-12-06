@@ -137,6 +137,20 @@ describe('aclp helpers', () => {
     })
   })
 
+  it('sends abstainFloor only when the caller sets one', async () => {
+    const mock = sequence([json(recallPayload([])), json(recallPayload([]))])
+    const client = await runPromise(
+      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+    )
+    const params = { sessionId: 's1', content: [{ type: 'text', text: 'why abstain?' }] }
+
+    await recallContext(client, params)
+    expect(mock.calls[0]?.body).not.toHaveProperty('abstainFloor')
+
+    await recallContext(client, params, { abstainFloor: 12 })
+    expect(mock.calls[1]?.body).toMatchObject({ abstain: true, abstainFloor: 12 })
+  })
+
   it('skips filler prompts without calling the server', async () => {
     const mock = sequence([])
     const client = await runPromise(
