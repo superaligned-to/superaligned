@@ -9,25 +9,11 @@ use crate::types::HarnessId;
 
 pub const REGISTRY_VERSION: u32 = 1;
 
-pub const FAIL_CLOSED_METHODS: [&str; 2] = ["tool.requested", "permission.requested"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OnError {
     Allow,
     Deny,
-}
-
-#[must_use]
-pub fn on_error_for(method: &str, configured: Option<OnError>) -> OnError {
-    if let Some(policy) = configured {
-        return policy;
-    }
-    if FAIL_CLOSED_METHODS.contains(&method) {
-        OnError::Deny
-    } else {
-        OnError::Allow
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

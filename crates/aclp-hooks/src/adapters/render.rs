@@ -140,6 +140,7 @@ mod tests {
             format_context(&Outcome {
                 context: vec!["".to_owned(), "   \n\t  ".to_owned()],
                 blocked: None,
+                failed: None,
             }),
             ""
         );
@@ -147,6 +148,7 @@ mod tests {
         let single = format_context(&Outcome {
             context: vec!["  Use Postgres 18.  ".to_owned()],
             blocked: None,
+            failed: None,
         });
         assert_eq!(
             single,
@@ -163,6 +165,7 @@ mod tests {
                 "* Already star bulleted.".to_owned(),
             ],
             blocked: None,
+            failed: None,
         });
         assert_eq!(
             multi,
@@ -177,6 +180,7 @@ mod tests {
             format_context(&Outcome {
                 context: vec![format!("  {preframed}  ")],
                 blocked: None,
+                failed: None,
             }),
             preframed
         );
@@ -184,6 +188,7 @@ mod tests {
         let mixed = format_context(&Outcome {
             context: vec![preframed.to_owned(), "Bare follow-up.".to_owned()],
             blocked: None,
+            failed: None,
         });
         assert_eq!(
             mixed,
@@ -198,6 +203,7 @@ mod tests {
         let whitespace = Outcome {
             context: vec!["   ".to_owned(), "\n".to_owned()],
             blocked: None,
+            failed: None,
         };
         assert_eq!(
             context_hook(

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aclp::events::{ClientInfo, SoftwareRef};
 use aclp::{Client, ClientError, ClientOptions, ResultSchema};
@@ -11,8 +11,9 @@ use crate::adapters::adapter_for;
 use crate::credentials::read_file_credential;
 use crate::error::HookError;
 use crate::health::record_health;
+use crate::hook_log::{HookLogEntry, HookRunOutcome, log_hook};
 use crate::paths::HookEnv;
-use crate::registry::{OnError, ServerAuth, ServerEntry, on_error_for, servers_for_harness};
+use crate::registry::{OnError, ServerAuth, ServerEntry, servers_for_harness};
 use crate::types::{ALL_HARNESSES, AclpEvent, HarnessId, HookMessage, HookOutput, Outcome};
 
 pub const CLIENT_NAME: &str = "aclp";
@@ -20,6 +21,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const NOTIFY_TIMEOUT_MS: u64 = 5_000;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
+pub const MIN_TIMEOUT_MS: u64 = 500;
+pub const HARNESS_MARGIN_MS: u64 = 1_000;
 pub const MAX_CONTEXT_BYTES: usize = 32_768;
 pub const MAX_STDIN_BYTES: usize = 4 * 1024 * 1024;
 
@@ -105,6 +108,8 @@ pub struct DispatchOptions {
     pub servers: Option<Vec<ServerEntry>>,
     pub notify_timeout_ms: Option<u64>,
     pub request_timeout_ms: Option<u64>,
+    pub hook_timeout_ms: Option<u64>,
+    pub event: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -180,6 +185,7 @@ struct ServerRunResult {
     failure: Option<String>,
     context: Vec<String>,
     blocked: Option<String>,
+    denied: bool,
 }
 
 #[derive(Clone)]
@@ -195,12 +201,11 @@ struct ServerDispatchContext {
 
 fn record_request_failure(
     server: &ServerEntry,
-    method: &str,
     reason: String,
     blocked: &mut Option<String>,
     failures: &Mutex<Vec<String>>,
 ) {
-    if on_error_for(method, server.on_error) == OnError::Deny && blocked.is_none() {
+    if server.on_error == Some(OnError::Deny) && blocked.is_none() {
         *blocked = Some(format!("{}: {reason}", server.name));
     }
     if let Ok(mut list) = failures.lock() {
@@ -209,17 +214,17 @@ fn record_request_failure(
 }
 
 fn setup_failure(server: ServerEntry, wanted: &[&HookMessage], reason: String) -> ServerRunResult {
-    let should_block = wanted.iter().any(|m| {
-        m.guarded
-            && server.requests.iter().any(|r| r == m.method())
-            && on_error_for(m.method(), server.on_error) == OnError::Deny
-    });
+    let should_block = server.on_error == Some(OnError::Deny)
+        && wanted
+            .iter()
+            .any(|m| m.guarded && server.requests.iter().any(|r| r == m.method()));
     let blocked = should_block.then(|| format!("{}: {reason}", server.name));
     ServerRunResult {
         name: server.name,
         failure: Some(reason),
         context: Vec::new(),
         blocked,
+        denied: false,
     }
 }
 
@@ -271,6 +276,7 @@ async fn run_for_server(
 
     let mut context = Vec::new();
     let mut blocked: Option<String> = None;
+    let mut denied = false;
 
     for message in &wanted {
         let is_request = message.guarded && server.requests.iter().any(|r| r == message.method());
@@ -287,29 +293,22 @@ async fn run_for_server(
                 match client.request(params, &ctx.tool_schema).await {
                     Ok(reply) if reply.decision == Some(ToolDecision::Deny) => {
                         let detail = reply.reason.unwrap_or_else(|| "denied".to_owned());
+                        denied = true;
                         if blocked.is_none() {
                             blocked = Some(format!("{}: {detail}", server.name));
                         }
                     }
                     Ok(reply) => context.extend(reply.context.into_iter().map(|c| c.content)),
-                    Err(err) => record_request_failure(
-                        &server,
-                        message.method(),
-                        err.to_string(),
-                        &mut blocked,
-                        &failures,
-                    ),
+                    Err(err) => {
+                        record_request_failure(&server, err.to_string(), &mut blocked, &failures)
+                    }
                 }
             }
             other => match request_context(&client, other, &ctx.context_schema).await {
                 Ok(reply) => context.extend(reply.context.into_iter().map(|c| c.content)),
-                Err(err) => record_request_failure(
-                    &server,
-                    message.method(),
-                    err.to_string(),
-                    &mut blocked,
-                    &failures,
-                ),
+                Err(err) => {
+                    record_request_failure(&server, err.to_string(), &mut blocked, &failures)
+                }
             },
         }
     }
@@ -326,6 +325,7 @@ async fn run_for_server(
         failure: first_failure,
         context,
         blocked,
+        denied,
     })
 }
 
@@ -353,24 +353,53 @@ pub async fn dispatch(
         messages: Arc::from(messages.to_vec()),
         context_schema: context_result_schema()?,
         tool_schema: tool_guard_result_schema()?,
-        notify_timeout_ms: opts.notify_timeout_ms.unwrap_or(NOTIFY_TIMEOUT_MS),
-        request_timeout_ms: opts.request_timeout_ms.unwrap_or(REQUEST_TIMEOUT_MS),
+        notify_timeout_ms: deadline(opts.notify_timeout_ms, NOTIFY_TIMEOUT_MS, opts),
+        request_timeout_ms: deadline(opts.request_timeout_ms, REQUEST_TIMEOUT_MS, opts),
     };
+    let event = opts
+        .event
+        .clone()
+        .unwrap_or_else(|| messages[0].method().to_owned());
 
     let mut handles = Vec::with_capacity(servers.len());
     for server in servers {
         let ctx = base_ctx.clone();
-        handles.push(tokio::spawn(
-            async move { run_for_server(ctx, server).await },
-        ));
+        handles.push(tokio::spawn(async move {
+            let started = Instant::now();
+            run_for_server(ctx, server)
+                .await
+                .map(|res| (res, started.elapsed()))
+        }));
     }
 
     let mut health_results: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut context = Vec::new();
     let mut blocked: Option<String> = None;
+    let mut failed: Vec<String> = Vec::new();
 
     for handle in handles {
-        if let Ok(Some(res)) = handle.await {
+        if let Ok(Some((res, elapsed))) = handle.await {
+            let outcome = if res.denied {
+                HookRunOutcome::Denied
+            } else if res.failure.is_some() {
+                HookRunOutcome::Failed
+            } else {
+                HookRunOutcome::Ok
+            };
+            log_hook(
+                env,
+                &HookLogEntry {
+                    harness: harness.as_str(),
+                    event: &event,
+                    server: &res.name,
+                    duration_ms: elapsed.as_millis(),
+                    outcome,
+                    error: res.failure.as_deref(),
+                },
+            );
+            if let Some(reason) = &res.failure {
+                failed.push(format!("{}: {reason}", res.name));
+            }
             health_results.insert(res.name, res.failure);
             if blocked.is_none()
                 && let Some(reason) = res.blocked
@@ -383,16 +412,28 @@ pub async fn dispatch(
 
     let _ = record_health(env, &health_results);
 
+    let failed = (!failed.is_empty()).then(|| failed.join("; "));
+
     match blocked {
         Some(reason) => Ok(Outcome {
             context: Vec::new(),
             blocked: Some(reason),
+            failed,
         }),
         None => Ok(Outcome {
             context: cap_context(context),
             blocked: None,
+            failed,
         }),
     }
+}
+
+fn deadline(explicit: Option<u64>, base: u64, opts: &DispatchOptions) -> u64 {
+    explicit.unwrap_or_else(|| {
+        opts.hook_timeout_ms.map_or(base, |hook| {
+            hook.saturating_sub(HARNESS_MARGIN_MS).max(MIN_TIMEOUT_MS)
+        })
+    })
 }
 
 pub async fn fire(
@@ -402,11 +443,17 @@ pub async fn fire(
     env: &HookEnv,
     opts: &DispatchOptions,
 ) -> Result<Outcome, HookError> {
-    let messages = adapter_for(harness).map_event(event, payload, Some(env));
+    let adapter = adapter_for(harness);
+    let messages = adapter.map_event(event, payload, Some(env));
     if messages.is_empty() {
         return Ok(Outcome::default());
     }
-    dispatch(env, harness, &messages, opts).await
+    let mut opts = opts.clone();
+    opts.event.get_or_insert_with(|| event.to_owned());
+    if opts.hook_timeout_ms.is_none() {
+        opts.hook_timeout_ms = adapter.timeout_ms(event);
+    }
+    dispatch(env, harness, &messages, &opts).await
 }
 
 pub async fn run_hook(harness: &str, event: &str, stdin: &str, opts: RunOptions) -> HookOutput {
@@ -445,5 +492,47 @@ pub async fn run_hook(harness: &str, event: &str, stdin: &str, opts: RunOptions)
         Err(err) => return HookOutput::stderr(format!("aclp-hook: {err}\n"), 0),
     };
 
-    adapter_for(harness_id).render(event, &outcome, Some(&payload))
+    let mut output = adapter_for(harness_id).render(event, &outcome, Some(&payload));
+    if let Some(failed) = &outcome.failed
+        && output.exit_code == 0
+        && output.stderr.is_none()
+    {
+        output.stderr = Some(format!("ACLP warning, continuing without it: {failed}\n"));
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_is_installed_timeout_minus_margin() {
+        let opts = DispatchOptions {
+            hook_timeout_ms: Some(15_000),
+            ..DispatchOptions::default()
+        };
+
+        assert_eq!(deadline(None, REQUEST_TIMEOUT_MS, &opts), 14_000);
+        assert_eq!(deadline(Some(300), REQUEST_TIMEOUT_MS, &opts), 300);
+
+        let short = DispatchOptions {
+            hook_timeout_ms: Some(5_000),
+            ..DispatchOptions::default()
+        };
+
+        assert_eq!(deadline(None, REQUEST_TIMEOUT_MS, &short), 4_000);
+        assert_eq!(
+            deadline(None, REQUEST_TIMEOUT_MS, &DispatchOptions::default()),
+            REQUEST_TIMEOUT_MS
+        );
+    }
+
+    #[test]
+    fn adapters_report_the_installed_timeouts() {
+        let claude = adapter_for(HarnessId::ClaudeCode);
+
+        assert_eq!(claude.timeout_ms("UserPromptSubmit"), Some(15_000));
+        assert_eq!(claude.timeout_ms("PreToolUse"), Some(5_000));
+    }
 }

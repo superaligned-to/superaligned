@@ -152,6 +152,10 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
         text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (claude-code)"),
         "{text}"
     );
+    assert!(
+        text.contains("aclp hook log: /home/op/.config/aclp/hook.log"),
+        "{text}"
+    );
 
     let mut hermes_only = BTreeMap::new();
     hermes_only.insert(

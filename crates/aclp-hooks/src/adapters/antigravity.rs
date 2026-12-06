@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_assistant_text,
-    extract_workspace_structured, hook_line, joined, non_empty_str, to_messages,
+    extract_workspace_structured, hook_line, joined, non_empty_str, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -228,5 +228,9 @@ impl Adapter for AntigravityAdapter {
         } else {
             HookOutput::ok()
         }
+    }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(ANTIGRAVITY_HOOKS, event, 1_000)
     }
 }

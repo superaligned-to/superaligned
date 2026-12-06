@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookSpec, MapOptions, claude_input, extract_workspace_structured, grouped,
-    hook_line, merge_structured_content, non_empty_str, quiet, quote_arg, to_messages,
+    hook_line, merge_structured_content, non_empty_str, quiet, quote_arg, spec_timeout_ms,
+    to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::HookEnv;
@@ -154,6 +155,10 @@ impl Adapter for GooseAdapter {
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
         quiet()
     }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(GOOSE_HOOKS, event, 1_000)
+    }
 }
 
 pub struct CrushAdapter;
@@ -239,6 +244,10 @@ impl Adapter for CrushAdapter {
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
         quiet()
+    }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(CRUSH_HOOKS, event, 1_000)
     }
 }
 

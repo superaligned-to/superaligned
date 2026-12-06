@@ -221,6 +221,7 @@ fn prompt_hooks_render_context_and_blocks_natively() {
     let context = Outcome {
         context: vec!["Remembered: small PRs.".to_owned()],
         blocked: None,
+        ..Outcome::default()
     };
     let expected_context = format_context(&context);
     assert_eq!(
@@ -236,6 +237,7 @@ fn prompt_hooks_render_context_and_blocks_natively() {
     let blocked = Outcome {
         context: Vec::new(),
         blocked: Some("memory: timeout".to_owned()),
+        ..Outcome::default()
     };
     let payload = json!({ "transformedPrompt": "Fix CI" });
 
@@ -420,6 +422,7 @@ fn observe_only_harnesses_never_inject_context_or_guard_prompts() {
     let context = Outcome {
         context: vec!["Remembered: small PRs.".to_owned()],
         blocked: None,
+        ..Outcome::default()
     };
 
     for harness in [
@@ -730,6 +733,7 @@ fn antigravity_pre_tool_use_render_workspace_paths_and_transcript_match_spec() {
         &Outcome {
             context: Vec::new(),
             blocked: Some("guard: rm forbidden".to_owned()),
+            ..Outcome::default()
         },
         None,
     );

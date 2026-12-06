@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text,
-    extract_workspace_structured, flat, model_finished_text, non_empty_str, quiet, to_messages,
+    extract_workspace_structured, flat, model_finished_text, non_empty_str, quiet, spec_timeout_ms,
+    to_messages,
 };
 use crate::adapters::hook_spec::{HookAdapter, HookLayout, default_root, no_extra};
 use crate::paths::HookEnv;
@@ -215,6 +216,10 @@ impl Adapter for CursorAdapter {
         } else {
             HookOutput::ok()
         }
+    }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(CURSOR_HOOKS, event, 1_000)
     }
 }
 

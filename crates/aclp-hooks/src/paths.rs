@@ -142,6 +142,11 @@ impl HookEnv {
     }
 
     #[must_use]
+    pub fn hook_log_path(&self) -> PathBuf {
+        self.config_dir().join("hook.log")
+    }
+
+    #[must_use]
     pub fn credentials_path(&self) -> PathBuf {
         self.config_dir().join("credentials.json")
     }
@@ -228,6 +233,11 @@ pub fn registry_path(env: &HookEnv) -> PathBuf {
 #[must_use]
 pub fn health_path(env: &HookEnv) -> PathBuf {
     env.health_path()
+}
+
+#[must_use]
+pub fn hook_log_path(env: &HookEnv) -> PathBuf {
+    env.hook_log_path()
 }
 
 #[must_use]

@@ -145,6 +145,15 @@ pub fn hook_line(
 }
 
 #[must_use]
+pub fn spec_timeout_ms(hooks: &[HookSpec], event: &str, unit_ms: u64) -> Option<u64> {
+    hooks
+        .iter()
+        .find(|spec| spec.event == event)
+        .filter(|spec| spec.timeout > 0)
+        .map(|spec| spec.timeout * unit_ms)
+}
+
+#[must_use]
 pub fn command_handler(command: &str, timeout: u64) -> Value {
     json!({
         "type": "command",

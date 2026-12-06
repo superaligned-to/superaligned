@@ -6,7 +6,7 @@ use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, claude_input, extract_assistant_text,
     extract_workspace_structured, fail_open, flat, hook_line, joined, merge_structured_content,
-    non_empty_str, to_messages,
+    non_empty_str, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -216,6 +216,10 @@ impl Adapter for CopilotCliAdapter {
         });
         HookOutput::stdout(format!("{body}\n"))
     }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(COPILOT_HOOKS, event, 1_000)
+    }
 }
 
 const KIRO_HOOKS: &[HookSpec] = &[
@@ -345,5 +349,9 @@ impl Adapter for KiroCliAdapter {
             return HookOutput::ok();
         }
         HookOutput::stdout(format!("{context}\n"))
+    }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        spec_timeout_ms(KIRO_HOOKS, event, 1_000)
     }
 }

@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_workspace_structured,
-    flat, grouped, merge_structured_content, to_messages,
+    flat, grouped, merge_structured_content, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::transcript::UsageRecord;
@@ -111,5 +111,13 @@ impl Adapter for HookAdapter {
 
     fn render(&self, event: &str, outcome: &Outcome, payload: Option<&Value>) -> HookOutput {
         (self.render_fn)(event, outcome, payload)
+    }
+
+    fn timeout_ms(&self, event: &str) -> Option<u64> {
+        let unit_ms = match self.id {
+            HarnessId::GeminiCli | HarnessId::Auggie => 1,
+            _ => 1_000,
+        };
+        spec_timeout_ms(self.hooks, event, unit_ms)
     }
 }

@@ -199,6 +199,10 @@ impl Adapter for MoltisAdapter {
         )
     }
 
+    fn timeout_ms(&self, _event: &str) -> Option<u64> {
+        Some(15_000)
+    }
+
     fn render(&self, event: &str, outcome: &Outcome, payload: Option<&Value>) -> HookOutput {
         let resolved = resolve_event(event, payload);
         if resolved == "BeforeToolCall" {

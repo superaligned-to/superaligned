@@ -282,6 +282,10 @@ fn check_aclp_registry(
             failed = true;
         }
     }
+    out.push(format!(
+        "aclp hook log: {}",
+        hook_env.hook_log_path().to_string_lossy()
+    ));
     for &h in aclp_harnesses {
         let covered = valid_servers
             .iter()

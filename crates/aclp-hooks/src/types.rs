@@ -246,6 +246,7 @@ impl HookMessage {
 pub struct Outcome {
     pub context: Vec<String>,
     pub blocked: Option<String>,
+    pub failed: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

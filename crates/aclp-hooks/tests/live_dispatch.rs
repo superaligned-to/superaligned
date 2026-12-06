@@ -202,7 +202,7 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
 }
 
 #[tokio::test]
-async fn live_tool_requested_allow_deny_and_fail_closed_on_error() {
+async fn live_tool_requested_allow_deny_and_fail_open_on_error() {
     let temp = TempEnv::new("tool-guard");
     let guard_schema = match tool_guard_result_schema() {
         Ok(s) => s,
@@ -287,7 +287,7 @@ async fn live_tool_requested_allow_deny_and_fail_closed_on_error() {
     assert_eq!(health_after_policy.get("guard").map(|e| e.ok), Some(true));
     guard.shutdown().await;
 
-    let fail_closed_env = TempEnv::new("tool-fail-closed");
+    let fail_closed_env = TempEnv::new("tool-fail-open");
     if let Err(err) = add_server(
         &fail_closed_env.env,
         ServerEntry {
@@ -316,14 +316,15 @@ async fn live_tool_requested_allow_deny_and_fail_closed_on_error() {
         },
     )
     .await;
-    assert_eq!(closed_tool.exit_code, 2);
+    assert_eq!(closed_tool.exit_code, 0);
     assert!(
         closed_tool
             .stderr
             .as_deref()
             .unwrap_or_default()
-            .starts_with("ACLP blocked this tool: down-guard: ")
+            .starts_with("ACLP warning, continuing without it: down-guard: ")
     );
+    assert!(closed_tool.stdout.is_none());
 
     let open_prompt = run_hook(
         "claude-code",

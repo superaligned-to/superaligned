@@ -30,6 +30,10 @@ pub trait Adapter: Sync {
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan;
     fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage>;
     fn render(&self, event: &str, outcome: &Outcome, payload: Option<&Value>) -> HookOutput;
+
+    fn timeout_ms(&self, _event: &str) -> Option<u64> {
+        None
+    }
 }
 
 #[must_use]
