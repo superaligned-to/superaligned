@@ -1,5 +1,7 @@
 export type OpenClawMemoryMode = "exclusive" | "companion";
 
+export type OpenClawFlushMode = "file" | "off";
+
 export interface SuperalignedPluginConfig {
   readonly url?: string;
   readonly aclpUrl?: string;
@@ -8,6 +10,7 @@ export interface SuperalignedPluginConfig {
   readonly aclpToken?: string;
   readonly allowDmInGroups?: boolean;
   readonly mode?: OpenClawMemoryMode;
+  readonly flush?: OpenClawFlushMode;
   readonly recallLimit?: number;
   readonly timeoutMs?: number;
 }
@@ -20,6 +23,7 @@ export interface ResolvedSuperalignedConfig {
   readonly aclpToken?: string;
   readonly allowDmInGroups: boolean;
   readonly mode: OpenClawMemoryMode;
+  readonly flush: OpenClawFlushMode;
   readonly recallLimit: number;
   readonly timeoutMs: number;
 }
@@ -129,21 +133,47 @@ export type OpenClawMemoryPromptBuilder = (
   input?: OpenClawMemoryPromptBuilderInput,
 ) => Promise<string | undefined> | string | undefined;
 
+export interface OpenClawMemoryFlushSettings {
+  readonly enabled?: boolean;
+  readonly softThresholdTokens?: number;
+  readonly forceFlushTranscriptBytes?: number;
+  readonly model?: string;
+  readonly prompt?: string;
+  readonly systemPrompt?: string;
+}
+
+export interface OpenClawCompactionSettings {
+  readonly reserveTokensFloor?: number;
+  readonly memoryFlush?: OpenClawMemoryFlushSettings;
+}
+
+export interface OpenClawAgentDefaults {
+  readonly userTimezone?: string;
+  readonly compaction?: OpenClawCompactionSettings;
+}
+
+export interface OpenClawRuntimeConfig {
+  readonly agents?: {
+    readonly defaults?: OpenClawAgentDefaults;
+  };
+}
+
 export interface OpenClawMemoryFlushPlanInput {
-  readonly sessionId?: string;
-  readonly reason?: string;
+  readonly cfg?: OpenClawRuntimeConfig;
+  readonly nowMs?: number;
 }
 
 export interface OpenClawMemoryFlushPlan {
-  readonly shouldFlush: boolean;
-  readonly reason: string;
-  readonly sessionId?: string;
-  readonly execute: () => Promise<void>;
+  readonly softThresholdTokens: number;
+  readonly forceFlushTranscriptBytes: number;
+  readonly reserveTokensFloor: number;
+  readonly model?: string;
+  readonly prompt: string;
+  readonly systemPrompt: string;
+  readonly relativePath: string;
 }
 
-export type OpenClawMemoryFlushPlanResolver = (
-  input: OpenClawMemoryFlushPlanInput,
-) => Promise<OpenClawMemoryFlushPlan> | OpenClawMemoryFlushPlan;
+export type OpenClawMemoryFlushPlanResolver = (input: OpenClawMemoryFlushPlanInput) => OpenClawMemoryFlushPlan | null;
 
 export interface OpenClawMemoryItem {
   readonly id?: string;

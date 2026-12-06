@@ -1,9 +1,15 @@
-import type { OpenClawMemoryMode, ResolvedSuperalignedConfig, SuperalignedPluginConfig } from "./types.ts";
+import type {
+  OpenClawFlushMode,
+  OpenClawMemoryMode,
+  ResolvedSuperalignedConfig,
+  SuperalignedPluginConfig,
+} from "./types.ts";
 
 export const DEFAULT_URL = "http://127.0.0.1:8787";
 export const DEFAULT_ACLP_URL = "http://127.0.0.1:8788/aclp";
 export const DEFAULT_GRAPH = "default";
 export const DEFAULT_MODE: OpenClawMemoryMode = "exclusive";
+export const DEFAULT_FLUSH: OpenClawFlushMode = "file";
 export const DEFAULT_ALLOW_DM_IN_GROUPS = false;
 export const DEFAULT_RECALL_LIMIT = 8;
 export const DEFAULT_TIMEOUT_MS = 5000;
@@ -37,6 +43,16 @@ const parseMode = (raw: string | undefined): OpenClawMemoryMode => {
     return raw;
   }
   throw new Error(`mode must be "exclusive" or "companion", received "${raw}"`);
+};
+
+const parseFlush = (raw: string | undefined): OpenClawFlushMode => {
+  if (raw === undefined) {
+    return DEFAULT_FLUSH;
+  }
+  if (raw === "file" || raw === "off") {
+    return raw;
+  }
+  throw new Error(`flush must be "file" or "off", received "${raw}"`);
 };
 
 const parseBool = (
@@ -117,6 +133,7 @@ export const resolveConfig = (
     "allowDmInGroups",
   );
   const mode = parseMode(nonEmpty(raw?.mode) ?? nonEmpty(env.SUPERALIGNED_OPENCLAW_MODE));
+  const flush = parseFlush(nonEmpty(raw?.flush) ?? nonEmpty(env.SUPERALIGNED_OPENCLAW_FLUSH));
   const recallLimit = parseBoundedInt(
     raw?.recallLimit,
     env.SUPERALIGNED_RECALL_LIMIT,
@@ -142,6 +159,7 @@ export const resolveConfig = (
     ...(aclpToken === undefined ? {} : { aclpToken }),
     allowDmInGroups,
     mode,
+    flush,
     recallLimit,
     timeoutMs,
   };

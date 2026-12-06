@@ -16,6 +16,7 @@ import {
   isFillerPrompt,
 } from "@superaligned/sdk/aclp";
 import { resolveConfig } from "./config.ts";
+import { buildFlushPlan } from "./flush-plan.ts";
 import type {
   OpenClawAfterToolCallEvent,
   OpenClawAgentEndEvent,
@@ -491,20 +492,8 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       const capability: OpenClawMemoryCapability = {
         id: PLUGIN_ID,
         promptBuilder,
-        flushPlanResolver: (input: OpenClawMemoryFlushPlanInput): OpenClawMemoryFlushPlan => {
-          const sessionId = trimmed(input.sessionId);
-          const reason = trimmed(input.reason) ?? "compaction";
-          return {
-            shouldFlush: sessionId !== undefined,
-            reason,
-            ...(sessionId === undefined ? {} : { sessionId }),
-            execute: async () => {
-              if (sessionId !== undefined) {
-                await emitCompactionFlush(sessionId, reason);
-              }
-            },
-          };
-        },
+        flushPlanResolver: (input: OpenClawMemoryFlushPlanInput): OpenClawMemoryFlushPlan | null =>
+          cfg.flush === "off" ? null : buildFlushPlan(input),
         runtime: {
           recall: async (query, recallOpts) =>
             safeRecall(query, trimmed(recallOpts?.sessionId) ?? "openclaw-runtime", {

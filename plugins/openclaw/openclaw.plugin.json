@@ -41,6 +41,12 @@
         "default": "exclusive",
         "description": "Registration mode: exclusive memory slot or companion supplement alongside memory-core."
       },
+      "flush": {
+        "type": "string",
+        "enum": ["file", "off"],
+        "default": "file",
+        "description": "Pre-compaction memory flush plan: file writes durable memories to memory/YYYY-MM-DD.md, off disables the flush turn."
+      },
       "recallLimit": {
         "type": "integer",
         "minimum": 1,

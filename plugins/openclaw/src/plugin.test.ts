@@ -9,6 +9,9 @@ import {
   createSuperalignedPlugin,
   DEFAULT_ACLP_URL,
   DEFAULT_ALLOW_DM_IN_GROUPS,
+  DEFAULT_FLUSH,
+  DEFAULT_FLUSH_PROMPT,
+  DEFAULT_FLUSH_SYSTEM_PROMPT,
   DEFAULT_GRAPH,
   DEFAULT_MODE,
   DEFAULT_RECALL_LIMIT,
@@ -18,6 +21,7 @@ import {
   type OpenClawHookEventMap,
   type OpenClawMemoryCapability,
   type OpenClawMemoryCorpusSupplement,
+  type OpenClawMemoryFlushPlanResolver,
   type OpenClawMemoryPromptBuilder,
   type OpenClawPluginApi,
   type OpenClawToolDefinition,
@@ -317,6 +321,7 @@ describe("@superaligned/openclaw config and manifest", () => {
       graph: DEFAULT_GRAPH,
       allowDmInGroups: DEFAULT_ALLOW_DM_IN_GROUPS,
       mode: DEFAULT_MODE,
+      flush: DEFAULT_FLUSH,
       recallLimit: DEFAULT_RECALL_LIMIT,
       timeoutMs: DEFAULT_TIMEOUT_MS,
     });
@@ -330,6 +335,7 @@ describe("@superaligned/openclaw config and manifest", () => {
         SUPERALIGNED_ACLP_TOKEN: "tok-aclp",
         SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
         SUPERALIGNED_OPENCLAW_MODE: "companion",
+        SUPERALIGNED_OPENCLAW_FLUSH: "off",
         SUPERALIGNED_RECALL_LIMIT: "12",
         SUPERALIGNED_TIMEOUT_MS: "2500",
       }),
@@ -341,6 +347,7 @@ describe("@superaligned/openclaw config and manifest", () => {
         aclpToken: "tok-aclp",
         allowDmInGroups: true,
         mode: "companion",
+        flush: "off",
         recallLimit: 12,
         timeoutMs: 2500,
       },
@@ -356,6 +363,7 @@ describe("@superaligned/openclaw config and manifest", () => {
           aclpToken: "tok-aclp-explicit",
           allowDmInGroups: false,
           mode: "exclusive",
+          flush: "file",
           recallLimit: 5,
           timeoutMs: 1200,
         },
@@ -363,6 +371,7 @@ describe("@superaligned/openclaw config and manifest", () => {
           SUPERALIGNED_URL: "http://ignored.local:8787",
           SUPERALIGNED_TOKEN: "ignored",
           SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
+          SUPERALIGNED_OPENCLAW_FLUSH: "off",
         },
       ),
       {
@@ -373,6 +382,7 @@ describe("@superaligned/openclaw config and manifest", () => {
         aclpToken: "tok-aclp-explicit",
         allowDmInGroups: false,
         mode: "exclusive",
+        flush: "file",
         recallLimit: 5,
         timeoutMs: 1200,
       },
@@ -391,6 +401,7 @@ describe("@superaligned/openclaw config and manifest", () => {
     assert.throws(() => resolveConfig({ recallLimit: 0 }, {}), /integer between 1 and 50/);
     assert.throws(() => resolveConfig({ timeoutMs: 50 }, {}), /integer between 100 and 60000/);
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_OPENCLAW_MODE: "invalid" }), /exclusive/);
+    assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_OPENCLAW_FLUSH: "maybe" }), /flush must be/);
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_ALLOW_DM_IN_GROUPS: "maybe" }), /boolean/);
   });
 
@@ -412,6 +423,7 @@ describe("@superaligned/openclaw config and manifest", () => {
       "aclpToken",
       "aclpUrl",
       "allowDmInGroups",
+      "flush",
       "graph",
       "mode",
       "recallLimit",
@@ -496,9 +508,9 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       const runtimeSearch = (await capability.runtime.search("Orbit")) as { hits: unknown[] };
       assert.equal(runtimeSearch.hits.length, 1);
 
-      const flushPlan = await capability.flushPlanResolver({ sessionId: "sess-plan", reason: "token_limit" });
-      assert.equal(flushPlan.shouldFlush, true);
-      await flushPlan.execute();
+      const flushPlan = capability.flushPlanResolver({ cfg: {}, nowMs: Date.UTC(2026, 11, 6, 12, 0) });
+      assert.ok(flushPlan !== null);
+      assert.match(flushPlan.relativePath, /^memory\/\d{4}-\d{2}-\d{2}\.md$/);
 
       const recallCallsBeforeHooks = engine.calls.filter((c) => c.path.endsWith("/recalls")).length;
 
@@ -608,7 +620,6 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.deepEqual(
         aclp.captures.map((c) => c.event),
         [
-          "before_compaction",
           "before_prompt_build",
           "before_prompt_build",
           "after_tool_call",
@@ -621,7 +632,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.ok(aclp.captures.every((c) => c.captureOnly === "1"));
       assert.ok(aclp.captures.every((c) => c.authorization === `Bearer ${aclpToken}`));
 
-      const toolCapture = aclp.captures[3];
+      const toolCapture = aclp.captures[2];
       assert.equal(toolCapture?.body.toolName, "Write");
       assert.equal(toolCapture?.body.toolCallId, "call-1");
       assert.equal(toolCapture?.body.agentId, "main");
@@ -629,12 +640,12 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.equal(toolCapture?.body.peer, "+15550001");
       assert.equal(toolCapture?.body.workspace, "orbit");
 
-      const llmCapture = aclp.captures[4];
+      const llmCapture = aclp.captures[3];
       assert.deepEqual(llmCapture?.body.assistantTexts, ["Orbit deploys via Coolify."]);
       assert.equal(llmCapture?.body.agentId, "main");
       assert.equal(llmCapture?.body.model, "claude-sonnet-4");
 
-      const agentEndCapture = aclp.captures[5];
+      const agentEndCapture = aclp.captures[4];
       assert.equal(agentEndCapture?.body.response, "Orbit deploys through Coolify.");
       assert.equal(agentEndCapture?.body.channel, "whatsapp");
       assert.equal(agentEndCapture?.body.sessionKey, "agent:main:whatsapp:direct:+15550001");
@@ -1076,5 +1087,83 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       await fallbackEngine.close();
       await enrichedEngine.close();
     }
+  });
+});
+
+describe("@superaligned/openclaw memory flush plan contract", () => {
+  const flushResolverFor = (config?: SuperalignedPluginConfig): OpenClawMemoryFlushPlanResolver => {
+    const harness = createMockApi(config);
+    createSuperalignedPlugin({ env: {} }).register(harness.api);
+    const capability = harness.capabilities[0];
+    assert.ok(capability !== undefined);
+    return capability.flushPlanResolver;
+  };
+
+  it("returns a core-shaped plan by default and opts out via memoryFlush.enabled or flush: off", () => {
+    const nowMs = Date.UTC(2026, 11, 6, 9, 30);
+    const plan = flushResolverFor()({ cfg: {}, nowMs });
+
+    assert.ok(plan !== null);
+    assert.match(plan.relativePath, /^memory\/\d{4}-\d{2}-\d{2}\.md$/);
+    assert.equal(plan.softThresholdTokens, 4000);
+    assert.equal(plan.forceFlushTranscriptBytes, 2097152);
+    assert.equal(plan.reserveTokensFloor, 20000);
+    assert.ok(!Object.hasOwn(plan, "model"));
+
+    const dateStamp = plan.relativePath.replace(/^memory\//, "").replace(/\.md$/, "");
+    assert.equal(plan.prompt, DEFAULT_FLUSH_PROMPT.replaceAll("YYYY-MM-DD", dateStamp));
+    assert.equal(plan.systemPrompt, DEFAULT_FLUSH_SYSTEM_PROMPT.replaceAll("YYYY-MM-DD", dateStamp));
+
+    assert.equal(
+      flushResolverFor()({
+        cfg: { agents: { defaults: { compaction: { memoryFlush: { enabled: false } } } } },
+        nowMs,
+      }),
+      null,
+    );
+    assert.equal(flushResolverFor({ flush: "off" })({ cfg: {}, nowMs }), null);
+  });
+
+  it("honours custom thresholds, model, prompts, and the configured timezone", () => {
+    const customised = flushResolverFor()({
+      cfg: {
+        agents: {
+          defaults: {
+            compaction: {
+              reserveTokensFloor: 9000,
+              memoryFlush: {
+                softThresholdTokens: 1234,
+                forceFlushTranscriptBytes: 4096,
+                model: "  claude-haiku-4-5  ",
+                prompt: "Flush durable notes into memory/YYYY-MM-DD.md.",
+                systemPrompt: "Flush turn writing memory/YYYY-MM-DD.md.",
+              },
+            },
+          },
+        },
+      },
+      nowMs: Date.UTC(2026, 11, 6, 9, 30),
+    });
+
+    assert.ok(customised !== null);
+    assert.equal(customised.softThresholdTokens, 1234);
+    assert.equal(customised.forceFlushTranscriptBytes, 4096);
+    assert.equal(customised.reserveTokensFloor, 9000);
+    assert.equal(customised.model, "claude-haiku-4-5");
+    assert.ok(customised.prompt.startsWith("Flush durable notes into memory/"));
+    assert.ok(customised.prompt.endsWith("If no user-visible reply is needed, start with NO_REPLY."));
+    assert.ok(customised.systemPrompt.endsWith("If no user-visible reply is needed, start with NO_REPLY."));
+
+    const kiritimati = flushResolverFor()({
+      cfg: { agents: { defaults: { userTimezone: "Pacific/Kiritimati" } } },
+      nowMs: Date.UTC(2026, 11, 5, 23, 0),
+    });
+
+    assert.ok(kiritimati !== null);
+    assert.equal(kiritimati.relativePath, "memory/2026-12-06.md");
+    assert.ok(kiritimati.prompt.includes("2026-12-06"));
+    assert.ok(kiritimati.systemPrompt.includes("2026-12-06"));
+    assert.ok(!kiritimati.prompt.includes("YYYY-MM-DD"));
+    assert.ok(!kiritimati.systemPrompt.includes("YYYY-MM-DD"));
   });
 });
