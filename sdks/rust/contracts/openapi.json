@@ -1569,6 +1569,11 @@
           "abstain": {
             "type": "boolean",
             "description": "Return no context when nothing in the graph is close enough to the prompt, instead of the best weak matches."
+          },
+          "abstainFloor": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The lexical score the best match must reach for abstain to return context. Defaults to 17."
           }
         }
       },
