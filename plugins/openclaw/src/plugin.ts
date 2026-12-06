@@ -44,7 +44,7 @@ import type {
 export const PLUGIN_ID = "superaligned" as const;
 export const PLUGIN_NAME = "Superaligned Memory" as const;
 export const PLUGIN_KIND = "memory" as const;
-export const PLUGIN_VERSION = "0.1.0" as const;
+export const PLUGIN_VERSION = "0.1.1" as const;
 
 export interface CreateSuperalignedPluginOptions {
   readonly config?: SuperalignedPluginConfig;
