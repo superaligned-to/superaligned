@@ -63,6 +63,20 @@ Settings resolve in order: plugin config, environment variable, default.
 | `recallAbstainFloor` | `SUPERALIGNED_RECALL_ABSTAIN_FLOOR`                    | engine default (`17`)        | Lexical score the best match must reach before context is injected  |
 | `timeoutMs`          | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
 
+## Choosing a `recallAbstainFloor`
+
+`scripts/eval-abstain-floor.mjs` scores candidate floors against a running engine so the value is measured rather than
+guessed. Copy `scripts/eval-abstain-floor.example.json`, replace the placeholders with questions your graph should
+answer, then:
+
+```bash
+node scripts/eval-abstain-floor.mjs --questions ./my-questions.json --floors 17,14,12
+```
+
+It recalls each question twice per run — once guarded, once open — and prints hits and average injected memories per
+floor. Floors above the engine default (`17`) are rejected: the probe can only reason about matches the engine already
+rejected at its own floor. Keep real questions and graph data out of the repo.
+
 ## Development
 
 ```bash
