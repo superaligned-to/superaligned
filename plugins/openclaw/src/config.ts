@@ -12,6 +12,7 @@ export const DEFAULT_MODE: OpenClawMemoryMode = "exclusive";
 export const DEFAULT_FLUSH: OpenClawFlushMode = "file";
 export const DEFAULT_ALLOW_DM_IN_GROUPS = false;
 export const DEFAULT_RECALL_LIMIT = 8;
+export const DEFAULT_RECALL_ABSTAIN = true;
 export const DEFAULT_TIMEOUT_MS = 5000;
 
 const MIN_RECALL_LIMIT = 1;
@@ -107,6 +108,27 @@ const parseBoundedInt = (
   return value;
 };
 
+const parseOptionalNonNegative = (
+  explicit: number | undefined,
+  envRaw: string | undefined,
+  label: string,
+): number | undefined => {
+  let value: number;
+  if (explicit !== undefined) {
+    value = explicit;
+  } else {
+    const trimmed = nonEmpty(envRaw);
+    if (trimmed === undefined) {
+      return undefined;
+    }
+    value = Number(trimmed);
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${label} must be a finite number greater than or equal to 0`);
+  }
+  return value;
+};
+
 export const resolveConfig = (
   raw?: SuperalignedPluginConfig,
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -142,6 +164,17 @@ export const resolveConfig = (
     MAX_RECALL_LIMIT,
     "recallLimit",
   );
+  const recallAbstain = parseBool(
+    raw?.recallAbstain,
+    env.SUPERALIGNED_RECALL_ABSTAIN,
+    DEFAULT_RECALL_ABSTAIN,
+    "recallAbstain",
+  );
+  const recallAbstainFloor = parseOptionalNonNegative(
+    raw?.recallAbstainFloor,
+    env.SUPERALIGNED_RECALL_ABSTAIN_FLOOR,
+    "recallAbstainFloor",
+  );
   const timeoutMs = parseBoundedInt(
     raw?.timeoutMs,
     env.SUPERALIGNED_TIMEOUT_MS,
@@ -161,6 +194,8 @@ export const resolveConfig = (
     mode,
     flush,
     recallLimit,
+    recallAbstain,
+    ...(recallAbstainFloor === undefined ? {} : { recallAbstainFloor }),
     timeoutMs,
   };
 };

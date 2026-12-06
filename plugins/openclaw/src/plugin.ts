@@ -403,7 +403,8 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           limit,
           withMemories: true,
           includeSource: false,
-          abstain: true,
+          abstain: cfg.recallAbstain,
+          ...(cfg.recallAbstainFloor === undefined ? {} : { abstainFloor: cfg.recallAbstainFloor }),
           ...(workspace === undefined ? {} : { workspace }),
         };
         const result = await runPromise(client.graphs.recall(targetGraph, request));

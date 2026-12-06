@@ -14,6 +14,7 @@ import {
   DEFAULT_FLUSH_SYSTEM_PROMPT,
   DEFAULT_GRAPH,
   DEFAULT_MODE,
+  DEFAULT_RECALL_ABSTAIN,
   DEFAULT_RECALL_LIMIT,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_URL,
@@ -323,6 +324,7 @@ describe("@superaligned/openclaw config and manifest", () => {
       mode: DEFAULT_MODE,
       flush: DEFAULT_FLUSH,
       recallLimit: DEFAULT_RECALL_LIMIT,
+      recallAbstain: DEFAULT_RECALL_ABSTAIN,
       timeoutMs: DEFAULT_TIMEOUT_MS,
     });
 
@@ -337,6 +339,8 @@ describe("@superaligned/openclaw config and manifest", () => {
         SUPERALIGNED_OPENCLAW_MODE: "companion",
         SUPERALIGNED_OPENCLAW_FLUSH: "off",
         SUPERALIGNED_RECALL_LIMIT: "12",
+        SUPERALIGNED_RECALL_ABSTAIN: "false",
+        SUPERALIGNED_RECALL_ABSTAIN_FLOOR: "12.5",
         SUPERALIGNED_TIMEOUT_MS: "2500",
       }),
       {
@@ -349,6 +353,8 @@ describe("@superaligned/openclaw config and manifest", () => {
         mode: "companion",
         flush: "off",
         recallLimit: 12,
+        recallAbstain: false,
+        recallAbstainFloor: 12.5,
         timeoutMs: 2500,
       },
     );
@@ -365,6 +371,8 @@ describe("@superaligned/openclaw config and manifest", () => {
           mode: "exclusive",
           flush: "file",
           recallLimit: 5,
+          recallAbstain: true,
+          recallAbstainFloor: 0,
           timeoutMs: 1200,
         },
         {
@@ -372,6 +380,8 @@ describe("@superaligned/openclaw config and manifest", () => {
           SUPERALIGNED_TOKEN: "ignored",
           SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
           SUPERALIGNED_OPENCLAW_FLUSH: "off",
+          SUPERALIGNED_RECALL_ABSTAIN: "false",
+          SUPERALIGNED_RECALL_ABSTAIN_FLOOR: "9",
         },
       ),
       {
@@ -384,6 +394,8 @@ describe("@superaligned/openclaw config and manifest", () => {
         mode: "exclusive",
         flush: "file",
         recallLimit: 5,
+        recallAbstain: true,
+        recallAbstainFloor: 0,
         timeoutMs: 1200,
       },
     );
@@ -403,6 +415,13 @@ describe("@superaligned/openclaw config and manifest", () => {
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_OPENCLAW_MODE: "invalid" }), /exclusive/);
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_OPENCLAW_FLUSH: "maybe" }), /flush must be/);
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_ALLOW_DM_IN_GROUPS: "maybe" }), /boolean/);
+    assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_RECALL_ABSTAIN: "maybe" }), /boolean/);
+    assert.throws(() => resolveConfig({ recallAbstainFloor: -1 }, {}), /greater than or equal to 0/);
+    assert.throws(
+      () => resolveConfig(undefined, { SUPERALIGNED_RECALL_ABSTAIN_FLOOR: "low" }),
+      /greater than or equal to 0/,
+    );
+    assert.equal(resolveConfig(undefined, {}).recallAbstainFloor, undefined);
   });
 
   it("ships a valid openclaw.plugin.json manifest and default entry", () => {
@@ -426,6 +445,8 @@ describe("@superaligned/openclaw config and manifest", () => {
       "flush",
       "graph",
       "mode",
+      "recallAbstain",
+      "recallAbstainFloor",
       "recallLimit",
       "timeoutMs",
       "token",
@@ -1086,6 +1107,48 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       await aclp.close();
       await fallbackEngine.close();
       await enrichedEngine.close();
+    }
+  });
+
+  it("maps the abstain settings onto the recall request, from plugin config or the environment", async () => {
+    const engine = await startMockSuperalignedServer();
+
+    const recallBodies = (): (Record<string, unknown> | undefined)[] =>
+      engine.calls
+        .filter((call) => call.path.endsWith("/recalls"))
+        .map((call) => call.body as Record<string, unknown> | undefined);
+
+    const buildPrompt = async (
+      config: SuperalignedPluginConfig,
+      env: Readonly<Record<string, string | undefined>>,
+    ): Promise<void> => {
+      const harness = createMockApi({ url: engine.url, graph: "engineering", mode: "exclusive", ...config });
+      createSuperalignedPlugin({ env }).register(harness.api);
+      await harness.capabilities[0]?.promptBuilder({
+        query: "How does Orbit deploy to production?",
+        sessionId: "sess-abstain",
+      });
+    };
+
+    try {
+      await buildPrompt({ recallAbstainFloor: 12 }, {});
+      await buildPrompt({}, { SUPERALIGNED_RECALL_ABSTAIN: "false", SUPERALIGNED_RECALL_ABSTAIN_FLOOR: "9.5" });
+      await buildPrompt({}, {});
+
+      const [configured, fromEnv, byDefault] = recallBodies();
+      assert.equal(configured?.abstain, true);
+      assert.equal(configured?.abstainFloor, 12);
+      assert.equal(fromEnv?.abstain, false);
+      assert.equal(fromEnv?.abstainFloor, 9.5);
+      assert.equal(byDefault?.abstain, true);
+      assert.ok(byDefault !== undefined && !Object.hasOwn(byDefault, "abstainFloor"));
+
+      assert.throws(
+        () => createSuperalignedPlugin({ env: {} }).register(createMockApi({ recallAbstainFloor: -4 }).api),
+        /greater than or equal to 0/,
+      );
+    } finally {
+      await engine.close();
     }
   });
 });
