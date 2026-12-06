@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use aclp_hooks::{
     ALL_HARNESSES, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime, Plan,
     PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for, add_server,
-    delete_file_credential, describe, find_server, install, load_registry, plan, remove_server,
-    save_file_credential, status, uninstall, validate_endpoint, validate_name,
+    delete_file_credential, describe, ensure_hook_binary, find_server, install, load_registry,
+    plan, remove_server, save_file_credential, status, uninstall, validate_endpoint, validate_name,
 };
 use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::plan::{HARNESS_IDS, is_harness_id};
 use super::settings::read_worker_token;
 use crate::commands::hook::hook_env_from_sys;
-use crate::install_paths::aclp_hook_binary_path;
+use crate::install_paths::mcp_binary_path;
 use crate::sys::Sys;
 
 pub const DEFAULT_ACLP_SERVER_NAME: &str = "bfm";
@@ -98,17 +98,20 @@ pub fn validate_server_name(raw: &str) -> Result<String, String> {
 }
 
 #[must_use]
-pub fn plan_options() -> PlanOptions {
+pub fn plan_options(env: &HookEnv) -> PlanOptions {
     PlanOptions {
         scope: Scope::User,
-        runtime: HookRuntime::superaligned(aclp_hook_binary_path()),
+        runtime: HookRuntime::stable(
+            env.hook_binary_path().to_string_lossy().into_owned(),
+            mcp_binary_path(),
+        ),
     }
 }
 
 #[must_use]
 pub fn plan_for_sys(harness: HarnessId, sys: &Sys) -> (HookEnv, Plan) {
     let env = hook_env_from_sys(sys);
-    let p = plan(harness, &env, &plan_options());
+    let p = plan(harness, &env, &plan_options(&env));
     (env, p)
 }
 
@@ -138,6 +141,13 @@ pub fn apply_connect(
     sys: &Sys,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let (env, p) = plan_for_sys(harness, sys);
+    let mut notes = p.notes.clone();
+    if let Err(e) = ensure_hook_binary(&env) {
+        notes.push(format!(
+            "warning: could not install {}: {e}; hooks will not run until the aclp-hook binary is installed",
+            env.hook_binary_path().display()
+        ));
+    }
     let changes = install(&p).map_err(|e| e.to_string())?;
     let aclp_token = read_worker_aclp_token(&sys.home, &sys.env);
     register_worker_server_with_token(&env, server_name, aclp_url, harness, aclp_token.as_deref())?;
@@ -157,7 +167,7 @@ pub fn apply_connect(
         "{} (aclp-server {server_name} -> {aclp_url})",
         env.registry_path().display()
     ));
-    Ok((lines, p.notes))
+    Ok((lines, notes))
 }
 
 fn push_unique(list: &mut Vec<String>, items: &[&str]) {

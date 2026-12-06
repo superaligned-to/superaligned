@@ -7,7 +7,7 @@ pub fn hook_binary_path() -> String {
         .unwrap_or_else(|_| "superaligned".to_owned())
 }
 
-pub fn aclp_hook_binary_path() -> String {
+pub fn mcp_binary_path() -> String {
     let Ok(exe) = std::env::current_exe() else {
         return "superaligned".to_owned();
     };

@@ -84,6 +84,7 @@ jobs:
           "target/${TRIPLE}/release/superaligned${EXE}" --version
           "target/${TRIPLE}/release/bfm${EXE}" --help
           "target/${TRIPLE}/release/bfm${EXE}" --version
+          "target/${TRIPLE}/release/aclp-hook${EXE}" --version
           "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" --help
           "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" --version
 
@@ -96,8 +97,9 @@ jobs:
           mkdir -p out stage
           cp "target/${TRIPLE}/release/superaligned${EXE}" "stage/superaligned${EXE}"
           cp "target/${TRIPLE}/release/bfm${EXE}" "stage/bfm${EXE}"
+          cp "target/${TRIPLE}/release/aclp-hook${EXE}" "stage/aclp-hook${EXE}"
           cp "workers/bfm-worker/target/${TRIPLE}/release/bfm-worker${EXE}" "stage/bfm-worker${EXE}"
-          tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "bfm${EXE}" "bfm-worker${EXE}"
+          tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "bfm${EXE}" "aclp-hook${EXE}" "bfm-worker${EXE}"
           (cd out && { sha256sum "superaligned-${NAME}.tar.gz" 2>/dev/null || shasum -a 256 "superaligned-${NAME}.tar.gz"; } > "${NAME}.sha256")
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

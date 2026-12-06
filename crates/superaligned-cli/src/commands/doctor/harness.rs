@@ -1,6 +1,6 @@
 use aclp_hooks::{
-    ALL_HARNESSES, Edit, HarnessId, HookEnv, MANAGED, REGISTRY_VERSION, Support, adapter_for,
-    owns_command, plan,
+    ALL_HARNESSES, Edit, HarnessId, HookEnv, MANAGED, REGISTRY_VERSION, Support, VERSION,
+    adapter_for, has_legacy_command, owns_command, plan,
 };
 use bfm_engine::core::compat::Env;
 use serde_json::Value;
@@ -113,7 +113,7 @@ pub fn installed_aclp(
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(&'static str, Vec<String>, bool)> {
     let hook_env = hook_env_for(home, env);
-    let opts = plan_options();
+    let opts = plan_options(&hook_env);
     ALL_HARNESSES
         .iter()
         .filter_map(|&h| {
@@ -318,6 +318,7 @@ pub fn check_mcp(
         return true;
     }
     let missing_hooks = missing_aclp_hooks_from(&found, &aclp_found);
+    let legacy_hook_configs = legacy_hook_configs(&aclp_found, read);
     for (h, path, keys) in found {
         out.push(format!("mcp server ({h}): {} in {path}", keys.join(", ")));
     }
@@ -334,5 +335,64 @@ pub fn check_mcp(
             "warning: mcp server ({h}) has no aclp hook installed (run: superaligned connect {h})"
         ));
     }
+    for (h, paths) in legacy_hook_configs {
+        out.push(format!(
+            "warning: aclp hook ({h}) still uses a legacy command in {} (run: superaligned connect {h})",
+            paths.join(", ")
+        ));
+    }
     reg_failed
+}
+
+fn legacy_hook_configs(
+    aclp_found: &[(&'static str, Vec<String>, bool)],
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, Vec<String>)> {
+    aclp_found
+        .iter()
+        .filter_map(|(h, paths, _)| {
+            let legacy: Vec<String> = paths
+                .iter()
+                .filter(|p| read(p).is_some_and(|raw| has_legacy_command(&raw, h)))
+                .cloned()
+                .collect();
+            (!legacy.is_empty()).then_some((*h, legacy))
+        })
+        .collect()
+}
+
+pub fn check_hook_binary(
+    home: &str,
+    env: &Env,
+    hook_version: &dyn Fn(&str) -> Option<String>,
+    dir_exists: &dyn Fn(&str) -> bool,
+    out: &mut Vec<String>,
+) {
+    let hook_env = hook_env_for(home, env);
+    let stable = hook_env.hook_binary_path().to_string_lossy().into_owned();
+    match hook_version(&stable) {
+        Some(line) => {
+            let installed = line.trim().trim_start_matches("aclp-hook ").to_owned();
+            if installed == VERSION {
+                out.push(format!("aclp hook binary: {installed} in {stable}"));
+            } else {
+                out.push(format!(
+                    "warning: aclp hook binary is {installed} but this superaligned is {VERSION} (run: superaligned update)"
+                ));
+            }
+        }
+        None => out.push(format!(
+            "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <harness>)"
+        )),
+    }
+    let runtime = hook_env
+        .config_dir()
+        .join("runtime")
+        .to_string_lossy()
+        .into_owned();
+    if dir_exists(&runtime) {
+        out.push(format!(
+            "warning: legacy aclp runtime directory {runtime} is no longer used and can be deleted"
+        ));
+    }
 }

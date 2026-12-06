@@ -12,6 +12,8 @@ fn probe(files: BTreeMap<String, String>, env: Env) -> HarnessProbe {
         home: HOME.to_owned(),
         env,
         read_text: Box::new(move |p| files.get(p).cloned()),
+        hook_version: Box::new(|_| Some(format!("aclp-hook {}", aclp_hooks::VERSION))),
+        dir_exists: Box::new(|_| false),
     }
 }
 
@@ -198,6 +200,38 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
         hermes_text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (hermes)"),
         "{hermes_text}"
     );
+}
+
+#[test]
+fn doctor_warns_about_legacy_commands_stale_binary_and_runtime_dir() {
+    let env = Env::new();
+    let mut files = installed("claude-code", &env);
+    files.insert(
+        "/home/op/.claude/settings.json".to_owned(),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/bin/node /home/op/.config/aclp/runtime/aclp-hook.js claude-code Stop"}]}]}}"#
+            .to_owned(),
+    );
+    let mut deps = probe(files, env);
+    deps.hook_version = Box::new(|_| Some("aclp-hook 0.0.1".to_owned()));
+    deps.dir_exists = Box::new(|p| p == "/home/op/.config/aclp/runtime");
+    let text = run_harness_doctor_with(&deps).out.join("\n");
+    assert!(
+        text.contains("warning: aclp hook (claude-code) still uses a legacy command in /home/op/.claude/settings.json"),
+        "{text}"
+    );
+    assert!(
+        text.contains("warning: aclp hook binary is 0.0.1 but this superaligned is"),
+        "{text}"
+    );
+    assert!(
+        text.contains("warning: legacy aclp runtime directory /home/op/.config/aclp/runtime"),
+        "{text}"
+    );
+
+    let ok = run_harness_doctor_with(&probe(installed("claude-code", &Env::new()), Env::new()));
+    let ok_text = ok.out.join("\n");
+    assert!(ok_text.contains("aclp hook binary: "), "{ok_text}");
+    assert!(!ok_text.contains("legacy"), "{ok_text}");
 }
 
 #[test]

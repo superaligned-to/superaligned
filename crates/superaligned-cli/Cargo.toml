@@ -13,6 +13,10 @@ name = "superaligned"
 path = "src/main.rs"
 
 [[bin]]
+name = "aclp-hook"
+path = "src/bin/aclp-hook.rs"
+
+[[bin]]
 name = "bfm"
 path = "src/bin/bfm.rs"
 

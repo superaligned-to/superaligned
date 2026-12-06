@@ -5,6 +5,7 @@ pub mod error;
 pub mod files;
 pub mod harness;
 pub mod health;
+pub mod hook_binary;
 pub mod hook_log;
 pub mod install;
 pub mod paths;
@@ -19,9 +20,10 @@ pub use adapters::{Adapter, adapter_for, all_adapters, detect, detect_all};
 pub use credentials::{
     Credential, delete_file_credential, read_file_credential, save_file_credential,
 };
-pub use edits::{Change, ChangeAction, MANAGED, owns_command};
+pub use edits::{Change, ChangeAction, MANAGED, has_legacy_command, owns_command};
 pub use error::HookError;
 pub use health::{HealthEntry, load_health, record_health, record_server_health};
+pub use hook_binary::{ensure_hook_binary, install_hook_binary, sibling_hook_binary};
 pub use hook_log::{HookLogEntry, HookRunOutcome, MAX_LOG_BYTES, log_hook};
 pub use install::{InstallStatus, describe, install, status, uninstall};
 pub use paths::{

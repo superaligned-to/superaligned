@@ -361,6 +361,16 @@ impl UpdateRuntime {
     }
 }
 
+fn refresh_hook_binary(installed_path: &Path, sys: &Sys, exe_suffix: &str) -> Option<String> {
+    let staged = installed_path.with_file_name(format!("aclp-hook{exe_suffix}"));
+    if !staged.is_file() {
+        return None;
+    }
+    aclp_hooks::install_hook_binary(&staged, &crate::commands::hook::hook_env_from_sys(sys))
+        .err()
+        .map(|e| format!("warning: could not refresh the aclp-hook binary: {e}"))
+}
+
 fn format_check_result(
     current: &SemVer,
     latest: &SemVer,
@@ -535,6 +545,7 @@ pub async fn run_update_with(
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    let hook_warning = refresh_hook_binary(&installed_path, sys, exe_suffix);
     if prov.provenance == Provenance::Desktop
         && let Some(marker) = prov.marker_path.as_deref()
     {
@@ -553,12 +564,12 @@ pub async fn run_update_with(
         restart_service_if_loaded(explicit_config, sys, rt.service_hook).await
     };
     let service_restarted = matches!(restart, ServiceRestart::Restarted);
-    let warning = match restart {
+    let warning = hook_warning.or(match restart {
         ServiceRestart::Failed(msg) => Some(format!(
             "warning: could not restart background service: {msg}"
         )),
         ServiceRestart::NotLoaded | ServiceRestart::Restarted => None,
-    };
+    });
     if json_out {
         let mut obj = Map::new();
         obj.insert("current".to_owned(), json!(current.to_string()));

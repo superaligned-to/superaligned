@@ -337,6 +337,41 @@ fn reinstalling_replaces_stale_ts_aclp_entries_and_legacy_toml_blocks() {
 }
 
 #[test]
+fn installing_replaces_legacy_node_runtime_command_with_the_stable_binary() {
+    let tmp = TempDir::new("stable-migration");
+    let env = tmp.env();
+    let hooks = env.home.join(".codex").join("hooks.json");
+    let legacy = "'/usr/bin/node' '/home/op/.config/aclp/runtime/aclp-hook.js' codex SessionStart";
+    write_file(
+        &hooks,
+        &json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": legacy, "timeout": 5}]}]}})
+            .to_string(),
+    );
+    assert!(aclp_hooks::has_legacy_command(legacy, "codex"));
+
+    let stable = env.hook_binary_path().to_string_lossy().into_owned();
+    let opts = PlanOptions {
+        runtime: HookRuntime::stable(stable.clone(), "/usr/local/bin/superaligned"),
+        ..PlanOptions::default()
+    };
+    let p = plan(HarnessId::Codex, &env, &opts);
+    if let Err(err) = install(&p) {
+        panic!("migration failed: {err}");
+    }
+
+    let doc: Value = serde_json::from_str(&read_file(&hooks)).unwrap_or(Value::Null);
+    assert_eq!(
+        doc["hooks"]["SessionStart"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let cmd = doc["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(cmd, format!("'{stable}' codex SessionStart"));
+    assert!(!aclp_hooks::has_legacy_command(cmd, "codex"));
+}
+
+#[test]
 fn executable_script_and_plugin_files_guard_unmanaged_user_files() {
     let tmp = TempDir::new("scripts");
     let env = tmp.env();

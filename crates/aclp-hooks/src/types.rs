@@ -59,6 +59,15 @@ impl HookRuntime {
     }
 
     #[must_use]
+    pub fn stable(hook_bin: impl Into<String>, mcp_bin: impl Into<String>) -> Self {
+        Self {
+            hook_argv: vec![hook_bin.into()],
+            mcp_argv: vec![mcp_bin.into(), "mcp".to_owned()],
+            module: None,
+        }
+    }
+
+    #[must_use]
     pub fn node_aclp(
         node: impl Into<String>,
         hook: impl Into<String>,

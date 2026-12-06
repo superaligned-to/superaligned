@@ -475,7 +475,10 @@ mod tests {
 
         let hooks =
             std::fs::read_to_string(format!("{}/.cursor/hooks.json", sys.home)).unwrap_or_default();
-        assert!(hooks.contains("hook cursor "), "{hooks}");
+        assert!(
+            hooks.contains("/.config/aclp/bin/aclp-hook' cursor "),
+            "{hooks}"
+        );
 
         let env = hook_env_from_sys(&sys);
         let srv = find_server(&env, "bfm")

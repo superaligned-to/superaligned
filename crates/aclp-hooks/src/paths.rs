@@ -132,6 +132,16 @@ impl HookEnv {
     }
 
     #[must_use]
+    pub fn hook_binary_path(&self) -> PathBuf {
+        let name = if self.platform == Platform::Windows {
+            "aclp-hook.exe"
+        } else {
+            "aclp-hook"
+        };
+        self.config_dir().join("bin").join(name)
+    }
+
+    #[must_use]
     pub fn registry_path(&self) -> PathBuf {
         self.config_dir().join("servers.json")
     }
@@ -223,6 +233,11 @@ pub fn xdg_config_dir(env: &HookEnv) -> PathBuf {
 #[must_use]
 pub fn appdata_dir(env: &HookEnv) -> PathBuf {
     env.appdata_dir()
+}
+
+#[must_use]
+pub fn hook_binary_path(env: &HookEnv) -> PathBuf {
+    env.hook_binary_path()
 }
 
 #[must_use]

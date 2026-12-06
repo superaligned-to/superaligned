@@ -30,6 +30,8 @@ pub struct HarnessProbe {
     pub home: String,
     pub env: Env,
     pub read_text: Reader,
+    pub hook_version: Reader,
+    pub dir_exists: Box<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
@@ -37,11 +39,29 @@ pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
         home: home.to_owned(),
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
+        hook_version: Box::new(|p| {
+            let out = std::process::Command::new(p)
+                .arg("--version")
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        }),
+        dir_exists: Box::new(|p| std::path::Path::new(p).is_dir()),
     }
 }
 
 fn check_harness(deps: &HarnessProbe, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
-    harness::check_mcp(&deps.home, &deps.env, &|p| (deps.read_text)(p), out, err)
+    let failed = harness::check_mcp(&deps.home, &deps.env, &|p| (deps.read_text)(p), out, err);
+    harness::check_hook_binary(
+        &deps.home,
+        &deps.env,
+        &|p| (deps.hook_version)(p),
+        &|p| (deps.dir_exists)(p),
+        out,
+    );
+    failed
 }
 
 pub fn run_harness_doctor_with(deps: &HarnessProbe) -> CommandResult {

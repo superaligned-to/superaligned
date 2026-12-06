@@ -94,21 +94,38 @@ fn is_hook_subcommand_bin(name: &str) -> bool {
 
 #[must_use]
 pub fn owns_command(value: &str, harness: &str) -> bool {
+    !owned_commands(value, harness).is_empty()
+}
+
+#[must_use]
+pub fn has_legacy_command(value: &str, harness: &str) -> bool {
+    owned_commands(value, harness).contains(&true)
+}
+
+fn owned_commands(value: &str, harness: &str) -> Vec<bool> {
     let tokens: Vec<&str> = value.split_whitespace().collect();
+    let mut found = Vec::new();
     for i in 0..tokens.len() {
         let bin = clean_bin_name(tokens[i]);
         if is_aclp_bin(bin) && i + 2 < tokens.len() && clean_token(tokens[i + 1]) == harness {
-            return true;
+            found.push(!is_stable_bin(bin));
         }
         if is_hook_subcommand_bin(bin)
             && i + 3 < tokens.len()
             && clean_token(tokens[i + 1]) == "hook"
             && clean_token(tokens[i + 2]) == harness
         {
-            return true;
+            found.push(true);
         }
     }
-    false
+    found
+}
+
+fn is_stable_bin(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "aclp-hook" | "aclp-hook.exe"
+    )
 }
 
 fn owns_file(text: &str, harness: &str) -> bool {
@@ -461,6 +478,25 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_node_runtime_and_subcommand_commands_are_owned_and_flagged() {
+        let node = "/opt/mise/installs/node/22/bin/node /home/op/.config/aclp/runtime/aclp-hook.js claude-code SessionStart";
+        assert!(owns_command(node, "claude-code"));
+        assert!(has_legacy_command(node, "claude-code"));
+
+        let subcommand = "'/usr/local/bin/superaligned' hook claude-code Stop";
+        assert!(owns_command(subcommand, "claude-code"));
+        assert!(has_legacy_command(subcommand, "claude-code"));
+
+        let stable = "'/home/op/.config/aclp/bin/aclp-hook' claude-code SessionStart";
+        assert!(owns_command(stable, "claude-code"));
+        assert!(!has_legacy_command(stable, "claude-code"));
+        assert!(!has_legacy_command(
+            "\"C:\\Users\\op\\.config\\aclp\\bin\\aclp-hook.exe\" cursor Stop",
+            "cursor"
+        ));
+    }
 
     #[test]
     fn owns_command_matches_windows_executable_case_insensitively() {

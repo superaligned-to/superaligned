@@ -71,7 +71,7 @@ pub(crate) fn old_backup_path(dst: &Path) -> PathBuf {
 }
 
 pub fn cleanup_stale_backups(dir: &Path, exe_suffix: &str) {
-    for bin in ["superaligned", "bfm", "bfm-worker"] {
+    for bin in ["superaligned", "bfm", "bfm-worker", "aclp-hook"] {
         let _ = fs::remove_file(old_backup_path(&dir.join(format!("{bin}{exe_suffix}"))));
     }
 }
@@ -175,6 +175,7 @@ pub(crate) async fn extract_verify_and_install(
     let main_name = format!("superaligned{exe_suffix}");
     let bfm_name = format!("bfm{exe_suffix}");
     let worker_name = format!("bfm-worker{exe_suffix}");
+    let hook_name = format!("aclp-hook{exe_suffix}");
     let staged_main = extract_dir.join(&main_name);
     if !is_regular_non_symlink(&staged_main) {
         return Err(format!(
@@ -191,6 +192,12 @@ pub(crate) async fn extract_verify_and_install(
             .map_err(|e| format!("{}: {e}", staged_worker.display()))?;
         smoke_test_binary(&staged_worker).await?;
     }
+    let staged_hook = extract_dir.join(&hook_name);
+    if is_regular_non_symlink(&staged_hook) {
+        crate::platform::set_mode(&staged_hook, 0o755)
+            .map_err(|e| format!("{}: {e}", staged_hook.display()))?;
+        smoke_test_binary(&staged_hook).await?;
+    }
     if windows_rename_dance {
         cleanup_stale_backups(target_dir, exe_suffix);
     }
@@ -199,7 +206,7 @@ pub(crate) async fn extract_verify_and_install(
         _ => install_target.to_path_buf(),
     };
     swap_binary(&staged_main, &main_dst, windows_rename_dance)?;
-    for sibling in [&bfm_name, &worker_name] {
+    for sibling in [&bfm_name, &worker_name, &hook_name] {
         let src = extract_dir.join(sibling);
         let dst = target_dir.join(sibling);
         if dst != main_dst && is_regular_non_symlink(&src) {

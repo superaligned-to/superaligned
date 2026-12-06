@@ -19,6 +19,10 @@ pub fn read_text(path: &Path) -> Result<Option<String>, HookError> {
 }
 
 pub fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<(), HookError> {
+    write_atomic_bytes(path, content.as_bytes(), mode)
+}
+
+pub fn write_atomic_bytes(path: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -53,7 +57,7 @@ fn temp_sibling(path: &Path, pid: u32, seq: u64) -> PathBuf {
     }
 }
 
-fn write_temp(tmp: &Path, content: &str, mode: u32) -> Result<(), HookError> {
+fn write_temp(tmp: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
     #[cfg(unix)]
     {
         use std::io::Write as _;
@@ -64,7 +68,7 @@ fn write_temp(tmp: &Path, content: &str, mode: u32) -> Result<(), HookError> {
             .create_new(true)
             .mode(mode)
             .open(tmp)?;
-        file.write_all(content.as_bytes())?;
+        file.write_all(content)?;
         file.sync_all()?;
         fs::set_permissions(tmp, fs::Permissions::from_mode(mode))?;
         Ok(())
