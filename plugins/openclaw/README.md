@@ -57,6 +57,7 @@ Settings resolve in order: plugin config, environment variable, default.
 | `aclpToken`       | `SUPERALIGNED_ACLP_TOKEN`, `SUPERALIGNED_WORKER_TOKEN` | none                         | Optional bearer token for ACLP hook endpoints                       |
 | `allowDmInGroups` | `SUPERALIGNED_ALLOW_DM_IN_GROUPS`                      | `false`                      | Allow DM memories during group/channel recalls when `true`          |
 | `mode`            | `SUPERALIGNED_OPENCLAW_MODE`                           | `exclusive`                  | `exclusive` or `companion`                                          |
+| `flush`           | `SUPERALIGNED_OPENCLAW_FLUSH`                          | `file`                       | `file` writes a pre-compaction flush plan, `off` disables it        |
 | `recallLimit`     | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
 | `timeoutMs`       | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
 

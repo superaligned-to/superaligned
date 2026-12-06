@@ -3,6 +3,7 @@ import { createSuperalignedPlugin } from "./plugin.ts";
 export {
   DEFAULT_ACLP_URL,
   DEFAULT_ALLOW_DM_IN_GROUPS,
+  DEFAULT_FLUSH,
   DEFAULT_GRAPH,
   DEFAULT_MODE,
   DEFAULT_RECALL_LIMIT,
@@ -10,6 +11,14 @@ export {
   DEFAULT_URL,
   resolveConfig,
 } from "./config.ts";
+export {
+  buildFlushPlan,
+  DEFAULT_FLUSH_PROMPT,
+  DEFAULT_FLUSH_SYSTEM_PROMPT,
+  DEFAULT_FORCE_FLUSH_TRANSCRIPT_BYTES,
+  DEFAULT_RESERVE_TOKENS_FLOOR,
+  DEFAULT_SOFT_THRESHOLD_TOKENS,
+} from "./flush-plan.ts";
 export {
   type CreateSuperalignedPluginOptions,
   createSuperalignedPlugin,
@@ -20,8 +29,11 @@ export {
 } from "./plugin.ts";
 export type {
   OpenClawAfterToolCallEvent,
+  OpenClawAgentDefaults,
   OpenClawAgentEndEvent,
   OpenClawCompactionEvent,
+  OpenClawCompactionSettings,
+  OpenClawFlushMode,
   OpenClawHookContext,
   OpenClawHookEventMap,
   OpenClawLlmOutputEvent,
@@ -34,6 +46,7 @@ export type {
   OpenClawMemoryFlushPlan,
   OpenClawMemoryFlushPlanInput,
   OpenClawMemoryFlushPlanResolver,
+  OpenClawMemoryFlushSettings,
   OpenClawMemoryItem,
   OpenClawMemoryMode,
   OpenClawMemoryPromptBuilder,
@@ -45,6 +58,7 @@ export type {
   OpenClawPluginEntry,
   OpenClawPromptBuildEvent,
   OpenClawPromptBuildResult,
+  OpenClawRuntimeConfig,
   OpenClawScopeFields,
   OpenClawSessionEndEvent,
   OpenClawToolDefinition,
