@@ -26,6 +26,7 @@ pub struct RecallIn {
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
     pub abstain: bool,
+    pub abstain_floor: Option<f64>,
     pub with_memories: bool,
     pub workspace: Option<String>,
 }
@@ -40,6 +41,7 @@ impl RecallIn {
             overrides: RecallOverrides::default(),
             as_of: None,
             abstain: false,
+            abstain_floor: None,
             with_memories: false,
             workspace: None,
         }
@@ -190,7 +192,9 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
-    let floor = req.abstain.then_some(PROMPT_MIN_BM25);
+    let floor = req
+        .abstain
+        .then(|| req.abstain_floor.unwrap_or(PROMPT_MIN_BM25));
     let sources = if req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
             .ranked

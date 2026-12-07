@@ -6,8 +6,19 @@ use super::agent_conv::{bflag, bnum, braw, bstr};
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
-pub(super) fn recall_in(body: &Value) -> RecallIn {
-    RecallIn {
+pub(super) fn abstain_floor_of(body: &Value) -> Result<Option<f64>, Fail> {
+    match body.get("abstainFloor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => raw
+            .as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0)
+            .map(Some)
+            .ok_or_else(|| Fail::range("abstainFloor must be a number greater than or equal to 0")),
+    }
+}
+
+pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
+    Ok(RecallIn {
         workspace: bstr(body, "workspace"),
         prompt: braw(body, "prompt"),
         session_key: braw(body, "sessionKey"),
@@ -26,8 +37,9 @@ pub(super) fn recall_in(body: &Value) -> RecallIn {
         },
         as_of: bstr(body, "asOf"),
         abstain: bflag(body, "abstain"),
+        abstain_floor: abstain_floor_of(body)?,
         with_memories: bflag(body, "withMemories"),
-    }
+    })
 }
 
 pub(super) async fn handle<S: StorageLike + 'static>(
@@ -39,7 +51,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let out: Result<Out, Fail> = match c.key {
         "POST /v1/recalls" => {
             async {
-                recall(svc, c.permit()?, &recall_in(body))
+                recall(svc, c.permit()?, &recall_in(body)?)
                     .await
                     .map(|o| Out::Json(o.to_json()))
                     .map_err(|f| fail_of(&f))
@@ -54,7 +66,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .get(c.graph.as_str())
                     .await
                     .map_err(|f| fail_of(&f))?;
-                recall(&*graph_svc, permit, &recall_in(body))
+                recall(&*graph_svc, permit, &recall_in(body)?)
                     .await
                     .map(|o| Out::Json(o.to_json()))
                     .map_err(|f| fail_of(&f))
@@ -75,9 +87,42 @@ mod tests {
         serde_json::from_str::<Value>(json).unwrap_or(Value::Null)
     }
 
+    fn parsed(json: &str) -> RecallIn {
+        recall_in(&body(json)).unwrap_or_else(|_| RecallIn::new(""))
+    }
+
     #[test]
     fn a_recall_abstains_only_when_asked() {
-        assert!(!recall_in(&body(r#"{"prompt":"a question"}"#)).abstain);
-        assert!(recall_in(&body(r#"{"prompt":"a question","abstain":true}"#)).abstain);
+        assert!(!parsed(r#"{"prompt":"a question"}"#).abstain);
+        assert!(parsed(r#"{"prompt":"a question","abstain":true}"#).abstain);
+    }
+
+    #[test]
+    fn an_abstain_floor_is_carried_only_when_the_body_names_it() {
+        assert_eq!(
+            parsed(r#"{"prompt":"a question","abstain":true}"#).abstain_floor,
+            None
+        );
+        assert_eq!(
+            parsed(r#"{"prompt":"a question","abstain":true,"abstainFloor":null}"#).abstain_floor,
+            None
+        );
+        assert_eq!(
+            parsed(r#"{"prompt":"a question","abstain":true,"abstainFloor":12.5}"#).abstain_floor,
+            Some(12.5)
+        );
+        assert_eq!(
+            parsed(r#"{"prompt":"a question","abstain":true,"abstainFloor":0}"#).abstain_floor,
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn an_abstain_floor_that_is_not_a_number_at_or_above_zero_is_refused() {
+        for bad in [r#""17""#, "-1", "true", "[]", "{}"] {
+            let json = format!(r#"{{"prompt":"a question","abstainFloor":{bad}}}"#);
+            let refusal = recall_in(&body(&json)).err().map(|f| (f.status, f.code));
+            assert_eq!(refusal, Some((400, "invalid_request")), "{bad}");
+        }
     }
 }

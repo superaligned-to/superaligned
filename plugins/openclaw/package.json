@@ -38,7 +38,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/plugin.test.ts",
+    "test": "node --test src/plugin.test.ts scripts/eval-abstain-floor.test.mjs",
     "check": "pnpm run typecheck && pnpm run build && pnpm run test",
     "prepare:publish": "node scripts/prepare-publish.mjs"
   },

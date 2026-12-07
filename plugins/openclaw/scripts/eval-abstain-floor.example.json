@@ -1,0 +1,10 @@
+[
+  {
+    "question": "Replace with a question whose answer is already in the graph.",
+    "expect": "a distinctive substring of the memory that answers it"
+  },
+  {
+    "question": "Replace with a second question, phrased the way a caller would ask it.",
+    "expect": "another distinctive substring"
+  }
+]

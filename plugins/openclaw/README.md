@@ -48,18 +48,34 @@ openclaw config set plugins.entries.superaligned.config.mode companion
 
 Settings resolve in order: plugin config, environment variable, default.
 
-| Option            | Environment variable                                   | Default                      | Description                                                         |
-| ----------------- | ------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------- |
-| `url`             | `SUPERALIGNED_URL`                                     | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL                                      |
-| `aclpUrl`         | `SUPERALIGNED_ACLP_URL`                                | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL for turn capture and flushes                      |
-| `graph`           | `SUPERALIGNED_GRAPH`                                   | `default`                    | Target Superaligned named graph                                     |
-| `token`           | `SUPERALIGNED_TOKEN`                                   | none                         | Bearer token for authenticated Superaligned API (and ACLP fallback) |
-| `aclpToken`       | `SUPERALIGNED_ACLP_TOKEN`, `SUPERALIGNED_WORKER_TOKEN` | none                         | Optional bearer token for ACLP hook endpoints                       |
-| `allowDmInGroups` | `SUPERALIGNED_ALLOW_DM_IN_GROUPS`                      | `false`                      | Allow DM memories during group/channel recalls when `true`          |
-| `mode`            | `SUPERALIGNED_OPENCLAW_MODE`                           | `exclusive`                  | `exclusive` or `companion`                                          |
-| `flush`           | `SUPERALIGNED_OPENCLAW_FLUSH`                          | `file`                       | `file` writes a pre-compaction flush plan, `off` disables it        |
-| `recallLimit`     | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
-| `timeoutMs`       | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
+| Option               | Environment variable                                   | Default                      | Description                                                         |
+| -------------------- | ------------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------- |
+| `url`                | `SUPERALIGNED_URL`                                     | `http://127.0.0.1:8787`      | Superaligned HTTP API base URL                                      |
+| `aclpUrl`            | `SUPERALIGNED_ACLP_URL`                                | `http://127.0.0.1:8788/aclp` | ACLP endpoint URL for turn capture and flushes                      |
+| `graph`              | `SUPERALIGNED_GRAPH`                                   | `default`                    | Target Superaligned named graph                                     |
+| `token`              | `SUPERALIGNED_TOKEN`                                   | none                         | Bearer token for authenticated Superaligned API (and ACLP fallback) |
+| `aclpToken`          | `SUPERALIGNED_ACLP_TOKEN`, `SUPERALIGNED_WORKER_TOKEN` | none                         | Optional bearer token for ACLP hook endpoints                       |
+| `allowDmInGroups`    | `SUPERALIGNED_ALLOW_DM_IN_GROUPS`                      | `false`                      | Allow DM memories during group/channel recalls when `true`          |
+| `mode`               | `SUPERALIGNED_OPENCLAW_MODE`                           | `exclusive`                  | `exclusive` or `companion`                                          |
+| `flush`              | `SUPERALIGNED_OPENCLAW_FLUSH`                          | `file`                       | `file` writes a pre-compaction flush plan, `off` disables it        |
+| `recallLimit`        | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
+| `recallAbstain`      | `SUPERALIGNED_RECALL_ABSTAIN`                          | `true`                       | Abstain instead of injecting weak matches                           |
+| `recallAbstainFloor` | `SUPERALIGNED_RECALL_ABSTAIN_FLOOR`                    | engine default (`17`)        | Lexical score the best match must reach before context is injected  |
+| `timeoutMs`          | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
+
+## Choosing a `recallAbstainFloor`
+
+`scripts/eval-abstain-floor.mjs` scores candidate floors against a running engine so the value is measured rather than
+guessed. Copy `scripts/eval-abstain-floor.example.json`, replace the placeholders with questions your graph should
+answer, then:
+
+```bash
+node scripts/eval-abstain-floor.mjs --questions ./my-questions.json --floors 17,14,12
+```
+
+It recalls each question twice per run — once guarded, once open — and prints hits and average injected memories per
+floor. Floors above the engine default (`17`) are rejected: the probe can only reason about matches the engine already
+rejected at its own floor. Keep real questions and graph data out of the repo.
 
 ## Development
 
