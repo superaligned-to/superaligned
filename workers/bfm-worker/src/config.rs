@@ -120,16 +120,6 @@ pub struct GraphRouter {
 
 impl GraphRouter {
     #[must_use]
-    pub fn graph_for(&self, workspace: Option<&str>) -> &str {
-        resolve_graph(&self.default_graph, &self.workspace_graphs, workspace)
-    }
-
-    #[must_use]
-    pub fn graph_for_session(&self, path: Option<&str>, name: Option<&str>) -> &str {
-        resolve_graph_session(&self.default_graph, &self.workspace_graphs, path, name)
-    }
-
-    #[must_use]
     pub fn graph_for_scoped(
         &self,
         agent_id: Option<&str>,
@@ -167,16 +157,6 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
-    #[must_use]
-    pub fn graph_for(&self, workspace: Option<&str>) -> &str {
-        resolve_graph(&self.default_graph, &self.workspace_graphs, workspace)
-    }
-
-    #[must_use]
-    pub fn graph_for_session(&self, path: Option<&str>, name: Option<&str>) -> &str {
-        resolve_graph_session(&self.default_graph, &self.workspace_graphs, path, name)
-    }
-
     #[must_use]
     pub fn graph_for_scoped(
         &self,
@@ -326,16 +306,6 @@ fn match_workspace<'a>(
         }
     }
     best.map(|(_, graph)| graph)
-}
-
-fn resolve_graph<'a>(
-    default_graph: &'a str,
-    workspace_graphs: &'a BTreeMap<String, String>,
-    workspace: Option<&str>,
-) -> &'a str {
-    workspace
-        .and_then(|w| match_workspace(workspace_graphs, w))
-        .unwrap_or(default_graph)
 }
 
 fn resolve_graph_session<'a>(
@@ -1107,23 +1077,24 @@ instructions = "Extract incidents and affected services."
             panic!("expected Run");
         };
         assert_eq!(cfg.default_graph, "personal");
-        assert_eq!(cfg.graph_for(None), "personal");
-        assert_eq!(cfg.graph_for(Some("")), "personal");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/other")), "personal");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/workshop")), "personal");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work")), "work");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work/")), "work");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work/other")), "work");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme")), "acme");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme/crates")), "acme");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/work/acme2")), "work");
-        assert_eq!(cfg.graph_for(Some("/Users/alice/sandbox/demo")), "sandbox");
-        assert_eq!(cfg.graph_for(Some("solo_repo")), "solo");
-        assert_eq!(cfg.graph_for(Some("solo_repo/sub")), "solo");
-        assert_eq!(cfg.graph_for(Some("solo_repo2")), "personal");
-        assert_eq!(cfg.graph_for(Some(r"C:\Projects\Alpha\src")), "alpha");
-        assert_eq!(cfg.graph_for(Some("C:/Projects/Alpha")), "alpha");
-        assert_eq!(cfg.graph_for(Some(r"C:\Projects\Alphabet")), "personal");
+        let route = |ws| cfg.graph_for_scoped(None, ws, None);
+        assert_eq!(route(None), "personal");
+        assert_eq!(route(Some("")), "personal");
+        assert_eq!(route(Some("/Users/alice/other")), "personal");
+        assert_eq!(route(Some("/Users/alice/workshop")), "personal");
+        assert_eq!(route(Some("/Users/alice/work")), "work");
+        assert_eq!(route(Some("/Users/alice/work/")), "work");
+        assert_eq!(route(Some("/Users/alice/work/other")), "work");
+        assert_eq!(route(Some("/Users/alice/work/acme")), "acme");
+        assert_eq!(route(Some("/Users/alice/work/acme/crates")), "acme");
+        assert_eq!(route(Some("/Users/alice/work/acme2")), "work");
+        assert_eq!(route(Some("/Users/alice/sandbox/demo")), "sandbox");
+        assert_eq!(route(Some("solo_repo")), "solo");
+        assert_eq!(route(Some("solo_repo/sub")), "solo");
+        assert_eq!(route(Some("solo_repo2")), "personal");
+        assert_eq!(route(Some(r"C:\Projects\Alpha\src")), "alpha");
+        assert_eq!(route(Some("C:/Projects/Alpha")), "alpha");
+        assert_eq!(route(Some(r"C:\Projects\Alphabet")), "personal");
 
         let env_sa = BTreeMap::from([
             ("HOME".to_owned(), "/Users/alice".to_owned()),
@@ -1438,7 +1409,7 @@ main = "personal_main"
         };
         assert_eq!(cfg.state_dir, Path::new(r"C:\Users\alice").join("spool"));
         assert_eq!(
-            cfg.graph_for(Some(r"C:\Users\alice\sandbox\repo")),
+            cfg.graph_for_scoped(None, Some(r"C:\Users\alice\sandbox\repo"), None),
             "sandbox"
         );
         let _ = std::fs::remove_dir_all(&dir);

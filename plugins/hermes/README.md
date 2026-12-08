@@ -9,7 +9,7 @@ Native Hermes Agent `MemoryProvider` plugin backed by the Python `superaligned` 
 - `is_available()`: fast local environment and config-file check with zero network calls.
 - `initialize(session_id, **kwargs)`: initializes in-process `superaligned.Client` and `aclp.Client` and emits `session.started`.
 - `system_prompt_block()`: provides concise guidance for the Superaligned graph tools.
-- `prefetch(query, session_id)` and `queue_prefetch(query, session_id)`: runs token-budgeted recall via `superaligned.aclp.recall_for_input` synchronously or asynchronously on an in-process worker thread.
+- `prefetch(query, session_id)` and `queue_prefetch(query, session_id)`: runs token-budgeted recall via `client.graphs.recall` synchronously or asynchronously on an in-process worker thread.
 - `sync_turn(user, assistant, session_id, messages)`: emits `input.submitted` and `model.finished` to ACLP in-process.
 - `on_pre_compress(messages)`: emits `context.compaction.requested` to flush spooled turns before context compression.
 - `on_session_end(messages)`: emits `session.ended`.

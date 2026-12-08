@@ -74,13 +74,3 @@ pub fn record_health(
     }
     write_json(&env.health_path(), &doc, 0o600)
 }
-
-pub fn record_server_health(
-    env: &HookEnv,
-    name: &str,
-    error: Option<&str>,
-) -> Result<(), HookError> {
-    let mut map = BTreeMap::new();
-    map.insert(name.to_owned(), error.map(str::to_owned));
-    record_health(env, &map)
-}

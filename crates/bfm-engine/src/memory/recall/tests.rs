@@ -5,13 +5,6 @@ use crate::core::rank::is_generic_recall_excluded;
 use crate::core::search::port::{SearchOutcome, SearchQuery};
 
 #[test]
-fn empty_prompts_and_task_notifications_are_skipped() {
-    assert!(skipped("  "));
-    assert!(skipped("<task-notification>done</task-notification>"));
-    assert!(!skipped("deploy staging"));
-}
-
-#[test]
 fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
     let source = source_of(&[
         mem(

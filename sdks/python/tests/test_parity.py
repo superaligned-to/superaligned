@@ -25,7 +25,7 @@ def public_methods(client: Any) -> dict[str, Any]:
 def shape(method: Any) -> tuple[list[tuple[str, str, str]], str]:
     sig = inspect.signature(method)
     params = [(p.name, p.kind.name, repr(p.default)) for p in sig.parameters.values()]
-    return params, str(sig.return_annotation).replace("AsyncIterator", "Iterator")
+    return params, str(sig.return_annotation)
 
 
 def test_the_sync_and_async_clients_expose_the_same_methods():
@@ -35,11 +35,8 @@ def test_the_sync_and_async_clients_expose_the_same_methods():
     assert left.keys() == right.keys()
     for name in left:
         assert shape(left[name]) == shape(right[name]), name
-        is_stream = name.endswith(".iter")
-        assert inspect.iscoroutinefunction(right[name]) is (not is_stream), name
+        assert inspect.iscoroutinefunction(right[name]) is True, name
         assert inspect.iscoroutinefunction(left[name]) is False, name
-        assert inspect.isasyncgenfunction(right[name]) is is_stream, name
-        assert inspect.isgeneratorfunction(left[name]) is is_stream, name
     sync.close()
 
 

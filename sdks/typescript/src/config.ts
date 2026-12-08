@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { ConfigError } from './errors.ts'
 
-export const DEFAULT_TIMEOUT_MS = 30_000
+const DEFAULT_TIMEOUT_MS = 30_000
 export const MAX_REQUEST_BYTES = 1_000_000
 
 const TOKEN_PATTERN = /^[\x21-\x7e]+$/

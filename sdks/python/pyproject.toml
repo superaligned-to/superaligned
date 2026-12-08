@@ -56,7 +56,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/superaligned/_models.py" = ["RUF012"]
-"src/superaligned/_resources_sync.py" = ["UP028"]
 "tests/**" = ["ANN", "S", "PLR", "RUF", "E501"]
 "scripts/**" = ["S"]
 "examples/**" = ["S"]

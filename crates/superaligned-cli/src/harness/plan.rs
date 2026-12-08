@@ -473,11 +473,6 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
     }
 }
 
-#[must_use]
-pub fn mcp_config_path(harness: &str, home: &str) -> String {
-    mcp_config_path_in(harness, home, &Env::default())
-}
-
 fn nest(key: &[&str], v: Value) -> Value {
     key.iter().rev().fold(v, |acc, k| obj(vec![(*k, acc)]))
 }

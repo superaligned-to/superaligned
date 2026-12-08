@@ -5,14 +5,13 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::compat::Env;
 
 use super::install::is_registered_in_raw;
 use super::plan::{HARNESS_IDS, mcp_config_path_in};
 use crate::platform;
 
 const VERSION_WAIT: Duration = Duration::from_secs(2);
-const SHELL_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Probe {
@@ -189,26 +188,8 @@ fn run_with_timeout(mut cmd: Command, wait: Duration) -> Option<(Option<i32>, St
     Some((code, reader.join().ok()?))
 }
 
-fn shell_path(env: &Env) -> Option<String> {
-    let cmd = platform::login_shell_path(env)?;
-    let (code, out) = run_with_timeout(cmd, SHELL_WAIT)?;
-    if code != Some(0) {
-        return None;
-    }
-    let last = out.lines().last()?.trim().to_owned();
-    last.contains('/').then_some(last)
-}
-
 pub(crate) fn path_with(cur: &str, extra: &[&str]) -> String {
     platform::join_path(std::env::split_paths(cur).chain(extra.iter().map(PathBuf::from)))
-}
-
-#[must_use]
-pub fn login_path(env: &Env) -> String {
-    shell_path(env).unwrap_or_else(|| {
-        let cur = env_value(env, "PATH").unwrap_or_default();
-        path_with(&cur, platform::EXTRA_BIN_DIRS)
-    })
 }
 
 #[must_use]

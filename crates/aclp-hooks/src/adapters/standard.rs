@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::adapters::command::{Canonical, HookSpec, claude_input, context_hook};
-use crate::adapters::hook_spec::{HookAdapter, HookLayout, default_root, no_extra};
+use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
 use crate::transcript::{claude_turn_usage, codex_turn_usage};
 use crate::types::{HarnessId, HookOutput, Outcome, PlanOptions, Scope, Support};
@@ -269,7 +269,6 @@ pub static CLAUDE_CODE: HookAdapter = HookAdapter {
     home: claude_home,
     path: claude_path,
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: CLAUDE_HOOKS,
     alias: |e| alias_in(e, CLAUDE_EVENTS),
     handler: None,
@@ -288,7 +287,6 @@ pub static CODEX: HookAdapter = HookAdapter {
     home: codex_home,
     path: codex_path,
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: CODEX_HOOKS,
     alias: |e| alias_in(e, CODEX_EVENTS),
     handler: None,
@@ -307,7 +305,6 @@ pub static GEMINI_CLI: HookAdapter = HookAdapter {
     home: gemini_home,
     path: gemini_path,
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: GEMINI_HOOKS,
     alias: gemini_alias,
     handler: Some(gemini_handler),
@@ -326,7 +323,6 @@ pub static DEVIN_CLI: HookAdapter = HookAdapter {
     home: devin_home,
     path: devin_path,
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: DEVIN_HOOKS,
     alias: |e| alias_in(e, DEVIN_EVENTS),
     handler: None,
@@ -347,7 +343,6 @@ pub static QWEN_CODE: HookAdapter = HookAdapter {
     home: |env| env.home.join(".qwen"),
     path: |env, opts| scope_base(env, opts).join(".qwen").join("settings.json"),
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: QWEN_HOOKS,
     alias: |e| alias_in(e, QWEN_EVENTS),
     handler: None,
@@ -366,7 +361,6 @@ pub static DROID: HookAdapter = HookAdapter {
     home: |env| env.home.join(".factory"),
     path: droid_path,
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: DROID_HOOKS,
     alias: |e| alias_in(e, DROID_EVENTS),
     handler: None,
@@ -387,7 +381,6 @@ pub static OPENHANDS: HookAdapter = HookAdapter {
     home: |env| env.home.join(".openhands"),
     path: |env, opts| scope_base(env, opts).join(".openhands").join("hooks.json"),
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: OPENHANDS_HOOKS,
     alias: |e| alias_in(e, OPENHANDS_EVENTS),
     handler: None,
@@ -412,7 +405,6 @@ pub static CONTINUE: HookAdapter = HookAdapter {
             .join("settings.json")
     },
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: OPENHANDS_HOOKS,
     alias: |e| alias_in(e, OPENHANDS_EVENTS),
     handler: None,

@@ -178,15 +178,6 @@ fn push_unique(list: &mut Vec<String>, items: &[&str]) {
     }
 }
 
-pub fn register_worker_server(
-    env: &HookEnv,
-    server_name: &str,
-    aclp_url: &str,
-    harness: HarnessId,
-) -> Result<(), String> {
-    register_worker_server_with_token(env, server_name, aclp_url, harness, None)
-}
-
 pub fn register_worker_server_with_token(
     env: &HookEnv,
     server_name: &str,

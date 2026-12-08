@@ -22,7 +22,6 @@ async fn start_with_env(mut extra: Value, env: Env) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(env),
             ..BootOpts::default()
         },
     )
@@ -550,7 +549,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_at_revision_is_stable_across_updates_vector_search_and_ontology_change() {
+async fn read_at_revision_is_stable_across_updates_and_ontology_change() {
     let (live, _dir) = start_with_env(token_auth_config(), Env::new()).await;
     let port = live.port();
 

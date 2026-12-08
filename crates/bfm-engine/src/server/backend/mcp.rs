@@ -114,7 +114,6 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
             .map_err(fail_err)?
         {
             Out::Json(v) | Out::Coded(_, v) => Ok(v),
-            Out::Text(_, _, text) => Ok(Value::String(text)),
         }
     }
 }

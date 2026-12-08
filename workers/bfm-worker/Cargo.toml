@@ -18,7 +18,7 @@ path = "src/main.rs"
 aclp = { version = "0.1", default-features = false }
 aclp-hooks = { path = "../../crates/aclp-hooks" }
 bfm = { package = "superaligned", path = "../../sdks/rust", features = ["aclp"] }
-chrono = { version = "0.4", features = ["serde"] }
+chrono = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

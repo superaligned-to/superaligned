@@ -1,5 +1,4 @@
 use crate::core::compat::{Env, env_value, home_dir, process_env};
-use serde_json::{Map, Value};
 
 pub struct SecretEnv {
     pub key: &'static str,
@@ -99,13 +98,3 @@ pub use parse::{
     load_config_file, parse_config, read_config_path, require_database_url,
 };
 pub use schema::{config_key_count, config_keys};
-
-pub type Entries = Map<String, Value>;
-
-#[must_use]
-pub fn effective(cfg: &Config) -> Entries {
-    match cfg.to_json_value() {
-        Value::Object(entries) => entries,
-        _ => Map::new(),
-    }
-}

@@ -335,54 +335,12 @@ impl Running {
         cluster::stop(&self.dist, &self.data).await
     }
 
-    pub async fn dump(&self, out: &Path) -> Result<(), String> {
-        let addr = cluster::pid_addr(&self.data, || {
-            self.password
-                .clone()
-                .ok_or_else(|| format!("{}: no password for a TCP cluster", self.data.display()))
-        })?
-        .ok_or_else(|| format!("{}: no address in postmaster.pid", self.data.display()))?;
-        let mut cmd = cluster::tool(&self.dist, "pg_dump");
-        cluster::connect(&mut cmd, &addr);
-        cmd.args(["-U", self.names.user, "-d", self.names.db, "-Fc", "-Z", "6"]);
-        dump_into(&mut cmd, out).await
-    }
-
     pub async fn stop_if_started(&self) -> Result<(), String> {
         if !self.started {
             return Ok(());
         }
         self.stop().await
     }
-}
-
-pub async fn dump_into(cmd: &mut tokio::process::Command, out: &Path) -> Result<(), String> {
-    let f = crate::platform::private_opts()
-        .write(true)
-        .create_new(true)
-        .open(out)
-        .map_err(|e| format!("{}: {e}", out.display()))?;
-    let name = format!("{:?}", cmd.as_std().get_program());
-    let res = cmd
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(f))
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{name}: {e}"))?
-        .wait_with_output()
-        .await
-        .map_err(|e| format!("{name}: {e}"))
-        .and_then(|o| {
-            if o.status.success() {
-                return Ok(());
-            }
-            let msg = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-            Err(format!("{name} failed ({}): {msg}", o.status))
-        });
-    if res.is_err() {
-        let _ = std::fs::remove_file(out);
-    }
-    res
 }
 
 pub async fn attached(l: &Layout) -> Result<Option<String>, String> {

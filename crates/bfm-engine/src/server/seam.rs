@@ -72,7 +72,6 @@ impl From<Denied> for Fail {
 pub enum Out {
     Json(Value),
     Coded(u16, Value),
-    Text(u16, &'static str, String),
 }
 
 pub struct Call<'a, P = ()> {

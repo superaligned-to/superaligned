@@ -551,7 +551,6 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )

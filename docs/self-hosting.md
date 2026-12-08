@@ -155,17 +155,17 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 
 `bfm-worker` uses a minimal set of deployment and secret environment variables in Docker; empty or whitespace-only values count as unset. Listener address, port, and spool directory are set by CLI flags in `Dockerfile.worker` (`--listen 0.0.0.0 --port 8788 --state-dir /var/lib/superaligned`). Put routing, capture, and extraction tuning in a mounted `worker.toml` referenced by `SUPERALIGNED_WORKER_CONFIG`.
 
-| Variable                     | Default                 | Rule                                                                                          |
-| ---------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
-| `SUPERALIGNED_URL`           | `http://127.0.0.1:8787` | Engine base URL (`compose.yml` sets `http://bfm:8787`)                                        |
-| `SUPERALIGNED_TOKEN`         | none                    | Engine bearer token (`compose.yml` uses `SUPERALIGNED_ADMIN_TOKEN`)                           |
-| `SUPERALIGNED_WORKER_TOKEN`  | none                    | Optional bearer token required on `/aclp` and `/aclp/hooks/*`                                 |
-| `SUPERALIGNED_PROVIDER`      | `passthrough`           | `passthrough`, `openai`, `claude-code`, `codex`, or `opencode`                                |
-| `SUPERALIGNED_LLM_BASE_URL`  | none                    | Required for `openai`. OpenAI-compatible base URL                                             |
-| `SUPERALIGNED_LLM_MODEL`     | none                    | Required for `openai`; optional for harness CLI providers                                     |
-| `SUPERALIGNED_LLM_API_KEY`   | none                    | Optional bearer API key for `openai`                                                          |
-| `SUPERALIGNED_GRAPH`         | `default`               | Optional default target graph override for recall and writes                                  |
-| `SUPERALIGNED_WORKER_CONFIG` | none                    | Optional path to a mounted `worker.toml` file for routing, `allow_dm_in_groups`, and policies |
+| Variable                     | Default                 | Rule                                                                                                                                         |
+| ---------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPERALIGNED_URL`           | `http://127.0.0.1:8787` | Engine base URL (`compose.yml` sets `http://bfm:8787`)                                                                                       |
+| `SUPERALIGNED_TOKEN`         | none                    | Engine bearer token (`compose.yml` uses `SUPERALIGNED_ADMIN_TOKEN`)                                                                          |
+| `SUPERALIGNED_WORKER_TOKEN`  | none                    | Optional bearer token required on `/aclp` and `/aclp/hooks/*`                                                                                |
+| `SUPERALIGNED_PROVIDER`      | `passthrough`           | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `antigravity`, `pi`, `plasma`, `gemini`, `cursor`, `amp`, `goose`, or `copilot` |
+| `SUPERALIGNED_LLM_BASE_URL`  | none                    | Required for `openai`. OpenAI-compatible base URL                                                                                            |
+| `SUPERALIGNED_LLM_MODEL`     | none                    | Required for `openai`; optional for harness CLI providers                                                                                    |
+| `SUPERALIGNED_LLM_API_KEY`   | none                    | Optional bearer API key for `openai`                                                                                                         |
+| `SUPERALIGNED_GRAPH`         | `default`               | Optional default target graph override for recall and writes                                                                                 |
+| `SUPERALIGNED_WORKER_CONFIG` | none                    | Optional path to a mounted `worker.toml` file for routing, `allow_dm_in_groups`, and policies                                                |
 
 ## Postgres
 

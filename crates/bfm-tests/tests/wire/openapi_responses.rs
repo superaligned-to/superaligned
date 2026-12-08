@@ -156,7 +156,6 @@ async fn start() -> (bfm_engine::server::boot::Booted, bfm_tests::TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )

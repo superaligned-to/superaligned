@@ -1,6 +1,6 @@
 # `@superaligned/openclaw`
 
-Native OpenClaw memory plugin backed by the Superaligned deterministic, bitemporal knowledge graph (`@superaligned/sdk`) and ACLP (`@superaligned/aclp`).
+Native OpenClaw memory plugin backed by the Superaligned deterministic, bitemporal knowledge graph (`@superaligned/sdk`) and ACLP hooks.
 
 ## Modes
 

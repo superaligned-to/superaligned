@@ -3,10 +3,10 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ENGINE_MODS = ["crates/bfm-engine/src"];
-export const ENGINE_MANIFESTS = ["crates/bfm-engine/Cargo.toml"];
+const ENGINE_MODS = ["crates/bfm-engine/src"];
+const ENGINE_MANIFESTS = ["crates/bfm-engine/Cargo.toml"];
 
-export const FORBIDDEN = [
+const FORBIDDEN = [
   /\bbfm_worker\b/,
   /\bcrate::llm\b/,
   /\bLlmClient\b/,

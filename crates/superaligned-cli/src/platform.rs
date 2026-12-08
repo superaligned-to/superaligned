@@ -240,21 +240,6 @@ pub fn tar_program() -> PathBuf {
     PathBuf::from("tar")
 }
 
-#[cfg(unix)]
-#[must_use]
-pub fn login_shell_path(env: &Env) -> Option<std::process::Command> {
-    let shell = env_value(env, "SHELL")?;
-    let mut cmd = std::process::Command::new(shell);
-    cmd.args(["-ilc", "printf %s \"$PATH\""]);
-    Some(cmd)
-}
-
-#[cfg(not(unix))]
-#[must_use]
-pub fn login_shell_path(_env: &Env) -> Option<std::process::Command> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

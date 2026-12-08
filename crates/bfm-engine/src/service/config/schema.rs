@@ -7,9 +7,7 @@ pub(crate) enum Default {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Validator {
-    Str {
-        min1: bool,
-    },
+    Str,
     Intish {
         min: i64,
         max: i64,
@@ -38,7 +36,7 @@ pub(crate) const FIELDS: [Field; 12] = [
     Field {
         key: "listen_address",
         default: Default::Str("127.0.0.1"),
-        validator: Validator::Str { min1: true },
+        validator: Validator::Str,
     },
     Field {
         key: "public_url",
@@ -48,7 +46,7 @@ pub(crate) const FIELDS: [Field; 12] = [
     Field {
         key: "allowed_hosts",
         default: Default::None,
-        validator: Validator::Str { min1: true },
+        validator: Validator::Str,
     },
     Field {
         key: "listen_port",

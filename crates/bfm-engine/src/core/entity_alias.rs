@@ -9,16 +9,6 @@ pub enum Verdict {
     Distinct,
 }
 
-impl Verdict {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Verdict::Same => "same",
-            Verdict::Distinct => "distinct",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AliasEntry {
     pub from: String,

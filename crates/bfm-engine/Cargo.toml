@@ -33,6 +33,3 @@ url = { workspace = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
-
-[dev-dependencies]
-tokio-postgres = { workspace = true }

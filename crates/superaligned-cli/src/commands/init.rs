@@ -330,11 +330,6 @@ pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoi
 }
 
 #[must_use]
-pub fn render_worker_config(listen_port: u16) -> String {
-    render_worker_config_with(listen_port, &WorkerProviderChoice::Passthrough)
-}
-
-#[must_use]
 pub fn listen_port_from_config(path: &Path) -> u16 {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return DEFAULT_LISTEN_PORT;

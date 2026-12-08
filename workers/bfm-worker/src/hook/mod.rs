@@ -9,8 +9,7 @@ use aclp::events::{
 };
 use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use bfm::aclp::{
-    CONTEXT_RESULT_SCHEMA, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items,
-    context_result_schema, prompt_text,
+    DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items, context_result_schema, prompt_text,
 };
 use bfm::{Client, Recall};
 use serde_json::Value;
@@ -28,8 +27,6 @@ use session::{SessionScope, Sessions, Workspace};
 pub use bfm::aclp::{ContextItem, ContextReply};
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use session::SessionScope as HookSessionScope;
-
-pub const CONTEXT_SCHEMA: &str = CONTEXT_RESULT_SCHEMA;
 
 pub const MAX_ITEMS: usize = DEFAULT_MAX_ITEMS;
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;

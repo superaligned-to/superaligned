@@ -13,17 +13,11 @@ workspace = true
 
 [dependencies]
 bfm-engine = { workspace = true }
-superaligned-cli = { workspace = true }
-http-body-util = { workspace = true }
-hyper = { workspace = true }
-hyper-util = { workspace = true }
-reqwest = { workspace = true }
-rustls = { workspace = true }
 tokio = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+superaligned-cli = { workspace = true }
 tokio-postgres = { workspace = true }
 [[test]]
 name = "wire_graph_routes"

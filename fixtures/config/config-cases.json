@@ -28,148 +28,119 @@
   "hosts": [
     {
       "host": "localhost",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "LOCALHOST",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "sub.localhost",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "example.localhost",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "[::1]",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "::1",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "0:0:0:0:0:0:0:1",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "127.0.0.1",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "127.1.2.3",
-      "loopback": true,
-      "private": true
+      "loopback": true
     },
     {
       "host": "128.0.0.1",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "10.0.0.1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "172.16.0.1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "172.32.0.1",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "192.168.1.1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "169.254.1.1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "100.64.0.1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "100.128.0.1",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "example.com",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "service.local",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "dev.internal",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "box.lan",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "home.arpa",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "fd00::1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "fc00::2",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "fe80::1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "fe90::1",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "2606:4700::1",
-      "loopback": false,
-      "private": false
+      "loopback": false
     },
     {
       "host": "fluffy",
-      "loopback": false,
-      "private": true
+      "loopback": false
     },
     {
       "host": "10.0.0.256",
-      "loopback": false,
-      "private": false
+      "loopback": false
     }
   ]
 }

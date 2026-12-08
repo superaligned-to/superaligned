@@ -101,15 +101,9 @@ fn run() -> Result<(), String> {
     let cfg = config_of(&env)?;
     let rt = runtime().map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let booted = boot(
-            cfg,
-            BootOpts {
-                env: Some(env),
-                ..BootOpts::default()
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+        let booted = boot(cfg, BootOpts::default())
+            .await
+            .map_err(|e| e.to_string())?;
         booted.wait_for_signal().await;
         Ok(())
     })

@@ -14,18 +14,7 @@ use super::yaml::{merge_yaml_doc, registered_yaml_keys, remove_yaml_at};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyResult {
     pub written: Vec<String>,
-    pub created: Vec<(String, bool)>,
     pub notes: Vec<String>,
-}
-
-impl ApplyResult {
-    #[must_use]
-    pub fn was_created(&self, path: &str) -> bool {
-        self.created
-            .iter()
-            .find(|(p, _)| p == path)
-            .is_some_and(|(_, created)| *created)
-    }
 }
 
 fn fail<T>(msg: String) -> Result<T, InstallError> {
@@ -425,19 +414,17 @@ pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), Insta
     Ok(())
 }
 
-fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallError> {
-    let existed = fs::symlink_metadata(&t.path).is_ok();
-    let created = !existed;
+fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
     let key = match t.merge {
         Merge::Toml(key) => {
             let out = merge_toml_mcp(&t.path, &t.contents, key)?;
             write_atomic(&t.path, &out, t.mode)?;
-            return Ok((created, None));
+            return Ok(None);
         }
         Merge::Yaml(key) => {
             let out = merge_yaml_doc(&t.path, &t.contents, key)?;
             write_atomic(&t.path, &out, t.mode)?;
-            return Ok((created, None));
+            return Ok(None);
         }
         Merge::Json(key) => key,
     };
@@ -467,27 +454,20 @@ fn apply_target(t: &InstallTarget) -> Result<(bool, Option<String>), InstallErro
         None
     };
     write_atomic(&t.path, &out, t.mode)?;
-    Ok((created, note))
+    Ok(note)
 }
 
 pub fn apply(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
     let mut written = Vec::new();
-    let mut created = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        let (is_new, note) = apply_target(t)?;
-        if let Some(n) = note {
+        if let Some(n) = apply_target(t)? {
             notes.push(n);
         }
         written.push(t.path.clone());
-        created.push((t.path.clone(), is_new));
     }
     notes.extend(plan.notes.iter().cloned());
-    Ok(ApplyResult {
-        written,
-        created,
-        notes,
-    })
+    Ok(ApplyResult { written, notes })
 }
 
 pub fn connect(opts: &InstallOpts, env: &Env) -> Result<ApplyResult, InstallError> {

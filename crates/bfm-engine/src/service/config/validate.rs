@@ -71,9 +71,9 @@ pub(crate) fn validate(
     issues: &mut Vec<String>,
 ) -> Option<Value> {
     match validator {
-        Validator::Str { min1 } => match value {
+        Validator::Str => match value {
             Value::String(text) => {
-                if min1 && text.is_empty() {
+                if text.is_empty() {
                     issue(issues, path, "String must contain at least 1 character(s)");
                     return None;
                 }

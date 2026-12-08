@@ -2,7 +2,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::core::compat::{Env, process_env};
 use crate::core::json::num;
 use crate::core::scrub::scrub_text;
 use crate::service::config::{AuthMode, Config};
@@ -43,7 +42,6 @@ fn phase(name: &str, at: &mut std::time::Instant) {
 
 #[derive(Clone, Default)]
 pub struct BootOpts {
-    pub env: Option<Env>,
     pub port: Option<u16>,
     pub clock: Option<Clock>,
 }
@@ -121,7 +119,7 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(WORKER_STACK)
         .build()
 }
-pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> {
+pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
     if cfg.auth_mode == AuthMode::None && !loopback(&cfg.listen_address) {
         return Err(open_network("listen_address", &cfg.listen_address));
     }
@@ -134,8 +132,6 @@ pub async fn boot(cfg: Config, mut opts: BootOpts) -> Result<Booted, BootError> 
         ));
     }
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
-    let env = opts.env.clone().unwrap_or_else(process_env);
-    opts.env = Some(env);
     crate::service::tls::install_crypto_provider();
     let mut at = std::time::Instant::now();
     let url = cfg.database_url.clone();
@@ -226,11 +222,10 @@ async fn assemble(
     accounts: Option<Accounts>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
 ) -> Result<Booted, BootError> {
-    let env = opts.env.clone().unwrap_or_else(process_env);
     let mut at = std::time::Instant::now();
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
-    deps.clock = clock.clone();
+    deps.clock = clock;
     let graphs = Arc::new(GraphServices::new(catalog, deps));
     graphs.ensure_default_ontology().await.map_err(fail)?;
     let svc: Arc<MemoryService<PostgresStorage>> = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
@@ -245,9 +240,6 @@ async fn assemble(
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
         graphs,
-        cfg: cfg.clone(),
-        clock,
-        env,
     };
     let (stop, rx) = watch::channel(false);
     let tasks = match accounts {

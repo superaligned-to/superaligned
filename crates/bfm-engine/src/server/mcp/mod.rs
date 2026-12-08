@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use crate::core::access::{Access, Admin, CatalogPermit, Denied, GraphName, Need, Permit};
+use crate::core::access::{Access, Denied, GraphName};
 use serde_json::Value;
 
 pub mod dispatch;
@@ -88,17 +88,6 @@ impl From<Denied> for McpError {
 pub struct Ctx<'a> {
     pub access: &'a Access,
     pub graph: &'a GraphName,
-}
-
-impl<'a> Ctx<'a> {
-    pub fn permit<N: Need>(&self) -> Result<Permit<'a, N>, McpError> {
-        Ok(self.access.permit(self.graph)?)
-    }
-
-    #[must_use]
-    pub fn admin(&self) -> Option<CatalogPermit<'a, Admin>> {
-        self.access.catalog_permit().ok()
-    }
 }
 
 pub type McpResult = Result<Value, McpError>;

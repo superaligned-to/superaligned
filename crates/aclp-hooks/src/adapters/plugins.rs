@@ -16,21 +16,6 @@ fn json_argv(argv: &[String]) -> String {
     serde_json::to_string(argv).unwrap_or_else(|_| "[]".to_owned())
 }
 
-#[must_use]
-pub fn ts_module_stub(runtime_module: &str, factory: &str, harness: HarnessId) -> String {
-    let prefix = concat!("/", "/");
-    let h = harness.as_str();
-    let arg = if factory == "piExtension" {
-        json_str(h)
-    } else {
-        String::new()
-    };
-    let module = json_str(runtime_module);
-    format!(
-        "{prefix} {MANAGED}; reinstall with `superaligned connect {h}`.\nimport {{ {factory} }} from {module};\n\nexport default {factory}({arg});\n"
-    )
-}
-
 fn js_invoke_helper(runtime: &HookRuntime, harness: HarnessId) -> String {
     let argv = json_argv(&runtime.hook_argv);
     let h = json_str(harness.as_str());
@@ -41,9 +26,6 @@ fn js_invoke_helper(runtime: &HookRuntime, harness: HarnessId) -> String {
 
 #[must_use]
 pub fn opencode_plugin_file(runtime: &HookRuntime) -> String {
-    if let Some(module) = &runtime.module {
-        return ts_module_stub(module, "opencodePlugin", HarnessId::Opencode);
-    }
     let header = js_header(HarnessId::Opencode);
     let helper = js_invoke_helper(runtime, HarnessId::Opencode);
     format!(
@@ -53,9 +35,6 @@ pub fn opencode_plugin_file(runtime: &HookRuntime) -> String {
 
 #[must_use]
 pub fn pi_extension_file(runtime: &HookRuntime, harness: HarnessId) -> String {
-    if let Some(module) = &runtime.module {
-        return ts_module_stub(module, "piExtension", harness);
-    }
     let header = js_header(harness);
     let helper = js_invoke_helper(runtime, harness);
     format!(
@@ -449,9 +428,6 @@ export default {
 
 #[must_use]
 pub fn openclaw_plugin_file(runtime: &HookRuntime) -> String {
-    if let Some(module) = &runtime.module {
-        return ts_module_stub(module, "openclawPlugin", HarnessId::Openclaw);
-    }
     let header = js_header(HarnessId::Openclaw);
     let helper = js_invoke_helper(runtime, HarnessId::Openclaw);
     format!("{header}\n{helper}\n{OPENCLAW_PLUGIN_BODY}")
@@ -459,9 +435,6 @@ pub fn openclaw_plugin_file(runtime: &HookRuntime) -> String {
 
 #[must_use]
 pub fn amp_plugin_file(runtime: &HookRuntime) -> String {
-    if let Some(module) = &runtime.module {
-        return ts_module_stub(module, "ampPlugin", HarnessId::Amp);
-    }
     let header = js_header(HarnessId::Amp);
     let helper = js_invoke_helper(runtime, HarnessId::Amp);
     format!(
@@ -471,9 +444,6 @@ pub fn amp_plugin_file(runtime: &HookRuntime) -> String {
 
 #[must_use]
 pub fn cline_plugin_file(runtime: &HookRuntime) -> String {
-    if let Some(module) = &runtime.module {
-        return ts_module_stub(module, "clinePlugin", HarnessId::ClineCli);
-    }
     let header = js_header(HarnessId::ClineCli);
     let helper = js_invoke_helper(runtime, HarnessId::ClineCli);
     format!(
@@ -512,22 +482,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ts_module_stub_points_reinstall_to_superaligned_connect() {
-        let opencode = ts_module_stub(
-            "file:///opt/aclp/dist/runtime.js",
-            "opencodePlugin",
-            HarnessId::Opencode,
-        );
+    fn plugin_files_point_reinstall_to_superaligned_connect() {
+        let rt = HookRuntime::default();
+        let opencode = opencode_plugin_file(&rt);
         assert!(opencode.contains("reinstall with `superaligned connect opencode`."));
         assert!(!opencode.contains("npx aclp install"));
-        assert!(opencode.contains("export default opencodePlugin();"));
 
-        let pi = ts_module_stub(
-            "file:///opt/aclp/dist/runtime.js",
-            "piExtension",
-            HarnessId::Pi,
-        );
+        let pi = pi_extension_file(&rt, HarnessId::Pi);
         assert!(pi.contains("reinstall with `superaligned connect pi`."));
-        assert!(pi.contains("export default piExtension(\"pi\");"));
     }
 }

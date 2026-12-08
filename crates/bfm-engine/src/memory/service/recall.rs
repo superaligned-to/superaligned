@@ -138,7 +138,7 @@ pub async fn recall<S: StorageLike + 'static>(
     let settings = recall_settings(&req.overrides);
     let as_of_ms = match &req.as_of {
         None => None,
-        Some(raw) => Some(parse_as_of_timestamp(Some(raw)).map_err(|e| Fault::range(e.message()))?),
+        Some(raw) => Some(parse_as_of_timestamp(raw).map_err(|e| Fault::range(e.message()))?),
     };
     let limit = cap_of(settings.limit as i64);
     let rreq = RecallRequest {
@@ -148,8 +148,7 @@ pub async fn recall<S: StorageLike + 'static>(
         limit,
         budget_chars: (settings.budget_tokens * 4.0) as i64,
         budget_tokens: settings.budget_tokens as i64,
-        trace: true,
-        count_access: None,
+        trace: req.overrides.trace,
         include_derived: req.overrides.include_derived,
         workspace: req.workspace.clone(),
     };
@@ -187,7 +186,6 @@ pub async fn recall<S: StorageLike + 'static>(
         &PackDeps {
             source: &proj.snap,
             graph: Some(proj.graph()),
-            graph_options: Some(graph_options),
             aliases: Some(&proj.aliases),
             entities: Some(proj.entity_index()),
             vocab: svc.vocab(),

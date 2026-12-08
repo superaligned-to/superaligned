@@ -92,7 +92,7 @@ bfm-worker import --graph ops runbooks/payments.md notes.md
 cat notes.md | bfm-worker import -
 ```
 
-Each file is split on paragraphs into chunks of up to 4000 characters. The agent gets one run per chunk; `passthrough` writes each chunk as a memory with its path as `document_ref`.
+Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `passthrough` writes each chunk as a memory with its path as `document_ref`.
 
 ## Configuration
 

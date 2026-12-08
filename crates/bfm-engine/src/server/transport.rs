@@ -142,7 +142,6 @@ pub fn is_json_content_type(value: Option<&str>) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedUrl {
     pub pathname: String,
-    pub search: String,
     params: Vec<(String, String)>,
 }
 
@@ -159,25 +158,10 @@ impl ParsedUrl {
             .query_pairs()
             .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect();
-        let raw_search = if query.is_empty() {
-            parsed.query().unwrap_or_default()
-        } else {
-            query
-        };
         Some(Self {
             pathname: parsed.path().to_owned(),
-            search: if raw_search.is_empty() {
-                String::new()
-            } else {
-                format!("?{raw_search}")
-            },
             params,
         })
-    }
-
-    #[must_use]
-    pub fn params(&self) -> &[(String, String)] {
-        &self.params
     }
 
     #[must_use]

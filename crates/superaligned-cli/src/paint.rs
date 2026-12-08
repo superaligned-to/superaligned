@@ -64,11 +64,6 @@ impl Paint {
     pub fn bold(self, s: &str) -> String {
         self.sgr("1", s)
     }
-
-    #[must_use]
-    pub fn dim(self, s: &str) -> String {
-        self.sgr("2", s)
-    }
 }
 
 #[cfg(test)]

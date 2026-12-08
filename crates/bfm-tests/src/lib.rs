@@ -4,10 +4,6 @@ pub mod http_bridge;
 pub mod recall_bench;
 pub mod stored_graph;
 
-pub fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
 pub use bfm_engine::store::testing::{TempDir, temp_dir};
 
 #[must_use]

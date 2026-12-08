@@ -220,46 +220,6 @@ fn home_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> PathBu
     PathBuf::from(".")
 }
 
-#[must_use]
-pub fn config_dir(env: &HookEnv) -> PathBuf {
-    env.config_dir()
-}
-
-#[must_use]
-pub fn xdg_config_dir(env: &HookEnv) -> PathBuf {
-    env.xdg_config_dir()
-}
-
-#[must_use]
-pub fn appdata_dir(env: &HookEnv) -> PathBuf {
-    env.appdata_dir()
-}
-
-#[must_use]
-pub fn hook_binary_path(env: &HookEnv) -> PathBuf {
-    env.hook_binary_path()
-}
-
-#[must_use]
-pub fn registry_path(env: &HookEnv) -> PathBuf {
-    env.registry_path()
-}
-
-#[must_use]
-pub fn health_path(env: &HookEnv) -> PathBuf {
-    env.health_path()
-}
-
-#[must_use]
-pub fn hook_log_path(env: &HookEnv) -> PathBuf {
-    env.hook_log_path()
-}
-
-#[must_use]
-pub fn credentials_path(env: &HookEnv) -> PathBuf {
-    env.credentials_path()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

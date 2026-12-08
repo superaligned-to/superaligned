@@ -23,7 +23,6 @@ pub struct Prompt {
 pub struct Bench {
     pub svc: Arc<MemoryService<PostgresStorage>>,
     pub storage: Arc<PostgresStorage>,
-    pub token_id: String,
     pub write_namespace: String,
 }
 
@@ -33,7 +32,6 @@ pub async fn open_bench(work: &Path, ns: &str, clock: Clock) -> Result<Bench, St
     Ok(Bench {
         svc,
         storage,
-        token_id: "tok-bench".to_owned(),
         write_namespace: ns.to_owned(),
     })
 }
@@ -82,8 +80,7 @@ impl Bench {
             limit,
             budget_chars: (settings.budget_tokens * 4.0) as i64,
             budget_tokens: settings.budget_tokens as i64,
-            trace: true,
-            count_access: None,
+            trace: req.overrides.trace,
             include_derived: false,
             workspace: None,
         };

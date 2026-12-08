@@ -24,12 +24,6 @@ use crate::memory::recall_budget::{
 use crate::memory::recall_sections::SectionId;
 
 #[must_use]
-pub fn skipped(prompt: &str) -> bool {
-    let p = prompt.trim();
-    p.is_empty() || p.starts_with("<task-notification")
-}
-
-#[must_use]
 pub fn budget_width(budget_tokens: i64) -> i64 {
     (budget_tokens / 16).clamp(30, 300)
 }
@@ -85,7 +79,6 @@ pub struct RecallRequest {
     pub budget_chars: i64,
     pub budget_tokens: i64,
     pub trace: bool,
-    pub count_access: Option<bool>,
     pub include_derived: bool,
     pub workspace: Option<String>,
 }
@@ -101,7 +94,6 @@ impl RecallRequest {
             budget_chars: 4000,
             budget_tokens: 1000,
             trace: false,
-            count_access: None,
             include_derived: false,
             workspace: None,
         }
@@ -173,7 +165,6 @@ pub struct RecallDeps<'a> {
 pub struct PackDeps<'a> {
     pub source: &'a dyn MemorySource,
     pub graph: Option<&'a GraphView>,
-    pub graph_options: Option<GraphRecallOptions>,
     pub aliases: Option<&'a AliasTable>,
     pub entities: Option<&'a EntityIndex>,
     pub vocab: &'a Vocabulary,
@@ -613,7 +604,6 @@ pub fn recall(
     let deps = PackDeps {
         source: deps.source,
         graph: deps.graph,
-        graph_options: deps.graph_options,
         aliases: deps.aliases,
         entities: deps.entities,
         vocab: deps.vocab,

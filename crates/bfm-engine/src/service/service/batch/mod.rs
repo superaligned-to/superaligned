@@ -14,8 +14,7 @@ use crate::core::temporal::{LifecycleKind, is_current, is_indexable, lifecycle_o
 use crate::core::types::{MemoryFile, MemoryLink, SupersessionCause};
 use crate::core::vocab::EdgeRole;
 use crate::core::write_envelope::{
-    ComposeOptions, EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
-    sealed_to_memory_write,
+    EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
 };
 use crate::store::port::{MemoryPatch, StorageLike, StoreError};
 use serde::{Deserialize, Serialize};
@@ -826,7 +825,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 now: at.clone(),
                 session_key: session_key.to_owned(),
             },
-            ComposeOptions { salvage: false },
             &policy.vocab,
         )
         .map_err(|e| Fault::bad_request(e.message))?;

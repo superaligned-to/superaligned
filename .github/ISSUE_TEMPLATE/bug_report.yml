@@ -53,15 +53,6 @@ body:
         - Container
     validations:
       required: true
-  - type: dropdown
-    id: engine
-    attributes:
-      label: Engine
-      options:
-        - Rust `superaligned` (`bfm`) binary
-        - Not sure
-    validations:
-      required: true
   - type: input
     id: storage
     attributes:

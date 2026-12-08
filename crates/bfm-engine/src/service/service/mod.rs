@@ -12,7 +12,6 @@ mod rank;
 mod read;
 mod recorder;
 mod search;
-mod settings;
 mod warm;
 mod write;
 
@@ -32,4 +31,3 @@ pub use policy::WritePolicy;
 pub use rank::{Laps, RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, snapshot};
-pub(crate) use settings::Eff;

@@ -71,7 +71,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )
