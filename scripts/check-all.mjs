@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export function checkEnvironment(environment, host) {
+function checkEnvironment(environment, host) {
   const errors = [];
   if (!environment.BFM_TEST_DATABASE_URL?.trim())
     errors.push("BFM_TEST_DATABASE_URL is required: a disposable PostgreSQL database (CONTRIBUTING.md)");
@@ -13,7 +13,7 @@ export function checkEnvironment(environment, host) {
   return errors;
 }
 
-export function checkSteps() {
+function checkSteps() {
   return [
     { name: "biome", command: ["pnpm", "check:format"] },
     { name: "rust-format", command: ["cargo", "fmt", "--all", "--check"] },

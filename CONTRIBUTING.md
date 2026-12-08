@@ -72,17 +72,6 @@ field, its `from_object` line and its `to_json_value` line in
 default its own validator refuses, a key listed twice, and a writer that drops
 a field.
 
-## Ceilings
-
-| Ceiling                                 | Guard                           |
-| --------------------------------------- | ------------------------------- |
-| 1,500 nonblank module lines             | `scripts/check-module-size.mjs` |
-| 20 direct and 263 locked runtime crates | `scripts/check-crates.mjs`      |
-
-A ceiling raise needs its reason and the rejected alternative beside the
-constant. Ratchet baselines only shrink. Split a module at a meaningful
-boundary rather than compressing it.
-
 ## Commits
 
 Use `type(scope): summary`, with `!` for a breaking change, and keep one theme

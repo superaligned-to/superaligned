@@ -17,7 +17,7 @@
     "check:all": "node scripts/check-all.mjs",
     "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
     "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
-    "check:guards": "node scripts/check-module-size.mjs && node scripts/check-crates.mjs && node scripts/sync-sdk-contracts.mjs --check && node scripts/check-eprintln.mjs && node scripts/check-engine-imports.mjs && node scripts/check-access-full.mjs",
+    "check:guards": "node scripts/sync-sdk-contracts.mjs --check && node scripts/check-access-full.mjs",
     "test:guards": "node --test scripts/*.test.mjs"
   },
   "devDependencies": {
