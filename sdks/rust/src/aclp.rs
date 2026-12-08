@@ -54,7 +54,6 @@ pub struct RecallConfig {
     pub limit: Option<u32>,
     pub max_items: usize,
     pub max_bytes: usize,
-    pub abstain: bool,
     pub skip_filler: bool,
 }
 
@@ -65,7 +64,6 @@ impl Default for RecallConfig {
             limit: None,
             max_items: DEFAULT_MAX_ITEMS,
             max_bytes: DEFAULT_MAX_BYTES,
-            abstain: true,
             skip_filler: true,
         }
     }
@@ -93,11 +91,6 @@ impl RecallConfig {
 
     pub fn max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
-        self
-    }
-
-    pub fn abstain(mut self, on: bool) -> Self {
-        self.abstain = on;
         self
     }
 
@@ -212,8 +205,7 @@ pub async fn recall_for_input(
     let mut req = Recall::new(prompt)
         .session_key(&params.session_id)
         .limit(limit)
-        .with_memories(true)
-        .abstain(cfg.abstain);
+        .with_memories(true);
     if let Some(workspace) = params
         .structured_content
         .as_ref()

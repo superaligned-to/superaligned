@@ -129,8 +129,6 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
             "workspace",
             "includeSource",
             "trace",
-            "abstain",
-            "abstainFloor",
         ],
     ),
     plain_route("graph_list", "GET /v1/graphs", None, &[], &[]),

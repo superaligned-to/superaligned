@@ -112,7 +112,6 @@ describe('aclp helpers', () => {
       sessionKey: 's1',
       limit: 8,
       withMemories: true,
-      abstain: true,
       workspace: 'atlas',
     })
 
@@ -123,7 +122,7 @@ describe('aclp helpers', () => {
           sessionId: 's1',
           content: [{ type: 'text', text: 'ok' }],
         },
-        { graph: 'ops', limit: 3, abstain: false, skipFiller: false },
+        { graph: 'ops', limit: 3, skipFiller: false },
       ),
     )
     expect(graphReply).toEqual({ context: [{ id: 'mem-2', content: 'Deploy via Coolify.' }] })
@@ -133,22 +132,7 @@ describe('aclp helpers', () => {
       sessionKey: 's1',
       limit: 3,
       withMemories: true,
-      abstain: false,
     })
-  })
-
-  it('sends abstainFloor only when the caller sets one', async () => {
-    const mock = sequence([json(recallPayload([])), json(recallPayload([]))])
-    const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
-    )
-    const params = { sessionId: 's1', content: [{ type: 'text', text: 'why abstain?' }] }
-
-    await recallContext(client, params)
-    expect(mock.calls[0]?.body).not.toHaveProperty('abstainFloor')
-
-    await recallContext(client, params, { abstainFloor: 12 })
-    expect(mock.calls[1]?.body).toMatchObject({ abstain: true, abstainFloor: 12 })
   })
 
   it('skips filler prompts without calling the server', async () => {

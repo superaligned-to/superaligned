@@ -200,7 +200,6 @@ class AclpMemoryConfig:
     limit: int | None = None
     max_items: int = DEFAULT_MAX_ITEMS
     max_bytes: int = DEFAULT_MAX_BYTES
-    abstain: bool = True
     skip_filler: bool = True
 
 
@@ -418,7 +417,6 @@ def recall_for_input(
             limit=limit,
             with_memories=True,
             workspace=workspace,
-            abstain=cfg.abstain,
         )
     else:
         result = client.recalls.run(
@@ -427,7 +425,6 @@ def recall_for_input(
             limit=limit,
             with_memories=True,
             workspace=workspace,
-            abstain=cfg.abstain,
         )
     return _pack_recall(result, cfg)
 
@@ -450,7 +447,6 @@ async def recall_for_input_async(
             limit=limit,
             with_memories=True,
             workspace=workspace,
-            abstain=cfg.abstain,
         )
     else:
         result = await client.recalls.run(
@@ -459,7 +455,6 @@ async def recall_for_input_async(
             limit=limit,
             with_memories=True,
             workspace=workspace,
-            abstain=cfg.abstain,
         )
     return _pack_recall(result, cfg)
 

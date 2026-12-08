@@ -51,8 +51,6 @@ pub struct Recall {
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    abstain: bool,
 }
 
 impl Recall {
@@ -74,7 +72,6 @@ impl Recall {
             include_source: None,
             with_memories: None,
             workspace: None,
-            abstain: false,
         }
     }
 
@@ -165,12 +162,6 @@ impl Recall {
     #[must_use]
     pub fn workspace(mut self, workspace: impl Into<String>) -> Self {
         self.workspace = Some(workspace.into());
-        self
-    }
-
-    #[must_use]
-    pub fn abstain(mut self, on: bool) -> Self {
-        self.abstain = on;
         self
     }
 }

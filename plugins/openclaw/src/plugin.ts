@@ -82,8 +82,6 @@ const trimmed = (value: unknown): string | undefined => {
 const optionalInt = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) ? value : undefined;
 
-const optionalBool = (value: unknown): boolean | undefined => (typeof value === "boolean" ? value : undefined);
-
 const optionalStringArray = (value: unknown): string[] | undefined => {
   if (!Array.isArray(value)) {
     return undefined;
@@ -403,8 +401,6 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           limit,
           withMemories: true,
           includeSource: false,
-          abstain: cfg.recallAbstain,
-          ...(cfg.recallAbstainFloor === undefined ? {} : { abstainFloor: cfg.recallAbstainFloor }),
           ...(workspace === undefined ? {} : { workspace }),
         };
         const result = await runPromise(client.graphs.recall(targetGraph, request));
@@ -702,7 +698,6 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             limit: { type: "integer", minimum: 1, maximum: 50 },
             workspace: { type: "string" },
             sessionKey: { type: "string" },
-            abstain: { type: "boolean" },
           },
         },
         execute: async (args, ctx) => {
@@ -716,14 +711,12 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           const scope = resolveScope({}, ctx, sessionKey ?? "openclaw-tool", cfg.allowDmInGroups);
           const workspace =
             scope.isGroupChat && !cfg.allowDmInGroups ? scope.workspace : (trimmed(args.workspace) ?? scope.workspace);
-          const abstain = optionalBool(args.abstain);
           const request: RecallRequest = {
             prompt,
             limit,
             withMemories: true,
             ...(sessionKey === undefined ? {} : { sessionKey }),
             ...(workspace === undefined ? {} : { workspace }),
-            ...(abstain === undefined ? {} : { abstain }),
           };
           const client = await getClient();
           return runPromise(client.graphs.recall(graph, request));

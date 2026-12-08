@@ -54,16 +54,6 @@
         "default": 8,
         "description": "Maximum number of memories returned per recall."
       },
-      "recallAbstain": {
-        "type": "boolean",
-        "default": true,
-        "description": "When true (default), recall returns nothing instead of weak matches when the graph holds nothing close to the prompt."
-      },
-      "recallAbstainFloor": {
-        "type": "number",
-        "minimum": 0,
-        "description": "Lexical score the best match must reach before recall injects context (engine default 17). Lower it to accept weaker matches."
-      },
       "timeoutMs": {
         "type": "integer",
         "minimum": 100,

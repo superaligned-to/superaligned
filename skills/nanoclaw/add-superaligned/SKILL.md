@@ -106,7 +106,7 @@ Keep destructive/admin tools (`graph_delete`, `graph_node_erase`) excluded from 
 
 In NanoClaw's Claude Agent SDK `query({ options: { hooks } })` configuration, wire lightweight fail-open hooks so every turn automatically recalls relevant context before the model runs and emits lifecycle events to the host ACLP endpoint:
 
-1. `UserPromptSubmit`: POST the prompt to `${SUPERALIGNED_URL}/v1/graphs/${SUPERALIGNED_GRAPH}/recalls` with `limit: 8`, `withMemories: true`, `abstain: true`, and a tight timeout (for example `2000` ms). If memories are returned, return `{ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }`.
+1. `UserPromptSubmit`: POST the prompt to `${SUPERALIGNED_URL}/v1/graphs/${SUPERALIGNED_GRAPH}/recalls` with `limit: 8`, `withMemories: true`, and a tight timeout (for example `2000` ms). If memories are returned, return `{ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }`.
 2. `PostToolUse`: emit a non-blocking ACLP `tool.finished` notification to `${SUPERALIGNED_ACLP_URL}` for mutating tools (`Write`, `Edit`, `Bash`).
 3. `Stop`: emit `input.submitted` and `model.finished` turn notifications to `${SUPERALIGNED_ACLP_URL}`.
 4. `PreCompact`: emit `context.compaction.requested` to `${SUPERALIGNED_ACLP_URL}` so spooled turns flush to the host graph before the container compacts its context window.
