@@ -34,7 +34,6 @@ tokio = { version = "1.53", features = [
   "time",
   "signal",
   "process",
-  "fs",
   "io-std",
   "io-util",
   "sync",
@@ -60,9 +59,9 @@ rustls = { version = "0.23", default-features = false, features = [
 rustls-native-certs = "0.8"
 webpki-roots = "1"
 sha2 = "0.11"
-uuid = { version = "1.28", features = ["v4", "serde"] }
+uuid = { version = "1.28", features = ["v4"] }
 url = "2"
-chrono = { version = "0.4", default-features = false, features = ["std", "now", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
 rprompts = "0.1"
 
 [profile.dev]

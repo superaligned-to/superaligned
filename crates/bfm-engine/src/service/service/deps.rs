@@ -8,7 +8,7 @@ use crate::store::port::StorageLike;
 use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
-use super::{Eff, WritePolicy, projection, recorder};
+use super::{WritePolicy, projection, recorder};
 use crate::service::config::Config;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::default_ontology;
@@ -53,9 +53,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
 
 pub struct MemoryService<S: StorageLike + 'static> {
     graph: GraphName,
-    pub(crate) cfg: Config,
     pub(crate) storage: Arc<S>,
-    pub(crate) settings: Eff,
     pub(crate) clock: Clock,
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
@@ -64,10 +62,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) node_bm25: std::sync::Mutex<Option<Arc<super::search::CachedNodeBm25>>>,
     pub(crate) recorder: recorder::Recorder,
-    instance_id: u64,
 }
-
-static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
@@ -82,7 +77,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     ) -> Result<Self, Fault> {
         let name = GraphName::parse(graph)
             .ok_or_else(|| Fault::bad_request(format!("{graph} is not a graph name")))?;
-        let settings = Eff(crate::service::config::effective(&deps.cfg));
         let (ontology, ontology_binding) = deps
             .ontology
             .unwrap_or_else(|| (Arc::new(default_ontology().clone()), GraphOntology::Unset));
@@ -90,9 +84,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage));
         Ok(Self {
             graph: name,
-            cfg: deps.cfg,
             storage: deps.storage,
-            settings,
             clock: deps.clock,
             projections: projection::Projections::new(Arc::clone(&vocab), budget),
             node_bm25: std::sync::Mutex::new(None),
@@ -101,13 +93,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             ontology_cache: deps.ontology_cache,
             recorder,
-            instance_id: NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         })
-    }
-
-    #[must_use]
-    pub fn instance_id(&self) -> u64 {
-        self.instance_id
     }
 
     pub async fn drain_records(&self, deadline: std::time::Duration) -> bool {
@@ -144,28 +130,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
-    pub fn settings(&self) -> &Eff {
-        &self.settings
-    }
-
-    #[must_use]
     pub fn vocab(&self) -> &Vocabulary {
         &self.vocab
-    }
-
-    #[must_use]
-    pub fn compiled_ontology(&self) -> &CompiledOntology {
-        &self.ontology
-    }
-
-    #[must_use]
-    pub fn ontology_binding(&self) -> &GraphOntology {
-        &self.ontology_binding
-    }
-
-    #[must_use]
-    pub fn cfg(&self) -> &Config {
-        &self.cfg
     }
 
     #[must_use]
@@ -180,10 +146,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub fn now(&self) -> String {
         (self.clock.now)()
-    }
-
-    pub fn now_ms(&self) -> i64 {
-        (self.clock.wall_ms)() as i64
     }
 
     pub fn write_policy(&self) -> WritePolicy {
@@ -205,34 +167,6 @@ mod tests {
     use crate::service::config::parse_config;
     use crate::service::test_support::temp_dir;
     use crate::store::port::StorageLike;
-
-    #[tokio::test]
-    async fn instance_ids_are_strictly_unique_even_across_drops() {
-        let dir = temp_dir("memory-instance-id-");
-        let storage = Arc::new(dir.storage());
-        storage
-            .ensure_directories()
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let cfg = parse_config(
-            &serde_json::json!({
-                "database_url": dir.database_url(),
-            }),
-            &Env::new(),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-
-        let id1 = {
-            let svc = MemoryService::open(ServiceDeps::new(cfg.clone(), Arc::clone(&storage)))
-                .unwrap_or_else(|e| panic!("{e}"));
-            svc.instance_id()
-        };
-        let id2 = MemoryService::open(ServiceDeps::new(cfg, storage))
-            .unwrap_or_else(|e| panic!("{e}"))
-            .instance_id();
-        assert_ne!(id1, id2);
-        assert!(id2 > id1);
-    }
 
     #[tokio::test]
     async fn new_service_methods_refuse_wrong_graph_permit() {

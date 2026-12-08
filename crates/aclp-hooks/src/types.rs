@@ -44,7 +44,6 @@ pub enum Scope {
 pub struct HookRuntime {
     pub hook_argv: Vec<String>,
     pub mcp_argv: Vec<String>,
-    pub module: Option<String>,
 }
 
 impl HookRuntime {
@@ -54,7 +53,6 @@ impl HookRuntime {
         Self {
             hook_argv: vec![bin.clone(), "hook".to_owned()],
             mcp_argv: vec![bin, "mcp".to_owned()],
-            module: None,
         }
     }
 
@@ -63,22 +61,6 @@ impl HookRuntime {
         Self {
             hook_argv: vec![hook_bin.into()],
             mcp_argv: vec![mcp_bin.into(), "mcp".to_owned()],
-            module: None,
-        }
-    }
-
-    #[must_use]
-    pub fn node_aclp(
-        node: impl Into<String>,
-        hook: impl Into<String>,
-        cli: impl Into<String>,
-        module: impl Into<String>,
-    ) -> Self {
-        let node = node.into();
-        Self {
-            hook_argv: vec![node.clone(), hook.into()],
-            mcp_argv: vec![node, cli.into(), "mcp".to_owned()],
-            module: Some(module.into()),
         }
     }
 

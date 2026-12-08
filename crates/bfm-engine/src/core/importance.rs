@@ -1,47 +1,6 @@
 use crate::core::types::{ImportanceLevel, ImportanceScore};
 use crate::core::vocab::Vocabulary;
 
-pub const BOOSTS: [(&str, f64, &str); 5] = [
-    (
-        "\\b(security|credential|auth|permission|privacy|compliance)\\b",
-        0.15,
-        "security-relevant",
-    ),
-    (
-        "\\b(deadline|due|by (monday|tuesday|wednesday|thursday|friday)|next week)\\b",
-        0.1,
-        "time-bound",
-    ),
-    (
-        "\\b(never|always|must|required|mandatory)\\b",
-        0.1,
-        "stated as a rule",
-    ),
-    (
-        "\\b(production|prod|outage|incident|postmortem)\\b",
-        0.1,
-        "production-relevant",
-    ),
-    (
-        "\\b(migrat\\w*|deprecate[ds]?|deprecating|deprecation|breaking change)\\b",
-        0.08,
-        "migration-relevant",
-    ),
-];
-
-pub const DAMPS: [(&str, f64, &str); 2] = [
-    (
-        "\\b(maybe|might|perhaps|not sure|i think|possibly|could be)\\b",
-        -0.2,
-        "speculative",
-    ),
-    (
-        "\\b(for now|temporarily|as a stopgap|quick hack)\\b",
-        -0.12,
-        "explicitly temporary",
-    ),
-];
-
 struct Rule {
     terms: &'static [&'static str],
     prefixes: &'static [&'static str],

@@ -49,12 +49,11 @@ with `cargo build -p superaligned-cli --bin superaligned`. `docs/openapi.json` i
 
 `node scripts/release-prepare.mjs X.Y.Z` bumps the workspace version in
 `Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
-files, and commits `chore(release): prepare X.Y.Z`. It does not tag or push.
-After bumping, regenerate `docs/openapi.json` and run
-`node scripts/sync-sdk-contracts.mjs`. A `vX.Y.Z` tag that equals the workspace
-version runs `release.yml` and `image.yml`; both fail on a mismatch. The SDKs
-version on their own with `sdk-<lang>-v` tags, such as `sdk-ts-v`. See
-[RELEASING.md](RELEASING.md).
+files, regenerates `docs/openapi.json` and the SDK contract copies, and commits
+`chore(release): prepare X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that
+equals the workspace version runs `release.yml` and `image.yml`; both fail on a
+mismatch. The SDKs version on their own with `sdk-<lang>-v` tags, such as
+`sdk-ts-v`. See [RELEASING.md](RELEASING.md).
 
 ## Changelog
 

@@ -137,7 +137,6 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )
@@ -477,7 +476,6 @@ async fn the_declared_accounts_replace_the_stored_ones_at_every_start() {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )

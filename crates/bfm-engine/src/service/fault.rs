@@ -12,37 +12,6 @@ pub enum ServiceCode {
     Unavailable,
 }
 
-impl ServiceCode {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            ServiceCode::Forbidden => "forbidden",
-            ServiceCode::NotFound => "not_found",
-            ServiceCode::BadRequest => "bad_request",
-            ServiceCode::Conflict => "conflict",
-            ServiceCode::RateLimited => "rate_limited",
-            ServiceCode::TooLarge => "too_large",
-            ServiceCode::CursorInvalid => "cursor_invalid",
-            ServiceCode::Unavailable => "unavailable",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(code: &str) -> Option<Self> {
-        match code {
-            "forbidden" => Some(ServiceCode::Forbidden),
-            "not_found" => Some(ServiceCode::NotFound),
-            "bad_request" => Some(ServiceCode::BadRequest),
-            "conflict" => Some(ServiceCode::Conflict),
-            "rate_limited" => Some(ServiceCode::RateLimited),
-            "too_large" => Some(ServiceCode::TooLarge),
-            "cursor_invalid" => Some(ServiceCode::CursorInvalid),
-            "unavailable" => Some(ServiceCode::Unavailable),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceError {
     pub code: ServiceCode,

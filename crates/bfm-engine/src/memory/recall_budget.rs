@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-pub use crate::memory::ctxpack::{Budget, SEPARATOR};
+pub use crate::memory::ctxpack::Budget;
 use crate::memory::ctxpack::{Fill, Group, Heuristic, Item, Section, pack};
 
 use crate::memory::recall_sections::{SECTIONS, SectionId};

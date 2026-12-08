@@ -7,7 +7,7 @@ use aclp_hooks::{
     ALL_HARNESSES, ChangeAction, Edit, FileEdit, HarnessId, HarnessScope, HookEnv, HookRuntime,
     MANAGED, OnError, Plan, PlanOptions, Platform, Scope, ServerAuth, ServerEntry, adapter_for,
     add_server, describe, detect, detect_all, install, list_servers, owns_command, plan,
-    registry_path, remove_server, servers_for, status, uninstall,
+    remove_server, servers_for, status, uninstall,
 };
 use serde_json::{Map, Value, json};
 
@@ -411,12 +411,7 @@ fn executable_script_and_plugin_files_guard_unmanaged_user_files() {
         &env,
         &PlanOptions {
             scope: Scope::User,
-            runtime: HookRuntime::node_aclp(
-                "/opt/node",
-                "/opt/aclp/dist/aclp-hook.js",
-                "/opt/aclp/dist/aclp.js",
-                "file:///opt/aclp/dist/runtime.js",
-            ),
+            runtime: HookRuntime::default(),
         },
     );
     let plugin_path = opencode_plan.edits[0].path().to_path_buf();
@@ -618,7 +613,7 @@ fn registry_crud_validation_filtering_and_foreign_entry_preservation() {
         .is_err()
     );
 
-    let path = registry_path(&env);
+    let path = env.registry_path();
     let legacy = json!({ "id": "legacy-tool", "manifest": { "transport": { "type": "stdio" } } });
     let mut current: Value = match serde_json::from_str(&read_file(&path)) {
         Ok(v) => v,

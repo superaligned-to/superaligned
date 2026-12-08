@@ -35,11 +35,6 @@ impl Change {
     }
 }
 
-#[must_use]
-pub fn same_json(a: Option<&Value>, b: Option<&Value>) -> bool {
-    a == b
-}
-
 fn clean_token(token: &str) -> &str {
     token.trim_matches(|c: char| {
         matches!(

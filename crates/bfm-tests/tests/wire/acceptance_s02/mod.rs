@@ -56,7 +56,6 @@ async fn boot_server(db_url: &str) -> Booted {
         cfg,
         BootOpts {
             port: Some(0),
-            env: Some(Env::new()),
             ..BootOpts::default()
         },
     )

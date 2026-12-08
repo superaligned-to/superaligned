@@ -255,8 +255,7 @@ impl<G: Auth> Server<G> {
             return not_found();
         }
 
-        self.protected(&head, &url, &GraphName::default(), body)
-            .await
+        self.protected(&head, &url, body).await
     }
 
     pub(crate) async fn admit(
@@ -336,15 +335,9 @@ impl<G: Auth> Server<G> {
         self.backend.mcp(&call).await
     }
 
-    async fn protected(
-        &self,
-        head: &Head,
-        url: &ParsedUrl,
-        graph: &GraphName,
-        body: Incoming,
-    ) -> Reply {
+    async fn protected(&self, head: &Head, url: &ParsedUrl, body: Incoming) -> Reply {
         let key = format!("{} {}", head.method, url.pathname);
-        match self.protected_inner(head, url, graph, body, &key).await {
+        match self.protected_inner(head, url, body, &key).await {
             Ok(r) => r,
             Err(fail) => {
                 if fail.status >= 500 && fail.code != "internal" {
@@ -366,7 +359,6 @@ impl<G: Auth> Server<G> {
         &self,
         head: &Head,
         url: &ParsedUrl,
-        graph: &GraphName,
         body: Incoming,
         key: &str,
     ) -> Result<Reply, Fail> {
@@ -383,7 +375,7 @@ impl<G: Auth> Server<G> {
         let effective_graph = match hit.as_ref().and_then(|(_, params)| params.graph()) {
             Some(raw) => GraphName::parse(raw)
                 .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
-            None => graph.clone(),
+            None => GraphName::default(),
         };
         if let Some((route, _)) = &hit {
             route.need.check(&admitted.access, &effective_graph)?;
@@ -452,7 +444,6 @@ impl<G: Auth> Server<G> {
         Ok(match self.backend.call(&call).await? {
             Out::Json(v) => Reply::json(200, &v),
             Out::Coded(status, v) => Reply::json(status, &v),
-            Out::Text(status, content_type, text) => Reply::text(status, content_type, text),
         })
     }
 }

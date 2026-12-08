@@ -1,6 +1,6 @@
 ## What changed
 
-<!-- One or two sentences. Name the surface: crate, app, docs, or checks. -->
+<!-- One or two sentences. Name the surface: crate, worker, SDK, plugin, docs, or checks. -->
 
 ## Why
 
@@ -23,17 +23,6 @@ Skipped lanes and why:
 <!-- What could break for a stored format, a wire answer, a config key or a
      running install, and how to undo it. Write "none" if it is a docs-only
      change. -->
-
-## Budgets
-
-<!-- Delete rows that do not apply. The rules are in CONTRIBUTING.md. -->
-
-- [ ] No new storage driver, or one removed
-- [ ] No new config key, or one removed
-- [ ] No new MCP tool, or one removed
-- [ ] No new GitHub workflow, or one folded
-- [ ] If a count moved: the rule, the guard and the commit title are in this
-  PR
 
 ## Security
 

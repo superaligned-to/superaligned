@@ -7,21 +7,16 @@ mod mcp;
 
 use std::sync::Arc;
 
-use crate::core::compat::Env;
 use crate::server::routes::Route;
 use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
-use crate::service::config::Config;
 use crate::service::fault::Fault;
-use crate::service::service::{Clock, GraphServices, MemoryService};
+use crate::service::service::{GraphServices, MemoryService};
 use crate::store::port::StorageLike;
 use serde_json::Value;
 
 pub struct ServiceBackend<S: StorageLike + 'static> {
     pub svc: Arc<MemoryService<S>>,
     pub graphs: Arc<GraphServices>,
-    pub cfg: Config,
-    pub clock: Clock,
-    pub env: Env,
 }
 
 impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
@@ -29,9 +24,6 @@ impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
         Self {
             svc: Arc::clone(&self.svc),
             graphs: Arc::clone(&self.graphs),
-            cfg: self.cfg.clone(),
-            clock: self.clock.clone(),
-            env: self.env.clone(),
         }
     }
 }

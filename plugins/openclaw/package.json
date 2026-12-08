@@ -43,7 +43,6 @@
     "prepare:publish": "node scripts/prepare-publish.mjs"
   },
   "dependencies": {
-    "@superaligned/aclp": "0.1.0",
     "@superaligned/sdk": "file:../../sdks/typescript"
   },
   "devDependencies": {

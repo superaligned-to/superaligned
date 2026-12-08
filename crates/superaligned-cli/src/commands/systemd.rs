@@ -165,15 +165,6 @@ fn failed(what: &str, e: &Exec) -> String {
     format!("systemctl --user {what} failed: {}", e.stderr.trim())
 }
 
-pub fn lingering<O: Ops>(c: &Linux<'_, O>) -> bool {
-    let shown = (c.run)(
-        "loginctl",
-        &["show-user", &c.user, "--property=Linger", "--value"],
-    );
-
-    shown.status == Some(0) && shown.stdout.trim() == "yes"
-}
-
 fn linger_note<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
     let shown = (c.run)(
         "loginctl",

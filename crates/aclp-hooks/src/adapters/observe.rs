@@ -8,7 +8,7 @@ use crate::adapters::command::{
     extract_workspace_structured, flat, model_finished_text, non_empty_str, quiet, spec_timeout_ms,
     to_messages,
 };
-use crate::adapters::hook_spec::{HookAdapter, HookLayout, default_root, no_extra};
+use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
 use crate::types::{
     Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions, Scope, Support,
@@ -422,7 +422,6 @@ pub static AUGGIE: HookAdapter = HookAdapter {
         Scope::User => env.home.join(".augment").join("settings.json"),
     },
     root: default_root,
-    layout: HookLayout::Grouped,
     hooks: AUGGIE_HOOKS,
     alias: auggie_alias,
     handler: None,

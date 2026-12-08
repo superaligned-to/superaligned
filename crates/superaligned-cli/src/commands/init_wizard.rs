@@ -2,7 +2,7 @@ use std::io::{self, IsTerminal};
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 
-use bfm_engine::core::compat::{Env, env_value, home_dir};
+use bfm_engine::core::compat::{Env, env_value};
 #[cfg(unix)]
 use bfm_engine::service::config::load_config_file;
 #[cfg(unix)]
@@ -142,12 +142,6 @@ pub fn detect_worker_cli_harnesses_in(home: &str, env: &Env) -> Vec<(&'static st
         .collect();
     entries.sort_by_key(|(_, found)| !*found);
     entries
-}
-
-#[must_use]
-pub fn detect_worker_cli_harnesses(env: &Env) -> Vec<(&'static str, bool)> {
-    let home = home_dir(env).unwrap_or_default();
-    detect_worker_cli_harnesses_in(&home, env)
 }
 
 #[cfg(any(target_os = "linux", test))]

@@ -40,16 +40,10 @@ pub struct EnvelopeContext {
     pub session_key: String,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ComposeOptions {
-    pub salvage: bool,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct SealedMemoryEnvelope {
     pub frontmatter: MemoryFrontmatter,
     pub content: String,
-    pub salvage_notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,15 +93,8 @@ fn id_for(input: &MemoryWriteInput, created_at: &str) -> Result<String, Envelope
 pub fn compose_memory_envelope_in(
     input: &MemoryWriteInput,
     context: &EnvelopeContext,
-    options: ComposeOptions,
     vocab: &Vocabulary,
 ) -> Result<SealedMemoryEnvelope, EnvelopeError> {
-    let salvage = options.salvage;
-    let mut notes: Vec<String> = Vec::new();
-    let drop_note = |notes: &mut Vec<String>, field: &str, reason: &str| {
-        notes.push(format!("dropped {field}: {reason}"));
-    };
-
     let content = input.content.trim();
     if content.is_empty() {
         return Err(fatal("content must not be empty"));
@@ -158,43 +145,29 @@ pub fn compose_memory_envelope_in(
     let mut observed_at = context.now.clone();
     if let Some(value) = &input.observed_at {
         let trimmed = value.trim();
-        match crate::core::temporal::parse_instant(trimmed) {
-            Some(_) => observed_at = trimmed.to_owned(),
-            None => {
-                if !salvage {
-                    return Err(fatal("observedAt is invalid: not a parseable timestamp"));
-                }
-                drop_note(&mut notes, "observedAt", "not a parseable timestamp");
-            }
+        if crate::core::temporal::parse_instant(trimmed).is_none() {
+            return Err(fatal("observedAt is invalid: not a parseable timestamp"));
         }
+        observed_at = trimmed.to_owned();
     }
 
     let mut subject: Option<MemorySubject> = None;
     if let Some(value) = &input.subject {
         let candidate = value.trim();
-        match MemorySubject::parse(candidate) {
-            Some(parsed) => subject = Some(parsed),
-            None => {
-                if !salvage {
-                    return Err(fatal("subject is invalid: expected user, agent or world"));
-                }
-                drop_note(&mut notes, "subject", "not one of: user, agent, world");
-            }
-        }
+        subject = Some(
+            MemorySubject::parse(candidate)
+                .ok_or_else(|| fatal("subject is invalid: expected user, agent or world"))?,
+        );
     }
 
     let mut confidence: Option<f64> = None;
     if let Some(value) = input.confidence {
         if !value.is_finite() || !(0.0..=1.0).contains(&value) {
-            if !salvage {
-                return Err(fatal(
-                    "confidence is invalid: not a finite number in [0, 1]",
-                ));
-            }
-            drop_note(&mut notes, "confidence", "not a finite number in [0, 1]");
-        } else {
-            confidence = Some(value);
+            return Err(fatal(
+                "confidence is invalid: not a finite number in [0, 1]",
+            ));
         }
+        confidence = Some(value);
     }
 
     let mut tags: Option<Vec<String>> = None;
@@ -205,10 +178,7 @@ pub fn compose_memory_envelope_in(
             .filter(|tag| !tag.is_empty())
             .collect();
         if cleaned.len() != values.len() {
-            if !salvage {
-                return Err(fatal("tags is invalid: contained blank entries"));
-            }
-            drop_note(&mut notes, "tags", "contained blank entries");
+            return Err(fatal("tags is invalid: contained blank entries"));
         }
         if !cleaned.is_empty() {
             let mut set: Vec<String> = cleaned;
@@ -229,12 +199,9 @@ pub fn compose_memory_envelope_in(
             .cloned()
             .collect();
         if kept.len() != values.len() {
-            if !salvage {
-                return Err(fatal(
-                    "sources is invalid: a quoted span was empty or inverted",
-                ));
-            }
-            drop_note(&mut notes, "sources", "a quoted span was empty or inverted");
+            return Err(fatal(
+                "sources is invalid: a quoted span was empty or inverted",
+            ));
         }
         if !kept.is_empty() {
             sources = Some(kept);
@@ -371,10 +338,7 @@ pub fn compose_memory_envelope_in(
             .filter(|link| vocab.is_link(&link.kind))
             .collect();
         if kept.len() != links.len() {
-            if !salvage {
-                return Err(fatal("links is invalid: contained an unknown link kind"));
-            }
-            drop_note(&mut notes, "links", "contained an unknown link kind");
+            return Err(fatal("links is invalid: contained an unknown link kind"));
         }
         if !kept.is_empty() || links.is_empty() {
             frontmatter.set(
@@ -392,7 +356,6 @@ pub fn compose_memory_envelope_in(
     Ok(SealedMemoryEnvelope {
         frontmatter,
         content,
-        salvage_notes: notes,
     })
 }
 
@@ -418,17 +381,12 @@ mod tests {
     fn a_custom_category_is_written_under_its_vocabulary_and_refused_under_the_builtin_one() {
         let mut custom = input("a durable fact");
         custom.category = "fix_pattern".to_owned();
-        let sealed = compose_memory_envelope_in(
-            &custom,
-            &context(),
-            ComposeOptions::default(),
-            &vocab_with("fix_pattern", 0.7),
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        let sealed =
+            compose_memory_envelope_in(&custom, &context(), &vocab_with("fix_pattern", 0.7))
+                .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(sealed.frontmatter.category_name(), Some("fix_pattern"));
 
-        let refused =
-            compose_memory_envelope_in(&custom, &context(), ComposeOptions::default(), &FIXTURE);
+        let refused = compose_memory_envelope_in(&custom, &context(), &FIXTURE);
         let message = refused.map_or_else(|error| error.message, |_| String::new());
         assert!(
             message.starts_with("category must be one of: fact, decision"),
@@ -442,9 +400,8 @@ mod tests {
         let mut write = input("a plain statement with no scoring signals");
         write.category = "local_note".to_owned();
         write.links = Some(vec![MemoryLink::new("rests_on", "m2")]);
-        let sealed =
-            compose_memory_envelope_in(&write, &context(), ComposeOptions::default(), &vocab)
-                .unwrap_or_else(|err| panic!("{err}"));
+        let sealed = compose_memory_envelope_in(&write, &context(), &vocab)
+            .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(sealed.frontmatter.category_name(), Some("local_note"));
         assert_eq!(
             sealed.frontmatter.get("links"),
@@ -462,8 +419,7 @@ mod tests {
                 .reasons
                 .is_empty()
         );
-        let invalid =
-            compose_memory_envelope_in(&write, &context(), ComposeOptions::default(), &vocab);
+        let invalid = compose_memory_envelope_in(&write, &context(), &vocab);
         assert!(invalid.is_err_and(|err| err.message.starts_with("category must start")));
     }
 
@@ -471,20 +427,14 @@ mod tests {
     fn a_write_records_the_workspace_it_came_from() {
         let mut here = input("a durable fact");
         here.workspace = Some("atlas".to_owned());
-        let sealed =
-            compose_memory_envelope_in(&here, &context(), ComposeOptions::default(), &FIXTURE)
-                .unwrap_or_else(|error| panic!("{error}"));
+        let sealed = compose_memory_envelope_in(&here, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             sealed.frontmatter.get("workspace").and_then(Value::as_str),
             Some("atlas")
         );
-        let plain = compose_memory_envelope_in(
-            &input("a durable fact"),
-            &context(),
-            ComposeOptions::default(),
-            &FIXTURE,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        let plain = compose_memory_envelope_in(&input("a durable fact"), &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
         assert!(plain.frontmatter.get("workspace").is_none());
     }
 
@@ -492,12 +442,7 @@ mod tests {
     fn the_refusal_lists_the_extra_categories_after_the_builtin_ones() {
         let mut bad = input("a durable fact");
         bad.category = "vibe".to_owned();
-        let refused = compose_memory_envelope_in(
-            &bad,
-            &context(),
-            ComposeOptions::default(),
-            &vocab_with("gotcha", 0.6),
-        );
+        let refused = compose_memory_envelope_in(&bad, &context(), &vocab_with("gotcha", 0.6));
         let message = refused.map_or_else(|error| error.message, |_| String::new());
         assert!(message.ends_with("correction, gotcha"), "{message}");
     }
@@ -521,13 +466,8 @@ mod tests {
 
     #[test]
     fn a_minimal_write_carries_the_identity_fields_and_a_content_hash_id() {
-        let envelope = compose_memory_envelope_in(
-            &input("a durable fact"),
-            &context(),
-            ComposeOptions::default(),
-            &FIXTURE,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        let envelope = compose_memory_envelope_in(&input("a durable fact"), &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
         let id = envelope.frontmatter.id().unwrap_or_default();
         assert!(id.starts_with("mem-"));
         assert_eq!(id.len(), 28);
@@ -547,30 +487,18 @@ mod tests {
     }
 
     #[test]
-    fn identity_fields_are_fatal_in_both_modes() {
+    fn identity_fields_are_fatal() {
         let mut empty = input("   ");
         empty.id = None;
-        for salvage in [false, true] {
-            let error = compose_memory_envelope_in(
-                &empty,
-                &context(),
-                ComposeOptions { salvage },
-                &FIXTURE,
-            )
+        let error = compose_memory_envelope_in(&empty, &context(), &FIXTURE)
             .err()
             .unwrap_or_else(|| panic!("refused"));
-            assert_eq!(error.message, "content must not be empty");
-        }
+        assert_eq!(error.message, "content must not be empty");
         let mut bad_category = input("a fact");
         bad_category.category = "vibe".to_owned();
-        let error = compose_memory_envelope_in(
-            &bad_category,
-            &context(),
-            ComposeOptions { salvage: true },
-            &FIXTURE,
-        )
-        .err()
-        .unwrap_or_else(|| panic!("refused"));
+        let error = compose_memory_envelope_in(&bad_category, &context(), &FIXTURE)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
         assert!(
             error.message.starts_with("category must be one of:"),
             "{}",
@@ -579,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_links_are_refused_or_dropped() {
+    fn unknown_links_are_refused() {
         let mut input = input("a durable fact");
         input.links = Some(vec![
             MemoryLink {
@@ -595,33 +523,36 @@ mod tests {
                 weight: None,
             },
         ]);
-        let strict =
-            compose_memory_envelope_in(&input, &context(), ComposeOptions::default(), &FIXTURE);
+        let strict = compose_memory_envelope_in(&input, &context(), &FIXTURE);
         assert!(strict.is_err_and(|error| error.message.contains("unknown link kind")));
-        let kept = compose_memory_envelope_in(
-            &input,
-            &context(),
-            ComposeOptions { salvage: true },
-            &FIXTURE,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(kept.salvage_notes.len(), 1);
-        assert_eq!(
-            kept.frontmatter.get("links"),
-            Some(&serde_json::json!([
-                {"kind": "supports", "targetId": "m2"}
-            ]))
-        );
     }
 
     #[test]
-    fn salvage_drops_optional_fields_and_names_them() {
-        let mut input = input("a durable fact");
-        input.subject = Some("robot".to_owned());
-        input.confidence = Some(2.0);
-        input.tags = Some(vec![" a ".to_owned(), "  ".to_owned(), "b".to_owned()]);
-        input.observed_at = Some("not a date".to_owned());
-        input.sources = Some(vec![ProvenanceSource {
+    fn invalid_optional_fields_are_refused() {
+        let mut bad_obs = input("a durable fact");
+        bad_obs.observed_at = Some("not a date".to_owned());
+        let error = compose_memory_envelope_in(&bad_obs, &context(), &FIXTURE)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
+        assert_eq!(
+            error.message,
+            "observedAt is invalid: not a parseable timestamp"
+        );
+
+        let mut bad_subject = input("a durable fact");
+        bad_subject.subject = Some("robot".to_owned());
+        assert!(compose_memory_envelope_in(&bad_subject, &context(), &FIXTURE).is_err());
+
+        let mut bad_conf = input("a durable fact");
+        bad_conf.confidence = Some(2.0);
+        assert!(compose_memory_envelope_in(&bad_conf, &context(), &FIXTURE).is_err());
+
+        let mut bad_tags = input("a durable fact");
+        bad_tags.tags = Some(vec![" a ".to_owned(), "  ".to_owned()]);
+        assert!(compose_memory_envelope_in(&bad_tags, &context(), &FIXTURE).is_err());
+
+        let mut bad_span = input("a durable fact");
+        bad_span.sources = Some(vec![ProvenanceSource {
             session_key: "s1".to_owned(),
             turn_id: None,
             observed_at: "2026-03-01T10:00:00.000Z".to_owned(),
@@ -630,43 +561,7 @@ mod tests {
             char_end: Some(2),
             origin: crate::core::types::SourceOrigin::default(),
         }]);
-        let envelope = compose_memory_envelope_in(
-            &input,
-            &context(),
-            ComposeOptions { salvage: true },
-            &FIXTURE,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(envelope.frontmatter.get("subject"), None);
-        assert_eq!(envelope.frontmatter.get("confidence"), None);
-        assert_eq!(envelope.frontmatter.get("sources"), None);
-        assert_eq!(
-            envelope.frontmatter.get("tags").and_then(Value::as_array),
-            Some(&vec![
-                Value::String("a".to_owned()),
-                Value::String("b".to_owned())
-            ])
-        );
-        assert_eq!(
-            envelope.salvage_notes.len(),
-            5,
-            "{:?}",
-            envelope.salvage_notes
-        );
-        assert!(
-            envelope
-                .salvage_notes
-                .iter()
-                .all(|note| note.starts_with("dropped ") && !note.contains("robot"))
-        );
-        let error =
-            compose_memory_envelope_in(&input, &context(), ComposeOptions::default(), &FIXTURE)
-                .err()
-                .unwrap_or_else(|| panic!("refused"));
-        assert_eq!(
-            error.message,
-            "observedAt is invalid: not a parseable timestamp"
-        );
+        assert!(compose_memory_envelope_in(&bad_span, &context(), &FIXTURE).is_err());
     }
 
     #[test]
@@ -690,13 +585,8 @@ mod tests {
             char_end: None,
             origin: crate::core::types::SourceOrigin::default(),
         }]);
-        let envelope = compose_memory_envelope_in(
-            &input,
-            &context(),
-            ComposeOptions { salvage: true },
-            &FIXTURE,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+        let envelope = compose_memory_envelope_in(&input, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             envelope.frontmatter.get("valid_at").and_then(Value::as_str),
             Some("2026-01-01T00:00:00.000Z")
@@ -724,14 +614,9 @@ mod tests {
         let mut inverted = input;
         inverted.valid_at = Some("2026-02-01T00:00:00.000Z".to_owned());
         inverted.invalid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
-        let error = compose_memory_envelope_in(
-            &inverted,
-            &context(),
-            ComposeOptions { salvage: true },
-            &FIXTURE,
-        )
-        .err()
-        .unwrap_or_else(|| panic!("refused"));
+        let error = compose_memory_envelope_in(&inverted, &context(), &FIXTURE)
+            .err()
+            .unwrap_or_else(|| panic!("refused"));
         assert_eq!(error.message, "invalidAt must be strictly after validAt");
     }
 }

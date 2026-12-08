@@ -2,17 +2,11 @@
 
 Clients for the Superaligned HTTP API. Each one is an independent project with its own toolchain, lockfile, checks and version.
 
-| SDK        | Directory         | Package            | Checks                                |
-| ---------- | ----------------- | ------------------ | ------------------------------------- |
-| TypeScript | `sdks/typescript` | `@superaligned/sdk` | `pnpm run check`                      |
-| Rust       | `sdks/rust`       | crate `superaligned` | `scripts/check`                      |
-| Python     | `sdks/python`     | `superaligned`     | `scripts/check` (`--live` for live)   |
-
-Registry availability (verified read-only; no `END-3871` registry publishing performed):
-
-- **crates.io**: `superaligned` and `superaligned-sdk` are available (`404`); `bfm@0.2.0` remains published as the legacy crate.
-- **npm**: `@superaligned/sdk` is available (`404`) under the `@superaligned` organization (alongside `@superaligned/baton` and `@superaligned/aclp`).
-- **PyPI**: `superaligned` and `superaligned-sdk` are available (`404`).
+| SDK        | Directory         | Package              | Checks                              |
+| ---------- | ----------------- | -------------------- | ----------------------------------- |
+| TypeScript | `sdks/typescript` | `@superaligned/sdk`  | `pnpm run check`                    |
+| Rust       | `sdks/rust`       | crate `superaligned` | `scripts/check`                     |
+| Python     | `sdks/python`     | `superaligned`       | `scripts/check` (`--live` for live) |
 
 Run the checks from the SDK's own directory. Side-by-side examples are in [docs/sdks.md](../docs/sdks.md); each SDK's README has the full guide.
 
@@ -29,10 +23,10 @@ Each SDK has a path-filtered workflow (`sdk-typescript.yml`, `sdk-rust.yml`, `sd
 
 ## Releases
 
-The release workflows (`sdk-release-*.yml`) run on a tag, check that the tag matches the version, run the checks, build the package and upload it as a workflow artifact. They publish nothing. Publishing to npm, crates.io or PyPI is a separate step that needs an explicit approval, name validation and trusted publishing configured for the registry. Do not add a publish token to the repository.
+The release workflows (`sdk-release-*.yml`) run on a tag, verify the tag matches the manifest version, run the checks, and build the package. `sdk-release-rust.yml` publishes `superaligned` to crates.io, `sdk-release-typescript.yml` publishes `@superaligned/sdk` to npm, and `sdk-release-python.yml` uploads the wheel and sdist as a workflow artifact.
 
 ## Compatibility
 
 | SDK release | Server     |
 | ----------- | ---------- |
-| 0.1.x       | 0.1 and up |
+| 0.2.x       | 0.2 and up |

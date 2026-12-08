@@ -123,7 +123,7 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
     found = {"health"}
     for group in ("recalls", "graphs"):
         for name in dir(getattr(client, group)):
-            if not name.startswith("_") and name != "iter":
+            if not name.startswith("_"):
                 found.add(f"{group}.{name}")
     client.close()
     assert found == set(OPERATIONS)

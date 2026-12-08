@@ -131,11 +131,6 @@ def _json_adapter() -> TypeAdapter[JsonValue]:
     return TypeAdapter(JsonValue)
 
 
-@cache
-def adapter_of(model: type[T]) -> TypeAdapter[T]:
-    return TypeAdapter(model)
-
-
 def query_of(**params: QueryValue) -> tuple[tuple[str, str], ...]:
     out: list[tuple[str, str]] = []
     for key, value in params.items():

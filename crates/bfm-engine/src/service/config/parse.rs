@@ -398,11 +398,6 @@ impl Config {
         }
         Value::Object(object.into_iter().collect())
     }
-
-    #[must_use]
-    pub fn get(&self, key: &str) -> Option<Value> {
-        self.to_json_value().get(key).cloned()
-    }
 }
 
 fn put_optional(put: &mut impl FnMut(&str, Value), key: &str, value: Option<&str>) {

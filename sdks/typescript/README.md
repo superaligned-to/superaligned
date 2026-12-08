@@ -2,7 +2,7 @@
 
 TypeScript client for the Superaligned HTTP API, built on [Effect](https://effect.website). Apply graphs and recall with a prompt.
 
-The package is not on npm yet. It needs Node 24 or newer and one runtime dependency, `effect`.
+Install with `pnpm add @superaligned/sdk`. It needs Node 24 or newer and one runtime dependency, `effect`.
 
 ## Recall
 

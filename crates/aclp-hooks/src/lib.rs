@@ -22,14 +22,11 @@ pub use credentials::{
 };
 pub use edits::{Change, ChangeAction, MANAGED, has_legacy_command, owns_command};
 pub use error::HookError;
-pub use health::{HealthEntry, load_health, record_health, record_server_health};
+pub use health::{HealthEntry, load_health, record_health};
 pub use hook_binary::{ensure_hook_binary, install_hook_binary, sibling_hook_binary};
 pub use hook_log::{HookLogEntry, HookRunOutcome, MAX_LOG_BYTES, log_hook};
 pub use install::{InstallStatus, describe, install, status, uninstall};
-pub use paths::{
-    HookEnv, Platform, appdata_dir, config_dir, credentials_path, health_path, hook_log_path,
-    registry_path, xdg_config_dir,
-};
+pub use paths::{HookEnv, Platform};
 pub use registry::{
     HarnessScope, OnError, REGISTRY_VERSION, Registry, ServerAuth, ServerEntry, add_server,
     find_server, list_servers, load_registry, remove_server, save_registry, servers_for,

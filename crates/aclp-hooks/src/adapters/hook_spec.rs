@@ -5,19 +5,13 @@ use serde_json::{Map, Value};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_workspace_structured,
-    flat, grouped, merge_structured_content, spec_timeout_ms, to_messages,
+    grouped, merge_structured_content, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::transcript::UsageRecord;
 use crate::types::{
     Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions, Support,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HookLayout {
-    Grouped,
-    Flat,
-}
 
 pub struct HookAdapter {
     pub id: HarnessId,
@@ -27,7 +21,6 @@ pub struct HookAdapter {
     pub home: fn(&HookEnv) -> PathBuf,
     pub path: fn(&HookEnv, &PlanOptions) -> PathBuf,
     pub root: fn(&HookEnv, &Path) -> Option<String>,
-    pub layout: HookLayout,
     pub hooks: &'static [HookSpec],
     pub alias: fn(&str) -> Option<Canonical>,
     pub handler: Option<fn(&str, u64) -> Value>,
@@ -71,12 +64,7 @@ impl Adapter for HookAdapter {
         let path = (self.path)(env, opts);
         let root = (self.root)(env, &path);
         let handler = self.handler.unwrap_or(command_handler);
-        let entries = match self.layout {
-            HookLayout::Grouped => {
-                grouped(&opts.runtime, self.id, self.hooks, env.platform, handler)
-            }
-            HookLayout::Flat => flat(&opts.runtime, self.id, self.hooks, env.platform, handler),
-        };
+        let entries = grouped(&opts.runtime, self.id, self.hooks, env.platform, handler);
         Plan {
             harness: self.id,
             scope: opts.scope,

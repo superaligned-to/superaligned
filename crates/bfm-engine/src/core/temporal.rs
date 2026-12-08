@@ -139,12 +139,7 @@ pub struct LifecycleEvent {
     pub successor_id: Option<String>,
 }
 
-pub fn parse_as_of_timestamp(raw: Option<&str>) -> Result<f64, AsOfError> {
-    let Some(raw) = raw else {
-        return Err(AsOfError::NotTimestamp {
-            got: "undefined".to_owned(),
-        });
-    };
+pub fn parse_as_of_timestamp(raw: &str) -> Result<f64, AsOfError> {
     if raw.trim().is_empty() {
         return Err(AsOfError::NotTimestamp {
             got: format!("\"{raw}\""),
@@ -394,42 +389,32 @@ mod tests {
     }
 
     #[test]
-    fn parse_as_of_timestamp_rejects_missing_blanks_and_unparsable_values() {
+    fn parse_as_of_timestamp_rejects_blanks_and_unparsable_values() {
         assert_eq!(
-            parse_as_of_timestamp(None),
-            Err(AsOfError::NotTimestamp {
-                got: "undefined".to_owned()
-            })
-        );
-        assert_eq!(
-            parse_as_of_timestamp(Some("")),
+            parse_as_of_timestamp(""),
             Err(AsOfError::NotTimestamp {
                 got: "\"\"".to_owned()
             })
         );
         assert_eq!(
-            parse_as_of_timestamp(Some("   ")),
+            parse_as_of_timestamp("   "),
             Err(AsOfError::NotTimestamp {
                 got: "\"   \"".to_owned()
             })
         );
         assert_eq!(
-            parse_as_of_timestamp(Some("yesterday")),
+            parse_as_of_timestamp("yesterday"),
             Err(AsOfError::Unparsable {
                 got: "yesterday".to_owned()
             })
         );
         assert_eq!(
-            parse_as_of_timestamp(Some("yesterday")).map_err(|error| error.to_string()),
+            parse_as_of_timestamp("yesterday").map_err(|error| error.to_string()),
             Err("as_of must be a parseable ISO 8601 timestamp (got: \"yesterday\")".to_owned())
         );
+        assert_eq!(parse_as_of_timestamp(MAR), Ok(ms(MAR)));
         assert_eq!(
-            parse_as_of_timestamp(None).map_err(|error| error.to_string()),
-            Err("as_of must be a non-empty ISO 8601 timestamp string (got: undefined)".to_owned())
-        );
-        assert_eq!(parse_as_of_timestamp(Some(MAR)), Ok(ms(MAR)));
-        assert_eq!(
-            parse_as_of_timestamp(Some("2026-03-01")),
+            parse_as_of_timestamp("2026-03-01"),
             Ok(ms("2026-03-01T00:00:00.000Z")),
             "a date-only value is UTC midnight, as JS reads it"
         );

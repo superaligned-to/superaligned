@@ -7,9 +7,7 @@ body:
     attributes:
       value: |
         Read [CONTRIBUTING.md](https://github.com/superaligned-to/superaligned/blob/main/CONTRIBUTING.md)
-        first. The counts for storage drivers, config keys, MCP tools and GitHub
-        workflows are fixed; a proposal that adds one has to name the one it
-        replaces.
+        first.
   - type: textarea
     id: problem
     attributes:
@@ -40,15 +38,6 @@ body:
         - Harness or MCP surface
         - Auth or self-hosting
         - Documentation or tooling
-    validations:
-      required: true
-  - type: textarea
-    id: budget
-    attributes:
-      label: Budget impact
-      description: |
-        Does this add a storage driver, config key, MCP tool or GitHub workflow? If so,
-        which one does it replace? Write "none" when it adds none of them.
     validations:
       required: true
   - type: textarea

@@ -37,7 +37,7 @@ For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` 
 
 ## Streamable HTTP MCP Configuration
 
-Superaligned exposes all 18 graph and recall tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
+Superaligned exposes all 19 graph and recall tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
 
 Generic JSON MCP client configuration:
 

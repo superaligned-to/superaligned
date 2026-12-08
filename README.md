@@ -99,29 +99,29 @@ superaligned import openclaw
 
 ### CLI Commands
 
-| Command                                                               | Description                                                                  |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `superaligned init`                                                   | Set up local PostgreSQL storage, `bfm.toml`, and `worker.toml`               |
-| `superaligned serve`                                                  | Run the local HTTP and MCP memory server in the foreground                   |
-| `superaligned service <install\|uninstall\|restart\|status>`          | Manage background server and worker services (launchd / systemd)             |
-| `superaligned connect <harness\|--all\|--list>`                       | Connect one or all detected agent harnesses (MCP and ACLP hooks)             |
-| `superaligned disconnect <harness\|--all>`                            | Remove MCP entries and ACLP hooks from one or all agent harnesses            |
-| `superaligned worker <status\|setup\|check\|logs\|retry>`             | Configure, inspect, check, and retry the background extraction worker        |
-| `superaligned import <openclaw\|file...>`                             | Backfill OpenClaw memory/sessions or ingest local markdown/text files        |
-| `superaligned recall <prompt>`                                        | Recall token-budgeted ontology-aware memories for a prompt                   |
-| `superaligned graph <list\|create\|get\|delete\|stats\|use\|current>` | Manage named graphs, stats, and the active CLI graph                         |
-| `superaligned graph ontology <list\|create\|get\|import\|bind>`       | Manage and bind YAML/JSON ontology profiles                                  |
-| `superaligned graph apply <operations>`                               | Apply an atomic batch of graph and memory mutations                          |
-| `superaligned graph <nodes list\|node get\|node erase>`               | List, inspect, or permanently erase graph nodes                              |
-| `superaligned graph <edges list\|edge get>`                           | List or inspect directed graph edges                                         |
-| `superaligned graph search lexical <text>`                            | Run BM25 lexical search over nodes                                           |
-| `superaligned graph query`                                            | Run a structured property query over nodes                                   |
-| `superaligned graph traverse <seeds>`                                 | Traverse a bounded k-hop neighborhood from seed nodes                        |
-| `superaligned mcp [harness]`                                          | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server               |
-| `superaligned hook <harness> <event>`                                 | Execute an ACLP lifecycle hook for an agent harness                          |
-| `superaligned doctor`                                                 | Check PostgreSQL storage, server, background services, worker, and harnesses |
-| `superaligned update`                                                 | Download and atomically install the latest release binaries                  |
-| `superaligned help [command...]`                                      | Show grouped command help or version                                         |
+| Command                                                                   | Description                                                                  |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `superaligned init`                                                       | Set up local PostgreSQL storage, `bfm.toml`, and `worker.toml`               |
+| `superaligned serve`                                                      | Run the local HTTP and MCP memory server in the foreground                   |
+| `superaligned service <install\|uninstall\|restart\|status>`              | Manage background server and worker services (launchd / systemd)             |
+| `superaligned connect <harness\|--all\|--list>`                           | Connect one or all detected agent harnesses (MCP and ACLP hooks)             |
+| `superaligned disconnect <harness\|--all>`                                | Remove MCP entries and ACLP hooks from one or all agent harnesses            |
+| `superaligned worker <status\|setup\|check\|logs\|retry>`                 | Configure, inspect, check, and retry the background extraction worker        |
+| `superaligned import <openclaw\|file...>`                                 | Backfill OpenClaw memory/sessions or ingest local markdown/text files        |
+| `superaligned recall <prompt>`                                            | Recall token-budgeted ontology-aware memories for a prompt                   |
+| `superaligned graph <list\|create\|get\|delete\|stats\|gc\|use\|current>` | Manage named graphs, stats, GC, and the active CLI graph                     |
+| `superaligned graph ontology <list\|create\|get\|import\|bind>`           | Manage and bind YAML/JSON ontology profiles                                  |
+| `superaligned graph apply <operations>`                                   | Apply an atomic batch of graph and memory mutations                          |
+| `superaligned graph <nodes list\|node get\|node erase>`                   | List, inspect, or permanently erase graph nodes                              |
+| `superaligned graph <edges list\|edge get>`                               | List or inspect directed graph edges                                         |
+| `superaligned graph search lexical <text>`                                | Run BM25 lexical search over nodes                                           |
+| `superaligned graph query`                                                | Run a structured property query over nodes                                   |
+| `superaligned graph traverse <seeds>`                                     | Traverse a bounded k-hop neighborhood from seed nodes                        |
+| `superaligned mcp [harness]`                                              | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server               |
+| `superaligned hook <harness> <event>`                                     | Execute an ACLP lifecycle hook for an agent harness                          |
+| `superaligned doctor`                                                     | Check PostgreSQL storage, server, background services, worker, and harnesses |
+| `superaligned update`                                                     | Download and atomically install the latest release binaries                  |
+| `superaligned help [command...]`                                          | Show grouped command help or version                                         |
 
 ### MCP Tools
 
@@ -133,6 +133,7 @@ superaligned import openclaw
 | `graph_get`             | Read metadata, ontology binding, and current revision of one graph.                                                                                            |
 | `graph_delete`          | Delete a named graph and all of its stored schema state.                                                                                                       |
 | `graph_stats`           | Read exact live node and edge counts grouped by type for one graph.                                                                                            |
+| `graph_gc`              | Deterministically clean up orphan turns, synthetic `co_occurs` edges, and duplicate type-prefixed entity nodes.                                                |
 | `graph_ontology_get`    | Inspect the effective node and edge type definitions of a graph's ontology.                                                                                    |
 | `graph_ontology_bind`   | Bind a graph to an ontology profile or schemaless mode.                                                                                                        |
 | `graph_ontology_import` | Import node and edge type definitions into an ontology graph.                                                                                                  |

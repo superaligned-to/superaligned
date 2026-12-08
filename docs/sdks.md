@@ -3,16 +3,16 @@
 | Language   | Package             | Install                      | Guide                                           |
 | ---------- | ------------------- | ---------------------------- | ----------------------------------------------- |
 | Rust       | `superaligned`      | `cargo add superaligned`     | [sdks/rust](../sdks/rust/README.md)             |
-| TypeScript | `@superaligned/sdk` | `pnpm add ./sdks/typescript` | [sdks/typescript](../sdks/typescript/README.md) |
+| TypeScript | `@superaligned/sdk` | `pnpm add @superaligned/sdk` | [sdks/typescript](../sdks/typescript/README.md) |
 | Python     | `superaligned`      | `pip install ./sdks/python`  | [sdks/python](../sdks/python/README.md)         |
 
-The `superaligned` and `@superaligned/sdk` packages are not published yet (`bfm@0.2.0` remains on crates.io as the legacy Rust crate). All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health` and `recalls`. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
+The Rust (`superaligned`) and TypeScript (`@superaligned/sdk`) SDKs are published on crates.io and npm; the Python package is installed from a repository checkout until PyPI publishing is enabled. All three SDKs talk to the versioned graph HTTP API (`/v1/graphs/...`), plus `health` and `recalls`. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
 For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `bfm-engine` directly.
 
 ## What the graph SDKs cover
 
-- **Graph catalog**: `list`, `create` (with ontology binding), `get`, `delete`.
+- **Graph catalog**: `list`, `create` (with ontology binding), `get`, `delete`, `stats`, `gc`.
 - **Nodes and edges**: `list_nodes` / `nodes.list`, `get_node` / `nodes.get`, `erase_node` / `nodes.erase` (`DELETE /v1/graphs/{graph}/nodes/{id}`), `list_edges` / `edges.list`, `get_edge` / `edges.get`.
 - **Atomic apply batches**: `apply` (`POST /v1/graphs/{graph}/apply`) with `write`, `add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `retract`, `add_links`, and `update_attributes`.
 - **Search & queries**: `search_lexical` / `search.lexical` and structured `query`.

@@ -66,7 +66,6 @@ fn recall_refuses_harness_vocabulary() {
             cfg,
             BootOpts {
                 port: Some(0),
-                env: Some(Env::new()),
                 ..BootOpts::default()
             },
         )
@@ -114,7 +113,6 @@ fn local_capture_and_memory_share_one_pool_without_login() {
             cfg,
             BootOpts {
                 port: Some(0),
-                env: Some(Env::new()),
                 ..BootOpts::default()
             },
         )
