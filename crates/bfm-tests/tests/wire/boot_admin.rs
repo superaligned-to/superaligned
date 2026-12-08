@@ -49,10 +49,10 @@ fn text_of(b: &Value) -> Value {
 }
 
 #[test]
-fn recall_takes_abstain_and_refuses_harness_vocabulary() {
+fn recall_refuses_harness_vocabulary() {
     let rt = runtime().unwrap_or_else(|error| panic!("{error}"));
     rt.block_on(async {
-        let dir = temp_dir("memory-boot-abstain-");
+        let dir = temp_dir("memory-boot-recall-");
         let raw = serde_json::from_str::<Value>(
             &json!({
                 "database_url": dir.database_url(),
@@ -73,7 +73,7 @@ fn recall_takes_abstain_and_refuses_harness_vocabulary() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
-        let ok = text_of(&tool(port, "recall_run", json!({"prompt": "x", "abstain": true})).await);
+        let ok = text_of(&tool(port, "recall_run", json!({"prompt": "x"})).await);
         assert!(ok["context"].is_string(), "{ok}");
         let bad = tool(
             port,

@@ -85,7 +85,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
 }
 
 #[tokio::test]
-async fn abstain_and_workspace_reach_the_wire_and_abstain_is_omitted_when_off() {
+async fn workspace_reaches_the_wire_and_is_omitted_when_unset() {
     let mock = Mock::start(vec![
         Reply::json(200, &result_body()),
         Reply::json(200, &result_body()),
@@ -93,18 +93,12 @@ async fn abstain_and_workspace_reach_the_wire_and_abstain_is_omitted_when_off() 
     .await;
     let c = client(&mock);
     c.recalls()
-        .run(&Recall::new("p").workspace("atlas").abstain(true))
+        .run(&Recall::new("p").workspace("atlas"))
         .await
         .unwrap();
-    c.recalls()
-        .run(&Recall::new("p").abstain(false))
-        .await
-        .unwrap();
+    c.recalls().run(&Recall::new("p")).await.unwrap();
     let seen = mock.seen();
-    assert_eq!(
-        seen[0].json(),
-        json!({"prompt": "p", "workspace": "atlas", "abstain": true})
-    );
+    assert_eq!(seen[0].json(), json!({"prompt": "p", "workspace": "atlas"}));
     assert_eq!(seen[1].json(), json!({"prompt": "p"}));
 }
 

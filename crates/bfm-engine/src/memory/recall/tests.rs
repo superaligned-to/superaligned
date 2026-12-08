@@ -11,39 +11,6 @@ fn empty_prompts_and_task_notifications_are_skipped() {
     assert!(!skipped("deploy staging"));
 }
 
-fn trace_of(lexical: &[f64]) -> RecallTrace {
-    RecallTrace {
-        lexical: lexical
-            .iter()
-            .enumerate()
-            .map(|(i, score)| SearchHit {
-                id: format!("m{i}"),
-                score: *score,
-            })
-            .collect(),
-        merged: Vec::new(),
-        walk: Vec::new(),
-        dropped: Vec::new(),
-        ranked: Vec::new(),
-        selected: Vec::new(),
-    }
-}
-
-#[test]
-fn a_prompt_whose_closest_memory_is_under_the_floor_abstains() {
-    assert_eq!(
-        abstain_below(&trace_of(&[14.2, 11.0, 5.1]), 17.0),
-        Some(Some(14.2))
-    );
-    assert_eq!(abstain_below(&trace_of(&[8.5, 22.4]), 17.0), None);
-    assert_eq!(abstain_below(&trace_of(&[17.0]), 17.0), None);
-}
-
-#[test]
-fn no_lexical_evidence_abstains_without_a_score() {
-    assert_eq!(abstain_below(&trace_of(&[]), 17.0), Some(None));
-}
-
 #[test]
 fn a_superseded_memory_is_hidden_now_and_visible_as_of_its_own_window() {
     let source = source_of(&[

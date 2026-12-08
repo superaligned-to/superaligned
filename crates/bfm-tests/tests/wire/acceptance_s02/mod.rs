@@ -258,21 +258,18 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
         "limit=2 must cap includedMemories: {rec_lim}"
     );
 
-    let (st, rec_abstain) = req(
+    let (st, rec_empty) = req(
         port1,
         "POST",
         "/v1/graphs/alpha/recalls",
-        Some(&json!({"prompt": "unrelated acknowledgement okay thanks", "abstain": true, "withMemories": true})),
+        Some(&json!({"prompt": "unrelated acknowledgement okay thanks", "withMemories": true})),
         Some(ALPHA_TOK),
     )
     .await;
-    assert_eq!(st, 200, "{rec_abstain}");
-    assert!(
-        rec_abstain["abstained"].is_object(),
-        "noise prompt must abstain when abstain=true: {rec_abstain}"
-    );
-    assert_eq!(rec_abstain["context"], "");
-    assert!(included_ids(&rec_abstain).is_empty(), "{rec_abstain}");
+    assert_eq!(st, 200, "{rec_empty}");
+    assert!(rec_empty.get("abstained").is_none(), "{rec_empty}");
+    assert_eq!(rec_empty["context"], "");
+    assert!(included_ids(&rec_empty).is_empty(), "{rec_empty}");
 
     let (st, rec_hit) = req(
         port1,
@@ -280,17 +277,13 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
         "/v1/graphs/alpha/recalls",
         Some(&json!({
             "prompt": "quartz falcon zephyr cobalt nebula prism velvet mango obsidian",
-            "abstain": true,
             "withMemories": true
         })),
         Some(ALPHA_TOK),
     )
     .await;
     assert_eq!(st, 200, "{rec_hit}");
-    assert!(
-        rec_hit.get("abstained").is_none() || rec_hit["abstained"].is_null(),
-        "relevant multi-term prompt must not abstain: {rec_hit}"
-    );
+    assert!(rec_hit.get("abstained").is_none(), "{rec_hit}");
     assert!(
         !rec_hit["context"].as_str().unwrap_or_default().is_empty(),
         "{rec_hit}"

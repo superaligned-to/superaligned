@@ -43,15 +43,6 @@
         "trace": {
           "type": "boolean",
           "description": "also return how the recall moved through the graph: lexical seeds, the walk (each node with its score, hops, and the node and edge kind it was reached from), what was dropped and why, the ranking, the selection, and stage timings"
-        },
-        "abstain": {
-          "type": "boolean",
-          "description": "return no context when nothing in the graph is close enough to the prompt, instead of the best weak matches"
-        },
-        "abstainFloor": {
-          "type": "number",
-          "minimum": 0,
-          "description": "the lexical score the best match must reach for abstain to return context (defaults to 17); lower it to answer from weaker matches"
         }
       }
     }

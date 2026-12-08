@@ -125,10 +125,6 @@ def _optional_int(value: object) -> int | None:
     return value
 
 
-def _optional_bool(value: object) -> bool | None:
-    return value if isinstance(value, bool) else None
-
-
 def _basename(path_value: str | None) -> str | None:
     if path_value is None:
         return None
@@ -388,7 +384,6 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                 limit=self._config.recall_limit,
                 with_memories=True,
                 include_source=False,
-                abstain=True,
                 workspace=self._workspace,
             )
             raw_items: list[dict[str, str]] = []
@@ -550,7 +545,6 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                         "graph": {"type": "string", "minLength": 1},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 50},
                         "workspace": {"type": "string"},
-                        "abstain": {"type": "boolean"},
                     },
                 },
             },
@@ -640,7 +634,6 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                     limit=_optional_int(arguments.get("limit")) or self._config.recall_limit,
                     with_memories=True,
                     workspace=_non_empty(arguments.get("workspace")) or self._workspace,
-                    abstain=_optional_bool(arguments.get("abstain")),
                 )
                 return result.model_dump_json(by_alias=True, exclude_none=True)
 

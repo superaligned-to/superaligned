@@ -573,8 +573,8 @@ async fn with_memories_populates_metadata_workspace_and_relations() {
 }
 
 #[tokio::test]
-async fn abstain_uses_the_bm25_floor_and_limit_caps_packed_memories() {
-    let dir = temp_dir("memory-abstain-and-limit-");
+async fn unmatched_prompt_returns_empty_and_limit_caps_packed_memories() {
+    let dir = temp_dir("memory-empty-and-limit-");
     let bench = open(dir.path()).await;
     seed(&bench).await;
     bench
@@ -589,8 +589,7 @@ async fn abstain_uses_the_bm25_floor_and_limit_caps_packed_memories() {
     let access = bench.access();
     let graph = bench.graph();
 
-    let mut miss = RecallIn::new("unrelated acknowledgement okay thanks");
-    miss.abstain = true;
+    let miss = RecallIn::new("unrelated acknowledgement okay thanks");
     let out = recall(
         &bench.svc,
         access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
@@ -598,13 +597,11 @@ async fn abstain_uses_the_bm25_floor_and_limit_caps_packed_memories() {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.abstained.is_some());
     assert!(out.result.context.is_empty());
     assert!(out.result.included_memories.is_empty());
-    assert_eq!(out.to_json()["abstained"]["floor"], 17);
+    assert!(out.to_json().get("abstained").is_none());
 
-    let mut hit = RecallIn::new("quartz falcon zephyr cobalt nebula prism velvet mango obsidian");
-    hit.abstain = true;
+    let hit = RecallIn::new("quartz falcon zephyr cobalt nebula prism velvet mango obsidian");
     let out = recall(
         &bench.svc,
         access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
@@ -612,7 +609,7 @@ async fn abstain_uses_the_bm25_floor_and_limit_caps_packed_memories() {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.abstained.is_none());
+    assert!(out.to_json().get("abstained").is_none());
     assert!(
         out.result
             .included_memories

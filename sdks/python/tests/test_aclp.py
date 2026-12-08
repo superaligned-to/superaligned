@@ -144,7 +144,6 @@ def test_recall_for_input_sync_default_graph_and_named_graph():
             "limit": 8,
             "withMemories": True,
             "workspace": "atlas",
-            "abstain": True,
         }
 
         skipped = recall_for_input(
@@ -157,7 +156,7 @@ def test_recall_for_input_sync_default_graph_and_named_graph():
         graph_reply = recall_for_input(
             c,
             {"sessionId": "s1", "content": [{"type": "text", "text": "ok"}]},
-            AclpMemoryConfig(graph="ops", limit=3, abstain=False, skip_filler=False),
+            AclpMemoryConfig(graph="ops", limit=3, skip_filler=False),
         )
         assert graph_reply == {"context": [{"id": "mem-1", "content": "Use PostgreSQL."}]}
         assert seen[1].url.path == "/v1/graphs/ops/recalls"
@@ -166,7 +165,6 @@ def test_recall_for_input_sync_default_graph_and_named_graph():
             "sessionKey": "s1",
             "limit": 3,
             "withMemories": True,
-            "abstain": False,
         }
 
 

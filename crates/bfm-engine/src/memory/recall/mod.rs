@@ -30,14 +30,6 @@ pub fn skipped(prompt: &str) -> bool {
 }
 
 #[must_use]
-pub fn abstain_below(trace: &RecallTrace, floor: f64) -> Option<Option<f64>> {
-    match trace.lexical.iter().map(|hit| hit.score).reduce(f64::max) {
-        None => Some(None),
-        Some(best) => (best < floor).then_some(Some(best)),
-    }
-}
-
-#[must_use]
 pub fn budget_width(budget_tokens: i64) -> i64 {
     (budget_tokens / 16).clamp(30, 300)
 }

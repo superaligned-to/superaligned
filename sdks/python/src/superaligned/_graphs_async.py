@@ -479,7 +479,6 @@ class AsyncGraphs:
         include_source: bool | None = None,
         with_memories: bool | None = None,
         workspace: str | None = None,
-        abstain: bool | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
@@ -501,7 +500,6 @@ class AsyncGraphs:
             include_source=include_source,
             with_memories=with_memories,
             workspace=workspace,
-            abstain=abstain,
         )
         call = build_call(
             "POST",

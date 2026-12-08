@@ -12,8 +12,6 @@ export interface SuperalignedPluginConfig {
   readonly mode?: OpenClawMemoryMode;
   readonly flush?: OpenClawFlushMode;
   readonly recallLimit?: number;
-  readonly recallAbstain?: boolean;
-  readonly recallAbstainFloor?: number;
   readonly timeoutMs?: number;
 }
 
@@ -27,8 +25,6 @@ export interface ResolvedSuperalignedConfig {
   readonly mode: OpenClawMemoryMode;
   readonly flush: OpenClawFlushMode;
   readonly recallLimit: number;
-  readonly recallAbstain: boolean;
-  readonly recallAbstainFloor?: number;
   readonly timeoutMs: number;
 }
 

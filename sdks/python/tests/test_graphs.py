@@ -349,7 +349,6 @@ def test_graphs_recall(kind):
             "Which datastore?",
             with_memories=True,
             limit=5,
-            abstain=True,
         ),
     )
     assert seen.last.method == "POST"
@@ -358,7 +357,6 @@ def test_graphs_recall(kind):
         "prompt": "Which datastore?",
         "withMemories": True,
         "limit": 5,
-        "abstain": True,
     }
     assert out.included_memories[0].id == "mem-1"
     assert out.memories is not None

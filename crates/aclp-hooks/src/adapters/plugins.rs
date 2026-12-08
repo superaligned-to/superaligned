@@ -274,7 +274,6 @@ export default {
             limit: { type: "integer", minimum: 1, maximum: 50 },
             workspace: { type: "string" },
             sessionKey: { type: "string" },
-            abstain: { type: "boolean" },
           },
         },
         execute: async (args, ctx) => {
@@ -293,7 +292,6 @@ export default {
             withMemories: true,
             ...(sessionKey === undefined ? {} : { sessionKey }),
             ...(workspace === undefined ? {} : { workspace }),
-            ...(typeof args?.abstain === "boolean" ? { abstain: args.abstain } : {}),
           });
         },
       },

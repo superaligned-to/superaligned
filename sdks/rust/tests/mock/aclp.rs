@@ -63,11 +63,7 @@ async fn recall_for_input_calls_default_and_named_graph_endpoints() {
     let graph_reply = recall_for_input(
         &c,
         &input_event("ok", None),
-        &RecallConfig::new()
-            .graph("ops")
-            .limit(3)
-            .abstain(false)
-            .skip_filler(false),
+        &RecallConfig::new().graph("ops").limit(3).skip_filler(false),
     )
     .await
     .expect("graph recall succeeds");
@@ -83,8 +79,7 @@ async fn recall_for_input_calls_default_and_named_graph_endpoints() {
             "sessionKey": "s-aclp",
             "limit": 8,
             "withMemories": true,
-            "workspace": "atlas",
-            "abstain": true
+            "workspace": "atlas"
         })
     );
     assert_eq!(seen[1].path, "/v1/graphs/ops/recalls");

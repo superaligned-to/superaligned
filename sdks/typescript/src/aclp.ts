@@ -243,8 +243,6 @@ export interface RecallContextOptions {
   readonly limit?: number
   readonly maxItems?: number
   readonly maxBytes?: number
-  readonly abstain?: boolean
-  readonly abstainFloor?: number
   readonly skipFiller?: boolean
   readonly workspace?: string
   readonly requestOptions?: RequestOptions
@@ -499,8 +497,6 @@ export const recallContextEffect = (
     sessionKey: params.sessionId,
     limit,
     withMemories: true,
-    abstain: opts?.abstain ?? true,
-    ...(opts?.abstainFloor === undefined ? {} : { abstainFloor: opts.abstainFloor }),
     ...(workspace === undefined ? {} : { workspace }),
   }
   const call =

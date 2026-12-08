@@ -9,14 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::memory::recall::{
-    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, abstain_below, cap_of,
-    mmr_depth, pack, seed_width, weights,
+    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of, mmr_depth,
+    pack, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
 use super::settings::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
-
-const PROMPT_MIN_BM25: f64 = 17.0;
 
 #[derive(Clone, Debug)]
 pub struct RecallIn {
@@ -25,8 +23,6 @@ pub struct RecallIn {
 
     pub overrides: RecallOverrides,
     pub as_of: Option<String>,
-    pub abstain: bool,
-    pub abstain_floor: Option<f64>,
     pub with_memories: bool,
     pub workspace: Option<String>,
 }
@@ -40,8 +36,6 @@ impl RecallIn {
 
             overrides: RecallOverrides::default(),
             as_of: None,
-            abstain: false,
-            abstain_floor: None,
             with_memories: false,
             workspace: None,
         }
@@ -102,7 +96,6 @@ pub struct RecallOut {
     pub trace: bool,
     pub stages: Stages,
     pub memories: Option<Vec<RecalledMemory>>,
-    pub abstained: Option<(Option<f64>, f64)>,
 }
 
 impl RecallOut {
@@ -112,19 +105,6 @@ impl RecallOut {
         if let (Some(list), Value::Object(fields)) = (&self.memories, &mut out) {
             let items = list.iter().map(recalled_memory_json).collect();
             fields.insert("memories".to_owned(), Value::Array(items));
-        }
-        if let (Some((score, floor)), Value::Object(fields)) = (self.abstained, &mut out) {
-            fields.insert(
-                "abstained".to_owned(),
-                Value::Object(
-                    vec![
-                        ("score".to_owned(), score.map_or(Value::Null, num)),
-                        ("floor".to_owned(), num(floor)),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
-            );
         }
         if let (true, Value::Object(fields)) = (self.trace, &mut out) {
             let stages = self
@@ -192,9 +172,6 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
-    let floor = req
-        .abstain
-        .then(|| req.abstain_floor.unwrap_or(PROMPT_MIN_BM25));
     let sources = if req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
             .ranked
@@ -206,7 +183,7 @@ pub async fn recall<S: StorageLike + 'static>(
         None
     };
     laps.lap("sources");
-    let mut result = pack(
+    let result = pack(
         &PackDeps {
             source: &proj.snap,
             graph: Some(proj.graph()),
@@ -220,13 +197,6 @@ pub async fn recall<S: StorageLike + 'static>(
         sources.as_deref(),
     );
     laps.lap("assembly");
-    let abstained = floor.and_then(|f| Some((abstain_below(result.trace.as_ref()?, f)?, f)));
-    if abstained.is_some() {
-        result.context.clear();
-        result.included_memories.clear();
-        result.relations.clear();
-        result.truncated = false;
-    }
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
     svc.record_recall(
         accessed,
@@ -273,6 +243,5 @@ pub async fn recall<S: StorageLike + 'static>(
         trace: req.overrides.trace,
         stages: laps.stages,
         memories,
-        abstained,
     })
 }

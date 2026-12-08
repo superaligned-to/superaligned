@@ -27,7 +27,6 @@ class RecallRequest(WireModel):
     include_source: bool | None = None
     with_memories: bool | None = None
     workspace: str | None = None
-    abstain: bool | None = None
 
 
 def body(model: type[M], **fields: object) -> M:

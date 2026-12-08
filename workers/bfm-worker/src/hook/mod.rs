@@ -982,8 +982,7 @@ impl Hooks {
             .limit(MAX_ITEMS as u32)
             .session_key(session)
             .include_source(false)
-            .with_memories(true)
-            .abstain(true);
+            .with_memories(true);
         let isolated_group_ws = if is_group && !self.meta.allow_dm_in_groups {
             let group_ws =
                 workspace_name.unwrap_or_else(|| format!("openclaw:group:default:{session}"));

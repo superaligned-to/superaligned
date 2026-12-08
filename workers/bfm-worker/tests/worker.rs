@@ -222,7 +222,7 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     assert_eq!(reply.context.len(), 1);
     assert_eq!(reply.context[0].id.as_deref(), Some("mem-default"));
     let recall = &seen(&calls, "/v1/graphs/default/recalls")[0];
-    assert_eq!(recall["abstain"], true);
+    assert!(recall.get("abstain").is_none());
     assert_eq!(recall["sessionKey"], "s1");
     assert_eq!(recall["workspace"], "atlas");
     assert_eq!(recall["includeSource"], false);

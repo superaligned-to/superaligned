@@ -2,7 +2,6 @@ import { Schema } from 'effect'
 
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-const atLeastZero = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const RecallRequest = Schema.Struct({
   prompt: Schema.String,
@@ -21,8 +20,6 @@ export const RecallRequest = Schema.Struct({
   includeSource: Schema.optionalKey(Schema.Boolean),
   withMemories: Schema.optionalKey(Schema.Boolean),
   workspace: Schema.optionalKey(Schema.String),
-  abstain: Schema.optionalKey(Schema.Boolean),
-  abstainFloor: Schema.optionalKey(atLeastZero),
 })
 export type RecallRequest = typeof RecallRequest.Type
 
