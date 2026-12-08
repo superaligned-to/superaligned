@@ -15,6 +15,7 @@ function checkEnvironment(environment, host) {
 
 function checkSteps() {
   return [
+    { name: "comments", command: ["pnpm", "check:comments"] },
     { name: "biome", command: ["pnpm", "check:format"] },
     { name: "rust-format", command: ["cargo", "fmt", "--all", "--check"] },
     {
