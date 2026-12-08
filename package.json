@@ -17,7 +17,7 @@
     "check:all": "node scripts/check-all.mjs",
     "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
     "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
-    "check:comments": "./scripts/check-comments",
+    "check:comments": "ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden",
     "check:guards": "node scripts/sync-sdk-contracts.mjs --check && node scripts/check-access-full.mjs",
     "test:guards": "node --test scripts/*.test.mjs"
   },
