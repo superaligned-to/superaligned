@@ -20,7 +20,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 mod concurrency;
-pub use concurrency::{AdaptiveWindow, effective_concurrency, is_throttle_error};
+pub use concurrency::{effective_concurrency, is_throttle_error};
 
 const MAX_CHUNK_CHARS: usize = 16_000;
 const MAX_OPS_PER_BATCH: usize = 25;

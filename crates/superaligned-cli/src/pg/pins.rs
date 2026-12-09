@@ -22,11 +22,6 @@ impl Pin {
     pub fn file(&self) -> String {
         format!("postgresql-{}-{}.tar.gz", self.version, self.target)
     }
-
-    #[must_use]
-    pub fn major(&self) -> u32 {
-        major_of(self.version).unwrap_or(0)
-    }
 }
 
 #[must_use]
@@ -113,7 +108,6 @@ mod tests {
             p.url(),
             "https://github.com/theseus-rs/postgresql-binaries/releases/download/18.6.1/postgresql-18.6.1-aarch64-apple-darwin.tar.gz"
         );
-        assert_eq!(p.major(), 18);
         let w = pin("x86_64-pc-windows-msvc").unwrap_or_else(|| panic!("no windows pin"));
         assert_eq!(
             w.url(),

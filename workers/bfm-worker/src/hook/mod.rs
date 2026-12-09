@@ -9,9 +9,7 @@ use aclp::events::{
     ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
-use bfm::aclp::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items, context_result_schema, prompt_text,
-};
+use bfm::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
 use bfm::{Client, Recall};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,7 +30,6 @@ use session::{SessionScope, Sessions, Workspace};
 pub use bfm::aclp::{ContextItem, ContextReply};
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
 
-pub const MAX_ITEMS: usize = DEFAULT_MAX_ITEMS;
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
 
 const MUTATING: &[&str] = &[
@@ -2315,8 +2312,9 @@ fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
     found && all_noisy
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn tool_text(params: &ToolFinishedParams) -> Option<String> {
+fn tool_text(params: &ToolFinishedParams) -> Option<String> {
     tool_text_with(params, &[])
 }
 
@@ -2350,19 +2348,6 @@ pub fn reply_text(params: &ModelFinishedParams) -> Option<String> {
     let text = text_of(&out.content);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
-}
-
-#[must_use]
-pub fn build_items(
-    memories: Vec<ContextItem>,
-    max_items: usize,
-    max_bytes: usize,
-) -> Vec<ContextItem> {
-    let filtered = memories
-        .into_iter()
-        .filter(|m| m.id.as_deref().is_some_and(|id| !id.is_empty()))
-        .collect();
-    build_context_items(filtered, max_items, max_bytes)
 }
 
 #[must_use]
@@ -3491,15 +3476,6 @@ mod tests {
             )
             .is_some()
         );
-    }
-
-    #[test]
-    fn items_respect_the_count_and_byte_budgets() {
-        let many: Vec<_> = (0..20).map(|i| item(&format!("m{i}"), "x")).collect();
-        assert_eq!(build_items(many, MAX_ITEMS, MAX_BYTES).len(), MAX_ITEMS);
-        let big = vec![item("a", &"x".repeat(5000)), item("b", &"y".repeat(5000))];
-        assert_eq!(build_items(big, MAX_ITEMS, MAX_BYTES).len(), 1);
-        assert!(build_items(vec![item("", "x")], MAX_ITEMS, MAX_BYTES).is_empty());
     }
 
     #[test]

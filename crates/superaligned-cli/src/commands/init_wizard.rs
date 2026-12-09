@@ -116,7 +116,7 @@ fn validate_non_empty(raw: &str) -> Result<(), String> {
 fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
     let path = platform::cli_search_path(&sys.home, &sys.env);
     let apps = platform::app_dirs(&sys.home);
-    let mut list = status_all(&sys.home, &sys.env, &apps, &path, false);
+    let mut list = status_all(&sys.home, &sys.env, &apps, &path);
     list.sort_by_key(|h| (!h.found, !h.registered));
     list
 }
@@ -590,17 +590,13 @@ mod tests {
                 id: "claude-code",
                 name: "Claude Code",
                 found: true,
-                version: None,
                 registered: false,
-                config_path: "/h/.claude.json".to_owned(),
             },
             HarnessStatus {
                 id: "codex",
                 name: "Codex",
                 found: false,
-                version: None,
                 registered: false,
-                config_path: "/h/.codex/config.toml".to_owned(),
             },
         ]
     }

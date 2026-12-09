@@ -5,6 +5,7 @@ import re
 
 import jsonschema
 import pytest
+from tests.conftest import ROOT
 from tests.harness import json_reply, run
 
 import superaligned
@@ -226,18 +227,39 @@ def test_each_method_sends_what_the_document_describes(openapi, name):
         validator(openapi, schema).validate(json.loads(request.content))
 
 
-@pytest.mark.parametrize("name", sorted(MODELS))
+def operations_with_examples() -> list[str]:
+    doc = json.loads((ROOT / "contracts" / "openapi.json").read_text())
+    ops = operations(doc)
+    selected: list[str] = []
+    for name in sorted(MODELS):
+        _, _, op = ops[OPERATIONS[name]]
+        resp_key = next((k for k in ("202", "201", "200") if k in op["responses"]), "200")
+        has_resp = "example" in op["responses"][resp_key]["content"]["application/json"]
+        has_req = (
+            "requestBody" in op and "example" in op["requestBody"]["content"]["application/json"]
+        )
+        if has_resp or has_req:
+            selected.append(name)
+    assert selected
+    return selected
+
+
+@pytest.mark.parametrize("name", operations_with_examples())
 def test_documented_examples_validate_and_decode(openapi, name):
-    method, _, op = operations(openapi)[OPERATIONS[name]]
+    _, _, op = operations(openapi)[OPERATIONS[name]]
     resp_key = next((k for k in ("202", "201", "200") if k in op["responses"]), "200")
     content = op["responses"][resp_key]["content"]["application/json"]
+    validated = 0
     if "example" in content:
         validator(openapi, content["schema"]).validate(content["example"])
         MODELS[name].model_validate(content["example"])
+        validated += 1
     if "requestBody" in op:
         body = op["requestBody"]["content"]["application/json"]
         if "example" in body:
             validator(openapi, body["schema"]).validate(body["example"])
+            validated += 1
+    assert validated > 0
 
 
 def test_the_error_envelope_codes_are_all_handled(openapi):

@@ -20,13 +20,13 @@ pub mod provenance;
 pub mod semver;
 
 pub use cache::{
-    CACHE_TTL_SECS, PassiveCheck, UpdateCache, cache_is_fresh, finish_passive_check,
-    notice_for_versions, read_cache, should_check_update, start_passive_check, unix_now_secs,
-    update_cache_path, write_cache,
+    CACHE_TTL_SECS, UpdateCache, cache_is_fresh, finish_passive_check, notice_for_versions,
+    read_cache, should_check_update, start_passive_check, unix_now_secs, update_cache_path,
+    write_cache,
 };
 pub use install::{cleanup_stale_backups, swap_binary};
-pub use provenance::{Provenance, ProvenanceInfo, detect_provenance};
-pub use semver::{PreId, SemVer};
+pub use provenance::{Provenance, detect_provenance};
+pub use semver::SemVer;
 
 const RELEASE_REPO_URL: &str = "https://github.com/superaligned-to/superaligned";
 pub(crate) const GITHUB_API_LATEST: &str =

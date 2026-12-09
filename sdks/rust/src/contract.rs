@@ -77,16 +77,6 @@ fn every_route_in_the_contract_is_a_method() {
         local, implemented,
         "the contract and the client disagree: add or remove a method"
     );
-    for op in &listed {
-        if op.path.starts_with("/v1/graphs") {
-            assert!(
-                implemented.contains(op.id.as_str()),
-                "graph route {} ({}) must be implemented",
-                op.id,
-                op.path
-            );
-        }
-    }
 }
 
 fn example(node: &Value, pointer: &str) -> Option<Value> {

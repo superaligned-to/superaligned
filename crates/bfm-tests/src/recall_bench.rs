@@ -42,10 +42,6 @@ pub async fn open_service<S: StorageLike + 'static>(
 ) -> Result<Arc<MemoryService<S>>, String> {
     let cfg = parse_config(&Value::Object(serde_json::Map::new()), &Env::new())
         .map_err(|e| e.to_string())?;
-    storage
-        .ensure_directories()
-        .await
-        .map_err(|e| e.to_string())?;
     let mut deps = ServiceDeps::new(cfg, storage);
     deps.clock = clock;
     let engine = MemoryService::open(deps).map_err(|e| e.to_string())?;

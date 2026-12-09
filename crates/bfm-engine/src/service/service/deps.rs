@@ -165,7 +165,6 @@ mod tests {
     use super::*;
     use crate::core::compat::Env;
     use crate::service::config::parse_config;
-    use crate::store::port::StorageLike;
     use crate::store::testing::temp_dir;
 
     #[tokio::test]
@@ -175,10 +174,6 @@ mod tests {
 
         let dir = temp_dir("memory-wrong-graph-");
         let storage = Arc::new(dir.storage());
-        storage
-            .ensure_directories()
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
         let cfg = parse_config(
             &serde_json::json!({
                 "database_url": dir.database_url(),

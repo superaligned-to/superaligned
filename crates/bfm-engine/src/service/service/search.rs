@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::core::graph::types::Node;
-use crate::core::search::bm25::{Bm25Index, ScoredHit};
+use crate::core::search::bm25::Bm25Index;
 use crate::core::search::nodes::{is_visible, next_visibility_change_ms, text_of};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use crate::core::source::{MapSource, MemorySource};
@@ -212,14 +212,6 @@ pub(super) fn bm25_of(source: &MapSource, ns: &str) -> Bm25Index {
 pub struct ArmedSearch<'a> {
     source: &'a MapSource,
     indexes: BTreeMap<String, Arc<Bm25Index>>,
-    lexical: Option<Lexical>,
-}
-
-struct Lexical {
-    key: String,
-    text: String,
-    limit: i64,
-    hits: Vec<ScoredHit>,
 }
 
 impl<'a> ArmedSearch<'a> {
@@ -228,19 +220,7 @@ impl<'a> ArmedSearch<'a> {
         Self {
             source,
             indexes: BTreeMap::new(),
-            lexical: None,
         }
-    }
-
-    #[must_use]
-    pub fn with_lexical(mut self, key: &str, text: &str, limit: i64, hits: Vec<ScoredHit>) -> Self {
-        self.lexical = Some(Lexical {
-            key: key.to_owned(),
-            text: text.to_owned(),
-            limit,
-            hits,
-        });
-        self
     }
 
     #[must_use]
@@ -286,19 +266,6 @@ impl SearchBackend for ArmedSearch<'_> {
                 error: "lexical search failed: index missing after a rebuild".to_owned(),
             };
         };
-        if allow.is_none()
-            && let Some(l) = self.lexical.take()
-            && l.key == key
-            && l.text == query.text
-            && l.limit == query.limit
-        {
-            let lexical = l
-                .hits
-                .into_iter()
-                .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
-                .collect();
-            return SearchOutcome::Ok(SearchOk { lexical });
-        }
         let lexical = index
             .search_scored_with_options(&query.text, query.limit, allow, query.raw_terms)
             .into_iter()
@@ -315,53 +282,6 @@ impl SearchBackend for ArmedSearch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn armed(source: &MapSource) -> (ArmedSearch<'_>, String) {
-        let key = "ns".to_owned();
-        let mut index = Bm25Index::new();
-        index.replace(&[("m1", "amber renderer deploys to fly")]);
-        (
-            ArmedSearch::new(source).primed(key.clone(), Arc::new(index)),
-            key,
-        )
-    }
-
-    fn lexical_ids(search: &mut ArmedSearch<'_>, text: &str, limit: i64) -> Vec<String> {
-        let q = SearchQuery::new(text, "ns", limit);
-        match search.search(&q) {
-            SearchOutcome::Ok(ok) => ok.lexical.into_iter().map(|h| h.id).collect(),
-            SearchOutcome::Err { error } => panic!("{error}"),
-        }
-    }
-
-    fn precomputed(id: &str, score: f64) -> ScoredHit {
-        ScoredHit {
-            id: id.to_owned(),
-            score,
-            bm25: score,
-            coverage: 1.0,
-            relevance: 1.0,
-        }
-    }
-
-    #[test]
-    fn precomputed_lexical_hits_answer_the_matching_query() {
-        let source = MapSource::new();
-        let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 5, vec![precomputed("pre", 1.0)]);
-        assert_eq!(lexical_ids(&mut search, "amber", 5), ["pre"]);
-    }
-
-    #[test]
-    fn a_different_query_searches_the_index_instead() {
-        let source = MapSource::new();
-        let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 5, vec![precomputed("pre", 1.0)]);
-        assert_eq!(lexical_ids(&mut search, "renderer", 5), ["m1"]);
-        let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 3, vec![precomputed("pre", 1.0)]);
-        assert_eq!(lexical_ids(&mut search, "amber", 5), ["m1"]);
-    }
 
     struct MockNodeStorage {
         state: std::sync::Mutex<(i64, Vec<Node>)>,
@@ -392,10 +312,6 @@ mod tests {
     }
 
     impl StorageLike for MockNodeStorage {
-        async fn ensure_directories(&self) -> Result<(), StoreError> {
-            Ok(())
-        }
-
         async fn aliases(
             &self,
             _namespace: &str,

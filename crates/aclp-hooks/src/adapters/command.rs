@@ -433,15 +433,6 @@ pub fn merge_structured_content(base: Option<Value>, fallback: Option<Value>) ->
 }
 
 #[must_use]
-pub fn model_finished_text(
-    session_id: String,
-    agent_id: Option<String>,
-    text: String,
-) -> HookMessage {
-    model_finished_text_with(session_id, agent_id, text, None)
-}
-
-#[must_use]
 pub fn model_finished_text_with(
     session_id: String,
     agent_id: Option<String>,

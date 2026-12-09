@@ -662,12 +662,9 @@ fn by_score_then_id(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn entity_seeds(
-    graph: &GraphView,
-    prompt: &str,
-    aliases: Option<&AliasTable>,
-) -> Vec<SearchHit> {
+fn entity_seeds(graph: &GraphView, prompt: &str, aliases: Option<&AliasTable>) -> Vec<SearchHit> {
     entity_seeds_scoped(
         graph,
         prompt,
@@ -799,26 +796,6 @@ fn matched_entity_tokens(query: &[&str], name: &str) -> Option<Vec<String>> {
         }
     }
     best
-}
-
-#[must_use]
-pub fn rejection(
-    file: &MemoryFile,
-    namespace: &str,
-    as_of_ms: f64,
-    include_derived: bool,
-) -> Option<&'static str> {
-    rejection_with_scope(
-        file,
-        namespace,
-        as_of_ms,
-        include_derived,
-        None,
-        true,
-        false,
-        None,
-        None,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1526,7 +1503,7 @@ mod tests {
                 "ws-other",
                 "staging port is 3002",
                 "team",
-                &[("workspace", "mnemesh".into())],
+                &[("workspace", "orbit".into())],
             ),
             mem(
                 "proj-other",
@@ -1538,7 +1515,7 @@ mod tests {
                 "bare-known-other",
                 "staging port is 3004",
                 "team",
-                &[("entityRef", "mnemesh".into())],
+                &[("entityRef", "orbit".into())],
             ),
             mem(
                 "global-person",
@@ -1565,7 +1542,7 @@ mod tests {
         );
         let scope = ScopeIndex::from_corpus(&source, "team", Some(&view), Some(&aliases));
         assert!(scope.known_projects.contains("superaligned"));
-        assert!(scope.known_projects.contains("mnemesh"));
+        assert!(scope.known_projects.contains("orbit"));
         assert!(scope.known_projects.contains("designkit"));
 
         assert!(workspace_admits(
@@ -1694,8 +1671,8 @@ mod tests {
     fn workspace_admits_resolves_non_project_aliases_and_guards_empty_project_prefix() {
         let aliases = crate::core::entity_alias::build_alias_table(&[
             crate::core::entity_alias::AliasEntry {
-                from: "repo:mnemesh".to_owned(),
-                to: "project:mnemesh".to_owned(),
+                from: "repo:orbit".to_owned(),
+                to: "project:orbit".to_owned(),
                 verdict: crate::core::entity_alias::Verdict::Same,
                 at: MAR.to_owned(),
                 reason: None,
@@ -1723,9 +1700,9 @@ mod tests {
             ),
             mem(
                 "repo-alias",
-                "mnemesh repo details",
+                "orbit repo details",
                 "team",
-                &[("entityRef", "repo:mnemesh".into())],
+                &[("entityRef", "repo:orbit".into())],
             ),
             mem(
                 "bare-alias",
@@ -1751,12 +1728,7 @@ mod tests {
             &scope,
             Some(&aliases)
         ));
-        assert!(workspace_admits(
-            &files[2],
-            "mnemesh",
-            &scope,
-            Some(&aliases)
-        ));
+        assert!(workspace_admits(&files[2], "orbit", &scope, Some(&aliases)));
         assert!(!workspace_admits(
             &files[3],
             "superaligned",

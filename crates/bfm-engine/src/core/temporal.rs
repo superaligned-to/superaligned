@@ -88,10 +88,6 @@ pub fn is_archived_or_retired(frontmatter: &MemoryFrontmatter) -> bool {
         .unwrap_or(false)
 }
 
-pub fn is_administratively_removed(frontmatter: &MemoryFrontmatter) -> bool {
-    !is_indexable(frontmatter)
-}
-
 pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
     match frontmatter.get("derivedFrom") {
         Some(Value::Array(items)) => !items.is_empty(),
@@ -372,7 +368,6 @@ mod tests {
         fm.set("status", "bogus");
         assert!(is_current(&fm, apr()));
         assert!(is_indexable(&fm));
-        assert!(!is_administratively_removed(&fm));
     }
 
     #[test]
@@ -401,11 +396,17 @@ mod tests {
     }
 
     #[test]
-    fn indexable_and_administratively_removed_are_exact_complements() {
-        for status in ["active", "superseded", "archived", "forgotten", "bogus"] {
+    fn is_indexable_excludes_archived_and_forgotten() {
+        for (status, expected) in [
+            ("active", true),
+            ("superseded", true),
+            ("archived", false),
+            ("forgotten", false),
+            ("bogus", true),
+        ] {
             let mut fm = frontmatter();
             fm.set("status", status);
-            assert_eq!(is_administratively_removed(&fm), !is_indexable(&fm));
+            assert_eq!(is_indexable(&fm), expected, "status={status}");
         }
         assert!(is_indexable(&frontmatter()));
     }

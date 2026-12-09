@@ -22,26 +22,24 @@ pub use credentials::{
 };
 pub use edits::{Change, ChangeAction, MANAGED, has_legacy_command, owns_command};
 pub use error::HookError;
-pub use health::{HealthEntry, load_health, record_health};
-pub use hook_binary::{ensure_hook_binary, install_hook_binary, sibling_hook_binary};
-pub use hook_log::{HookLogEntry, HookRunOutcome, MAX_LOG_BYTES, log_hook};
-pub use install::{InstallStatus, describe, install, status, uninstall};
+pub use health::{load_health, record_health};
+pub use hook_binary::{ensure_hook_binary, install_hook_binary};
+pub use hook_log::{HookLogEntry, HookRunOutcome, log_hook};
+pub use install::{describe, install, status, uninstall};
 pub use paths::{HookEnv, Platform};
 pub use registry::{
     HarnessScope, OnError, REGISTRY_VERSION, Registry, ServerAuth, ServerEntry, add_server,
-    find_server, list_servers, load_registry, remove_server, save_registry, servers_for,
-    servers_for_harness, validate_endpoint, validate_name,
+    find_server, list_servers, load_registry, remove_server, save_registry, servers_for_harness,
+    validate_endpoint, validate_name,
 };
 pub use run::{
-    CLIENT_NAME, ContextItem, ContextReply, DispatchOptions, HARNESS_MARGIN_MS, MAX_CONTEXT_BYTES,
-    MAX_STDIN_BYTES, MIN_TIMEOUT_MS, NOTIFY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, RunOptions,
-    ToolDecision, ToolGuardReply, VERSION, client_info, context_result_schema, dispatch, fire,
-    run_hook, tool_guard_result_schema,
+    ContextItem, ContextReply, DispatchOptions, MAX_STDIN_BYTES, RunOptions, ToolDecision,
+    ToolGuardReply, VERSION, context_result_schema, dispatch, run_hook, tool_guard_result_schema,
 };
 pub use types::{
     ALL_HARNESSES, AclpEvent, BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput,
-    HookRuntime, HooksEdit, JsonEdit, Outcome, Plan, PlanOptions, SUPPORTED_EVENTS, Scope, Support,
-    TomlEdit, YamlListEdit,
+    HookRuntime, HooksEdit, JsonEdit, Outcome, Plan, PlanOptions, Scope, Support, TomlEdit,
+    YamlListEdit,
 };
 
 #[must_use]

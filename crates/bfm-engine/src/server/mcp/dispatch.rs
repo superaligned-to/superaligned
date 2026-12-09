@@ -509,7 +509,8 @@ pub async fn dispatch_mcp<B: McpBackend>(
     }
 }
 
-pub async fn call_tool<B: McpBackend>(
+#[cfg(test)]
+async fn call_tool<B: McpBackend>(
     backend: &B,
     principal: &Ctx<'_>,
     name: &str,

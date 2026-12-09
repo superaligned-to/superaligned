@@ -61,11 +61,6 @@ impl Fault {
     }
 
     #[must_use]
-    pub fn cursor_invalid(msg: impl Into<String>) -> Self {
-        Fault::service(ServiceCode::CursorInvalid, msg)
-    }
-
-    #[must_use]
     pub fn range(msg: impl Into<String>) -> Self {
         Fault::Range(msg.into())
     }

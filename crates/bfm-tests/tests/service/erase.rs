@@ -125,10 +125,6 @@ async fn erase_node_scrubs_all_versions() {
 
     let dir = temp_dir("memory-service-erase-complete-");
     let storage = Arc::new(dir.storage());
-    storage
-        .ensure_directories()
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
     let t0 = iso_instant(T0_MS).unwrap_or_default();
     let cfg = parse_config(
         &json!({

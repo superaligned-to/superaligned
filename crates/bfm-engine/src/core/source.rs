@@ -1,5 +1,5 @@
 use crate::core::temporal::{is_indexable, parse_instant};
-use crate::core::types::{MemoryFile, MemoryWrite};
+use crate::core::types::MemoryFile;
 
 fn thread_key_of(file: &MemoryFile) -> Option<&str> {
     file.frontmatter
@@ -71,16 +71,6 @@ pub trait MemorySource {
         }
         out
     }
-
-    fn read_all_writes(&self, namespace: &str) -> Vec<MemoryWrite> {
-        self.read_all_memories(namespace)
-            .into_iter()
-            .map(|file| MemoryWrite {
-                frontmatter: file.frontmatter,
-                content: file.content,
-            })
-            .collect()
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -147,18 +137,6 @@ impl MapSource {
                 }
             }
         }
-    }
-
-    pub fn replace(&mut self, file: MemoryFile) {
-        for bucket in self.by_namespace.values_mut() {
-            for entry in bucket.iter_mut() {
-                if entry.frontmatter.id() == file.frontmatter.id() {
-                    *entry = file.clone();
-                    return;
-                }
-            }
-        }
-        self.push(file);
     }
 }
 
@@ -233,34 +211,6 @@ mod tests {
             source.get_memory_by_id("a").map(|f| f.content),
             Some("earliest namespace".to_owned())
         );
-        source.replace(file("a", "alpha", "edited"));
-        assert_eq!(
-            source.get_memory_by_id("a").map(|f| f.content),
-            Some("edited".to_owned())
-        );
-    }
-
-    #[test]
-    fn a_replacement_keeps_the_records_position() {
-        let mut source = MapSource::new();
-        source.push(file("a", "team", "one"));
-        source.push(file("b", "team", "two"));
-        source.replace(file("a", "team", "one edited"));
-        let reads = source.read_all_memories("team");
-        assert_eq!(
-            reads.iter().map(|f| f.content.as_str()).collect::<Vec<_>>(),
-            ["one edited", "two"]
-        );
-    }
-
-    #[test]
-    fn the_write_view_drops_the_locator_only() {
-        let mut source = MapSource::new();
-        source.push(file("a", "team", "one"));
-        let writes = source.read_all_writes("team");
-        assert_eq!(writes.len(), 1);
-        assert_eq!(writes[0].content, "one");
-        assert_eq!(writes[0].frontmatter.id(), Some("a"));
     }
 
     #[test]

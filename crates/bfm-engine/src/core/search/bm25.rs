@@ -482,8 +482,9 @@ impl Bm25Index {
             .collect()
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn search_scored_where(
+    fn search_scored_where(
         &self,
         text: &str,
         limit: i64,

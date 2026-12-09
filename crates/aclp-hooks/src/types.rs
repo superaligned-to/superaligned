@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::error::HookError;
 
-pub use crate::harness::{ALL_HARNESSES, HarnessId, SUPPORTED_EVENTS};
+pub use crate::harness::{ALL_HARNESSES, HarnessId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -311,15 +311,3 @@ pub fn servers_for_harness(
         .filter(|s| s.harnesses.matches(harness))
         .collect())
 }
-
-pub fn servers_for<'a>(
-    env: &HookEnv,
-    harness: HarnessId,
-    method: impl Into<Option<&'a str>>,
-) -> Result<Vec<ServerEntry>, HookError> {
-    let method = method.into();
-    Ok(servers_for_harness(env, harness)?
-        .into_iter()
-        .filter(|s| method.is_none_or(|m| s.events.iter().any(|e| e == m)))
-        .collect())
-}

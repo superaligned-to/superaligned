@@ -153,6 +153,7 @@ mod tests {
 
         let raw = fs::read_to_string(env.hook_log_path()).unwrap();
 
+        assert!(!raw.is_empty());
         assert!(raw.len() as u64 <= MAX_LOG_BYTES + 1_024);
         assert!(
             raw.lines()

@@ -128,8 +128,9 @@ fn collect_entity_cards_with_roles(
         .collect()
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn collect_entity_cards_in(
+fn collect_entity_cards_in(
     vocab: &Vocabulary,
     corpus: &[&MemoryFile],
     seeds: &[MemoryFile],
@@ -143,8 +144,9 @@ pub fn collect_entity_cards_in(
         .collect()
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn build_entity_section(
+fn build_entity_section(
     vocab: &Vocabulary,
     corpus: &[&MemoryFile],
     seeds: &[MemoryFile],
@@ -201,8 +203,9 @@ fn seed_identities(
     found.into_iter().take(MAX_ENTITIES).collect()
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn build_entity_section_indexed(
+fn build_entity_section_indexed(
     vocab: &Vocabulary,
     index: &EntityIndex,
     source: &dyn MemorySource,
@@ -970,9 +973,9 @@ mod tests {
             ),
             mem(
                 "other-ws",
-                "alice manages mnemesh billing keys",
+                "alice manages orbit billing keys",
                 "team",
-                &[("entityRef", "person:alice"), ("workspace", "mnemesh")],
+                &[("entityRef", "person:alice"), ("workspace", "orbit")],
             ),
             mem(
                 "retired-same-ws",
@@ -1020,7 +1023,7 @@ mod tests {
         );
         assert_eq!(scanned, indexed);
         assert!(scanned.contains("superaligned recall engine"), "{scanned}");
-        assert!(!scanned.contains("mnemesh billing keys"), "{scanned}");
+        assert!(!scanned.contains("orbit billing keys"), "{scanned}");
         assert!(!scanned.contains("deprecated cron job"), "{scanned}");
     }
 

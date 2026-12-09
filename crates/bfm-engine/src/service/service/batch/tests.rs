@@ -407,9 +407,6 @@ struct Counted {
 }
 
 impl StorageLike for Counted {
-    async fn ensure_directories(&self) -> Result<(), StoreError> {
-        self.inner.ensure_directories().await
-    }
     async fn aliases(
         &self,
         ns: &str,

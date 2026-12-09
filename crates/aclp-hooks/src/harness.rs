@@ -66,19 +66,6 @@ pub const ALL_HARNESSES: [HarnessId; 27] = [
     HarnessId::Zed,
 ];
 
-pub const SUPPORTED_EVENTS: [&str; 10] = [
-    "session.started",
-    "session.ended",
-    "input.submitted",
-    "tool.requested",
-    "tool.finished",
-    "context.compaction.requested",
-    "model.finished",
-    "agent.started",
-    "agent.finished",
-    "run.finished",
-];
-
 impl HarnessId {
     #[must_use]
     pub const fn as_str(self) -> &'static str {

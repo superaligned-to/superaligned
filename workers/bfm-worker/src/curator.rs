@@ -213,7 +213,8 @@ impl SessionOutbox {
             .unwrap_or(0)
     }
 
-    pub fn enqueue(&self, session: &str, items: Vec<CuratedItem>, ttl: Duration) -> (usize, usize) {
+    #[cfg(test)]
+    fn enqueue(&self, session: &str, items: Vec<CuratedItem>, ttl: Duration) -> (usize, usize) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.enqueue_inner(session, items, ttl)
     }

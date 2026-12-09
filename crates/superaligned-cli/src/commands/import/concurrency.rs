@@ -84,11 +84,6 @@ impl AdaptiveWindow {
         self.current_limit
     }
 
-    #[must_use]
-    pub fn max_limit(&self) -> usize {
-        self.max_limit
-    }
-
     pub fn record_success(&mut self) {
         if self.current_limit < self.max_limit {
             self.consecutive_ok += 1;
@@ -307,7 +302,6 @@ mod tests {
     fn adaptive_window_backs_off_on_throttle_and_recovers_after_two_successes() {
         let mut win = AdaptiveWindow::new(8);
         assert_eq!(win.current_limit(), 8);
-        assert_eq!(win.max_limit(), 8);
 
         win.record_error("HTTP 429: rate limit exceeded");
         assert_eq!(win.current_limit(), 4);

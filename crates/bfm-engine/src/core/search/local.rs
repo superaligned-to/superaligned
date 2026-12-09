@@ -19,10 +19,6 @@ impl<'a> LocalSearchBackend<'a> {
         }
     }
 
-    pub fn invalidate_all(&mut self) {
-        self.indexes.clear();
-    }
-
     fn rebuild(&mut self, ns: &str) -> usize {
         let docs: Vec<(String, String)> = self
             .source
@@ -219,18 +215,5 @@ mod tests {
         assert_eq!(backend.reindex("team"), 1);
         let outcome = backend.search(&SearchQuery::new("pipelines", "team", 5));
         assert_eq!(ids(&outcome), ["later"]);
-    }
-
-    #[test]
-    fn invalidate_all_drops_every_cached_index() {
-        let mut source = MapSource::new();
-        source.push(file("a", "the staging cluster", "team"));
-        let mut backend = LocalSearchBackend::new(&source);
-        assert_eq!(
-            ids(&backend.search(&SearchQuery::new("staging", "team", 5))).len(),
-            1
-        );
-        backend.invalidate_all();
-        assert!(backend.indexes.is_empty());
     }
 }

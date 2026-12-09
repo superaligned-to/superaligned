@@ -88,7 +88,6 @@ mod tests {
                 .map(|val| ("authorization".to_owned(), val.to_owned()))
                 .into_iter()
                 .collect(),
-            peer_ip: "127.0.0.1".to_owned(),
         }
     }
 

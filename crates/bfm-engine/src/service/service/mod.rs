@@ -30,11 +30,11 @@ pub use batch::{
     BatchCloseNodeOp, BatchOp, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
     BatchUpdateAttributesOp, BatchWriteOp, WriteCondition,
 };
-pub use clock::{Clock, MsFn, NowFn};
+pub use clock::{Clock, MsFn};
 pub use deps::{MemoryService, ServiceDeps};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{memory_id_shape, require_text};
-pub use rank::{Laps, RankIn, RankOut, Stages};
+pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, snapshot};

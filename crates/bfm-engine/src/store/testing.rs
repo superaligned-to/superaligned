@@ -4,16 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::core::types::{MemoryFrontmatter, MemoryWrite};
-
-use crate::store::port::StorageLike as _;
 use crate::store::postgres::{
     PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage,
 };
 
 pub const SUPERALIGNED_URL_VAR: &str = "SUPERALIGNED_TEST_DATABASE_URL";
 pub const URL_VAR: &str = "BFM_TEST_DATABASE_URL";
-const NAMESPACE: &str = "default";
 
 static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -214,19 +210,6 @@ pub fn store_at(dir: &Path) -> PostgresStorage {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(bound);
     storage
-}
-
-pub async fn seed_nodes(storage: &PostgresStorage, ids: &[&str]) {
-    let at = "2026-03-01T00:00:00.000Z";
-    for id in ids {
-        storage
-            .write_memory(MemoryWrite {
-                frontmatter: MemoryFrontmatter::new(*id, "fact", at, at, "test", NAMESPACE),
-                content: format!("node {id}"),
-            })
-            .await
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
-    }
 }
 
 #[must_use]

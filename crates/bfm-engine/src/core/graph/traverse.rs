@@ -236,8 +236,9 @@ pub struct ViewOptions<'a> {
     pub timeless_kinds: Option<&'a BTreeSet<String>>,
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn view_as_of(nodes: &[Node], edges: &[Edge], as_of_ms: f64, rules: &EdgeRules) -> GraphView {
+fn view_as_of(nodes: &[Node], edges: &[Edge], as_of_ms: f64, rules: &EdgeRules) -> GraphView {
     let opts = ViewOptions {
         as_of_ms,
         rules,

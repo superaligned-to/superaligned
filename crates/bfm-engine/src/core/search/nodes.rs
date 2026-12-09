@@ -39,11 +39,6 @@ pub fn is_visible(node: &Node, as_of_ms: f64) -> bool {
 }
 
 #[must_use]
-pub fn is_searchable(node: &Node) -> bool {
-    is_indexable(&frontmatter_of(node))
-}
-
-#[must_use]
 pub fn next_visibility_change_ms(node: &Node, at_ms: f64) -> Option<f64> {
     if !at_ms.is_finite() {
         return None;
@@ -364,9 +359,7 @@ mod tests {
         assert!(!is_visible(&live, 1_900_000_000_000.0));
         assert!(is_visible(&live, 1_500_000_000_000.0));
         let gone = node("2", json!({"status": "forgotten"}));
-        assert!(!is_visible(&gone, 1.0) && !is_searchable(&gone));
-        let superseded = node("3", json!({"status": "superseded"}));
-        assert!(is_searchable(&superseded));
+        assert!(!is_visible(&gone, 1.0));
     }
 
     #[test]

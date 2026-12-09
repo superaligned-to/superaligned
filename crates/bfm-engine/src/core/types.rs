@@ -4,15 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use serde_json::Value;
 
-pub const REQUIRED_FIELDS: [&str; 6] = [
-    "id",
-    "category",
-    "created",
-    "updated",
-    "source",
-    "namespace",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MemoryStatus {
@@ -250,15 +241,6 @@ impl MemoryFrontmatter {
         self.fields.remove(key)
     }
 
-    #[must_use]
-    pub fn same_ignoring_use(&self, other: &Self) -> bool {
-        let used = |k: &str| k == "accessCount" || k == "lastAccessed";
-        self.fields
-            .iter()
-            .filter(|(k, _)| !used(k))
-            .eq(other.fields.iter().filter(|(k, _)| !used(k)))
-    }
-
     pub fn entries(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.fields.iter().map(|(key, value)| (key.as_str(), value))
     }
@@ -354,17 +336,6 @@ mod tests {
     use super::*;
     use crate::core::json::num;
 
-    #[test]
-    fn use_counters_do_not_make_a_frontmatter_different() {
-        let a = MemoryFrontmatter::from_entries([("id".to_owned(), Value::from("m"))]);
-        let mut used = a.clone();
-        used.set("accessCount", 3.0);
-        used.set("lastAccessed", "2026-01-01T00:00:00.000Z");
-        assert!(a.same_ignoring_use(&used));
-        used.set("status", "archived");
-        assert!(!a.same_ignoring_use(&used));
-    }
-
     fn frontmatter() -> MemoryFrontmatter {
         MemoryFrontmatter::new(
             "mem-1",
@@ -386,7 +357,14 @@ mod tests {
     #[test]
     fn the_constructor_writes_the_six_required_fields() {
         let fm = frontmatter();
-        for key in REQUIRED_FIELDS {
+        for key in [
+            "id",
+            "category",
+            "created",
+            "updated",
+            "source",
+            "namespace",
+        ] {
             assert!(fm.get(key).is_some(), "{key} should be present");
         }
         assert_eq!(fm.id(), Some("mem-1"));

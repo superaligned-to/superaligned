@@ -315,12 +315,6 @@ fn claude_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<
     (!combined.is_empty()).then(|| combined.join("\n"))
 }
 
-#[must_use]
-pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
-    let entries = read_jsonl_objects(path);
-    claude_last_assistant_text_entries(&entries)
-}
-
 fn codex_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<String> {
     let mut last_text: Option<String> = None;
 
@@ -377,12 +371,6 @@ fn codex_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<S
     last_text
 }
 
-#[must_use]
-pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
-    let entries = read_jsonl_objects(path);
-    codex_last_assistant_text_entries(&entries)
-}
-
 fn antigravity_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<String> {
     let mut last_text: Option<String> = None;
 
@@ -406,12 +394,6 @@ fn antigravity_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Op
     }
 
     last_text
-}
-
-#[must_use]
-pub fn antigravity_last_assistant_text(path: &Path) -> Option<String> {
-    let entries = read_jsonl_objects(path);
-    antigravity_last_assistant_text_entries(&entries)
 }
 
 #[must_use]
@@ -497,7 +479,7 @@ mod tests {
         assert_eq!(usage[0].id.as_deref(), Some("msg_1"));
         assert_eq!(usage[1].id.as_deref(), Some("msg_2"));
         assert_eq!(
-            claude_last_assistant_text(&path).as_deref(),
+            transcript_last_assistant_text(&path).as_deref(),
             Some("Fixed workspace routing.\nAll regression tests pass.")
         );
 
@@ -517,7 +499,7 @@ mod tests {
         );
 
         assert_eq!(
-            claude_last_assistant_text(&path).as_deref(),
+            transcript_last_assistant_text(&path).as_deref(),
             Some("Found two issues in capture.")
         );
 
@@ -534,7 +516,7 @@ mod tests {
                 "{\"role\":\"user\",\"content\":\"Second question\"}\n"
             ),
         );
-        assert_eq!(claude_last_assistant_text(&boundary_path), None);
+        assert_eq!(transcript_last_assistant_text(&boundary_path), None);
 
         let follow_up_path = write_temp_jsonl(
             "shorter-chunk",
@@ -545,7 +527,7 @@ mod tests {
             ),
         );
         assert_eq!(
-            claude_last_assistant_text(&follow_up_path).as_deref(),
+            transcript_last_assistant_text(&follow_up_path).as_deref(),
             Some("Done with phase 1.\nDone")
         );
 

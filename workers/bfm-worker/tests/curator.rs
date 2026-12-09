@@ -1022,7 +1022,7 @@ async fn curator_coalesces_burst_triggers_and_outbox_expires_ttl_and_enforces_to
             .checked_sub(Duration::from_secs(10))
             .unwrap_or_else(Instant::now),
     );
-    let (q, _) = outbox.enqueue("s-ttl", vec![stale], Duration::from_secs(1));
+    let (q, _) = outbox.enqueue_if_generation("s-ttl", 0, vec![stale], Duration::from_secs(1));
     assert_eq!(q, 0);
     let fresh = CuratedItem::new(
         "Short lived guidance.".to_owned(),
@@ -1030,7 +1030,7 @@ async fn curator_coalesces_burst_triggers_and_outbox_expires_ttl_and_enforces_to
         ttl_scope.clone(),
         Instant::now(),
     );
-    let (q2, _) = outbox.enqueue("s-ttl", vec![fresh], Duration::from_millis(40));
+    let (q2, _) = outbox.enqueue_if_generation("s-ttl", 0, vec![fresh], Duration::from_millis(40));
     assert_eq!(q2, 1);
     tokio::time::sleep(Duration::from_millis(60)).await;
     let (drained, _) = outbox.drain(

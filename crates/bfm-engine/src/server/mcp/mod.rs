@@ -7,7 +7,7 @@ pub mod dispatch;
 pub mod tools;
 
 pub use crate::service::fault::ServiceCode;
-pub use dispatch::{call_tool, dispatch_mcp};
+pub use dispatch::dispatch_mcp;
 pub use tools::tools;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

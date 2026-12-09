@@ -53,14 +53,7 @@ export interface CreateSuperalignedPluginOptions {
 }
 
 interface ResolvedOpenClawScope {
-  readonly sessionKey?: string;
-  readonly agentId?: string;
-  readonly channel?: string;
-  readonly chatType?: string;
-  readonly isGroup?: boolean;
   readonly isGroupChat: boolean;
-  readonly peer?: string;
-  readonly cwd?: string;
   readonly workspace?: string;
   readonly captureFields: Record<string, unknown>;
 }
@@ -226,14 +219,7 @@ const resolveScope = (
   };
 
   return {
-    ...(sessionKey === undefined ? {} : { sessionKey }),
-    ...(agentId === undefined ? {} : { agentId }),
-    ...(channel === undefined ? {} : { channel }),
-    ...(chatType === undefined ? {} : { chatType }),
-    ...(isGroup === undefined ? {} : { isGroup }),
     isGroupChat,
-    ...(peer === undefined ? {} : { peer }),
-    ...(cwd === undefined ? {} : { cwd }),
     ...(workspace === undefined ? {} : { workspace }),
     captureFields,
   };

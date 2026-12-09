@@ -1,6 +1,5 @@
 use std::convert::Infallible;
 use std::future::Future;
-use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::task::Poll;
@@ -39,7 +38,7 @@ struct Limits {
     request: Duration,
 }
 
-fn head_of(req: &Request<Incoming>, peer: SocketAddr) -> Head {
+fn head_of(req: &Request<Incoming>) -> Head {
     let uri = req.uri();
     let target = if uri.authority().is_some() {
         uri.to_string()
@@ -62,7 +61,6 @@ fn head_of(req: &Request<Incoming>, peer: SocketAddr) -> Head {
         method: req.method().as_str().to_owned(),
         target,
         headers,
-        peer_ip: peer.ip().to_string(),
     }
 }
 
@@ -88,11 +86,10 @@ fn to_response(reply: Reply, head_only: bool) -> Response<Body> {
 async fn respond<G: Auth>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
-    peer: SocketAddr,
     route: &str,
     limit: Duration,
 ) -> Result<Response<Body>, BoxErr> {
-    let head = head_of(&req, peer);
+    let head = head_of(&req);
     let head_only = head.method == "HEAD";
     let body = req.into_body();
     let handler = tokio::time::timeout(limit, server.handle(head, body));
@@ -153,7 +150,6 @@ fn request_id(hv: Option<&HeaderValue>) -> String {
 async fn observed<G: Auth>(
     server: Arc<Server<G>>,
     req: Request<Incoming>,
-    peer: SocketAddr,
     limit: Duration,
 ) -> Result<Response<Body>, BoxErr> {
     let route = route_label(&server, req.method().as_str(), req.uri().path());
@@ -162,7 +158,7 @@ async fn observed<G: Auth>(
     let mut scope = Some(log::Scope { id: id.clone() });
     let started = Instant::now();
     let mut res = {
-        let fut = respond(server, req, peer, &route, limit);
+        let fut = respond(server, req, &route, limit);
         tokio::pin!(fut);
         std::future::poll_fn(|cx| log::scoped(&mut scope, || fut.as_mut().poll(cx))).await
     };
@@ -201,11 +197,10 @@ pub async fn listen(addr: &str, port: u16) -> std::io::Result<TcpListener> {
 async fn conn<G: Auth>(
     server: Arc<Server<G>>,
     stream: TcpStream,
-    peer: SocketAddr,
     mut shutdown: watch::Receiver<bool>,
     limits: Limits,
 ) {
-    let svc = service_fn(move |req| observed(Arc::clone(&server), req, peer, limits.request));
+    let svc = service_fn(move |req| observed(Arc::clone(&server), req, limits.request));
     let connection = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(limits.header)
@@ -250,8 +245,8 @@ async fn serve_bounded<G: Auth>(
             () = &mut shutdown => break,
             _ = connections.join_next(), if !connections.is_empty() => {}
             accepted = listener.accept(), if connections.len() < capacity => {
-                let Ok((stream, peer)) = accepted else { continue };
-                connections.spawn(conn(Arc::clone(&server), stream, peer, stopped.clone(), limits));
+                let Ok((stream, _)) = accepted else { continue };
+                connections.spawn(conn(Arc::clone(&server), stream, stopped.clone(), limits));
             }
         }
     }
@@ -272,6 +267,7 @@ mod tests {
     use super::*;
     use crate::server::seam::{Backend, Call, Fail, Fut, McpCall, Out};
     use serde_json::Map;
+    use std::net::SocketAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};

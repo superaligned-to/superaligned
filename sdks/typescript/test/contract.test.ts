@@ -41,7 +41,6 @@ describe('vendored contract', () => {
 })
 
 const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.Decoder<unknown>]> = [
-  ['health', S.Health, S.Health],
   ['recalls.run', S.RecallRequest, S.RecallResult],
   ['graphs.recall', S.RecallRequest, S.RecallResult],
   ['graphs.stats', S.GraphStats, S.GraphStats],
@@ -67,6 +66,7 @@ describe('documented examples', () => {
   for (const [id, request, response] of bodies) {
     it(`${id} examples decode`, () => {
       const ex = examples(id)
+      expect(ex.request !== undefined || ex.responses.length > 0).toBe(true)
       if (ex.request !== undefined) {
         expect(() => Schema.decodeUnknownSync(request)(ex.request)).not.toThrow()
       }

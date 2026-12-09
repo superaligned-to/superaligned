@@ -20,7 +20,7 @@ interface Reply {
   readonly text: string
 }
 
-export interface CallSpec {
+interface CallSpec {
   readonly op: Operation
   readonly path?: string
   readonly query?: Query
@@ -28,7 +28,7 @@ export interface CallSpec {
   readonly accept?: readonly number[]
 }
 
-export interface Call<S extends Schema.Constraint> extends CallSpec {
+interface Call<S extends Schema.Constraint> extends CallSpec {
   readonly response: S
 }
 

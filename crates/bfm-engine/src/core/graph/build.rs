@@ -123,8 +123,9 @@ pub fn graph_facts(file: &MemoryFile) -> Option<GraphFacts> {
     })
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn build_graph<M: Borrow<MemoryFile>>(
+fn build_graph<M: Borrow<MemoryFile>>(
     corpus: &[M],
     resolve: Option<&dyn Fn(&str) -> String>,
     vocab: &Vocabulary,

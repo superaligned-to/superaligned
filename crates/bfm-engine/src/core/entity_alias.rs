@@ -31,15 +31,8 @@ fn pair_key(a: &str, b: &str) -> String {
     format!("{}\u{0}{}", parts[0], parts[1])
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Decision {
-    key: String,
-    entry: AliasEntry,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AliasTable {
-    decisions: Vec<Decision>,
     entries: Vec<AliasEntry>,
     canon: HashMap<String, String>,
 }
@@ -66,12 +59,6 @@ impl AliasTable {
     }
 
     #[must_use]
-    pub fn decided(&self, a: &str, b: &str) -> bool {
-        let key = pair_key(a, b);
-        self.decisions.iter().any(|decision| decision.key == key)
-    }
-
-    #[must_use]
     pub fn entries(&self) -> &[AliasEntry] {
         &self.entries
     }
@@ -79,31 +66,21 @@ impl AliasTable {
 
 #[must_use]
 pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
-    let mut decisions: Vec<Decision> = Vec::new();
+    let mut decisions: Vec<(String, AliasEntry)> = Vec::new();
     for entry in entries {
         let key = pair_key(&entry.from, &entry.to);
-        match decisions.iter_mut().find(|decision| decision.key == key) {
-            Some(decision) => decision.entry = entry.clone(),
-            None => decisions.push(Decision {
-                key,
-                entry: entry.clone(),
-            }),
+        match decisions.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, held)) => *held = entry.clone(),
+            None => decisions.push((key, entry.clone())),
         }
     }
-    let entries: Vec<AliasEntry> = decisions
-        .iter()
-        .map(|decision| decision.entry.clone())
-        .collect();
+    let entries: Vec<AliasEntry> = decisions.into_iter().map(|(_, entry)| entry).collect();
     let canon = entries
         .iter()
         .filter(|entry| entry.verdict == Verdict::Same)
         .map(|entry| (normalize_entity(&entry.from), normalize_entity(&entry.to)))
         .collect();
-    AliasTable {
-        entries,
-        decisions,
-        canon,
-    }
+    AliasTable { entries, canon }
 }
 
 #[cfg(test)]
@@ -125,7 +102,6 @@ mod tests {
         let table = build_alias_table(&[]);
         assert_eq!(table.resolve("Orbit"), "orbit");
         assert_eq!(table.resolve("  project:Orbit "), "project:orbit");
-        assert!(!table.decided("a", "b"));
         assert!(table.entries().is_empty());
     }
 
@@ -135,8 +111,6 @@ mod tests {
         assert_eq!(table.resolve("project:orbit"), "orbit");
         assert_eq!(table.resolve("Project:Orbit"), "orbit");
         assert_eq!(table.resolve("orbit"), "orbit");
-        assert!(table.decided("orbit", "project:orbit"));
-        assert!(table.decided("project:orbit", "orbit"), "either direction");
         assert_eq!(table.entries().len(), 1);
 
         let distinct = build_alias_table(&[AliasEntry {
@@ -145,7 +119,6 @@ mod tests {
         }]);
         assert_eq!(distinct.resolve("chris a"), "chris a");
         assert_eq!(distinct.resolve("chris b"), "chris b");
-        assert!(distinct.decided("chris a", "chris b"));
     }
 
     #[test]
@@ -160,7 +133,6 @@ mod tests {
             },
         ]);
         assert_eq!(reversed.resolve("orbit"), "orbit", "the later verdict wins");
-        assert!(reversed.decided("orbit", "core"));
     }
 
     #[test]
@@ -171,13 +143,5 @@ mod tests {
         let long = build_alias_table(&[same("a", "b"), same("b", "c"), same("c", "a")]);
         let resolved = long.resolve("a");
         assert!(["a", "b", "c"].contains(&resolved.as_str()));
-    }
-
-    #[test]
-    fn pair_decisions_ignore_order_and_case() {
-        let table = build_alias_table(&[same("Orbit", "Project:Orbit")]);
-        assert!(table.decided("project:orbit", "orbit"));
-        assert!(table.decided("orbit", "PROJECT:ORBIT"));
-        assert!(!table.decided("orbit", "atlas"));
     }
 }

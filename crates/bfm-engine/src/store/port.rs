@@ -69,8 +69,6 @@ pub type LockedWork<'a, T> =
     std::pin::Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
 
 pub trait StorageLike: Send + Sync {
-    fn ensure_directories(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
-
     fn aliases(
         &self,
         namespace: &str,

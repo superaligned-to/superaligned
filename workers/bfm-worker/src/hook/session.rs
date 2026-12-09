@@ -579,7 +579,7 @@ impl Sessions {
             .remove(id);
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn was_injected(&self, session: &str, id: &str) -> bool {
         self.0
             .lock()

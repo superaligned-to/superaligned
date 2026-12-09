@@ -787,17 +787,6 @@ fn persistence(err: StoreError) -> StoreError {
 }
 
 impl StorageLike for PostgresStorage {
-    async fn ensure_directories(&self) -> Result<(), StoreError> {
-        self.backend
-            .work_client()
-            .await?
-            .client()
-            .query("select 1", &[])
-            .await
-            .map_err(store_error)?;
-        Ok(())
-    }
-
     async fn aliases(&self, namespace: &str) -> Result<Vec<AliasEntry>, StoreError> {
         Ok(self
             .backend

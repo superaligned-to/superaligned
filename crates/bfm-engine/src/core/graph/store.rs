@@ -134,14 +134,6 @@ impl<'a> GraphStore<'a> {
         self.cache.insert(ns.to_owned(), view.clone());
         view
     }
-
-    pub fn invalidate(&mut self, namespace: &str) {
-        self.cache.remove(namespace);
-    }
-
-    pub fn invalidate_all(&mut self) {
-        self.cache.clear();
-    }
 }
 
 #[cfg(test)]
@@ -205,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_answers_a_hot_view_and_invalidations_drop_it() {
+    fn the_cache_answers_a_hot_view() {
         let mut source = MapSource::new();
         source.push(mem("m1", "team", &[("entityRef", "svc".into())]));
         let mut store = GraphStore::new(&source, None, &FIXTURE);
@@ -213,13 +205,6 @@ mod tests {
         assert_eq!(store.cache.len(), 1);
         let second = store.view("team");
         assert_eq!(first, second);
-
-        store.invalidate("team");
-        assert!(store.cache.is_empty());
-
-        let _ = store.view("team");
-        store.invalidate_all();
-        assert!(store.cache.is_empty());
     }
 
     #[test]

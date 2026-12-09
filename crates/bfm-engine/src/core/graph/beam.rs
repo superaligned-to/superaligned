@@ -325,6 +325,7 @@ mod tests {
             },
             None,
         );
+        assert_eq!(ids(&shallow), [0, 1, 2]);
         assert!(shallow.iter().all(|h| h.hops <= 2));
         let none = search(
             &g,
@@ -350,6 +351,7 @@ mod tests {
             },
             None,
         );
+        assert_eq!(ids(&hits), [0, 1, 2, 3, 4]);
         assert!(hits.iter().all(|h| h.score >= 0.4));
         assert!(hits.len() < 10);
     }

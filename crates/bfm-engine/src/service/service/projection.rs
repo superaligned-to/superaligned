@@ -543,9 +543,6 @@ mod tests {
     }
 
     impl StorageLike for Gated {
-        async fn ensure_directories(&self) -> Result<(), StoreError> {
-            self.inner.ensure_directories().await
-        }
         async fn aliases(&self, ns: &str) -> Result<Vec<AliasEntry>, StoreError> {
             self.inner.aliases(ns).await
         }

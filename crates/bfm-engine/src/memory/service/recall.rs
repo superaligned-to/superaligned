@@ -286,10 +286,6 @@ mod tests {
     }
 
     impl StorageLike for MockRecallStorage {
-        async fn ensure_directories(&self) -> Result<(), StoreError> {
-            Ok(())
-        }
-
         async fn aliases(&self, _namespace: &str) -> Result<Vec<AliasEntry>, StoreError> {
             Ok(Vec::new())
         }
@@ -503,7 +499,7 @@ mod tests {
             make_mem(
                 "ws-b",
                 "postgres connection pool runs on port 5433",
-                &[("workspace", Value::String("mnemesh".to_owned()))],
+                &[("workspace", Value::String("orbit".to_owned()))],
             ),
             make_mem(
                 "retired-a",

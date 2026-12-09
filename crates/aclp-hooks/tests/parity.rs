@@ -1024,6 +1024,7 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
     ] {
         let adapter = adapter_for(harness);
         let ss = adapter.map_event("SessionStart", &json!({"session_id": "s1"}), None);
+        assert!(!ss.is_empty(), "{harness} SessionStart must emit an event");
         assert!(
             ss.iter().all(|m| m.guarded),
             "{harness} SessionStart must be guarded"
@@ -1033,6 +1034,7 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
             &json!({"session_id": "s1", "tool_name": "Write"}),
             None,
         );
+        assert!(!post.is_empty(), "{harness} PostToolUse must emit an event");
         assert!(
             post.iter().all(|m| m.guarded),
             "{harness} PostToolUse must be guarded"

@@ -7,7 +7,7 @@ use aclp_hooks::{
     ALL_HARNESSES, ChangeAction, Edit, FileEdit, HarnessId, HarnessScope, HookEnv, HookRuntime,
     MANAGED, OnError, Plan, PlanOptions, Platform, Scope, ServerAuth, ServerEntry, adapter_for,
     add_server, describe, detect, detect_all, install, list_servers, owns_command, plan,
-    remove_server, servers_for, status, uninstall,
+    remove_server, servers_for_harness, status, uninstall,
 };
 use serde_json::{Map, Value, json};
 
@@ -553,21 +553,15 @@ fn registry_crud_validation_filtering_and_foreign_entry_preservation() {
         panic!("add everywhere failed: {err}");
     }
 
-    let claude_input = match servers_for(&env, HarnessId::ClaudeCode, "input.submitted") {
+    let claude_all = match servers_for_harness(&env, HarnessId::ClaudeCode) {
         Ok(s) => s,
-        Err(err) => panic!("servers_for failed: {err}"),
+        Err(err) => panic!("servers_for_harness failed: {err}"),
     };
-    assert_eq!(claude_input.len(), 2);
-    let claude_end = match servers_for(&env, HarnessId::ClaudeCode, "session.ended") {
-        Ok(s) => s,
-        Err(err) => panic!("servers_for failed: {err}"),
-    };
-    assert_eq!(claude_end.len(), 1);
-    assert_eq!(claude_end[0].name, "everywhere");
+    assert_eq!(claude_all.len(), 2);
 
-    let codex_all = match servers_for(&env, HarnessId::Codex, None) {
+    let codex_all = match servers_for_harness(&env, HarnessId::Codex) {
         Ok(s) => s,
-        Err(err) => panic!("servers_for failed: {err}"),
+        Err(err) => panic!("servers_for_harness failed: {err}"),
     };
     assert_eq!(codex_all.len(), 1);
     assert_eq!(codex_all[0].name, "everywhere");

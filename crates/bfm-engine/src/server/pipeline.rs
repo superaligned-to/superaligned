@@ -31,7 +31,6 @@ pub struct Head {
     pub method: String,
     pub target: String,
     pub headers: Vec<(String, String)>,
-    pub peer_ip: String,
 }
 
 impl Head {

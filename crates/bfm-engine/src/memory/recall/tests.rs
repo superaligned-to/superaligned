@@ -314,6 +314,7 @@ fn the_trace_shape_is_stable_across_every_stage() {
         Some(trace) => trace,
         None => panic!("trace was requested and not returned"),
     };
+    assert!(!trace.lexical.is_empty());
     assert!(trace.lexical.iter().all(|hit| !hit.id.is_empty()));
     assert!(trace.ranked.len() <= trace.merged.len());
     assert!(trace.selected.len() <= trace.ranked.len());

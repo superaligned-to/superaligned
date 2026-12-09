@@ -292,6 +292,7 @@ fn a_namespace_recall_excludes_records_in_other_namespaces() {
     let mut seeds: Vec<&SearchHit> = Vec::new();
     seeds.extend(trace.lexical.iter());
     seeds.extend(trace.merged.iter());
+    assert!(!seeds.is_empty());
     assert!(
         seeds.iter().all(|hit| hit.id == "shared"),
         "seeds come only from the selected namespace"
@@ -727,20 +728,20 @@ fn workspace_scope_blocks_graph_walk_thread_neighbours_and_entity_card_leaks() {
         ),
         mem(
             "other-ws-graph-and-thread",
-            "alice rotates secret keys for mnemesh billing",
+            "alice rotates secret keys for orbit billing",
             "team",
             &[
                 ("entityRef", "person:alice".into()),
-                ("workspace", "mnemesh".into()),
+                ("workspace", "orbit".into()),
                 ("threadId", "shared-thread".into()),
                 ("created", "2026-03-02T10:01:00.000Z".into()),
             ],
         ),
         mem(
             "other-project-entity",
-            "mnemesh dashboard runs on port 9090",
+            "orbit dashboard runs on port 9090",
             "team",
-            &[("entityRef", "project:mnemesh".into())],
+            &[("entityRef", "project:orbit".into())],
         ),
         mem(
             "same-ws-card",
@@ -754,7 +755,7 @@ fn workspace_scope_blocks_graph_walk_thread_neighbours_and_entity_card_leaks() {
     ];
     let source = source_of(&files);
     let view = graph_view_for(&source, "team");
-    let mut ask = RecallRequest::new("staging deployments mnemesh", "team")
+    let mut ask = RecallRequest::new("staging deployments orbit", "team")
         .with_limit(10)
         .with_budget(6000, 1500)
         .with_workspace("superaligned");
@@ -773,7 +774,7 @@ fn workspace_scope_blocks_graph_walk_thread_neighbours_and_entity_card_leaks() {
         "other project entity leaked via entity_seeds: {got:?}"
     );
     assert!(
-        !res.context.contains("secret keys for mnemesh billing"),
+        !res.context.contains("secret keys for orbit billing"),
         "other workspace memory leaked into entity card: {}",
         res.context
     );
@@ -878,24 +879,24 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
                 (
                     "links",
                     serde_json::json!([
-                        {"kind": "supports", "targetId": "m-mnemesh-link"},
+                        {"kind": "supports", "targetId": "m-orbit-link"},
                         {"kind": "supports", "targetId": "m-retired-link"}
                     ]),
                 ),
             ],
         ),
         mem(
-            "m-mnemesh-rel",
-            "rhighs builds mnemesh billing tooling",
+            "m-orbit-rel",
+            "rhighs builds orbit billing tooling",
             "team",
             &[
                 ("entityRef", "person:rhighs".into()),
-                ("workspace", "mnemesh".into()),
+                ("workspace", "orbit".into()),
                 (
                     "relations",
                     serde_json::json!([
-                        {"type": "owns", "target": "project:mnemesh"},
-                        {"type": "uses", "target": "tool:mnemesh-cli"}
+                        {"type": "owns", "target": "project:orbit"},
+                        {"type": "uses", "target": "tool:orbit-cli"}
                     ]),
                 ),
             ],
@@ -931,10 +932,10 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
             ],
         ),
         mem(
-            "m-mnemesh-link",
-            "mnemesh secret cluster",
+            "m-orbit-link",
+            "orbit secret cluster",
             "team",
-            &[("workspace", "mnemesh".into())],
+            &[("workspace", "orbit".into())],
         ),
         mem(
             "m-retired-link",
@@ -998,11 +999,11 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
         .map(|r| r.target.as_str())
         .collect();
     for forbidden_target in [
-        "entity:project:mnemesh",
-        "entity:tool:mnemesh-cli",
+        "entity:project:orbit",
+        "entity:tool:orbit-cli",
         "entity:tool:legacy-cli",
         "entity:project:designkit",
-        "m-mnemesh-link",
+        "m-orbit-link",
         "m-retired-link",
         "entity:tool:dead-tool",
     ] {
@@ -1013,12 +1014,12 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
         );
     }
     for forbidden_line in [
-        "mnemesh",
-        "mnemesh-cli",
+        "orbit",
+        "orbit-cli",
         "legacy-cli",
         "-> maintains project:designkit",
         "-> uses tool:dead-tool",
-        "m-mnemesh-link",
+        "m-orbit-link",
         "m-retired-link",
         "dead-tool",
     ] {
@@ -1044,7 +1045,7 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
     assert!(
         relaxed_rels
             .iter()
-            .any(|r| r.target == "m-mnemesh-link" || r.target == "m-retired-link"),
+            .any(|r| r.target == "m-orbit-link" || r.target == "m-retired-link"),
         "expected links to appear when strict_workspace=false & include_archived=true: {relaxed_rels:?}"
     );
 }

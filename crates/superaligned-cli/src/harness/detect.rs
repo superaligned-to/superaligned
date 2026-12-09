@@ -31,9 +31,7 @@ pub struct HarnessStatus {
     pub id: &'static str,
     pub name: &'static str,
     pub found: bool,
-    pub version: Option<String>,
     pub registered: bool,
-    pub config_path: String,
 }
 
 #[must_use]
@@ -278,14 +276,8 @@ pub fn detect_all(
 }
 
 #[must_use]
-pub fn status_all(
-    home: &str,
-    env: &Env,
-    apps: &[PathBuf],
-    path: &str,
-    with_versions: bool,
-) -> Vec<HarnessStatus> {
-    let mut detected = detect_all(apps, path, with_versions);
+pub fn status_all(home: &str, env: &Env, apps: &[PathBuf], path: &str) -> Vec<HarnessStatus> {
+    let mut detected = detect_all(apps, path, false);
     HARNESS_IDS
         .iter()
         .map(|&id| {
@@ -298,9 +290,7 @@ pub fn status_all(
                 id,
                 name: display_name(id).unwrap_or(id),
                 found: d.found,
-                version: d.version,
                 registered,
-                config_path,
             }
         })
         .collect()
@@ -373,6 +363,7 @@ mod tests {
         stub_bin(&bin, "claude", "#!/bin/sh\necho 9.9.9\n", false);
 
         let all = detect_all(&[apps], &bin.to_string_lossy(), true);
+        assert_eq!(all.len(), HARNESS_IDS.len());
         assert!(all.values().all(|d| !d.found && d.version.is_none()));
     }
 
@@ -432,7 +423,6 @@ mod tests {
             &env,
             &[apps],
             &bin.to_string_lossy(),
-            true,
         );
         assert_eq!(statuses.len(), 20);
         let plasma = statuses
@@ -441,7 +431,6 @@ mod tests {
             .unwrap_or_else(|| panic!("missing plasma"));
         assert_eq!(plasma.name, "Plasma");
         assert!(plasma.found);
-        assert_eq!(plasma.version.as_deref(), Some("0.2.0"));
         assert!(!plasma.registered);
         let claw = statuses
             .iter()
@@ -450,6 +439,5 @@ mod tests {
         assert_eq!(claw.name, "OpenClaw");
         assert!(claw.found);
         assert!(claw.registered);
-        assert_eq!(claw.version.as_deref(), Some("2026.1.0"));
     }
 }
