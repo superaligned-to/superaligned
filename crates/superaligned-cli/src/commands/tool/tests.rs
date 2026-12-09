@@ -1047,3 +1047,151 @@ async fn graph_create_aliases_route_through_ontology_handler() {
 
     let _ = std::fs::remove_dir_all(&s.home);
 }
+
+#[tokio::test]
+async fn recall_boolean_flags_support_equals_no_prefix_and_bare_values() {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_srv = Arc::clone(&seen);
+    let stub = super::super::test_http::serve(move |req| {
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        if let Some(args) = rpc.pointer("/params/arguments")
+            && let Ok(mut g) = seen_srv.lock()
+        {
+            g.push(args.clone());
+        }
+        ok_rpc(json!({
+            "context": "",
+            "memories": [{"id": "m1", "content": "Fact one"}]
+        }))
+    })
+    .await;
+
+    let s = sys();
+
+    let r1 = run(
+        &strs(&[
+            "recall",
+            "query",
+            "--strict-workspace=false",
+            "--min-relevance",
+            "0.2",
+            "--include-archived",
+            "--workspace",
+            "superaligned",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("recall r1"));
+    assert_eq!(r1.exit_code, 0, "{:?}", r1.err);
+    assert_eq!(r1.out, ["- Fact one"]);
+
+    let r2 = run(
+        &strs(&[
+            "recall",
+            "check",
+            "flags",
+            "--no-strict-workspace",
+            "--no-include-context",
+            "--no-include-source",
+            "--include-archived=0",
+            "--trace=yes",
+            "--with-memories=1",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("recall r2"));
+    assert_eq!(r2.exit_code, 0, "{:?}", r2.err);
+
+    let r3 = run(
+        &strs(&[
+            "recall",
+            "override",
+            "--include-context=false",
+            "--include-source=no",
+            "--no-with-memories",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("recall r3"));
+    assert_eq!(r3.exit_code, 0, "{:?}", r3.err);
+
+    let bad_bool = run(
+        &strs(&[
+            "recall",
+            "query",
+            "--strict-workspace=maybe",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("bad bool"));
+    assert_eq!(bad_bool.exit_code, 1);
+    assert!(bad_bool.err[0].contains("takes a boolean"));
+
+    let bad_no = run(
+        &strs(&[
+            "recall",
+            "query",
+            "--no-strict-workspace=false",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("bad no"));
+    assert_eq!(bad_no.exit_code, 1);
+    assert!(bad_no.err[0].contains("takes no value"));
+
+    let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(
+        calls[0],
+        json!({
+            "prompt": "query",
+            "strictWorkspace": false,
+            "minRelevance": 0.2,
+            "includeArchived": true,
+            "workspace": "superaligned",
+            "withMemories": true
+        })
+    );
+    assert_eq!(
+        calls[1],
+        json!({
+            "prompt": "check flags",
+            "strictWorkspace": false,
+            "includeContext": false,
+            "includeSource": false,
+            "includeArchived": false,
+            "trace": true,
+            "withMemories": true
+        })
+    );
+    assert_eq!(
+        calls[2],
+        json!({
+            "prompt": "override",
+            "includeContext": false,
+            "includeSource": false,
+            "withMemories": false
+        })
+    );
+}

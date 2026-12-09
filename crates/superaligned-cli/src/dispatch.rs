@@ -4,8 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    config, doctor, hook, import, init, install, mcp, serve, service, tool, uninstall, update,
-    worker,
+    config, doctor, entity, hook, import, init, install, mcp, memory, serve, service, tool,
+    uninstall, update, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -86,6 +86,15 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "import" {
         return import::run_import(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "remember" {
+        return memory::run_remember(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "memory" {
+        return memory::run(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "entity" {
+        return entity::run(rest, explicit_config.as_deref(), sys).await;
     }
     if !BOUND.contains(&command)
         && let Some(res) = tool::run(&stripped, explicit_config.as_deref(), sys).await
@@ -222,6 +231,9 @@ mod tests {
             "worker <action>",
             "mcp [harness]",
             "recall <prompt>",
+            "remember <content>",
+            "memory <action>",
+            "entity <action>",
             "graph <action>",
             "doctor",
             "update",
@@ -285,6 +297,24 @@ mod tests {
             &["worker", "logs", "--help"],
             &["worker", "retry", "--help"],
             &["import", "--help"],
+            &["remember", "--help"],
+            &["memory", "--help"],
+            &["memory", "add", "--help"],
+            &["memory", "get", "--help"],
+            &["memory", "list", "--help"],
+            &["memory", "search", "--help"],
+            &["memory", "update", "--help"],
+            &["memory", "correct", "--help"],
+            &["memory", "retract", "--help"],
+            &["memory", "forget", "--help"],
+            &["memory", "link", "--help"],
+            &["memory", "neighbors", "--help"],
+            &["entity", "--help"],
+            &["entity", "add", "--help"],
+            &["entity", "get", "--help"],
+            &["entity", "list", "--help"],
+            &["entity", "link", "--help"],
+            &["entity", "close", "--help"],
         ] {
             let res = main_fn(&strs(cmd), &sys).await;
             assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
@@ -302,6 +332,9 @@ mod tests {
             &["worker", "setup", "--bogus"],
             &["import", "openclaw", "--bogus"],
             &["mcp", "--bogus"],
+            &["remember", "fact", "--bogus"],
+            &["memory", "list", "--bogus"],
+            &["entity", "list", "--bogus"],
         ] {
             let res = main_fn(&strs(bad), &sys).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");
@@ -311,6 +344,93 @@ mod tests {
                 res.err
             );
         }
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_remember_memory_entity_and_preserves_graph_apply() {
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_srv = std::sync::Arc::clone(&seen);
+        let stub = crate::commands::test_http::serve(move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let rpc: serde_json::Value =
+                serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+            let name = rpc
+                .pointer("/params/name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let args = rpc
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push((name, args));
+            }
+            let payload = serde_json::json!({
+                "revision": 1,
+                "results": [{"kind": "written", "id": "mem-1", "superseded_ids": []}]
+            })
+            .to_string();
+            (
+                200,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "content": [{"type": "text", "text": payload}],
+                        "isError": false
+                    }
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let sys = temp_sys("mem-route");
+
+        let r1 = main_fn(&strs(&["remember", "Ship daily", "--url", &stub.url]), &sys).await;
+        assert_eq!(r1.exit_code, 0, "{:?}", r1.err);
+        assert_eq!(r1.out, ["remembered mem-1 [fact] (rev 1)"]);
+
+        let r2 = main_fn(
+            &strs(&[
+                "graph",
+                "apply",
+                r#"[{"op":"write","content":"batch ok","category":"fact"}]"#,
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(r2.exit_code, 0, "{:?}", r2.err);
+
+        let r3 = main_fn(
+            &strs(&[
+                "entity", "add", "person", "Ada", "Lovelace", "--url", &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(r3.exit_code, 0, "{:?}", r3.err);
+
+        let help_mem = main_fn(&strs(&["help", "memory", "correct"]), &sys).await;
+        assert_eq!(help_mem.exit_code, 0);
+        assert!(help_mem.out.join("\n").contains("memory correct <old_id>"));
+
+        let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "graph_apply");
+        assert_eq!(calls[1].0, "graph_apply");
+        assert_eq!(calls[1].1["operations"][0]["content"], "batch ok");
+        assert_eq!(calls[2].0, "graph_apply");
+        assert_eq!(
+            calls[2].1["operations"][0]["properties"]["name"],
+            "Ada Lovelace"
+        );
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

@@ -10,10 +10,29 @@ pub fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
+pub fn parse_bool_value(flag_name: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        _ => Err(format!(
+            "{flag_name} takes a boolean (true/false, 1/0, yes/no)"
+        )),
+    }
+}
+
 pub fn parse_long(
     argv: &[String],
     valued: &[&str],
     bare: &[&str],
+) -> Result<Vec<(String, String)>, String> {
+    parse_long_with_bools(argv, valued, bare, &[])
+}
+
+pub fn parse_long_with_bools(
+    argv: &[String],
+    valued: &[&str],
+    bare: &[&str],
+    bools: &[&str],
 ) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut i = 0;
@@ -25,6 +44,33 @@ pub fn parse_long(
         }
         let eq = tok.find('=');
         let name = eq.map_or(tok, |e| &tok[..e]);
+        if bools.contains(&name) {
+            let val = match eq {
+                Some(e) => {
+                    let raw = &tok[e + 1..];
+                    if raw.is_empty() {
+                        return Err(format!("{name} takes a boolean (true/false, 1/0, yes/no)"));
+                    }
+                    parse_bool_value(name, raw)?
+                }
+                None => true,
+            };
+            out.push((
+                name.to_owned(),
+                if val { "true" } else { "false" }.to_owned(),
+            ));
+            continue;
+        }
+        if let Some(stripped) = name.strip_prefix("--no-") {
+            let canonical = format!("--{stripped}");
+            if bools.contains(&canonical.as_str()) {
+                if eq.is_some() {
+                    return Err(format!("{name} takes no value"));
+                }
+                out.push((canonical, "false".to_owned()));
+                continue;
+            }
+        }
         let is_bare = bare.contains(&name);
         if !is_bare && !valued.contains(&name) {
             return Err(format!("unknown flag: {name}"));
@@ -75,6 +121,10 @@ pub(crate) fn parse_mixed(
     while i < rest.len() {
         let tok = rest[i].as_str();
         i += 1;
+        if tok == "--" {
+            pos.extend(rest[i..].iter().cloned());
+            break;
+        }
         if tok == "-h" {
             flags.push(("--help".to_owned(), String::new()));
             continue;
@@ -224,6 +274,93 @@ mod tests {
         assert_eq!(
             strip_config(&v(&["--config", "--help"])),
             Err("--config requires a path".to_owned())
+        );
+    }
+
+    #[test]
+    fn boolean_flags_accept_bare_equals_and_no_prefix_and_reject_invalid() {
+        let ok = parse_long_with_bools(
+            &v(&[
+                "--strict-workspace=false",
+                "--include-archived",
+                "--no-include-context",
+                "--include-source=0",
+                "--trace=yes",
+                "--with-memories=no",
+                "--strict-workspace=1",
+                "--limit",
+                "5",
+            ]),
+            &["--limit"],
+            &["--json"],
+            &[
+                "--strict-workspace",
+                "--include-archived",
+                "--include-context",
+                "--include-source",
+                "--trace",
+                "--with-memories",
+            ],
+        );
+        assert_eq!(
+            ok,
+            Ok(vec![
+                ("--strict-workspace".to_owned(), "false".to_owned()),
+                ("--include-archived".to_owned(), "true".to_owned()),
+                ("--include-context".to_owned(), "false".to_owned()),
+                ("--include-source".to_owned(), "false".to_owned()),
+                ("--trace".to_owned(), "true".to_owned()),
+                ("--with-memories".to_owned(), "false".to_owned()),
+                ("--strict-workspace".to_owned(), "true".to_owned()),
+                ("--limit".to_owned(), "5".to_owned()),
+            ])
+        );
+        assert_eq!(
+            parse_long_with_bools(
+                &v(&["--strict-workspace=maybe"]),
+                &[],
+                &[],
+                &["--strict-workspace"]
+            ),
+            Err("--strict-workspace takes a boolean (true/false, 1/0, yes/no)".to_owned())
+        );
+        assert_eq!(
+            parse_long_with_bools(
+                &v(&["--strict-workspace="]),
+                &[],
+                &[],
+                &["--strict-workspace"]
+            ),
+            Err("--strict-workspace takes a boolean (true/false, 1/0, yes/no)".to_owned())
+        );
+        assert_eq!(
+            parse_long_with_bools(
+                &v(&["--no-strict-workspace=true"]),
+                &[],
+                &[],
+                &["--strict-workspace"]
+            ),
+            Err("--no-strict-workspace takes no value".to_owned())
+        );
+        assert_eq!(
+            parse_long_with_bools(&v(&["--no-bogus"]), &[], &[], &["--strict-workspace"]),
+            Err("unknown flag: --no-bogus".to_owned())
+        );
+    }
+
+    #[test]
+    fn mixed_args_handle_end_of_flags_and_stdin_dash() {
+        let got = parse_mixed(
+            &v(&["--type", "fact", "-", "--", "--literal", "words"]),
+            &["--type"],
+            &[],
+        );
+        assert_eq!(
+            got,
+            Ok((
+                v(&["-", "--literal", "words"]),
+                vec![("--type".to_owned(), "fact".to_owned())],
+            ))
         );
     }
 }

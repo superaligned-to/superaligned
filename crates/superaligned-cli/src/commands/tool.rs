@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::gc;
 use super::ontology::{self, SCHEMA_FLAG, parse_ontology_value};
 use super::stats;
-use crate::args::{has, last_of, parse_long};
+use crate::args::{has, last_of, parse_bool_value, parse_long, parse_long_with_bools};
 use crate::graph_state::{
     DEFAULT_GRAPH, active_graph, clear_saved_graph_if_matches, parse_graph_name, write_saved_graph,
 };
@@ -22,7 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_URL: &str = "http://127.0.0.1:8787";
 const VALUED_RESERVED: [&str; 2] = ["--url", "--input"];
 pub(crate) const DEFAULT_PAGE_LIMIT: u64 = 50;
-const ALL_PAGE_SIZE: u64 = 1000;
+pub(crate) const ALL_PAGE_SIZE: u64 = 1000;
 pub(crate) const HELP: &str = "--help";
 pub(crate) const JSON_OUT: &str = "--json";
 pub(crate) const USE_FLAG: &str = "--use";
@@ -204,7 +204,7 @@ fn coerce(key: &str, schema: &Value, raw: &str) -> Result<Value, String> {
     let f = flag(key);
     match kind(schema) {
         "string" => Ok(json!(raw)),
-        "boolean" => Ok(Value::Bool(true)),
+        "boolean" => parse_bool_value(&f, raw).map(Value::Bool),
         "integer" => raw
             .parse::<i64>()
             .map(Value::from)
@@ -404,13 +404,18 @@ fn help(tool: &Value) -> Vec<String> {
     options.push(("--config <path>".to_owned(), "Config file path".to_owned()));
     options.push(("-h, --help".to_owned(), "Print help".to_owned()));
 
+    let has_bool = props(tool).iter().any(|(_, s)| kind(s) == "boolean");
+    let note = if has_bool {
+        "Boolean flags accept =true/=false or --no-<flag>. Array and object values take JSON, @file, or - for stdin; an array also takes a,b,c."
+    } else {
+        "Array and object values take JSON, @file, or - for stdin; an array also takes a,b,c."
+    };
+
     crate::help::render_dynamic_page(
         &usage_lines,
         text_at(tool, "description"),
         &options,
-        Some(
-            "Array and object values take JSON, @file, or - for stdin; an array also takes a,b,c.",
-        ),
+        Some(note),
         None,
     )
 }
@@ -865,17 +870,19 @@ async fn run_tool(
             valued.push("--offset".to_owned());
         }
     }
+    let mut bools: Vec<String> = Vec::new();
     for (key, schema) in &ps {
         if kind(schema) == "boolean" {
-            bare.push(flag(key));
+            bools.push(flag(key));
         } else {
             valued.push(flag(key));
         }
     }
     let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
     let bare: Vec<&str> = bare.iter().map(String::as_str).collect();
+    let bools: Vec<&str> = bools.iter().map(String::as_str).collect();
     let hint = || format!("see superaligned {} --help", command(tool));
-    let parsed = match parse_long(flags, &valued, &bare) {
+    let parsed = match parse_long_with_bools(flags, &valued, &bare, &bools) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };

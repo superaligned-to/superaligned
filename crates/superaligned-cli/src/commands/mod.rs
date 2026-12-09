@@ -1,5 +1,6 @@
 pub mod config;
 pub mod doctor;
+pub mod entity;
 pub mod gc;
 pub mod hook;
 pub mod import;
@@ -7,6 +8,7 @@ pub mod init;
 pub mod init_wizard;
 pub mod install;
 pub mod mcp;
+pub mod memory;
 pub mod ontology;
 pub mod serve;
 pub mod service;
