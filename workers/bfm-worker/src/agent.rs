@@ -195,6 +195,77 @@ fn matches_named_tool_event(out: &str, tool: &str) -> bool {
     false
 }
 
+fn js_invokes_mcp_tool(code: &str, tool: &str) -> bool {
+    let needle = format!("tools.{SERVER}.{tool}");
+    for (start, _) in code.match_indices(&needle) {
+        let prev = code[..start].chars().next_back();
+        if prev.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.')) {
+            continue;
+        }
+        let after = code[start + needle.len()..].trim_start();
+        if after.starts_with('(')
+            || after
+                .strip_prefix("?.")
+                .is_some_and(|rest| rest.trim_start().starts_with('('))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn opencode_state_invokes_tool(state: &serde_json::Map<String, Value>, tool: &str) -> bool {
+    if let Some(code) = state
+        .get("input")
+        .and_then(Value::as_object)
+        .and_then(|input| input.get("code"))
+        .and_then(Value::as_str)
+        && js_invokes_mcp_tool(code, tool)
+    {
+        return true;
+    }
+    match state.get("rawInput") {
+        Some(Value::String(raw)) => match serde_json::from_str::<Value>(raw) {
+            Ok(Value::Object(obj)) => obj
+                .get("code")
+                .and_then(Value::as_str)
+                .is_some_and(|code| js_invokes_mcp_tool(code, tool)),
+            Ok(Value::String(code)) => js_invokes_mcp_tool(&code, tool),
+            Ok(_) => false,
+            Err(_) => js_invokes_mcp_tool(raw, tool),
+        },
+        Some(Value::Object(obj)) => obj
+            .get("code")
+            .and_then(Value::as_str)
+            .is_some_and(|code| js_invokes_mcp_tool(code, tool)),
+        _ => false,
+    }
+}
+
+fn opencode_code_mode_called(out: &str, tool: &str) -> bool {
+    if tool.is_empty() {
+        return false;
+    }
+    parse_json_stream_objects(out).iter().any(|event| {
+        let Some("tool_use") = event.get("type").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(part) = event.get("part").and_then(Value::as_object) else {
+            return false;
+        };
+        if part.get("tool").and_then(Value::as_str) != Some("execute") {
+            return false;
+        }
+        let Some(state) = part.get("state").and_then(Value::as_object) else {
+            return false;
+        };
+        if state.get("status").and_then(Value::as_str) != Some("completed") {
+            return false;
+        }
+        opencode_state_invokes_tool(state, tool)
+    })
+}
+
 #[must_use]
 pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
     match provider {
@@ -209,7 +280,10 @@ pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
         InferenceProvider::Harness {
             kind: HarnessKind::OpenCode,
             ..
-        } => out.contains(&format!("\"tool\":\"{SERVER}_{tool}\"")),
+        } => {
+            out.contains(&format!("\"tool\":\"{SERVER}_{tool}\""))
+                || opencode_code_mode_called(out, tool)
+        }
         InferenceProvider::Harness {
             kind: HarnessKind::Pi,
             ..
@@ -428,7 +502,11 @@ pub fn command(
             if let Some(t) = &mcp.token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
-            let mut perms = vec![json!({"action": "*", "resource": "*", "effect": "deny"})];
+            let mut perms = vec![
+                json!({"action": "*", "resource": "*", "effect": "deny"}),
+                json!({"action": "execute", "resource": "*", "effect": "allow"}),
+                json!({"action": "search", "resource": "*", "effect": "allow"}),
+            ];
             perms.extend(TOOLS.iter().map(
                 |t| json!({"action": format!("{SERVER}_{t}"), "resource": "*", "effect": "allow"}),
             ));
@@ -1705,7 +1783,14 @@ mod tests {
             .filter(|p| p["effect"] == "allow")
             .filter_map(|p| p["action"].as_str())
             .collect();
-        assert_eq!(allowed, TOOLS.map(|t| format!("bfm_{t}")));
+        let mut expected: Vec<String> = vec!["execute".to_owned(), "search".to_owned()];
+        expected.extend(TOOLS.iter().map(|t| format!("bfm_{t}")));
+        assert_eq!(allowed, expected);
+        assert!(
+            perms[1..]
+                .iter()
+                .all(|p| p["resource"] == "*" && p["effect"] == "allow")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1900,6 +1985,70 @@ mod tests {
             t
         ));
         assert!(!called(&h(HarnessKind::OpenCode), "done", t));
+    }
+
+    #[test]
+    fn opencode_v2_called_detects_completed_execute_invocations_and_rejects_spoofs() {
+        let provider = InferenceProvider::Harness {
+            kind: HarnessKind::OpenCode,
+            model: None,
+            bin: None,
+        };
+        let tool = "graph_ontology_get";
+
+        assert!(called(
+            &provider,
+            r#"{"type":"tool_use","part":{"tool":"bfm_graph_ontology_get","state":{"status":"completed"}}}"#,
+            tool
+        ));
+
+        let v2_input_code = concat!(
+            r#"{"type":"step_start","part":{}}"#,
+            "\n",
+            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.bfm.graph_ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
+            "\n",
+            r#"{"type":"step_finish","part":{"reason":"stop"}}"#
+        );
+        assert!(called(&provider, v2_input_code, tool));
+
+        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get ({ graph: 'default' })"}}}}"#;
+        assert!(called(&provider, v2_whitespace_call, tool));
+
+        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get?.({ graph: 'default' })"}}}}"#;
+        assert!(called(&provider, v2_optional_call, tool));
+
+        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.bfm.graph_ontology_get({})\"}"}}}"#;
+        assert!(called(&provider, v2_raw_input_json, tool));
+
+        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.bfm.graph_ontology_get({})"}}}"#;
+        assert!(called(&provider, v2_raw_input_js, tool));
+
+        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.bfm.graph_ontology_get_extra(); await tools.bfm.graph_ontology_get({});"}}}}"#;
+        assert!(called(&provider, v2_prefix_then_real, tool));
+
+        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.bfm.graph_ontology_get({ graph: 'default' })"}}"#;
+        assert!(!called(&provider, text_spoof, tool));
+
+        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
+        assert!(!called(&provider, errored_execute, tool));
+
+        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"}}}}"#;
+        assert!(!called(&provider, running_execute, tool));
+
+        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"}}}}"#;
+        assert!(!called(&provider, non_execute_tool, tool));
+
+        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get_extra({ graph: 'default' })"}}}}"#;
+        assert!(!called(&provider, prefix_mismatch, tool));
+
+        let apply_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_apply_extra({ graph: 'default' })"}}}}"#;
+        assert!(!called(&provider, apply_prefix_mismatch, "graph_apply"));
+
+        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.bfm.graph_ontology_get({}); mytools.bfm.graph_ontology_get({});"}}}}"#;
+        assert!(!called(&provider, receiver_mismatch, tool));
+
+        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.bfm.graph_ontology_get; console.log(fnRef);"}}}}"#;
+        assert!(!called(&provider, non_call_ref, tool));
     }
 
     #[test]
