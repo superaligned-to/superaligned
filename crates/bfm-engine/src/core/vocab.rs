@@ -292,16 +292,16 @@ pub(crate) fn defaults() -> Vocabulary {
     };
     Vocabulary::new(
         vec![
-            cat("fact", 0.4),
-            cat("decision", 0.75),
-            cat("preference", 0.6),
-            cat("commitment", 0.7),
-            cat("relationship", 0.5),
-            cat("principle", 0.75),
-            cat("moment", 0.35),
-            cat("skill", 0.45),
-            cat("procedure", 0.6),
-            cat("correction", 0.6),
+            cat("fact", 0.35),
+            cat("decision", 0.55),
+            cat("preference", 0.5),
+            cat("commitment", 0.5),
+            cat("relationship", 0.4),
+            cat("principle", 0.65),
+            cat("moment", 0.3),
+            cat("skill", 0.38),
+            cat("procedure", 0.45),
+            cat("correction", 0.75),
         ],
         "fact",
         vec![
@@ -452,7 +452,7 @@ mod tests {
 
         assert!(v.knows("fix_pattern"));
         assert_eq!(v.base_importance("fix_pattern"), 0.7);
-        assert_eq!(v.base_importance("decision"), 0.75);
+        assert_eq!(v.base_importance("decision"), 0.55);
         assert_eq!(v.names().last().map(String::as_str), Some("fix_pattern"));
     }
 

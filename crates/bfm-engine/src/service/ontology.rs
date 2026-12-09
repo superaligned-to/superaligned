@@ -352,7 +352,24 @@ mod tests {
         assert_eq!(v.names().len(), 10);
         assert_eq!(v.fallback(), "fact");
         assert_eq!(v.fallback_entity(), Some("topic"));
-        assert_eq!(v.base_importance("decision"), 0.75);
+        assert_eq!(v.base_importance("correction"), 0.75);
+        assert_eq!(v.base_importance("principle"), 0.65);
+        assert_eq!(v.base_importance("decision"), 0.55);
+        assert_eq!(v.base_importance("commitment"), 0.5);
+        assert_eq!(v.base_importance("preference"), 0.5);
+        assert_eq!(v.base_importance("procedure"), 0.45);
+        assert_eq!(v.base_importance("relationship"), 0.4);
+        assert_eq!(v.base_importance("skill"), 0.38);
+        assert_eq!(v.base_importance("fact"), 0.35);
+        assert_eq!(v.base_importance("moment"), 0.3);
+        for cat in crate::core::vocab::defaults().categories() {
+            assert_eq!(
+                v.base_importance(&cat.name),
+                cat.base_importance,
+                "{}",
+                cat.name
+            );
+        }
         assert_eq!(v.entities().len(), 7);
         assert!(v.is_actor("person"));
         assert!(v.is_link("supports"));
