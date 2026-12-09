@@ -516,14 +516,15 @@ impl Bm25Index {
             return Vec::new();
         }
         let n = self.alive as f64;
-        let idf_max = (1.0 + (n + 0.5) / 0.5).ln();
+        let idf_rare = (1.0 + (n - 0.5) / 1.5).ln();
         let mut total_query_idf = 0.0_f64;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
             let df = *self.df.get(term).unwrap_or(&0) as f64;
-            let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
+            let eff_df = df.max(1.0);
+            let idf = (1.0 + (n - eff_df + 0.5) / (eff_df + 0.5)).ln();
             total_query_idf += idf;
             let Some(list) = self.postings.get(term) else {
                 continue;
@@ -544,7 +545,7 @@ impl Bm25Index {
         }
         touched.sort_unstable();
         touched.dedup();
-        let denom = total_query_idf.max(idf_max);
+        let denom = total_query_idf.max(idf_rare);
         let mut scored: Vec<ScoredHit> = touched
             .into_iter()
             .filter_map(|i| {
@@ -815,5 +816,22 @@ mod tests {
         assert_eq!(on[0].id, "a");
         assert!(on[0].relevance > 0.7, "{:?}", on[0]);
         assert!(index.search_scored_where("ok thanks", 5, None).is_empty());
+    }
+
+    #[test]
+    fn small_corpus_oov_terms_do_not_over_penalize_strong_partial_matches() {
+        let index = index_of(&[
+            ("match", "beta_only_marker shared_cross_canary_token"),
+            ("other", "beta isolated canary_delta_77"),
+        ]);
+        let hits = index.search_scored_where("shared_cross_canary_token quartz falcon", 5, None);
+        assert_eq!(hits[0].id, "match");
+        assert!(hits[0].relevance >= 0.42, "{:?}", hits[0]);
+        assert!(
+            hits.iter()
+                .find(|h| h.id == "other")
+                .is_none_or(|h| h.relevance < 0.42),
+            "{hits:?}"
+        );
     }
 }
