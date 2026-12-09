@@ -9,6 +9,7 @@ __all__ = [
     "IncludedMemory",
     "RecallResult",
     "RecallSettings",
+    "RecallTelemetry",
     "RecallTrace",
     "RecalledMemory",
     "RecalledRelation",
@@ -63,6 +64,16 @@ class RecallSettings(WireModel):
     min_score: float | None = None
     hop_decay: float | None = None
     mmr_lambda: float | None = None
+    min_relevance: float | None = None
+    strict_workspace: bool | None = None
+
+
+class RecallTelemetry(WireModel):
+    tokens_injected: int
+    filtered_by_threshold: int
+    filtered_by_workspace: int
+    filtered_by_archived: int
+    filtered_by_budget: int
 
 
 class RecallResult(WireModel):
@@ -73,5 +84,6 @@ class RecallResult(WireModel):
     settings: RecallSettings
     seed_count: int | None = None
     expanded_count: int | None = None
+    telemetry: RecallTelemetry | None = None
     trace: RecallTrace | None = None
     memories: list[RecalledMemory] | None = None

@@ -265,6 +265,14 @@ impl<'a> ArmedSearch<'a> {
 
 impl SearchBackend for ArmedSearch<'_> {
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome {
+        self.search_where(query, None)
+    }
+
+    fn search_where(
+        &mut self,
+        query: &SearchQuery,
+        allow: Option<&dyn Fn(&str) -> bool>,
+    ) -> SearchOutcome {
         if query.namespace.trim().is_empty() {
             return SearchOutcome::Err {
                 error: "a namespace is required".to_owned(),
@@ -284,13 +292,23 @@ impl SearchBackend for ArmedSearch<'_> {
                 error: "lexical search failed: index missing after a rebuild".to_owned(),
             };
         };
-        let hits = match self.lexical.take() {
-            Some(l) if l.key == key && l.text == query.text && l.limit == query.limit => l.hits,
-            _ => index.search(&query.text, query.limit),
-        };
-        let lexical = hits
+        if allow.is_none()
+            && let Some(l) = self.lexical.take()
+            && l.key == key
+            && l.text == query.text
+            && l.limit == query.limit
+        {
+            let lexical = l
+                .hits
+                .into_iter()
+                .map(|(id, score)| SearchHit::new(id, score))
+                .collect();
+            return SearchOutcome::Ok(SearchOk { lexical });
+        }
+        let lexical = index
+            .search_scored_where(&query.text, query.limit, allow)
             .into_iter()
-            .map(|(id, score)| SearchHit { id, score })
+            .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
             .collect();
         SearchOutcome::Ok(SearchOk { lexical })
     }

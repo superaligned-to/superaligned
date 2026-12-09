@@ -8,6 +8,7 @@ use crate::core::graph::build::{GraphFacts, graph_facts};
 use crate::core::graph::live::LiveGraph;
 use crate::core::graph::store::{live_facts, source_facts};
 use crate::core::graph::traverse::GraphView;
+use crate::core::rank::ScopeIndex;
 use crate::core::search::bm25::Bm25Index;
 use crate::core::source::{MapSource, MemorySource};
 use crate::core::types::MemoryFile;
@@ -40,6 +41,7 @@ pub struct Projection {
     pub live: LiveGraph,
     pub bytes: u64,
     entities: OnceLock<EntityIndex>,
+    scope: OnceLock<ScopeIndex>,
 }
 
 impl Projection {
@@ -53,6 +55,18 @@ impl Projection {
         self.entities.get_or_init(|| {
             let resolve = |reference: &str| self.aliases.resolve(reference);
             EntityIndex::build(self.snap.memories(&self.ns).iter(), &resolve)
+        })
+    }
+
+    #[must_use]
+    pub fn scope_index(&self) -> &ScopeIndex {
+        self.scope.get_or_init(|| {
+            ScopeIndex::from_corpus(
+                &self.snap,
+                &self.ns,
+                Some(self.graph()),
+                Some(&self.aliases),
+            )
         })
     }
 }
@@ -216,6 +230,7 @@ impl Projections {
                     live,
                     bytes: 0,
                     entities: OnceLock::new(),
+                    scope: OnceLock::new(),
                 }
             }
         };
@@ -224,6 +239,7 @@ impl Projections {
         let warm = p.clone();
         tokio::task::spawn_blocking(move || {
             let _ = warm.entity_index();
+            let _ = warm.scope_index();
         })
         .await
         .map_err(|e| Fault::internal(e.to_string()))?;
@@ -374,11 +390,13 @@ async fn patched<S: StorageLike>(
         live: shared.live.clone(),
         bytes: shared.bytes,
         entities: OnceLock::new(),
+        scope: OnceLock::new(),
     });
     if ids.is_empty() {
         return Ok(p);
     }
     p.entities = OnceLock::new();
+    p.scope = OnceLock::new();
     let in_read = |n: &str| n == ns;
     let fresh: Vec<MemoryFile> = storage
         .memories_by_ids(ids)

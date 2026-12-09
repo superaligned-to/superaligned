@@ -20,8 +20,11 @@ pub(super) fn recall_in(body: &Value) -> RecallIn {
             min_score: bnum(body, "minScore"),
             hop_decay: bnum(body, "hopDecay"),
             mmr_lambda: bnum(body, "mmrLambda"),
+            min_relevance: bnum(body, "minRelevance"),
             trace: bflag(body, "trace"),
             include_derived: bflag(body, "includeDerived"),
+            include_archived: bflag(body, "includeArchived"),
+            strict_workspace: body.get("strictWorkspace").and_then(Value::as_bool),
             include_source: body.get("includeSource").and_then(Value::as_bool),
             include_context: body.get("includeContext").and_then(Value::as_bool),
         },
@@ -94,5 +97,17 @@ mod tests {
         let on: Value = serde_json::from_str(r#"{"prompt":"a question","includeContext":true}"#)
             .unwrap_or(Value::Null);
         assert_eq!(recall_in(&on).overrides.include_context, Some(true));
+    }
+
+    #[test]
+    fn recall_in_reads_min_relevance_include_archived_and_strict_workspace() {
+        let body: Value = serde_json::from_str(
+            r#"{"prompt":"a question","minRelevance":0.25,"includeArchived":true,"strictWorkspace":false}"#,
+        )
+        .unwrap_or(Value::Null);
+        let parsed = recall_in(&body);
+        assert_eq!(parsed.overrides.min_relevance, Some(0.25));
+        assert!(parsed.overrides.include_archived);
+        assert_eq!(parsed.overrides.strict_workspace, Some(false));
     }
 }

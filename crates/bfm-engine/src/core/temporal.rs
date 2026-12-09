@@ -77,6 +77,17 @@ pub fn is_indexable(frontmatter: &MemoryFrontmatter) -> bool {
     )
 }
 
+#[must_use]
+pub fn is_archived_or_retired(frontmatter: &MemoryFrontmatter) -> bool {
+    matches!(
+        frontmatter.status(),
+        Some(MemoryStatus::Archived) | Some(MemoryStatus::Retired)
+    ) || frontmatter
+        .get("archived")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub fn is_administratively_removed(frontmatter: &MemoryFrontmatter) -> bool {
     !is_indexable(frontmatter)
 }
@@ -362,6 +373,31 @@ mod tests {
         assert!(is_current(&fm, apr()));
         assert!(is_indexable(&fm));
         assert!(!is_administratively_removed(&fm));
+    }
+
+    #[test]
+    fn is_archived_or_retired_recognises_status_and_boolean_flag() {
+        assert!(!is_archived_or_retired(&frontmatter()));
+
+        for status in ["archived", "ARCHIVED", "retired", "Retired"] {
+            let mut fm = frontmatter();
+            fm.set("status", status);
+            assert!(is_archived_or_retired(&fm), "status={status}");
+        }
+
+        let mut flag = frontmatter();
+        flag.set("archived", true);
+        assert!(is_archived_or_retired(&flag));
+        assert!(is_indexable(&flag));
+
+        let mut retired = frontmatter();
+        retired.set("status", "retired");
+        assert!(is_archived_or_retired(&retired));
+        assert!(is_indexable(&retired));
+
+        let mut active_false = frontmatter();
+        active_false.set("archived", false);
+        assert!(!is_archived_or_retired(&active_false));
     }
 
     #[test]

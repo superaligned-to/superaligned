@@ -2,6 +2,10 @@ import { Schema } from 'effect'
 
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const unitInterval = Schema.Number.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(1),
+)
 
 export const RecallRequest = Schema.Struct({
   prompt: Schema.String,
@@ -15,12 +19,15 @@ export const RecallRequest = Schema.Struct({
   minScore: Schema.optionalKey(Schema.Number),
   hopDecay: Schema.optionalKey(Schema.Number),
   mmrLambda: Schema.optionalKey(Schema.Number),
+  minRelevance: Schema.optionalKey(unitInterval),
   trace: Schema.optionalKey(Schema.Boolean),
   includeDerived: Schema.optionalKey(Schema.Boolean),
+  includeArchived: Schema.optionalKey(Schema.Boolean),
   includeSource: Schema.optionalKey(Schema.Boolean),
   includeContext: Schema.optionalKey(Schema.Boolean),
   withMemories: Schema.optionalKey(Schema.Boolean),
   workspace: Schema.optionalKey(Schema.String),
+  strictWorkspace: Schema.optionalKey(Schema.Boolean),
 })
 export type RecallRequest = typeof RecallRequest.Type
 
@@ -48,6 +55,15 @@ export const RecalledMemory = Schema.Struct({
 })
 export type RecalledMemory = typeof RecalledMemory.Type
 
+export const RecallTelemetry = Schema.Struct({
+  tokensInjected: nonNegative,
+  filteredByThreshold: nonNegative,
+  filteredByWorkspace: nonNegative,
+  filteredByArchived: nonNegative,
+  filteredByBudget: nonNegative,
+})
+export type RecallTelemetry = typeof RecallTelemetry.Type
+
 const scored = Schema.optionalKey(Schema.Array(ScoredId))
 
 export const RecallResult = Schema.Struct({
@@ -59,6 +75,7 @@ export const RecallResult = Schema.Struct({
   omitted: Schema.Array(Schema.Unknown),
   seedCount: Schema.optionalKey(Schema.Int),
   expandedCount: Schema.optionalKey(Schema.Int),
+  telemetry: Schema.optionalKey(RecallTelemetry),
   trace: Schema.optionalKey(
     Schema.Struct({
       lexical: scored,
@@ -77,6 +94,8 @@ export const RecallResult = Schema.Struct({
     minScore: Schema.optionalKey(Schema.Number),
     hopDecay: Schema.optionalKey(Schema.Number),
     mmrLambda: Schema.optionalKey(Schema.Number),
+    minRelevance: Schema.optionalKey(Schema.Number),
+    strictWorkspace: Schema.optionalKey(Schema.Boolean),
   }),
   memories: Schema.optionalKey(Schema.Array(RecalledMemory)),
 })

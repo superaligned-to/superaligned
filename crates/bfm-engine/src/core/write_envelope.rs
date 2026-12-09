@@ -257,7 +257,10 @@ pub fn compose_memory_envelope_in(
         frontmatter.set("invalid_at", invalid_at);
     }
     if let Some(entity_ref) = &input.entity_ref {
-        frontmatter.set("entityRef", entity_ref.trim());
+        let normalized = crate::core::entity_alias::normalize_entity(entity_ref);
+        if !normalized.is_empty() {
+            frontmatter.set("entityRef", normalized);
+        }
     }
     if let Some(derived_from) = derived_from {
         frontmatter.set(
@@ -423,6 +426,24 @@ mod tests {
         let plain = compose_memory_envelope_in(&input("a durable fact"), &context(), &FIXTURE)
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(plain.frontmatter.get("workspace").is_none());
+    }
+
+    #[test]
+    fn entity_ref_is_normalized_to_trimmed_lowercase_on_write() {
+        let mut with_ref = input("a durable fact");
+        with_ref.entity_ref = Some("  Project:Superaligned  ".to_owned());
+        let sealed = compose_memory_envelope_in(&with_ref, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            sealed.frontmatter.get("entityRef").and_then(Value::as_str),
+            Some("project:superaligned")
+        );
+
+        let mut blank_ref = input("a durable fact");
+        blank_ref.entity_ref = Some("   ".to_owned());
+        let blank_sealed = compose_memory_envelope_in(&blank_ref, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(blank_sealed.frontmatter.get("entityRef").is_none());
     }
 
     #[test]

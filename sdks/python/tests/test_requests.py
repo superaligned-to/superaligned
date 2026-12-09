@@ -35,7 +35,14 @@ RECALL_REPLY = {
     "truncated": False,
     "includedMemories": [{"id": "mem-1"}],
     "omitted": [],
-    "settings": {"budgetTokens": 4000},
+    "telemetry": {
+        "tokensInjected": 12,
+        "filteredByThreshold": 1,
+        "filteredByWorkspace": 2,
+        "filteredByArchived": 0,
+        "filteredByBudget": 0,
+    },
+    "settings": {"budgetTokens": 4000, "minRelevance": 0.42, "strictWorkspace": True},
     "memories": [{"id": "mem-1", "content": "Use PostgreSQL."}],
     "trace": {"lexical": [{"id": "mem-1", "score": 0.9}]},
 }
@@ -45,7 +52,15 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
     result, seen = run(
         kind,
         json_reply(RECALL_REPLY),
-        lambda c: c.recalls.run("Which datastore?", trace=True, with_memories=True, limit=3),
+        lambda c: c.recalls.run(
+            "Which datastore?",
+            trace=True,
+            with_memories=True,
+            limit=3,
+            min_relevance=0.35,
+            include_archived=True,
+            strict_workspace=False,
+        ),
     )
     assert seen.last.method == "POST"
     assert seen.last.url.path == "/v1/recalls"
@@ -54,12 +69,24 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
         "trace": True,
         "withMemories": True,
         "limit": 3,
+        "minRelevance": 0.35,
+        "includeArchived": True,
+        "strictWorkspace": False,
     }
     assert result.context.startswith("## Relevant memories")
     assert [m.id for m in result.included_memories] == ["mem-1"]
     assert result.memories[0].content == "Use PostgreSQL."
     assert result.trace.lexical[0].score == 0.9
     assert result.settings.budget_tokens == 4000
+    assert result.settings.min_relevance == 0.42
+    assert result.settings.strict_workspace is True
+    assert result.telemetry == superaligned.RecallTelemetry(
+        tokens_injected=12,
+        filtered_by_threshold=1,
+        filtered_by_workspace=2,
+        filtered_by_archived=0,
+        filtered_by_budget=0,
+    )
 
 
 def test_invalid_arguments_fail_before_anything_is_sent(kind):

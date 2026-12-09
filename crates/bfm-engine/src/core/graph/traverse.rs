@@ -114,7 +114,19 @@ impl crate::core::graph::beam::Graph for AsOf<'_> {
     type Label = String;
 
     fn edges(&self, from: &String, out: &mut Vec<crate::core::graph::beam::Edge<String, String>>) {
-        for edge in self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice) {
+        let adj = self.view.adjacency.get(from).map_or(&[][..], Vec::as_slice);
+        let hub_damp = if adj.len() > 8
+            && self
+                .view
+                .nodes
+                .get(from)
+                .is_some_and(|node| node.kind == NodeKind::Entity)
+        {
+            1.0 / (1.0 + (adj.len() as f64 / 8.0).ln())
+        } else {
+            1.0
+        };
+        for edge in adj {
             if !self.rules.admits(edge)
                 || !is_edge_valid_as_of(
                     edge,
@@ -130,7 +142,7 @@ impl crate::core::graph::beam::Graph for AsOf<'_> {
             } else {
                 &edge.from
             };
-            let weight = self.rules.weight_of(edge) * edge.confidence;
+            let weight = self.rules.weight_of(edge) * edge.confidence * hub_damp;
             if !(weight.is_finite() && weight > 0.0) {
                 continue;
             }
@@ -790,6 +802,62 @@ mod tests {
         assert!((through_a_relation(Some(0.2)) - expected(0.2)).abs() < 1e-12);
         assert!((through_a_relation(None) - expected(0.5)).abs() < 1e-12);
         assert!(through_a_relation(Some(0.9)) > through_a_relation(None));
+    }
+
+    #[test]
+    fn mega_hub_entities_dampen_outgoing_edges_while_small_entities_stay_exact() {
+        let small_entity = entity_node_id("small-hub", None);
+        let mut small_nodes = vec![entity(&small_entity), node("seed")];
+        let mut small_edges = vec![stamped_edge("seed", &small_entity, "about")];
+        for i in 0..7 {
+            let id = format!("s{i}");
+            small_nodes.push(node(&id));
+            small_edges.push(stamped_edge(&id, &small_entity, "about"));
+        }
+        let small_view = view(&small_nodes, &small_edges);
+        let small_hits = traverse(
+            &small_view,
+            &[seed("seed", 1.0)],
+            &TraversalOptions {
+                beam_width: 32,
+                ..opts()
+            },
+            None,
+        );
+        let small_score = small_hits
+            .iter()
+            .find(|h| h.id == "s0")
+            .map(|h| h.score)
+            .unwrap_or(0.0);
+        let expected_undampened = 0.7 * 0.8 * 0.7 * 0.8;
+        assert!((small_score - expected_undampened).abs() < 1e-12);
+
+        let big_entity = entity_node_id("big-hub", None);
+        let mut big_nodes = vec![entity(&big_entity), node("seed")];
+        let mut big_edges = vec![stamped_edge("seed", &big_entity, "about")];
+        for i in 0..99 {
+            let id = format!("b{i:02}");
+            big_nodes.push(node(&id));
+            big_edges.push(stamped_edge(&id, &big_entity, "about"));
+        }
+        let big_view = view(&big_nodes, &big_edges);
+        let big_hits = traverse(
+            &big_view,
+            &[seed("seed", 1.0)],
+            &TraversalOptions {
+                beam_width: 128,
+                ..opts()
+            },
+            None,
+        );
+        let big_score = big_hits
+            .iter()
+            .find(|h| h.id == "b00")
+            .map(|h| h.score)
+            .unwrap_or(0.0);
+        let damp = 1.0 / (1.0 + (100.0_f64 / 8.0).ln());
+        assert!((big_score - expected_undampened * damp).abs() < 1e-12);
+        assert!(big_score < small_score * 0.35);
     }
 
     fn stored(id: &str) -> Node {

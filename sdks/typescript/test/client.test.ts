@@ -30,17 +30,47 @@ describe('requests', () => {
         truncated: false,
         includedMemories: [{ id: 'mem-1' }],
         omitted: [],
-        settings: { budgetTokens: 4000 },
+        telemetry: {
+          tokensInjected: 5,
+          filteredByThreshold: 1,
+          filteredByWorkspace: 2,
+          filteredByArchived: 0,
+          filteredByBudget: 0,
+        },
+        settings: { budgetTokens: 4000, minRelevance: 0.42, strictWorkspace: true },
         memories: [{ id: 'mem-1', content: 'Use PostgreSQL.' }],
       }),
     )
     const c = await clientOf(m.fetch)
     const out = await Effect.runPromise(
-      c.recalls.run({ prompt: 'Which datastore?', trace: true, limit: 3 }),
+      c.recalls.run({
+        prompt: 'Which datastore?',
+        trace: true,
+        limit: 3,
+        minRelevance: 0.35,
+        includeArchived: true,
+        strictWorkspace: false,
+      }),
     )
     expect(out.context).toBe('- Use PostgreSQL.')
     expect(out.memories?.[0]?.id).toBe('mem-1')
+    expect(out.settings.minRelevance).toBe(0.42)
+    expect(out.settings.strictWorkspace).toBe(true)
+    expect(out.telemetry).toEqual({
+      tokensInjected: 5,
+      filteredByThreshold: 1,
+      filteredByWorkspace: 2,
+      filteredByArchived: 0,
+      filteredByBudget: 0,
+    })
     expect(m.calls[0]?.url.pathname).toBe('/v1/recalls')
-    expect(m.calls[0]?.body).toEqual({ prompt: 'Which datastore?', trace: true, limit: 3 })
+    expect(m.calls[0]?.body).toEqual({
+      prompt: 'Which datastore?',
+      trace: true,
+      limit: 3,
+      minRelevance: 0.35,
+      includeArchived: true,
+      strictWorkspace: false,
+    })
   })
 })

@@ -38,6 +38,13 @@
           "omitted": [],
           "seedCount": 1,
           "expandedCount": 0,
+          "telemetry": {
+            "tokensInjected": 18,
+            "filteredByThreshold": 0,
+            "filteredByWorkspace": 0,
+            "filteredByArchived": 0,
+            "filteredByBudget": 0
+          },
           "settings": {
             "budgetTokens": 4000,
             "limit": 0,
@@ -45,7 +52,9 @@
             "beamWidth": 16,
             "minScore": 0.08,
             "hopDecay": 0.75,
-            "mmrLambda": 0.7
+            "mmrLambda": 0.7,
+            "minRelevance": 0.42,
+            "strictWorkspace": true
           },
           "memories": [
             {
@@ -503,6 +512,13 @@
           "omitted": [],
           "seedCount": 1,
           "expandedCount": 0,
+          "telemetry": {
+            "tokensInjected": 18,
+            "filteredByThreshold": 0,
+            "filteredByWorkspace": 0,
+            "filteredByArchived": 0,
+            "filteredByBudget": 0
+          },
           "settings": {
             "budgetTokens": 4000,
             "limit": 0,
@@ -510,7 +526,9 @@
             "beamWidth": 16,
             "minScore": 0.08,
             "hopDecay": 0.75,
-            "mmrLambda": 0.7
+            "mmrLambda": 0.7,
+            "minRelevance": 0.42,
+            "strictWorkspace": true
           },
           "memories": [
             {

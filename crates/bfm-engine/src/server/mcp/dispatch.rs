@@ -127,6 +127,9 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
             "limit",
             "withMemories",
             "workspace",
+            "strictWorkspace",
+            "minRelevance",
+            "includeArchived",
             "includeSource",
             "includeContext",
             "trace",
@@ -700,6 +703,9 @@ mod tests {
                 ("prompt", text("hello")),
                 ("withMemories", Value::Bool(true)),
                 ("includeContext", Value::Bool(false)),
+                ("minRelevance", Value::from(0.35)),
+                ("includeArchived", Value::Bool(true)),
+                ("strictWorkspace", Value::Bool(false)),
             ]),
         ] {
             let res = call_tool(&backend, &ctx, "recall_run", &args).await;

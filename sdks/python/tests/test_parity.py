@@ -46,9 +46,19 @@ def test_the_sync_and_async_clients_expose_the_same_methods():
     trace=st.none() | st.booleans(),
     with_memories=st.none() | st.booleans(),
     session_key=st.none() | st.text(min_size=1),
+    min_relevance=st.none() | st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
+    include_archived=st.none() | st.booleans(),
+    strict_workspace=st.none() | st.booleans(),
 )
 def test_recall_bodies_round_trip_and_leave_unset_fields_out(
-    prompt, limit, trace, with_memories, session_key
+    prompt,
+    limit,
+    trace,
+    with_memories,
+    session_key,
+    min_relevance,
+    include_archived,
+    strict_workspace,
 ):
     model = body(
         RecallRequest,
@@ -57,9 +67,24 @@ def test_recall_bodies_round_trip_and_leave_unset_fields_out(
         trace=trace,
         with_memories=with_memories,
         session_key=session_key,
+        min_relevance=min_relevance,
+        include_archived=include_archived,
+        strict_workspace=strict_workspace,
     )
     wire = model.model_dump(by_alias=True, exclude_none=True)
     assert wire["prompt"] == prompt
-    assert set(wire) <= {"prompt", "limit", "trace", "withMemories", "sessionKey"}
+    assert set(wire) <= {
+        "prompt",
+        "limit",
+        "trace",
+        "withMemories",
+        "sessionKey",
+        "minRelevance",
+        "includeArchived",
+        "strictWorkspace",
+    }
     assert ("limit" in wire) is (limit is not None)
+    assert ("minRelevance" in wire) is (min_relevance is not None)
+    assert ("includeArchived" in wire) is (include_archived is not None)
+    assert ("strictWorkspace" in wire) is (strict_workspace is not None)
     assert RecallRequest.model_validate(wire) == model

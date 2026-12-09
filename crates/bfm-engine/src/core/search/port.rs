@@ -22,6 +22,28 @@ impl SearchQuery {
 pub struct SearchHit {
     pub id: String,
     pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relevance: Option<f64>,
+}
+
+impl SearchHit {
+    #[must_use]
+    pub fn new(id: impl Into<String>, score: f64) -> Self {
+        Self {
+            id: id.into(),
+            score,
+            relevance: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_relevance(id: impl Into<String>, score: f64, relevance: f64) -> Self {
+        Self {
+            id: id.into(),
+            score,
+            relevance: Some(relevance),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,5 +66,12 @@ impl SearchOutcome {
 
 pub trait SearchBackend {
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome;
+    fn search_where(
+        &mut self,
+        query: &SearchQuery,
+        _allow: Option<&dyn Fn(&str) -> bool>,
+    ) -> SearchOutcome {
+        self.search(query)
+    }
     fn reindex(&mut self, namespace: &str) -> usize;
 }

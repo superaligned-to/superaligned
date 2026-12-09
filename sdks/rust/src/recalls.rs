@@ -42,9 +42,13 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     mmr_lambda: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    min_relevance: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     trace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_derived: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    include_archived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_source: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +57,8 @@ pub struct Recall {
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strict_workspace: Option<bool>,
 }
 
 impl Recall {
@@ -69,12 +75,15 @@ impl Recall {
             min_score: None,
             hop_decay: None,
             mmr_lambda: None,
+            min_relevance: None,
             trace: None,
             include_derived: None,
+            include_archived: None,
             include_source: None,
             include_context: None,
             with_memories: None,
             workspace: None,
+            strict_workspace: None,
         }
     }
 
@@ -139,6 +148,12 @@ impl Recall {
     }
 
     #[must_use]
+    pub fn min_relevance(mut self, threshold: f64) -> Self {
+        self.min_relevance = Some(threshold);
+        self
+    }
+
+    #[must_use]
     pub fn trace(mut self, on: bool) -> Self {
         self.trace = Some(on);
         self
@@ -147,6 +162,12 @@ impl Recall {
     #[must_use]
     pub fn include_derived(mut self, on: bool) -> Self {
         self.include_derived = Some(on);
+        self
+    }
+
+    #[must_use]
+    pub fn include_archived(mut self, on: bool) -> Self {
+        self.include_archived = Some(on);
         self
     }
 
@@ -173,6 +194,28 @@ impl Recall {
         self.workspace = Some(workspace.into());
         self
     }
+
+    #[must_use]
+    pub fn strict_workspace(mut self, on: bool) -> Self {
+        self.strict_workspace = Some(on);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct RecallTelemetry {
+    #[serde(default)]
+    pub tokens_injected: u32,
+    #[serde(default)]
+    pub filtered_by_threshold: u32,
+    #[serde(default)]
+    pub filtered_by_workspace: u32,
+    #[serde(default)]
+    pub filtered_by_archived: u32,
+    #[serde(default)]
+    pub filtered_by_budget: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -187,6 +230,8 @@ pub struct RecallResult {
     pub seed_count: Option<u32>,
     #[serde(default)]
     pub expanded_count: Option<u32>,
+    #[serde(default)]
+    pub telemetry: Option<RecallTelemetry>,
     #[serde(default)]
     pub trace: Option<Trace>,
     pub settings: RecallSettings,
@@ -272,6 +317,10 @@ pub struct RecallSettings {
     pub hop_decay: Option<f64>,
     #[serde(default)]
     pub mmr_lambda: Option<f64>,
+    #[serde(default)]
+    pub min_relevance: Option<f64>,
+    #[serde(default)]
+    pub strict_workspace: Option<bool>,
 }
 
 impl Recalls<'_> {

@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use crate::core::entity_alias::normalize_entity;
 use crate::core::temporal::{
     effective_invalid_at, effective_valid_at, is_derived, is_indexable, parse_instant,
 };
@@ -26,7 +28,7 @@ pub fn supporting_sort_key(file: &MemoryFile) -> (f64, f64) {
         .and_then(|value| value.get("score"))
         .and_then(serde_json::Value::as_f64)
         .filter(|value| value.is_finite())
-        .unwrap_or(0.4);
+        .unwrap_or(0.35);
     let time_ms = file
         .frontmatter
         .get("observedAt")
@@ -81,7 +83,9 @@ impl EntityIndex {
             let Some(id) = file.frontmatter.id() else {
                 continue;
             };
-            let bucket = buckets.entry(resolve(reference)).or_default();
+            let bucket = buckets
+                .entry(normalize_entity(&resolve(reference)))
+                .or_default();
             if !bucket.seen.insert(id.to_owned()) {
                 continue;
             }
@@ -129,7 +133,10 @@ impl EntityIndex {
 
     #[must_use]
     pub fn of(&self, identity: &str) -> &[String] {
-        self.members.get(identity).map_or(&[], Vec::as_slice)
+        self.members
+            .get(identity)
+            .or_else(|| self.members.get(&normalize_entity(identity)))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn supporting_ids<'a>(
@@ -137,8 +144,19 @@ impl EntityIndex {
         identity: &str,
         as_of_ms: f64,
     ) -> impl Iterator<Item = &'a str> + 'a {
-        let members = self.members.get(identity).map_or(&[][..], Vec::as_slice);
-        let entries = self.supporting.get(identity).map_or(&[][..], Vec::as_slice);
+        let key = if self.members.contains_key(identity) {
+            Cow::Borrowed(identity)
+        } else {
+            Cow::Owned(normalize_entity(identity))
+        };
+        let members = self
+            .members
+            .get(key.as_ref())
+            .map_or(&[][..], Vec::as_slice);
+        let entries = self
+            .supporting
+            .get(key.as_ref())
+            .map_or(&[][..], Vec::as_slice);
         entries
             .iter()
             .filter(move |entry| entry.is_valid_as_of(as_of_ms))
@@ -229,5 +247,20 @@ mod tests {
 
         let timeless: Vec<&str> = index.supporting_ids("acme", f64::NAN).collect();
         assert_eq!(timeless, ["a-expired", "z-high", "0-low"]);
+    }
+
+    #[test]
+    fn unscored_supporting_memory_does_not_outrank_scored_plain_fact() {
+        let unscored = mem("b-unscored", Some("acme"));
+        let mut scored_fact = mem("a-scored", Some("acme"));
+        scored_fact
+            .frontmatter
+            .set("importance", serde_json::json!({"score": 0.35}));
+        assert!(supporting_sort_key(&unscored).0 <= supporting_sort_key(&scored_fact).0);
+        let files = [unscored, scored_fact];
+        let resolve = |reference: &str| reference.trim().to_lowercase();
+        let index = EntityIndex::build(files.iter(), &resolve);
+        let ordered: Vec<&str> = index.supporting_ids("acme", f64::NAN).collect();
+        assert_eq!(ordered, ["a-scored", "b-unscored"]);
     }
 }

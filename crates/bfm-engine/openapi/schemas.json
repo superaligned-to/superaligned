@@ -103,12 +103,22 @@
       "mmrLambda": {
         "type": "number"
       },
+      "minRelevance": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "Minimum lexical/entity relevance threshold in [0, 1] (default 0.42). Set 0 to disable threshold filtering."
+      },
       "trace": {
         "type": "boolean",
         "description": "Also return the candidate trace."
       },
       "includeDerived": {
         "type": "boolean"
+      },
+      "includeArchived": {
+        "type": "boolean",
+        "description": "Include archived or retired memories and entities in recall (defaults to false)."
       },
       "includeSource": {
         "type": "boolean",
@@ -124,7 +134,11 @@
       },
       "workspace": {
         "type": "string",
-        "description": "The repository or directory the caller works in; memories captured there rank first on a near tie."
+        "description": "The repository or directory the caller works in; when strictWorkspace is true (default), excludes memories scoped to other workspaces or projects while retaining global memories."
+      },
+      "strictWorkspace": {
+        "type": "boolean",
+        "description": "Enforce hard workspace scoping when workspace is set (defaults to true). Set false to fall back to soft same-workspace ranking boost."
       }
     }
   },
@@ -159,6 +173,39 @@
       }
     },
     "additionalProperties": false
+  },
+  "RecallTelemetry": {
+    "type": "object",
+    "required": [
+      "tokensInjected",
+      "filteredByThreshold",
+      "filteredByWorkspace",
+      "filteredByArchived",
+      "filteredByBudget"
+    ],
+    "properties": {
+      "tokensInjected": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "filteredByThreshold": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "filteredByWorkspace": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "filteredByArchived": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "filteredByBudget": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "additionalProperties": true
   },
   "RecallResult": {
     "type": "object",
@@ -196,6 +243,9 @@
       },
       "expandedCount": {
         "type": "integer"
+      },
+      "telemetry": {
+        "$ref": "#/components/schemas/RecallTelemetry"
       },
       "trace": {
         "type": "object",
@@ -261,6 +311,12 @@
           },
           "mmrLambda": {
             "type": "number"
+          },
+          "minRelevance": {
+            "type": "number"
+          },
+          "strictWorkspace": {
+            "type": "boolean"
           }
         },
         "additionalProperties": true

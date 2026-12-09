@@ -4,7 +4,7 @@ use crate::core::rank::DroppedCandidate;
 use crate::core::search::port::SearchHit;
 use serde_json::Value;
 
-use crate::memory::recall::{RecallResult, RecallTrace, Scored};
+use crate::memory::recall::{RecallResult, RecallTelemetry, RecallTrace, Scored};
 
 use super::settings::ResolvedSettings;
 
@@ -68,6 +68,16 @@ fn trace(t: &RecallTrace) -> Value {
     ])
 }
 
+fn telemetry(t: &RecallTelemetry) -> Value {
+    obj(vec![
+        ("tokensInjected", n(t.tokens_injected as f64)),
+        ("filteredByThreshold", n(t.filtered_by_threshold as f64)),
+        ("filteredByWorkspace", n(t.filtered_by_workspace as f64)),
+        ("filteredByArchived", n(t.filtered_by_archived as f64)),
+        ("filteredByBudget", n(t.filtered_by_budget as f64)),
+    ])
+}
+
 pub(super) fn recall_json(
     result: &RecallResult,
     settings: &ResolvedSettings,
@@ -93,6 +103,7 @@ pub(super) fn recall_json(
     ];
     out.push(("seedCount", n(result.seed_count as f64)));
     out.push(("expandedCount", n(result.expanded_count as f64)));
+    out.push(("telemetry", telemetry(&result.telemetry)));
     if with_trace && let Some(t) = &result.trace {
         out.push(("trace", trace(t)));
     }

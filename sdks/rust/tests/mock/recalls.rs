@@ -11,7 +11,14 @@ fn result_body() -> serde_json::Value {
         "omitted": [],
         "seedCount": 1,
         "expandedCount": 0,
-        "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7},
+        "telemetry": {
+            "tokensInjected": 18,
+            "filteredByThreshold": 2,
+            "filteredByWorkspace": 3,
+            "filteredByArchived": 1,
+            "filteredByBudget": 0
+        },
+        "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7, "minRelevance": 0.42, "strictWorkspace": true},
         "memories": [{"id": "mem-c54d", "content": "Use PostgreSQL for the project datastore."}]
     })
 }
@@ -38,6 +45,14 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
     );
     assert_eq!(res.settings.budget_tokens, Some(4000));
     assert_eq!(res.settings.hop_decay, Some(0.75));
+    assert_eq!(res.settings.min_relevance, Some(0.42));
+    assert_eq!(res.settings.strict_workspace, Some(true));
+    let telemetry = res.telemetry.unwrap();
+    assert_eq!(telemetry.tokens_injected, 18);
+    assert_eq!(telemetry.filtered_by_threshold, 2);
+    assert_eq!(telemetry.filtered_by_workspace, 3);
+    assert_eq!(telemetry.filtered_by_archived, 1);
+    assert_eq!(telemetry.filtered_by_budget, 0);
     assert!(res.trace.is_none());
     let seen = mock.only();
     assert_eq!(seen.method, "POST");
@@ -66,11 +81,14 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .min_score(0.1)
                 .hop_decay(0.5)
                 .mmr_lambda(0.6)
+                .min_relevance(0.35)
                 .trace(false)
                 .include_derived(true)
+                .include_archived(true)
                 .include_source(true)
                 .include_context(false)
-                .with_memories(false),
+                .with_memories(false)
+                .strict_workspace(false),
         )
         .await
         .unwrap();
@@ -79,8 +97,9 @@ async fn every_option_reaches_the_wire_in_camel_case() {
         json!({
             "prompt": "p", "sessionKey": "s1", "asOf": "2026-11-01T00:00:00.000Z", "limit": 5,
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
-            "hopDecay": 0.5, "mmrLambda": 0.6, "trace": false,
-            "includeDerived": true, "includeSource": true, "includeContext": false, "withMemories": false
+            "hopDecay": 0.5, "mmrLambda": 0.6, "minRelevance": 0.35, "trace": false,
+            "includeDerived": true, "includeArchived": true, "includeSource": true,
+            "includeContext": false, "withMemories": false, "strictWorkspace": false
         })
     );
 }

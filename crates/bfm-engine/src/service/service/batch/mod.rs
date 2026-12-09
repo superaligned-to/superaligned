@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
 use crate::core::content_hash::{compute_hash, sha256_hex};
+use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name_for_type};
 use crate::core::graph::types::{Edge, Node};
 use crate::core::importance::score_importance_in;
@@ -789,7 +790,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 tags: op.tags.clone(),
                 valid_at: op.valid_at.clone(),
                 observed_at: op.observed_at.clone(),
-                entity_ref: op.entity_ref.clone(),
+                entity_ref: op
+                    .entity_ref
+                    .as_deref()
+                    .map(normalize_entity)
+                    .filter(|s| !s.is_empty()),
                 document_ref: op.document_ref.clone(),
                 chunk_hash: op.chunk_hash.clone(),
                 workspace: op.workspace.clone(),
@@ -831,7 +836,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             Value::Object(
                                 vec![
                                     ("type".to_owned(), Value::String(ty.clone())),
-                                    ("target".to_owned(), Value::String(target.clone())),
+                                    ("target".to_owned(), Value::String(normalize_entity(target))),
                                 ]
                                 .into_iter()
                                 .collect(),

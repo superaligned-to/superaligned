@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::core::entity_alias::AliasTable;
@@ -6,8 +7,8 @@ use crate::core::graph::traverse::{GraphView, TraversalHit, TraversalOptions};
 use crate::core::graph::types::{ENTITY_PREFIX, NodeInterval, RELATION, entity_node_id};
 use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::rank::{
-    DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, Weights, rank,
-    rejection,
+    DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, ScopeIndex,
+    Weights, rank, rejection_with_scope,
 };
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
@@ -17,7 +18,9 @@ use crate::core::vocab::{EdgeRole, Vocabulary};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::memory::entity_recall::{build_entity_section, build_entity_section_indexed};
+use crate::memory::entity_recall::{
+    build_entity_section_indexed_where, build_entity_section_where,
+};
 use crate::memory::recall_budget::{
     AssembleResult, Budget, SectionBucket, SectionChunk, assemble_sections,
 };
@@ -52,7 +55,7 @@ const SAME_WORKSPACE: f64 = 1.3;
 pub fn weights(mmr_lambda: f64, workspace: Option<&str>) -> Weights {
     Weights {
         importance: 0.5,
-        unscored: 0.4,
+        unscored: 0.35,
         recency: 0.3,
         recency_days: 30.0,
         undated: 0.5,
@@ -80,7 +83,10 @@ pub struct RecallRequest {
     pub budget_tokens: i64,
     pub trace: bool,
     pub include_derived: bool,
+    pub include_archived: bool,
     pub workspace: Option<String>,
+    pub strict_workspace: bool,
+    pub min_relevance: f64,
 }
 
 impl RecallRequest {
@@ -95,7 +101,10 @@ impl RecallRequest {
             budget_tokens: 1000,
             trace: false,
             include_derived: false,
+            include_archived: false,
             workspace: None,
+            strict_workspace: true,
+            min_relevance: 0.0,
         }
     }
 
@@ -109,6 +118,30 @@ impl RecallRequest {
     #[must_use]
     pub fn with_limit(mut self, limit: i64) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_strict_workspace(mut self, strict_workspace: bool) -> Self {
+        self.strict_workspace = strict_workspace;
+        self
+    }
+
+    #[must_use]
+    pub fn with_include_archived(mut self, include_archived: bool) -> Self {
+        self.include_archived = include_archived;
+        self
+    }
+
+    #[must_use]
+    pub fn with_min_relevance(mut self, min_relevance: f64) -> Self {
+        self.min_relevance = min_relevance;
         self
     }
 }
@@ -138,6 +171,16 @@ pub struct RecalledRelation {
     pub target_label: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecallTelemetry {
+    pub tokens_injected: usize,
+    pub filtered_by_threshold: usize,
+    pub filtered_by_workspace: usize,
+    pub filtered_by_archived: usize,
+    pub filtered_by_budget: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallResult {
     pub context: String,
@@ -148,6 +191,7 @@ pub struct RecallResult {
     pub expanded_count: usize,
     pub trace: Option<RecallTrace>,
     pub relations: BTreeMap<String, Vec<RecalledRelation>>,
+    pub telemetry: RecallTelemetry,
 }
 
 pub struct RecallDeps<'a> {
@@ -167,6 +211,7 @@ pub struct PackDeps<'a> {
     pub graph: Option<&'a GraphView>,
     pub aliases: Option<&'a AliasTable>,
     pub entities: Option<&'a EntityIndex>,
+    pub scope_index: Option<&'a ScopeIndex>,
     pub vocab: &'a Vocabulary,
 }
 
@@ -582,6 +627,8 @@ pub fn recall(
     request: &RecallRequest,
     sources: Option<&[SourceNode]>,
 ) -> Result<RecallResult, RankError> {
+    let scope_index =
+        ScopeIndex::from_corpus(deps.source, &request.namespace, deps.graph, deps.aliases);
     let ranking = rank(
         RankDeps {
             source: deps.source,
@@ -589,6 +636,7 @@ pub fn recall(
             now_ms: deps.now_ms,
             graph: deps.graph,
             aliases: deps.aliases,
+            scope_index: Some(&scope_index),
         },
         &RankRequest {
             prompt: request.prompt.clone(),
@@ -597,6 +645,10 @@ pub fn recall(
             width: seed_width(request.limit, request.budget_tokens),
             depth: mmr_depth(request.limit, request.budget_tokens),
             include_derived: request.include_derived,
+            include_archived: request.include_archived,
+            workspace: request.workspace.clone(),
+            strict_workspace: request.strict_workspace,
+            min_relevance: request.min_relevance,
             graph: deps.graph_options,
             weights: weights(deps.mmr_lambda, request.workspace.as_deref()),
         },
@@ -606,9 +658,35 @@ pub fn recall(
         graph: deps.graph,
         aliases: deps.aliases,
         entities: deps.entities,
+        scope_index: Some(&scope_index),
         vocab: deps.vocab,
     };
     Ok(pack(&deps, request, ranking, sources))
+}
+
+fn build_telemetry(
+    dropped: &[DroppedCandidate],
+    tokens_injected: usize,
+    filtered_by_budget: usize,
+) -> RecallTelemetry {
+    let mut filtered_by_threshold = 0usize;
+    let mut filtered_by_workspace = 0usize;
+    let mut filtered_by_archived = 0usize;
+    for item in dropped {
+        match item.reason.as_str() {
+            "below_relevance_threshold" => filtered_by_threshold += 1,
+            "workspace_scope" => filtered_by_workspace += 1,
+            "archived" => filtered_by_archived += 1,
+            _ => {}
+        }
+    }
+    RecallTelemetry {
+        tokens_injected,
+        filtered_by_threshold,
+        filtered_by_workspace,
+        filtered_by_archived,
+        filtered_by_budget,
+    }
 }
 
 fn walked_pairs_of(walk: &[TraversalHit]) -> HashSet<(&str, &str)> {
@@ -719,13 +797,37 @@ pub fn pack(
         ));
     }
 
+    let scope_index = match deps.scope_index {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(ScopeIndex::from_corpus(
+            deps.source,
+            &request.namespace,
+            deps.graph,
+            deps.aliases,
+        )),
+    };
+
     let resolver = deps
         .aliases
         .map(|table| move |reference: &str| table.resolve(reference));
     let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
+    let entity_admit = |file: &MemoryFile| {
+        rejection_with_scope(
+            file,
+            &request.namespace,
+            as_of_ms,
+            false,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            Some(&scope_index),
+            deps.aliases,
+        )
+        .is_none()
+    };
     let seed_files: Vec<MemoryFile> = selected.iter().map(|entry| entry.file.clone()).collect();
     let entities = if let Some(index) = deps.entities {
-        build_entity_section_indexed(
+        build_entity_section_indexed_where(
             deps.vocab,
             index,
             deps.source,
@@ -733,17 +835,19 @@ pub fn pack(
             as_of_ms,
             resolve,
             &displaced,
+            Some(&entity_admit),
         )
     } else {
         let part = deps.source.memories(&request.namespace);
         let corpus: Vec<&MemoryFile> = part.iter().collect();
-        build_entity_section(
+        build_entity_section_where(
             deps.vocab,
             &corpus,
             &seed_files,
             as_of_ms,
             resolve,
             &displaced,
+            Some(&entity_admit),
         )
     };
     if !entities.is_empty() {
@@ -823,7 +927,18 @@ pub fn pack(
     };
 
     let admit = |file: &MemoryFile| {
-        rejection(file, &request.namespace, as_of_ms, request.include_derived).is_none()
+        rejection_with_scope(
+            file,
+            &request.namespace,
+            as_of_ms,
+            request.include_derived,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            Some(&scope_index),
+            deps.aliases,
+        )
+        .is_none()
     };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
@@ -837,7 +952,9 @@ pub fn pack(
             buckets.push(SectionBucket::new(SectionId::Transcript, chunks));
         }
     }
-    let (memory_chunks, mut relations) = chunks_for(&grouped(&selected));
+    let initial_grouped = grouped(&selected);
+    let mut candidate_count = initial_grouped.len();
+    let (memory_chunks, mut relations) = chunks_for(&initial_grouped);
     if !memory_chunks.is_empty() {
         buckets.push(SectionBucket::new(SectionId::Memories, memory_chunks));
     }
@@ -858,7 +975,9 @@ pub fn pack(
                 .is_some_and(|id| packed_ids.contains(id))
     });
     if lost_conclusion && selected.len() != diversified.len() {
-        let (rebuilt, rebuilt_rels) = rebuild(&buckets, &grouped(&diversified));
+        let fallback_grouped = grouped(&diversified);
+        candidate_count = fallback_grouped.len();
+        let (rebuilt, rebuilt_rels) = rebuild(&buckets, &fallback_grouped);
         assembled = assemble_sections(&rebuilt, budget);
         relations = rebuilt_rels;
     }
@@ -869,6 +988,10 @@ pub fn pack(
         .map(|memory| memory.id.as_str())
         .collect();
     relations.retain(|id, _| final_ids.contains(id.as_str()));
+
+    let tokens_injected = crate::memory::ctxpack::estimate_tokens(&assembled.context);
+    let filtered_by_budget = candidate_count.saturating_sub(assembled.included_memories.len());
+    let telemetry = build_telemetry(&dropped, tokens_injected, filtered_by_budget);
 
     let seed_count = merged.len();
     let trace = build_trace(
@@ -890,6 +1013,7 @@ pub fn pack(
         expanded_count,
         trace,
         relations,
+        telemetry,
     }
 }
 
@@ -910,8 +1034,28 @@ pub fn pack_without_context(
         as_of_ms,
     } = ranking;
     let selected = substitute_derived(&diversified);
+    let scope_index = match deps.scope_index {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(ScopeIndex::from_corpus(
+            deps.source,
+            &request.namespace,
+            deps.graph,
+            deps.aliases,
+        )),
+    };
     let admit = |file: &MemoryFile| {
-        rejection(file, &request.namespace, as_of_ms, request.include_derived).is_none()
+        rejection_with_scope(
+            file,
+            &request.namespace,
+            as_of_ms,
+            request.include_derived,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            Some(&scope_index),
+            deps.aliases,
+        )
+        .is_none()
     };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
@@ -948,10 +1092,12 @@ pub fn pack_without_context(
     let walked_pairs = walked_pairs_of(&walk);
     let mut included_memories = Vec::with_capacity(chosen_idx.len());
     let mut relations: BTreeMap<String, Vec<RecalledRelation>> = BTreeMap::new();
+    let mut tokens_injected = 0usize;
     for idx in chosen_idx {
         let Some(entry) = entries.get(idx) else {
             continue;
         };
+        tokens_injected += crate::memory::ctxpack::estimate_tokens(&entry.file.content);
         let id = entry.file.frontmatter.id().unwrap_or_default();
         included_memories.push(crate::memory::recall_budget::IncludedMemory {
             id: id.to_owned(),
@@ -971,6 +1117,9 @@ pub fn pack_without_context(
             }
         }
     }
+
+    let filtered_by_budget = entries.len().saturating_sub(included_memories.len());
+    let telemetry = build_telemetry(&dropped, tokens_injected, filtered_by_budget);
 
     let seed_count = merged.len();
     let trace = build_trace(
@@ -992,6 +1141,7 @@ pub fn pack_without_context(
         expanded_count,
         trace,
         relations,
+        telemetry,
     }
 }
 
@@ -1120,6 +1270,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             now_ms: JUL_MS,
             graph: Some(&view),
             aliases: None,
+            scope_index: None,
         },
         &RankRequest {
             prompt: req.prompt.clone(),
@@ -1128,6 +1279,10 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             width: seed_width(req.limit, req.budget_tokens),
             depth: mmr_depth(req.limit, req.budget_tokens),
             include_derived: req.include_derived,
+            include_archived: req.include_archived,
+            workspace: req.workspace.clone(),
+            strict_workspace: req.strict_workspace,
+            min_relevance: req.min_relevance,
             graph: None,
             weights: weights(0.7, None),
         },
@@ -1141,6 +1296,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             graph: Some(&view),
             aliases: None,
             entities: Some(&index),
+            scope_index: None,
             vocab: &crate::memory::FIXTURE,
         },
         &req,
@@ -1174,6 +1330,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             graph: Some(&view),
             aliases: None,
             entities: Some(&index),
+            scope_index: None,
             vocab: &crate::memory::FIXTURE,
         },
         &tight_req,
@@ -1225,6 +1382,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             now_ms: JUL_MS,
             graph: Some(&view),
             aliases: None,
+            scope_index: None,
         },
         &RankRequest {
             prompt: req.prompt.clone(),
@@ -1233,6 +1391,10 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             width: seed_width(req.limit, req.budget_tokens),
             depth: mmr_depth(req.limit, req.budget_tokens),
             include_derived: req.include_derived,
+            include_archived: req.include_archived,
+            workspace: req.workspace.clone(),
+            strict_workspace: req.strict_workspace,
+            min_relevance: req.min_relevance,
             graph: None,
             weights: weights(0.7, None),
         },
@@ -1244,6 +1406,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
         graph: Some(&view),
         aliases: None,
         entities: None,
+        scope_index: None,
         vocab: &crate::memory::FIXTURE,
     };
     let substituted = pack_without_context(&deps, &req, ranking.clone());
@@ -1276,6 +1439,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             now_ms: JUL_MS,
             graph: Some(&view),
             aliases: None,
+            scope_index: None,
         },
         &RankRequest {
             prompt: neighbour_req.prompt.clone(),
@@ -1284,6 +1448,10 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             width: seed_width(neighbour_req.limit, neighbour_req.budget_tokens),
             depth: mmr_depth(neighbour_req.limit, neighbour_req.budget_tokens),
             include_derived: false,
+            include_archived: false,
+            workspace: None,
+            strict_workspace: true,
+            min_relevance: 0.0,
             graph: None,
             weights: weights(0.7, None),
         },
@@ -1297,4 +1465,30 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
         .collect();
     assert!(sib_ids.contains(&"obs1"), "{sib_ids:?}");
     assert!(sib_ids.contains(&"obs2"), "{sib_ids:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn unscored_memory_does_not_outrank_scored_plain_fact_at_equal_relevance_and_recency() {
+    use crate::core::rank::boost;
+    use fixtures::{APR_MS, mem};
+
+    let w = weights(0.7, None);
+    let unscored = mem("m-unscored", "staging port is 4000", "team", &[]);
+    let scored_fact = mem(
+        "m-scored",
+        "staging port is 4000",
+        "team",
+        &[(
+            "importance",
+            serde_json::json!({"score": 0.35, "level": "low", "reasons": []}),
+        )],
+    );
+    let unscored_score = boost(&unscored, 1.0, APR_MS, &w);
+    let scored_score = boost(&scored_fact, 1.0, APR_MS, &w);
+    assert!(
+        unscored_score <= scored_score,
+        "unscored ({unscored_score}) must not outrank scored fact ({scored_score})"
+    );
+    assert!((unscored_score - scored_score).abs() < 1e-12);
 }

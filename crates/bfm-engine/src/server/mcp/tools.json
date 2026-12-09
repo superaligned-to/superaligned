@@ -30,7 +30,21 @@
         },
         "workspace": {
           "type": "string",
-          "description": "the caller's repository or directory; memories captured there rank first on a near tie"
+          "description": "the caller's repository or directory; when strictWorkspace is true (default), excludes memories scoped to other workspaces or projects while retaining global memories"
+        },
+        "strictWorkspace": {
+          "type": "boolean",
+          "description": "enforce hard workspace scoping when workspace is set (defaults to true); set false to fall back to soft same-workspace ranking boost"
+        },
+        "minRelevance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "minimum lexical/entity relevance threshold in [0, 1] (defaults to 0.42); set 0 to disable threshold filtering"
+        },
+        "includeArchived": {
+          "type": "boolean",
+          "description": "include archived or retired memories and entities in recall (defaults to false)"
         },
         "withMemories": {
           "type": "boolean",

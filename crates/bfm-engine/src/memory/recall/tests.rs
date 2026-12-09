@@ -653,7 +653,7 @@ fn the_search_width_follows_the_cap_or_else_the_budget() {
 }
 
 #[test]
-fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
+fn a_memory_from_the_callers_workspace_scopes_strictly_by_default_and_soft_boosts_when_disabled() {
     let files = vec![
         mem(
             "mem-elsewhere",
@@ -667,10 +667,16 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
             "team",
             &[("workspace", Value::String("atlas".into()))],
         ),
+        mem(
+            "mem-global",
+            "The staging port is 8080.",
+            "team",
+            &[("entityRef", Value::String("person:alice".into()))],
+        ),
     ];
     let source = source_of(&files);
-    let ids = |workspace: Option<&str>| -> Result<Vec<String>, RankError> {
-        let mut req = request("team");
+    let ids = |workspace: Option<&str>, strict: bool| -> Result<Vec<String>, RankError> {
+        let mut req = request("team").with_strict_workspace(strict);
         req.workspace = workspace.map(str::to_owned);
         Ok(run(&source, &req)?
             .included_memories
@@ -679,22 +685,208 @@ fn a_memory_from_the_callers_workspace_wins_a_tie_and_others_still_recall() {
             .collect())
     };
 
+    let atlas_strict = ids(Some("atlas"), true).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(atlas_strict, ["mem-here", "mem-global"]);
+
+    let harbor_strict = ids(Some("harbor"), true).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(harbor_strict, ["mem-elsewhere", "mem-global"]);
+
+    let other_strict = ids(Some("other"), true).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(other_strict, ["mem-global"]);
+
+    let atlas_soft = ids(Some("atlas"), false).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(atlas_soft.first().map(String::as_str), Some("mem-here"));
+    assert_eq!(atlas_soft.len(), 3);
+
+    let other_soft = ids(Some("other"), false).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(other_soft.len(), 3);
+}
+
+#[test]
+fn scoped_lexical_seeding_prevents_other_workspace_starvation_and_tracks_telemetry() {
+    let mut files: Vec<MemoryFile> = (0..35)
+        .map(|i| {
+            mem(
+                &format!("other-{i:02}"),
+                "deploy staging cluster port 3000 deploy staging",
+                "team",
+                &[("workspace", Value::String("other-app".into()))],
+            )
+        })
+        .collect();
+    files.push(mem(
+        "target-1",
+        "deploy staging cluster port 4000",
+        "team",
+        &[("workspace", Value::String("superaligned".into()))],
+    ));
+    files.push(mem(
+        "target-2",
+        "deploy staging cluster port 4001",
+        "team",
+        &[("workspace", Value::String("superaligned".into()))],
+    ));
+    let source = source_of(&files);
+    let mut req = RecallRequest::new("deploy staging port", "team")
+        .with_limit(5)
+        .with_workspace("superaligned");
+    req.trace = true;
+    let res = run(&source, &req).unwrap_or_else(|e| panic!("{e}"));
+    let mut got = ids(&res);
+    got.sort();
+    assert_eq!(got, ["target-1", "target-2"]);
+    assert_eq!(res.telemetry.filtered_by_workspace, 35);
+    assert!(res.telemetry.tokens_injected > 0);
+    let trace = res.trace.unwrap_or_else(|| panic!("expected trace"));
     assert_eq!(
-        ids(Some("atlas"))
-            .ok()
-            .and_then(|v| v.first().cloned())
-            .as_deref(),
-        Some("mem-here")
+        trace
+            .dropped
+            .iter()
+            .filter(|d| d.reason == "workspace_scope")
+            .count(),
+        35
     );
-    assert_eq!(
-        ids(Some("harbor"))
-            .ok()
-            .and_then(|v| v.first().cloned())
-            .as_deref(),
-        Some("mem-elsewhere")
-    );
+}
+
+#[test]
+fn archived_retired_and_forgotten_records_respect_include_archived_flag() {
+    let source = source_of(&[
+        mem("live", "staging port is 4000", "team", &[]),
+        mem(
+            "retired-status",
+            "staging port is 4001",
+            "team",
+            &[("status", Value::String("RETIRED".into()))],
+        ),
+        mem(
+            "archived-flag",
+            "staging port is 4002",
+            "team",
+            &[("archived", Value::Bool(true))],
+        ),
+        mem(
+            "entity-retired-marker",
+            "legacy service metadata",
+            "team",
+            &[
+                ("entityRef", Value::String("project:legacy".into())),
+                (
+                    "structuredAttributes",
+                    serde_json::json!({"status": "retired"}),
+                ),
+            ],
+        ),
+        mem(
+            "entity-retired-fact",
+            "staging port is 4003 for legacy",
+            "team",
+            &[("entityRef", Value::String("project:legacy".into()))],
+        ),
+        mem(
+            "forgotten",
+            "staging port is 4004",
+            "team",
+            &[("status", Value::String("forgotten".into()))],
+        ),
+    ]);
+
+    let mut default_req = request("team");
+    default_req.trace = true;
+    let excluded = run(&source, &default_req).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&excluded), ["live"]);
+    assert_eq!(excluded.telemetry.filtered_by_archived, 3);
+    let trace = excluded.trace.unwrap_or_else(|| panic!("expected trace"));
     assert!(
-        ids(Some("other")).is_ok_and(|v| v.len() == 2),
-        "a boost, never a filter"
+        trace
+            .dropped
+            .iter()
+            .filter(|d| d.reason == "archived")
+            .count()
+            == 3,
+        "{:?}",
+        trace.dropped
     );
+
+    let included = run(&source, &request("team").with_include_archived(true))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let got = ids(&included);
+    assert!(got.contains(&"live".to_owned()), "{got:?}");
+    assert!(got.contains(&"retired-status".to_owned()), "{got:?}");
+    assert!(got.contains(&"archived-flag".to_owned()), "{got:?}");
+    assert!(got.contains(&"entity-retired-fact".to_owned()), "{got:?}");
+    assert!(!got.contains(&"forgotten".to_owned()), "{got:?}");
+    assert_eq!(included.telemetry.filtered_by_archived, 0);
+}
+
+#[test]
+fn conversational_acknowledgements_and_off_topic_prompts_return_empty_under_min_relevance() {
+    let source = source_of(&[
+        mem(
+            "a",
+            "postgres database connection pool runs on port 5432",
+            "team",
+            &[],
+        ),
+        mem(
+            "b",
+            "superaligned engine compiles with cargo clippy",
+            "team",
+            &[],
+        ),
+        mem(
+            "c",
+            "staging deployment uses systemd unit files",
+            "team",
+            &[],
+        ),
+        mem("d", "nginx reverse proxy routes api traffic", "team", &[]),
+        mem(
+            "e",
+            "redis caches session tokens with short ttl",
+            "team",
+            &[],
+        ),
+        mem(
+            "f",
+            "metrics collector exports prometheus histograms",
+            "team",
+            &[],
+        ),
+    ]);
+
+    for ack in ["ok thanks", "yep", "looks good", "keep going"] {
+        let res = run(
+            &source,
+            &RecallRequest::new(ack, "team")
+                .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(res.context, "", "prompt={ack}");
+        assert!(res.included_memories.is_empty(), "prompt={ack}");
+        assert_eq!(res.telemetry.tokens_injected, 0);
+    }
+
+    let off = run(
+        &source,
+        &RecallRequest::new(
+            "kubernetes helm chart ingress controller database autoscaling",
+            "team",
+        )
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(off.context, "");
+    assert!(off.included_memories.is_empty());
+    assert!(off.telemetry.filtered_by_threshold > 0);
+    assert_eq!(off.telemetry.tokens_injected, 0);
+
+    let budget_test = run(
+        &source,
+        &RecallRequest::new("postgres database connection pool", "team")
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+            .with_budget(20, 5),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(budget_test.truncated);
+    assert!(budget_test.telemetry.filtered_by_budget >= 1);
 }

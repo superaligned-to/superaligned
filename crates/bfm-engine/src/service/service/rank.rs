@@ -44,6 +44,10 @@ pub struct RankIn {
     pub width: i64,
     pub depth: i64,
     pub include_derived: bool,
+    pub include_archived: bool,
+    pub workspace: Option<String>,
+    pub strict_workspace: bool,
+    pub min_relevance: f64,
     pub graph: TraversalOptions,
     pub weights: Weights,
 }
@@ -65,24 +69,27 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             width: req.width,
             depth: req.depth,
             include_derived: req.include_derived,
+            include_archived: req.include_archived,
+            workspace: req.workspace.clone(),
+            strict_workspace: req.strict_workspace,
+            min_relevance: req.min_relevance,
             graph: Some(req.graph),
             weights: req.weights.clone(),
         };
         laps.lap("context");
         let proj = self.projections.get(&*self.storage, namespace).await?;
-        let lexical = proj.bm25.search(&req.prompt, req.width);
         laps.lap("projection");
         let now_ms = (self.clock.wall_ms)();
         let ranking = {
-            let mut search = ArmedSearch::new(&proj.snap)
-                .primed(proj.ns.clone(), proj.bm25.clone())
-                .with_lexical(&proj.ns, &req.prompt, req.width, lexical);
+            let mut search =
+                ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
             let mut deps = RankDeps {
                 source: &proj.snap,
                 search: &mut search,
                 now_ms,
                 graph: Some(proj.graph()),
                 aliases: Some(&proj.aliases),
+                scope_index: Some(proj.scope_index()),
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");

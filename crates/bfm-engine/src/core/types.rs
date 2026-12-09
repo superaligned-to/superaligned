@@ -18,6 +18,7 @@ pub const REQUIRED_FIELDS: [&str; 6] = [
 pub enum MemoryStatus {
     Active,
     Superseded,
+    Retired,
     Archived,
     Forgotten,
 }
@@ -28,6 +29,7 @@ impl MemoryStatus {
         match self {
             MemoryStatus::Active => "active",
             MemoryStatus::Superseded => "superseded",
+            MemoryStatus::Retired => "retired",
             MemoryStatus::Archived => "archived",
             MemoryStatus::Forgotten => "forgotten",
         }
@@ -35,9 +37,11 @@ impl MemoryStatus {
 
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
+        let lowered = value.trim().to_ascii_lowercase();
+        Some(match lowered.as_str() {
             "active" => MemoryStatus::Active,
             "superseded" => MemoryStatus::Superseded,
+            "retired" => MemoryStatus::Retired,
             "archived" => MemoryStatus::Archived,
             "forgotten" => MemoryStatus::Forgotten,
             _ => return None,
@@ -453,11 +457,17 @@ mod tests {
         for status in [
             MemoryStatus::Active,
             MemoryStatus::Superseded,
+            MemoryStatus::Retired,
             MemoryStatus::Archived,
             MemoryStatus::Forgotten,
         ] {
             assert_eq!(MemoryStatus::parse(status.as_str()), Some(status));
         }
+        assert_eq!(MemoryStatus::parse("RETIRED"), Some(MemoryStatus::Retired));
+        assert_eq!(
+            MemoryStatus::parse(" Archived "),
+            Some(MemoryStatus::Archived)
+        );
         assert_eq!(MemoryStatus::parse("bogus"), None);
 
         for subject in [

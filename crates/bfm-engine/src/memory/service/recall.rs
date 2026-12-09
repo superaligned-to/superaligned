@@ -150,7 +150,10 @@ pub async fn recall<S: StorageLike + 'static>(
         budget_tokens: settings.budget_tokens as i64,
         trace: req.overrides.trace,
         include_derived: req.overrides.include_derived,
+        include_archived: req.overrides.include_archived,
         workspace: req.workspace.clone(),
+        strict_workspace: settings.strict_workspace,
+        min_relevance: settings.min_relevance,
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
     let RankOut {
@@ -166,6 +169,10 @@ pub async fn recall<S: StorageLike + 'static>(
                 width: seed_width(limit, rreq.budget_tokens),
                 depth: mmr_depth(limit, rreq.budget_tokens),
                 include_derived: rreq.include_derived,
+                include_archived: rreq.include_archived,
+                workspace: rreq.workspace.clone(),
+                strict_workspace: rreq.strict_workspace,
+                min_relevance: rreq.min_relevance,
                 graph: graph_options,
                 weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
             },
@@ -188,6 +195,7 @@ pub async fn recall<S: StorageLike + 'static>(
         graph: Some(proj.graph()),
         aliases: Some(&proj.aliases),
         entities: include_context.then(|| proj.entity_index()),
+        scope_index: Some(proj.scope_index()),
         vocab: svc.vocab(),
     };
     let result = if include_context {
@@ -482,5 +490,117 @@ mod tests {
         assert!(with_ctx.result.context.contains("### svc-staging"));
         assert_eq!(storage.source_calls.load(Ordering::SeqCst), 1);
         assert!(with_ctx.to_json()["stagesMs"].get("rank").is_some());
+    }
+
+    #[tokio::test]
+    async fn service_recall_exposes_telemetry_settings_and_smart_retrieval_toggles() {
+        let storage = Arc::new(MockRecallStorage::new(vec![
+            make_mem(
+                "ws-a",
+                "postgres connection pool runs on port 5432",
+                &[("workspace", Value::String("superaligned".to_owned()))],
+            ),
+            make_mem(
+                "ws-b",
+                "postgres connection pool runs on port 5433",
+                &[("workspace", Value::String("mnemesh".to_owned()))],
+            ),
+            make_mem(
+                "retired-a",
+                "postgres connection pool legacy port 5431",
+                &[
+                    ("workspace", Value::String("superaligned".to_owned())),
+                    ("status", Value::String("retired".to_owned())),
+                ],
+            ),
+        ]));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+
+        let mut scoped_req = RecallIn::new("postgres connection pool port");
+        scoped_req.workspace = Some("superaligned".to_owned());
+        scoped_req.with_memories = true;
+        let scoped = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &scoped_req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let scoped_json = scoped.to_json();
+        assert_eq!(scoped_json["settings"]["minRelevance"], num(0.42));
+        assert_eq!(
+            scoped_json["settings"]["strictWorkspace"],
+            Value::Bool(true)
+        );
+        assert_eq!(scoped_json["telemetry"]["filteredByWorkspace"], num(1.0));
+        assert_eq!(scoped_json["telemetry"]["filteredByArchived"], num(1.0));
+        assert!(
+            scoped_json["telemetry"]["tokensInjected"]
+                .as_f64()
+                .unwrap_or(0.0)
+                > 0.0
+        );
+        let scoped_ids: Vec<&str> = scoped
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(scoped_ids, ["ws-a"]);
+
+        let mut no_ctx_req = scoped_req.clone();
+        no_ctx_req.overrides.include_context = Some(false);
+        let no_ctx = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &no_ctx_req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(no_ctx.result.context, "");
+        assert!(no_ctx.result.telemetry.tokens_injected > 0);
+
+        let mut relaxed_req = RecallIn::new("postgres connection pool port");
+        relaxed_req.workspace = Some("superaligned".to_owned());
+        relaxed_req.overrides.strict_workspace = Some(false);
+        relaxed_req.overrides.include_archived = true;
+        relaxed_req.overrides.min_relevance = Some(0.0);
+        let relaxed = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &relaxed_req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let relaxed_json = relaxed.to_json();
+        assert_eq!(relaxed_json["settings"]["minRelevance"], num(0.0));
+        assert_eq!(
+            relaxed_json["settings"]["strictWorkspace"],
+            Value::Bool(false)
+        );
+        let mut relaxed_ids: Vec<&str> = relaxed
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        relaxed_ids.sort_unstable();
+        assert_eq!(relaxed_ids, ["retired-a", "ws-a", "ws-b"]);
+
+        let ack = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &RecallIn::new("ok thanks"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ack.result.context, "");
+        assert!(ack.result.included_memories.is_empty());
+        assert_eq!(ack.result.telemetry.tokens_injected, 0);
     }
 }

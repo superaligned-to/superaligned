@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -7,13 +9,286 @@ use crate::core::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, traverse,
 };
 use crate::core::graph::types::{ENTITY_PREFIX, NodeKind};
-use crate::core::search::bm25::words;
+use crate::core::search::bm25::{query_terms, words};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::core::source::MemorySource;
-use crate::core::temporal::{is_current, is_derived, parse_instant};
-use crate::core::types::MemoryFile;
+use crate::core::temporal::{
+    is_archived_or_retired, is_derived, is_indexable, is_valid_as_of, parse_instant,
+};
+use crate::core::types::{MemoryFile, MemoryStatus};
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
+pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
+const RELATIVE_TAIL_RATIO: f64 = 0.25;
+const ENTITY_FALLBACK_MAX_DEGREE: usize = 200;
+
+fn resolve_entity_ref(entity_ref: &str, aliases: Option<&AliasTable>) -> String {
+    let norm = normalize_entity(entity_ref);
+    if norm.is_empty() {
+        return String::new();
+    }
+    match aliases {
+        Some(table) => table.resolve(&norm),
+        None => norm,
+    }
+}
+
+#[must_use]
+pub fn canonical_workspace(raw: &str, aliases: Option<&AliasTable>) -> String {
+    let norm = normalize_entity(raw);
+    if norm.is_empty() {
+        return String::new();
+    }
+    let stripped = norm
+        .strip_prefix("project:")
+        .map(str::trim)
+        .unwrap_or(&norm);
+    let mut candidate = if let Some(table) = aliases {
+        let direct = table.resolve(&norm);
+        if direct != norm {
+            direct
+        } else {
+            let prefixed = format!("project:{stripped}");
+            let via_prefixed = table.resolve(&prefixed);
+            if via_prefixed != prefixed {
+                via_prefixed
+            } else {
+                table.resolve(stripped)
+            }
+        }
+    } else {
+        stripped.to_owned()
+    };
+    if let Some(rest) = candidate.strip_prefix("project:") {
+        candidate = rest.trim().to_owned();
+    }
+    if let Some(table) = aliases {
+        let settled = table.resolve(&candidate);
+        if let Some(rest) = settled.strip_prefix("project:") {
+            return rest.trim().to_owned();
+        }
+        return settled;
+    }
+    candidate
+}
+
+fn entity_status_is_archived(value: Option<&Value>) -> bool {
+    value.and_then(Value::as_str).is_some_and(|raw| {
+        let lowered = raw.trim().to_ascii_lowercase();
+        matches!(lowered.as_str(), "archived" | "retired")
+    })
+}
+
+fn attr_flag_is_true(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(raw)) => raw.trim().eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
+fn marks_entity_archived(file: &MemoryFile) -> bool {
+    if matches!(
+        file.frontmatter.status(),
+        Some(MemoryStatus::Superseded) | Some(MemoryStatus::Forgotten)
+    ) {
+        return false;
+    }
+    if entity_status_is_archived(file.frontmatter.get("entityStatus"))
+        || attr_flag_is_true(file.frontmatter.get("entityArchived"))
+    {
+        return true;
+    }
+    if let Some(Value::Object(attrs)) = file.frontmatter.get("structuredAttributes")
+        && (entity_status_is_archived(attrs.get("status"))
+            || entity_status_is_archived(attrs.get("state"))
+            || attr_flag_is_true(attrs.get("archived")))
+    {
+        return true;
+    }
+    false
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScopeIndex {
+    pub known_projects: HashSet<String>,
+    pub archived_entities: HashSet<String>,
+}
+
+impl ScopeIndex {
+    #[must_use]
+    pub fn from_corpus(
+        source: &dyn MemorySource,
+        namespace: &str,
+        graph: Option<&GraphView>,
+        aliases: Option<&AliasTable>,
+    ) -> Self {
+        let mut known_projects: HashSet<String> = HashSet::new();
+        let mut archived_entities: HashSet<String> = HashSet::new();
+
+        if let Some(view) = graph {
+            for node in view.nodes.values() {
+                if node.kind == NodeKind::Entity
+                    && (node.subtype.as_deref() == Some("project")
+                        || node.id.starts_with("entity:project:"))
+                {
+                    let name = node.id.strip_prefix(ENTITY_PREFIX).unwrap_or(&node.id);
+                    let canon = canonical_workspace(name, aliases);
+                    if !canon.is_empty() {
+                        known_projects.insert(canon);
+                    }
+                }
+            }
+        }
+
+        let mut entity_counts: HashMap<String, (usize, usize)> = HashMap::new();
+        let memories = source.memories(namespace);
+        for file in memories.iter() {
+            if is_indexable(&file.frontmatter) {
+                if let Some(ws) = file
+                    .frontmatter
+                    .get("workspace")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let canon = canonical_workspace(ws, aliases);
+                    if !canon.is_empty() {
+                        known_projects.insert(canon);
+                    }
+                }
+                if let Some(eref) = file
+                    .frontmatter
+                    .get("entityRef")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && eref.to_ascii_lowercase().starts_with("project:")
+                {
+                    let canon = canonical_workspace(eref, aliases);
+                    if !canon.is_empty() {
+                        known_projects.insert(canon);
+                    }
+                }
+            }
+
+            if file.frontmatter.status() != Some(MemoryStatus::Forgotten)
+                && let Some(eref) = file
+                    .frontmatter
+                    .get("entityRef")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                let canon_entity = resolve_entity_ref(eref, aliases);
+                if !canon_entity.is_empty() {
+                    if marks_entity_archived(file) {
+                        archived_entities.insert(canon_entity.clone());
+                    }
+                    let entry = entity_counts.entry(canon_entity).or_insert((0, 0));
+                    entry.0 += 1;
+                    if !is_archived_or_retired(&file.frontmatter) {
+                        entry.1 += 1;
+                    }
+                }
+            }
+        }
+
+        for (canon_entity, (total, live)) in entity_counts {
+            if total > 0 && live == 0 {
+                archived_entities.insert(canon_entity);
+            }
+        }
+
+        Self {
+            known_projects,
+            archived_entities,
+        }
+    }
+
+    #[must_use]
+    pub fn is_entity_archived(&self, entity_ref: &str, aliases: Option<&AliasTable>) -> bool {
+        if self.archived_entities.is_empty() {
+            return false;
+        }
+        let canon = resolve_entity_ref(entity_ref, aliases);
+        if canon.is_empty() {
+            return false;
+        }
+        if self.archived_entities.contains(&canon) {
+            return true;
+        }
+        if let Some(bare) = canon.strip_prefix("project:") {
+            return self.archived_entities.contains(bare.trim());
+        }
+        if !canon.contains(':') {
+            let prefixed = format!("project:{canon}");
+            let resolved_prefixed = resolve_entity_ref(&prefixed, aliases);
+            if self.archived_entities.contains(&prefixed)
+                || self.archived_entities.contains(&resolved_prefixed)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[must_use]
+    pub fn is_memory_entity_archived(
+        &self,
+        file: &MemoryFile,
+        aliases: Option<&AliasTable>,
+    ) -> bool {
+        file.frontmatter
+            .get("entityRef")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|eref| self.is_entity_archived(eref, aliases))
+    }
+}
+
+#[must_use]
+pub fn workspace_admits(
+    file: &MemoryFile,
+    target_ws: &str,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> bool {
+    let target = canonical_workspace(target_ws, aliases);
+    if target.is_empty() {
+        return true;
+    }
+    if let Some(mem_ws) = file
+        .frontmatter
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return canonical_workspace(mem_ws, aliases) == target;
+    }
+    let Some(entity_ref) = file
+        .frontmatter
+        .get("entityRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return true;
+    };
+    let lowered = entity_ref.to_lowercase();
+    if lowered.starts_with("project:") {
+        return canonical_workspace(&lowered, aliases) == target;
+    }
+    if !lowered.contains(':') {
+        let canon = canonical_workspace(&lowered, aliases);
+        if scope_index.known_projects.contains(&canon) && canon != target {
+            return false;
+        }
+    }
+    true
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldBoost {
@@ -41,6 +316,10 @@ pub struct RankRequest {
     pub width: i64,
     pub depth: i64,
     pub include_derived: bool,
+    pub include_archived: bool,
+    pub workspace: Option<String>,
+    pub strict_workspace: bool,
+    pub min_relevance: f64,
     pub graph: Option<TraversalOptions>,
     pub weights: Weights,
 }
@@ -85,11 +364,13 @@ pub struct RankDeps<'a> {
     pub now_ms: f64,
     pub graph: Option<&'a GraphView>,
     pub aliases: Option<&'a AliasTable>,
+    pub scope_index: Option<&'a ScopeIndex>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedOutcome {
     pub lexical: Vec<SearchHit>,
+    pub dropped: Vec<DroppedCandidate>,
     pub as_of_ms: f64,
 }
 
@@ -109,15 +390,68 @@ pub fn seed_stage(
     deps: &mut RankDeps<'_>,
     request: &RankRequest,
 ) -> Result<SeedOutcome, RankError> {
-    let outcome = deps.search.search(&SearchQuery {
+    let scope = match deps.scope_index {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(ScopeIndex::from_corpus(
+            deps.source,
+            &request.namespace,
+            deps.graph,
+            deps.aliases,
+        )),
+    };
+    let target_ws = request
+        .strict_workspace
+        .then_some(request.workspace.as_deref())
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let need_filter = !request.include_archived || target_ws.is_some();
+    let dropped: RefCell<Vec<DroppedCandidate>> = RefCell::new(Vec::new());
+    let query = SearchQuery {
         text: request.prompt.clone(),
         namespace: request.namespace.clone(),
         limit: request.width,
-    });
+    };
+    let source = deps.source;
+    let aliases = deps.aliases;
+    let outcome = if need_filter {
+        let allow = |id: &str| -> bool {
+            let Some(file) = source.get_memory_by_id(id) else {
+                return false;
+            };
+            if file.frontmatter.status() == Some(MemoryStatus::Forgotten) {
+                return false;
+            }
+            if !request.include_archived
+                && (is_archived_or_retired(&file.frontmatter)
+                    || scope.is_memory_entity_archived(&file, aliases))
+            {
+                dropped.borrow_mut().push(DroppedCandidate {
+                    id: id.to_owned(),
+                    reason: "archived".to_owned(),
+                });
+                return false;
+            }
+            if let Some(ws) = target_ws
+                && !workspace_admits(&file, ws, &scope, aliases)
+            {
+                dropped.borrow_mut().push(DroppedCandidate {
+                    id: id.to_owned(),
+                    reason: "workspace_scope".to_owned(),
+                });
+                return false;
+            }
+            true
+        };
+        deps.search.search_where(&query, Some(&allow))
+    } else {
+        deps.search.search_where(&query, None)
+    };
     match outcome {
         SearchOutcome::Err { error } => Err(RankError::new(error)),
         SearchOutcome::Ok(ok) => Ok(SeedOutcome {
             lexical: ok.lexical,
+            dropped: dropped.into_inner(),
             as_of_ms: request.as_of_ms.unwrap_or(deps.now_ms),
         }),
     }
@@ -169,7 +503,7 @@ pub fn expand_via_graph(
 
     let mut out: Vec<SearchHit> = merged
         .into_iter()
-        .map(|(id, score)| SearchHit { id, score })
+        .map(|(id, score)| SearchHit::new(id, score))
         .collect();
     out.sort_by(|a, b| {
         b.score
@@ -183,17 +517,25 @@ pub fn expand_via_graph(
 #[must_use]
 pub fn scale_hits(lexical: &[SearchHit]) -> Vec<SearchHit> {
     let top = lexical.iter().map(|hit| hit.score).fold(0.0, f64::max);
-    let mut best: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut best: BTreeMap<&str, (f64, Option<f64>)> = BTreeMap::new();
     for hit in lexical {
         let score = if top > 0.0 { hit.score / top } else { 0.0 };
-        let prior = best.entry(hit.id.as_str()).or_insert(score);
-        *prior = prior.max(score);
+        let entry = best
+            .entry(hit.id.as_str())
+            .or_insert((score, hit.relevance));
+        if score > entry.0 {
+            entry.0 = score;
+        }
+        if let Some(rel) = hit.relevance {
+            entry.1 = Some(entry.1.map_or(rel, |prior| prior.max(rel)));
+        }
     }
     let mut out: Vec<SearchHit> = best
         .into_iter()
-        .map(|(id, score)| SearchHit {
+        .map(|(id, (score, relevance))| SearchHit {
             id: id.to_owned(),
             score,
+            relevance,
         })
         .collect();
     out.sort_by(by_score_then_id);
@@ -213,42 +555,136 @@ pub fn entity_seeds(
     prompt: &str,
     aliases: Option<&AliasTable>,
 ) -> Vec<SearchHit> {
+    entity_seeds_scoped(
+        graph,
+        prompt,
+        aliases,
+        &ScopeIndex::default(),
+        None,
+        true,
+        0.0,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn entity_seeds_scoped(
+    graph: &GraphView,
+    prompt: &str,
+    aliases: Option<&AliasTable>,
+    scope_index: &ScopeIndex,
+    workspace: Option<&str>,
+    include_archived: bool,
+    min_relevance: f64,
+    raw_seeds_empty: bool,
+) -> Vec<SearchHit> {
     let lowered = prompt.to_lowercase();
     let query = words(&lowered);
+    let q_terms = query_terms(prompt);
+    if min_relevance > 0.0 && raw_seeds_empty && q_terms.is_empty() {
+        return Vec::new();
+    }
+    let q_term_set: HashSet<&str> = q_terms.iter().map(String::as_str).collect();
+    let target_ws = workspace
+        .map(|w| canonical_workspace(w, aliases))
+        .filter(|w| !w.is_empty());
+
     let mut names: Vec<String> = graph
         .nodes
         .values()
         .filter(|node| node.kind == NodeKind::Entity)
-        .filter_map(|node| node.id.strip_prefix(ENTITY_PREFIX).map(str::to_owned))
+        .filter_map(|node| {
+            node.id
+                .strip_prefix(ENTITY_PREFIX)
+                .map(normalize_entity)
+                .filter(|s| !s.is_empty())
+        })
         .collect();
     if let Some(table) = aliases {
-        names.extend(table.entries().iter().map(|e| normalize_entity(&e.from)));
+        names.extend(
+            table
+                .entries()
+                .iter()
+                .map(|e| normalize_entity(&e.from))
+                .filter(|s| !s.is_empty()),
+        );
     }
-    let mut ids: BTreeSet<String> = BTreeSet::new();
-    for name in names.iter().filter(|name| named_in(&query, name)) {
-        let canon = aliases.map_or_else(|| name.clone(), |table| table.resolve(name));
+
+    let mut matched: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+    for name in &names {
+        let Some(hit_tokens) = matched_entity_tokens(&query, name) else {
+            continue;
+        };
+        let canon = aliases.map_or_else(|| normalize_entity(name), |table| table.resolve(name));
         let id = format!("{ENTITY_PREFIX}{canon}");
-        if graph.nodes.contains_key(&id) {
-            ids.insert(id);
+        let Some(node) = graph.nodes.get(&id) else {
+            continue;
+        };
+        if node.kind != NodeKind::Entity {
+            continue;
+        }
+        if !include_archived && scope_index.is_entity_archived(&canon, aliases) {
+            continue;
+        }
+        if let Some(target) = target_ws.as_deref() {
+            let is_project = canon.starts_with("project:")
+                || node.subtype.as_deref() == Some("project")
+                || (!canon.contains(':')
+                    && scope_index
+                        .known_projects
+                        .contains(&canonical_workspace(&canon, aliases)));
+            if is_project && canonical_workspace(&canon, aliases) != target {
+                continue;
+            }
+        }
+        let slot = matched.entry(id).or_default();
+        for tok in hit_tokens {
+            if q_term_set.contains(tok.as_str()) {
+                slot.insert(tok);
+            }
         }
     }
-    ids.into_iter()
-        .map(|id| {
-            let degree = graph.adjacency.get(&id).map_or(1, Vec::len).max(1);
-            SearchHit {
-                score: 1.0 / (1.0 + (degree as f64).ln()),
-                id,
+
+    matched
+        .into_iter()
+        .filter_map(|(id, matched_q)| {
+            let raw_degree = graph.adjacency.get(&id).map_or(0, Vec::len);
+            if min_relevance > 0.0 && raw_seeds_empty {
+                if raw_degree > ENTITY_FALLBACK_MAX_DEGREE {
+                    return None;
+                }
+                let coverage = if q_terms.is_empty() {
+                    0.0
+                } else {
+                    matched_q.len() as f64 / q_terms.len() as f64
+                };
+                if coverage < min_relevance {
+                    return None;
+                }
             }
+            let degree = raw_degree.max(1);
+            Some(SearchHit::new(id, 1.0 / (1.0 + (degree as f64).ln())))
         })
         .collect()
 }
 
-fn named_in(query: &[&str], name: &str) -> bool {
+fn matched_entity_tokens(query: &[&str], name: &str) -> Option<Vec<String>> {
     let bare = name.rsplit_once(':').map_or(name, |(_, rest)| rest);
-    [name, bare].into_iter().any(|n| {
-        let toks = words(n);
-        toks.iter().any(|t| t.chars().count() > 2) && query.windows(toks.len()).any(|w| w == toks)
-    })
+    let mut best: Option<Vec<String>> = None;
+    for candidate in [name, bare] {
+        let toks = words(candidate);
+        if toks.is_empty() || !toks.iter().any(|t| t.chars().count() > 2) {
+            continue;
+        }
+        if query.windows(toks.len()).any(|w| w == toks) {
+            let owned: Vec<String> = toks.into_iter().map(str::to_owned).collect();
+            if best.as_ref().is_none_or(|prev| owned.len() > prev.len()) {
+                best = Some(owned);
+            }
+        }
+    }
+    best
 }
 
 #[must_use]
@@ -257,6 +693,32 @@ pub fn rejection(
     namespace: &str,
     as_of_ms: f64,
     include_derived: bool,
+) -> Option<&'static str> {
+    rejection_with_scope(
+        file,
+        namespace,
+        as_of_ms,
+        include_derived,
+        None,
+        true,
+        false,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn rejection_with_scope(
+    file: &MemoryFile,
+    namespace: &str,
+    as_of_ms: f64,
+    include_derived: bool,
+    workspace: Option<&str>,
+    strict_workspace: bool,
+    include_archived: bool,
+    scope_index: Option<&ScopeIndex>,
+    aliases: Option<&AliasTable>,
 ) -> Option<&'static str> {
     let ns = file
         .frontmatter
@@ -269,8 +731,27 @@ pub fn rejection(
     if is_generic_recall_excluded(&file.locator) {
         return Some("artifact path");
     }
-    if !is_current(&file.frontmatter, as_of_ms) {
+    if file.frontmatter.status() == Some(MemoryStatus::Forgotten) {
         return Some("not current as of instant");
+    }
+    if !include_archived
+        && (is_archived_or_retired(&file.frontmatter)
+            || scope_index.is_some_and(|scope| scope.is_memory_entity_archived(file, aliases)))
+    {
+        return Some("archived");
+    }
+    if !is_valid_as_of(&file.frontmatter, as_of_ms) {
+        return Some("not current as of instant");
+    }
+    if strict_workspace
+        && let Some(target_ws) = workspace
+        && !target_ws.trim().is_empty()
+    {
+        let empty = ScopeIndex::default();
+        let scope = scope_index.unwrap_or(&empty);
+        if !workspace_admits(file, target_ws, scope, aliases) {
+            return Some("workspace_scope");
+        }
     }
     if !include_derived && is_derived(&file.frontmatter) {
         return Some("derived");
@@ -307,11 +788,18 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
     base * (1.0 + weights.importance * importance + weights.recency * recency)
 }
 
-fn matched(file: &MemoryFile, boosts: &[FieldBoost]) -> f64 {
+fn matched(file: &MemoryFile, boosts: &[FieldBoost], aliases: Option<&AliasTable>) -> f64 {
     boosts
         .iter()
         .filter(|b| {
-            file.frontmatter.get(&b.field).and_then(Value::as_str) == Some(b.value.as_str())
+            let Some(val) = file.frontmatter.get(&b.field).and_then(Value::as_str) else {
+                return false;
+            };
+            if b.field == "workspace" {
+                canonical_workspace(val, aliases) == canonical_workspace(&b.value, aliases)
+            } else {
+                val == b.value.as_str()
+            }
         })
         .map(|b| b.factor)
         .product()
@@ -403,11 +891,71 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
-    let raw_seeds = scale_hits(&seeded.lexical);
+    let scope = match deps.scope_index {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(ScopeIndex::from_corpus(
+            deps.source,
+            &request.namespace,
+            deps.graph,
+            deps.aliases,
+        )),
+    };
+    let mut dropped: Vec<DroppedCandidate> = seeded.dropped;
+    let mut dropped_ids: HashSet<String> = dropped.iter().map(|d| d.id.clone()).collect();
+
+    let passing_lexical: Vec<SearchHit> = if request.min_relevance > 0.0 {
+        let mut kept = Vec::with_capacity(seeded.lexical.len());
+        for hit in &seeded.lexical {
+            if hit.relevance.is_some_and(|rel| rel < request.min_relevance) {
+                if dropped_ids.insert(hit.id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id: hit.id.clone(),
+                        reason: "below_relevance_threshold".to_owned(),
+                    });
+                }
+            } else {
+                kept.push(hit.clone());
+            }
+        }
+        kept
+    } else {
+        seeded.lexical.clone()
+    };
+
+    let raw_seeds = scale_hits(&passing_lexical);
+    let scoped_ws = request
+        .strict_workspace
+        .then_some(request.workspace.as_deref())
+        .flatten();
     let named = deps
         .graph
-        .map(|graph| entity_seeds(graph, &request.prompt, deps.aliases))
+        .map(|graph| {
+            entity_seeds_scoped(
+                graph,
+                &request.prompt,
+                deps.aliases,
+                &scope,
+                scoped_ws,
+                request.include_archived,
+                request.min_relevance,
+                raw_seeds.is_empty(),
+            )
+        })
         .unwrap_or_default();
+
+    if raw_seeds.is_empty() && named.is_empty() {
+        return Ranking {
+            expanded_count: 0,
+            lexical: seeded.lexical,
+            merged: raw_seeds,
+            walk: Vec::new(),
+            dropped,
+            ranked: Vec::new(),
+            picked: Vec::new(),
+            as_of_ms,
+        };
+    }
+
     let mut walk: Vec<TraversalHit> = named
         .iter()
         .map(|hit| TraversalHit {
@@ -432,23 +980,34 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             .is_none_or(|node| node.kind != NodeKind::Entity)
     });
 
-    let mut dropped: Vec<DroppedCandidate> = Vec::new();
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();
     for hit in &seeds {
         let Some(file) = deps.source.get_memory_by_id(&hit.id) else {
-            dropped.push(DroppedCandidate {
-                id: hit.id.clone(),
-                reason: "no such memory".to_owned(),
-            });
+            if dropped_ids.insert(hit.id.clone()) {
+                dropped.push(DroppedCandidate {
+                    id: hit.id.clone(),
+                    reason: "no such memory".to_owned(),
+                });
+            }
             continue;
         };
-        if let Some(reason) =
-            rejection(&file, &request.namespace, as_of_ms, request.include_derived)
-        {
-            dropped.push(DroppedCandidate {
-                id: hit.id.clone(),
-                reason: reason.to_owned(),
-            });
+        if let Some(reason) = rejection_with_scope(
+            &file,
+            &request.namespace,
+            as_of_ms,
+            request.include_derived,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            Some(&scope),
+            deps.aliases,
+        ) {
+            if dropped_ids.insert(hit.id.clone()) {
+                dropped.push(DroppedCandidate {
+                    id: hit.id.clone(),
+                    reason: reason.to_owned(),
+                });
+            }
             continue;
         }
         by_id.insert(hit.id.clone(), file);
@@ -460,7 +1019,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             let file = by_id.get(&hit.id)?;
             Some(Ranked {
                 score: boost(file, hit.score, as_of_ms, &request.weights)
-                    * matched(file, &request.weights.boosts),
+                    * matched(file, &request.weights.boosts, deps.aliases),
                 file: file.clone(),
             })
         })
@@ -470,6 +1029,26 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+
+    if request.min_relevance > 0.0 && !ranked.is_empty() {
+        let floor = ranked[0].score * RELATIVE_TAIL_RATIO;
+        let mut kept = Vec::with_capacity(ranked.len());
+        for entry in ranked {
+            if entry.score < floor {
+                let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+                if !id.is_empty() && dropped_ids.insert(id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id,
+                        reason: "below_relevance_threshold".to_owned(),
+                    });
+                }
+            } else {
+                kept.push(entry);
+            }
+        }
+        ranked = kept;
+    }
+
     let picked = diversify(&ranked, request.weights.mmr_lambda, request.depth);
 
     Ranking {
@@ -528,6 +1107,10 @@ mod tests {
             width: 30,
             depth: 10,
             include_derived: false,
+            include_archived: false,
+            workspace: None,
+            strict_workspace: true,
+            min_relevance: 0.0,
             graph: None,
             weights,
         }
@@ -545,6 +1128,7 @@ mod tests {
             now_ms: JUL_MS,
             graph: None,
             aliases: None,
+            scope_index: None,
         };
         rank(deps, request).unwrap_or_else(|err| panic!("{err}"))
     }
@@ -556,10 +1140,7 @@ mod tests {
     }
 
     fn hit(id: &str, score: f64) -> SearchHit {
-        SearchHit {
-            id: id.to_owned(),
-            score,
-        }
+        SearchHit::new(id, score)
     }
 
     #[test]
@@ -778,5 +1359,197 @@ mod tests {
             "the near-duplicate is skipped for the diverse one"
         );
         assert!(diversify(&ranked, 0.5, 0).is_empty());
+    }
+
+    #[test]
+    fn workspace_admits_handles_explicit_workspace_project_refs_aliases_and_globals() {
+        let aliases = crate::core::entity_alias::build_alias_table(&[
+            crate::core::entity_alias::AliasEntry {
+                from: "project:bfm".to_owned(),
+                to: "superaligned".to_owned(),
+                verdict: crate::core::entity_alias::Verdict::Same,
+                at: MAR.to_owned(),
+                reason: None,
+            },
+        ]);
+        let files = vec![
+            mem(
+                "ws-same",
+                "staging port is 3000",
+                "team",
+                &[("workspace", "superaligned".into())],
+            ),
+            mem(
+                "ws-alias",
+                "staging port is 3001",
+                "team",
+                &[("workspace", "project:bfm".into())],
+            ),
+            mem(
+                "ws-other",
+                "staging port is 3002",
+                "team",
+                &[("workspace", "mnemesh".into())],
+            ),
+            mem(
+                "proj-other",
+                "staging port is 3003",
+                "team",
+                &[("entityRef", "project:designkit".into())],
+            ),
+            mem(
+                "bare-known-other",
+                "staging port is 3004",
+                "team",
+                &[("entityRef", "mnemesh".into())],
+            ),
+            mem(
+                "global-person",
+                "staging port is 3005",
+                "team",
+                &[("entityRef", "person:alice".into())],
+            ),
+            mem("global-plain", "staging port is 3006", "team", &[]),
+            mem(
+                "proj-alias",
+                "staging port is 3007",
+                "team",
+                &[("entityRef", "project:bfm".into())],
+            ),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let view = crate::core::graph::store::build_view(
+            &files,
+            Some(&aliases),
+            &crate::core::vocab::FIXTURE,
+        );
+        let scope = ScopeIndex::from_corpus(&source, "team", Some(&view), Some(&aliases));
+        assert!(scope.known_projects.contains("superaligned"));
+        assert!(scope.known_projects.contains("mnemesh"));
+        assert!(scope.known_projects.contains("designkit"));
+
+        assert!(workspace_admits(
+            &files[0],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(
+            &files[1],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(&files[0], "bfm", &scope, Some(&aliases)));
+        assert!(!workspace_admits(
+            &files[2],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(!workspace_admits(
+            &files[3],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(!workspace_admits(
+            &files[4],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(
+            &files[5],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(
+            &files[6],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(
+            &files[7],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+    }
+
+    #[test]
+    fn min_relevance_filters_weak_lexical_hits_and_tail_noise_and_zero_disables_it() {
+        let files = vec![
+            mem(
+                "strong",
+                "postgres connection pooler pgbouncer transaction mode port 6432",
+                "team",
+                &[],
+            ),
+            mem(
+                "weak",
+                "annual team offsite planning document mentions pooler once among many unrelated paragraphs about snacks travel hotels flights budgets and schedules",
+                "team",
+                &[],
+            ),
+            mem(
+                "off-1",
+                "kubernetes ingress controller tls certificate rotation",
+                "team",
+                &[],
+            ),
+            mem(
+                "off-2",
+                "frontend design tokens typography color scale",
+                "team",
+                &[],
+            ),
+            mem(
+                "off-3",
+                "billing invoice webhook retry backoff policy",
+                "team",
+                &[],
+            ),
+            mem(
+                "off-4",
+                "redis session cache eviction metrics dashboard",
+                "team",
+                &[],
+            ),
+        ];
+
+        let strict_req = RankRequest {
+            prompt: "postgres connection pooler pgbouncer transaction mode".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let strict = ranked(&files, &strict_req);
+        assert_eq!(ids(&strict.ranked), ["strong"]);
+        assert!(
+            strict
+                .dropped
+                .iter()
+                .any(|d| d.id == "weak" && d.reason == "below_relevance_threshold"),
+            "{:?}",
+            strict.dropped
+        );
+
+        let disabled_req = RankRequest {
+            min_relevance: 0.0,
+            ..strict_req
+        };
+        let disabled = ranked(&files, &disabled_req);
+        assert_eq!(ids(&disabled.ranked), ["strong", "weak"]);
+        assert!(
+            disabled
+                .dropped
+                .iter()
+                .all(|d| d.reason != "below_relevance_threshold")
+        );
     }
 }

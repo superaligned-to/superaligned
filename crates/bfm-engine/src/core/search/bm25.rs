@@ -19,6 +19,204 @@ pub fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_stopword(token: &str) -> bool {
+    matches!(
+        token,
+        "a" | "an"
+            | "the"
+            | "and"
+            | "or"
+            | "but"
+            | "if"
+            | "then"
+            | "else"
+            | "when"
+            | "at"
+            | "by"
+            | "for"
+            | "with"
+            | "about"
+            | "against"
+            | "between"
+            | "into"
+            | "through"
+            | "during"
+            | "before"
+            | "after"
+            | "above"
+            | "below"
+            | "to"
+            | "from"
+            | "up"
+            | "down"
+            | "in"
+            | "out"
+            | "on"
+            | "off"
+            | "over"
+            | "under"
+            | "again"
+            | "further"
+            | "once"
+            | "here"
+            | "there"
+            | "where"
+            | "why"
+            | "how"
+            | "what"
+            | "which"
+            | "who"
+            | "whom"
+            | "whose"
+            | "this"
+            | "that"
+            | "these"
+            | "those"
+            | "am"
+            | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "have"
+            | "has"
+            | "had"
+            | "having"
+            | "do"
+            | "does"
+            | "did"
+            | "doing"
+            | "would"
+            | "should"
+            | "could"
+            | "ought"
+            | "will"
+            | "shall"
+            | "can"
+            | "may"
+            | "might"
+            | "must"
+            | "of"
+            | "as"
+            | "until"
+            | "while"
+            | "not"
+            | "no"
+            | "nor"
+            | "only"
+            | "own"
+            | "same"
+            | "so"
+            | "than"
+            | "too"
+            | "very"
+            | "just"
+            | "also"
+            | "both"
+            | "each"
+            | "few"
+            | "more"
+            | "most"
+            | "other"
+            | "some"
+            | "such"
+            | "any"
+            | "all"
+            | "my"
+            | "our"
+            | "your"
+            | "their"
+            | "its"
+            | "his"
+            | "her"
+            | "we"
+            | "you"
+            | "they"
+            | "he"
+            | "she"
+            | "it"
+            | "me"
+            | "us"
+            | "him"
+            | "them"
+            | "ok"
+            | "okay"
+            | "thanks"
+            | "thank"
+            | "thx"
+            | "ty"
+            | "tysm"
+            | "yes"
+            | "yeah"
+            | "yea"
+            | "ya"
+            | "yep"
+            | "yup"
+            | "sure"
+            | "alright"
+            | "good"
+            | "great"
+            | "nice"
+            | "perfect"
+            | "looks"
+            | "sounds"
+            | "cool"
+            | "fine"
+            | "got"
+            | "right"
+            | "please"
+            | "pls"
+            | "go"
+            | "ahead"
+            | "keep"
+            | "going"
+            | "continue"
+            | "proceed"
+            | "next"
+            | "now"
+            | "done"
+            | "ack"
+            | "lgtm"
+            | "roger"
+            | "copy"
+            | "use"
+            | "using"
+            | "used"
+            | "make"
+            | "get"
+            | "set"
+            | "need"
+            | "want"
+            | "like"
+            | "explain"
+            | "difference"
+            | "write"
+    )
+}
+
+#[must_use]
+pub fn query_terms(text: &str) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut terms: Vec<String> = Vec::new();
+    for token in tokenize(text) {
+        if !is_stopword(&token) && seen.insert(token.clone()) {
+            terms.push(token);
+        }
+    }
+    terms
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScoredHit {
+    pub id: String,
+    pub score: f64,
+    pub bm25: f64,
+    pub coverage: f64,
+    pub relevance: f64,
+}
+
 #[derive(Clone, Debug)]
 struct Doc {
     id: String,
@@ -198,6 +396,100 @@ impl Bm25Index {
             .map(|(i, score)| (self.docs[i].id.clone(), score))
             .collect()
     }
+
+    #[must_use]
+    pub fn search_scored_where(
+        &self,
+        text: &str,
+        limit: i64,
+        allow: Option<&dyn Fn(&str) -> bool>,
+    ) -> Vec<ScoredHit> {
+        if limit <= 0 || self.alive == 0 {
+            return Vec::new();
+        }
+        let terms = query_terms(text);
+        if terms.is_empty() {
+            return Vec::new();
+        }
+        let n = self.alive as f64;
+        let idf_max = (1.0 + (n + 0.5) / 0.5).ln();
+        let mut total_query_idf = 0.0_f64;
+        let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut touched: Vec<usize> = Vec::new();
+        for term in &terms {
+            let df = *self.df.get(term).unwrap_or(&0) as f64;
+            let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
+            total_query_idf += idf;
+            let Some(list) = self.postings.get(term) else {
+                continue;
+            };
+            for &(i, tf) in list.iter().filter(|(i, _)| self.docs[*i].live) {
+                let norm = if self.avg_length == 0.0 {
+                    1.0
+                } else {
+                    self.docs[i].length as f64 / self.avg_length
+                };
+                if bm25[i] == 0.0 {
+                    touched.push(i);
+                }
+                bm25[i] +=
+                    idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
+                matched_idf[i] += idf;
+            }
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        let denom = total_query_idf.max(idf_max);
+        let mut scored: Vec<ScoredHit> = touched
+            .into_iter()
+            .filter_map(|i| {
+                let raw_bm25 = bm25[i];
+                if raw_bm25 <= 0.0 {
+                    return None;
+                }
+                if allow.is_some_and(|pred| !pred(self.docs[i].id.as_str())) {
+                    return None;
+                }
+                let coverage = if total_query_idf > 0.0 {
+                    (matched_idf[i] / total_query_idf).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let score = raw_bm25 * (0.5 + 0.5 * coverage);
+                let bm25_norm = if denom > 0.0 {
+                    (raw_bm25 / denom).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let relevance = if terms.len() <= 2 {
+                    coverage
+                } else {
+                    (0.55 * coverage + 0.45 * bm25_norm).clamp(0.0, 1.0)
+                };
+                Some(ScoredHit {
+                    id: self.docs[i].id.clone(),
+                    score,
+                    bm25: raw_bm25,
+                    coverage,
+                    relevance,
+                })
+            })
+            .collect();
+        let by_rank = |a: &ScoredHit, b: &ScoredHit| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        };
+        let keep = limit as usize;
+        if scored.len() > keep {
+            scored.select_nth_unstable_by(keep - 1, by_rank);
+            scored.truncate(keep);
+        }
+        scored.sort_by(by_rank);
+        scored
+    }
 }
 
 #[cfg(test)]
@@ -320,5 +612,76 @@ mod tests {
                 assert_eq!(index.search(q, 50), fresh.search(q, 50), "step {step} {q}");
             }
         }
+    }
+
+    #[test]
+    fn query_terms_strips_stopwords_and_acknowledgements_while_deduplicating() {
+        assert!(query_terms("ok thanks").is_empty());
+        assert!(query_terms("yep, sounds great! keep going").is_empty());
+        assert!(query_terms("lgtm please proceed").is_empty());
+        assert_eq!(
+            query_terms("Explain the difference between Rust ownership and borrowing ownership"),
+            ["rust", "ownership", "borrowing"]
+        );
+    }
+
+    #[test]
+    fn search_scored_where_filters_before_truncation_and_scores_multi_term_coverage() {
+        let mut entries: Vec<(String, String)> = (0..30)
+            .map(|i| {
+                (
+                    format!("other-{i:02}"),
+                    "deploy staging cluster port 3000 deploy staging".to_owned(),
+                )
+            })
+            .collect();
+        entries.push((
+            "mine-full".to_owned(),
+            "deploy staging cluster on port 4000".to_owned(),
+        ));
+        entries.push((
+            "mine-partial".to_owned(),
+            "deploy deploy deploy deploy pipeline".to_owned(),
+        ));
+        let mut index = Bm25Index::new();
+        index.replace(&entries);
+
+        let hits = index.search_scored_where(
+            "deploy staging port",
+            5,
+            Some(&|id| id.starts_with("mine-")),
+        );
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].id, "mine-full");
+        assert!((hits[0].coverage - 1.0).abs() < 1e-12);
+        assert!(hits[0].coverage > hits[1].coverage);
+        assert!(hits[0].relevance > 0.5, "{:?}", hits[0]);
+        assert!(hits[1].relevance < 0.42, "{:?}", hits[1]);
+    }
+
+    #[test]
+    fn search_scored_where_scores_off_topic_oov_queries_below_threshold() {
+        let index = index_of(&[
+            ("a", "postgres database connection pool runs on port 5432"),
+            ("b", "superaligned engine compiles with cargo clippy"),
+            ("c", "staging deployment uses systemd unit files"),
+            ("d", "nginx reverse proxy routes api traffic"),
+            ("e", "redis caches session tokens with short ttl"),
+            ("f", "metrics collector exports prometheus histograms"),
+        ]);
+        let off = index.search_scored_where(
+            "kubernetes helm chart ingress controller database autoscaling",
+            5,
+            None,
+        );
+        assert!(!off.is_empty());
+        assert!(
+            off.iter().all(|hit| hit.relevance < 0.42),
+            "off-topic query scored too high: {off:?}"
+        );
+        let on = index.search_scored_where("postgres database connection pool", 5, None);
+        assert_eq!(on[0].id, "a");
+        assert!(on[0].relevance > 0.7, "{:?}", on[0]);
+        assert!(index.search_scored_where("ok thanks", 5, None).is_empty());
     }
 }

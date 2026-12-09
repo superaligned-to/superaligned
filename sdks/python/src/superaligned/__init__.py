@@ -29,6 +29,7 @@ from ._models import (
     RecalledRelation,
     RecallResult,
     RecallSettings,
+    RecallTelemetry,
     RecallTrace,
     ScoredId,
 )
@@ -110,6 +111,7 @@ __all__ = [
     "RateLimitedError",
     "RecallResult",
     "RecallSettings",
+    "RecallTelemetry",
     "RecallTrace",
     "RecalledMemory",
     "RecalledRelation",

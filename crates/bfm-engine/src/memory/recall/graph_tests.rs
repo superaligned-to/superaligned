@@ -710,3 +710,151 @@ fn a_line_dates_what_happened_then_when_it_was_said() {
         );
     }
 }
+
+#[test]
+fn workspace_scope_blocks_graph_walk_thread_neighbours_and_entity_card_leaks() {
+    let files = vec![
+        mem(
+            "in-ws",
+            "alice manages staging deployments for superaligned",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "superaligned".into()),
+                ("threadId", "shared-thread".into()),
+                ("created", "2026-03-02T10:00:00.000Z".into()),
+            ],
+        ),
+        mem(
+            "other-ws-graph-and-thread",
+            "alice rotates secret keys for mnemesh billing",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "mnemesh".into()),
+                ("threadId", "shared-thread".into()),
+                ("created", "2026-03-02T10:01:00.000Z".into()),
+            ],
+        ),
+        mem(
+            "other-project-entity",
+            "mnemesh dashboard runs on port 9090",
+            "team",
+            &[("entityRef", "project:mnemesh".into())],
+        ),
+        mem(
+            "same-ws-card",
+            "alice reviews superaligned migrations on monday",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "superaligned".into()),
+            ],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+    let mut ask = RecallRequest::new("staging deployments mnemesh", "team")
+        .with_limit(10)
+        .with_budget(6000, 1500)
+        .with_workspace("superaligned");
+    ask.trace = true;
+
+    let res = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let got = ids(&res);
+    assert!(got.contains(&"in-ws".to_owned()), "{got:?}");
+    assert!(
+        !got.contains(&"other-ws-graph-and-thread".to_owned()),
+        "other workspace memory leaked via graph or thread: {got:?}"
+    );
+    assert!(
+        !got.contains(&"other-project-entity".to_owned()),
+        "other project entity leaked via entity_seeds: {got:?}"
+    );
+    assert!(
+        !res.context.contains("secret keys for mnemesh billing"),
+        "other workspace memory leaked into entity card: {}",
+        res.context
+    );
+    assert!(
+        res.context.contains("reviews superaligned migrations"),
+        "same workspace supporting memory missing: {}",
+        res.context
+    );
+    assert!(res.telemetry.filtered_by_workspace >= 2);
+}
+
+#[test]
+fn entity_seed_fallback_allows_explicit_entity_lookup_but_blocks_generic_hub_bypass() {
+    let mut files = vec![
+        mem(
+            "coolify-fact",
+            "deployment dashboard runs on port 8000",
+            "team",
+            &[("entityRef", "tool:coolify".into())],
+        ),
+        mem(
+            "git-fact",
+            "commit messages follow conventional commits",
+            "team",
+            &[("entityRef", "tool:git".into())],
+        ),
+    ];
+    for i in 0..205 {
+        files.push(mem(
+            &format!("hub-{i:03}"),
+            &format!("generic workflow note {i}"),
+            "team",
+            &[("entityRef", "tool:bash".into())],
+        ));
+    }
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+
+    let explicit = run_full(
+        &source,
+        &RecallRequest::new("Tell me about Coolify", "team")
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+            .with_budget(6000, 1500),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&explicit), ["coolify-fact"]);
+
+    let off_topic_git = run_full(
+        &source,
+        &RecallRequest::new(
+            "how to rebase git feature branch onto origin main without merge",
+            "team",
+        )
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_budget(6000, 1500),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        off_topic_git.included_memories.is_empty(),
+        "low-coverage entity must not bypass threshold: {:?}",
+        ids(&off_topic_git)
+    );
+
+    let mega_hub_bash = run_full(
+        &source,
+        &RecallRequest::new("bash", "team")
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+            .with_budget(6000, 1500),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        mega_hub_bash.included_memories.is_empty(),
+        "mega-hub entity (degree > 200) must not bypass threshold"
+    );
+}

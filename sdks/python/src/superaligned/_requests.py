@@ -22,12 +22,15 @@ class RecallRequest(WireModel):
     min_score: float | None = None
     hop_decay: float | None = None
     mmr_lambda: float | None = None
+    min_relevance: float | None = Field(default=None, ge=0.0, le=1.0)
     trace: bool | None = None
     include_derived: bool | None = None
+    include_archived: bool | None = None
     include_source: bool | None = None
     include_context: bool | None = None
     with_memories: bool | None = None
     workspace: str | None = None
+    strict_workspace: bool | None = None
 
 
 def body(model: type[M], **fields: object) -> M:

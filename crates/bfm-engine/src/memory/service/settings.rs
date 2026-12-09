@@ -1,9 +1,10 @@
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::json::num;
+use crate::core::rank::DEFAULT_MIN_RELEVANCE;
 use crate::service::service::clamp;
 use serde_json::Value;
 
-const RANGES: [(&str, f64, f64); 7] = [
+const RANGES: [(&str, f64, f64); 8] = [
     ("budgetTokens", 32.0, 100000.0),
     ("limit", 1.0, 200.0),
     ("maxHops", 0.0, 12.0),
@@ -11,6 +12,7 @@ const RANGES: [(&str, f64, f64); 7] = [
     ("minScore", 0.0, 1.0),
     ("hopDecay", 0.01, 1.0),
     ("mmrLambda", 0.0, 1.0),
+    ("minRelevance", 0.0, 1.0),
 ];
 
 const MAX_NODES_RANGE: (f64, f64) = (1.0, 4096.0);
@@ -24,6 +26,8 @@ pub struct ResolvedSettings {
     pub min_score: f64,
     pub hop_decay: f64,
     pub mmr_lambda: f64,
+    pub min_relevance: f64,
+    pub strict_workspace: bool,
 }
 
 impl ResolvedSettings {
@@ -39,6 +43,11 @@ impl ResolvedSettings {
                 ("minScore".to_owned(), num(self.min_score)),
                 ("hopDecay".to_owned(), num(self.hop_decay)),
                 ("mmrLambda".to_owned(), num(self.mmr_lambda)),
+                ("minRelevance".to_owned(), num(self.min_relevance)),
+                (
+                    "strictWorkspace".to_owned(),
+                    Value::Bool(self.strict_workspace),
+                ),
             ]
             .into_iter()
             .collect(),
@@ -56,8 +65,11 @@ pub struct RecallOverrides {
     pub min_score: Option<f64>,
     pub hop_decay: Option<f64>,
     pub mmr_lambda: Option<f64>,
+    pub min_relevance: Option<f64>,
     pub trace: bool,
     pub include_derived: bool,
+    pub include_archived: bool,
+    pub strict_workspace: Option<bool>,
     pub include_source: Option<bool>,
     pub include_context: Option<bool>,
 }
@@ -76,6 +88,7 @@ const GRAPH_BEAM_WIDTH: f64 = 16.0;
 const GRAPH_MIN_SCORE: f64 = 0.08;
 const GRAPH_HOP_DECAY: f64 = 0.75;
 const MMR_LAMBDA: f64 = 0.7;
+const DEFAULT_STRICT_WORKSPACE: bool = true;
 
 fn global_settings() -> ResolvedSettings {
     ResolvedSettings {
@@ -86,6 +99,8 @@ fn global_settings() -> ResolvedSettings {
         min_score: GRAPH_MIN_SCORE,
         hop_decay: GRAPH_HOP_DECAY,
         mmr_lambda: MMR_LAMBDA,
+        min_relevance: DEFAULT_MIN_RELEVANCE,
+        strict_workspace: DEFAULT_STRICT_WORKSPACE,
     }
 }
 
@@ -104,6 +119,8 @@ pub fn recall_settings(req: &RecallOverrides) -> ResolvedSettings {
         min_score: one("minScore", req.min_score, base.min_score),
         hop_decay: one("hopDecay", req.hop_decay, base.hop_decay),
         mmr_lambda: one("mmrLambda", req.mmr_lambda, base.mmr_lambda),
+        min_relevance: one("minRelevance", req.min_relevance, base.min_relevance),
+        strict_workspace: req.strict_workspace.unwrap_or(base.strict_workspace),
     }
 }
 
@@ -135,10 +152,16 @@ mod tests {
         let asked = RecallOverrides {
             limit: Some(500.0),
             max_hops: Some(1.0),
+            min_relevance: Some(1.5),
+            strict_workspace: Some(false),
             ..RecallOverrides::default()
         };
         let got = recall_settings(&asked);
         assert_eq!((got.limit, got.max_hops), (200.0, 1.0));
+        assert_eq!(got.min_relevance, 1.0);
+        assert!(!got.strict_workspace);
+        assert_eq!(base.min_relevance, DEFAULT_MIN_RELEVANCE);
+        assert!(base.strict_workspace);
     }
 
     #[test]

@@ -45,6 +45,14 @@ impl SearchBackend for LocalSearchBackend<'_> {
     }
 
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome {
+        self.search_where(query, None)
+    }
+
+    fn search_where(
+        &mut self,
+        query: &SearchQuery,
+        allow: Option<&dyn Fn(&str) -> bool>,
+    ) -> SearchOutcome {
         if query.namespace.trim().is_empty() {
             return SearchOutcome::Err {
                 error: "a namespace is required".to_owned(),
@@ -65,9 +73,9 @@ impl SearchBackend for LocalSearchBackend<'_> {
             };
         };
         let lexical: Vec<SearchHit> = index
-            .search(&query.text, query.limit)
+            .search_scored_where(&query.text, query.limit, allow)
             .into_iter()
-            .map(|(id, score)| SearchHit { id, score })
+            .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
             .collect();
         SearchOutcome::Ok(SearchOk { lexical })
     }

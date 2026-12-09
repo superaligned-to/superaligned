@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::core::entity_index::{EntityIndex, supporting_sort_key};
 use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::source::MemorySource;
-use crate::core::temporal::{is_current, is_derived};
+use crate::core::temporal::{is_archived_or_retired, is_current, is_derived};
 use crate::core::types::MemoryFile;
 use crate::core::vocab::Vocabulary;
 
@@ -41,6 +41,7 @@ fn collect_entity_cards_with_roles(
     as_of_ms: f64,
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
+    admit: Option<&dyn Fn(&MemoryFile) -> bool>,
 ) -> Vec<(EntityCard, bool)> {
     let resolve_ref = |entity_ref: &str| match resolve {
         Some(resolve) => resolve(entity_ref),
@@ -70,7 +71,14 @@ fn collect_entity_cards_with_roles(
         let Some(slot) = refs.iter().position(|(r, _)| *r == identity) else {
             continue;
         };
-        if is_current(&memory.frontmatter, as_of_ms)
+        let admitted = match admit {
+            Some(pred) => pred(memory),
+            None => {
+                is_current(&memory.frontmatter, as_of_ms)
+                    && !is_archived_or_retired(&memory.frontmatter)
+            }
+        };
+        if admitted
             && !is_derived(&memory.frontmatter)
             && !memory
                 .frontmatter
@@ -129,7 +137,7 @@ pub fn collect_entity_cards_in(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> Vec<EntityCard> {
-    collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded)
+    collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded, None)
         .into_iter()
         .map(|(card, _)| card)
         .collect()
@@ -144,9 +152,22 @@ pub fn build_entity_section(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
+    build_entity_section_where(vocab, corpus, seeds, as_of_ms, resolve, excluded, None)
+}
+
+#[must_use]
+pub fn build_entity_section_where(
+    vocab: &Vocabulary,
+    corpus: &[&MemoryFile],
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+    admit: Option<&dyn Fn(&MemoryFile) -> bool>,
+) -> String {
     render_cards(
         vocab,
-        collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded),
+        collect_entity_cards_with_roles(vocab, corpus, seeds, as_of_ms, resolve, excluded, admit),
     )
 }
 
@@ -190,6 +211,23 @@ pub fn build_entity_section_indexed(
     resolve: Option<&dyn Fn(&str) -> String>,
     excluded: &BTreeSet<String>,
 ) -> String {
+    build_entity_section_indexed_where(
+        vocab, index, source, seeds, as_of_ms, resolve, excluded, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn build_entity_section_indexed_where(
+    vocab: &Vocabulary,
+    index: &EntityIndex,
+    source: &dyn MemorySource,
+    seeds: &[MemoryFile],
+    as_of_ms: f64,
+    resolve: Option<&dyn Fn(&str) -> String>,
+    excluded: &BTreeSet<String>,
+    admit: Option<&dyn Fn(&MemoryFile) -> bool>,
+) -> String {
     let resolve_ref = |entity_ref: &str| match resolve {
         Some(resolve) => resolve(entity_ref),
         None => default_resolve(entity_ref),
@@ -213,7 +251,14 @@ pub fn build_entity_section_indexed(
                 let Some(memory) = source.get_memory_by_id(id) else {
                     continue;
                 };
-                if is_current(&memory.frontmatter, as_of_ms) && !is_derived(&memory.frontmatter) {
+                let admitted = match admit {
+                    Some(pred) => pred(&memory),
+                    None => {
+                        is_current(&memory.frontmatter, as_of_ms)
+                            && !is_archived_or_retired(&memory.frontmatter)
+                    }
+                };
+                if admitted && !is_derived(&memory.frontmatter) {
                     supporting.push(memory.content);
                     if supporting.len() == MAX_SUPPORTING {
                         break;
@@ -906,5 +951,76 @@ mod tests {
                 "hub entity indexed recall took {elapsed:?}"
             );
         }
+    }
+
+    #[test]
+    fn entity_cards_honor_workspace_and_retired_admission_filters_in_scan_and_index() {
+        let corpus = vec![
+            mem(
+                "seed",
+                "alice works on superaligned",
+                "team",
+                &[("entityRef", "person:alice"), ("workspace", "superaligned")],
+            ),
+            mem(
+                "same-ws",
+                "alice maintains the superaligned recall engine",
+                "team",
+                &[("entityRef", "person:alice"), ("workspace", "superaligned")],
+            ),
+            mem(
+                "other-ws",
+                "alice manages mnemesh billing keys",
+                "team",
+                &[("entityRef", "person:alice"), ("workspace", "mnemesh")],
+            ),
+            mem(
+                "retired-same-ws",
+                "alice ran deprecated cron job",
+                "team",
+                &[
+                    ("entityRef", "person:alice"),
+                    ("workspace", "superaligned"),
+                    ("status", "retired"),
+                ],
+            ),
+        ];
+        let seeds = vec![corpus[0].clone()];
+        let refs: Vec<&MemoryFile> = corpus.iter().collect();
+        let mut source = crate::core::source::MapSource::new();
+        for file in &corpus {
+            source.push(file.clone());
+        }
+        let index = EntityIndex::build(corpus.iter(), &default_resolve);
+        let admit = |file: &MemoryFile| {
+            file.frontmatter
+                .get("workspace")
+                .and_then(serde_json::Value::as_str)
+                == Some("superaligned")
+                && !is_archived_or_retired(&file.frontmatter)
+        };
+        let scanned = build_entity_section_where(
+            &FIXTURE,
+            &refs,
+            &seeds,
+            JUL,
+            None,
+            &BTreeSet::new(),
+            Some(&admit),
+        );
+        let indexed = build_entity_section_indexed_where(
+            &FIXTURE,
+            &index,
+            &source,
+            &seeds,
+            JUL,
+            None,
+            &BTreeSet::new(),
+            Some(&admit),
+        );
+        assert_eq!(scanned, indexed);
+        assert!(scanned.contains("superaligned recall engine"), "{scanned}");
+        assert!(!scanned.contains("mnemesh billing keys"), "{scanned}");
+        assert!(!scanned.contains("deprecated cron job"), "{scanned}");
     }
 }
