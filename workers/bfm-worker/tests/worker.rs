@@ -226,6 +226,7 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     assert_eq!(recall["sessionKey"], "s1");
     assert_eq!(recall["workspace"], "atlas");
     assert_eq!(recall["includeSource"], false);
+    assert_eq!(recall["includeContext"], false);
     assert_eq!(recall["withMemories"], true);
 
     let tool: ToolFinishedParams = event(json!({
