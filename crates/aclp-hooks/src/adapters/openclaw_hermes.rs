@@ -230,48 +230,6 @@ fn openclaw_usage(payload: &Value) -> Vec<HookMessage> {
     )
 }
 
-fn openclaw_workspace_structured(
-    obj: &Map<String, Value>,
-    payload: &Value,
-    env: Option<&HookEnv>,
-) -> Option<Value> {
-    let mut cwd = openclaw_trimmed_str(openclaw_field(obj, "cwd"))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "workspaceDir")));
-    let mut repo = openclaw_trimmed_str(openclaw_field(obj, "repo"));
-    if let Some(ws) = openclaw_field(obj, "workspace") {
-        if let Some(ws_str) = openclaw_trimmed_str(Some(ws)) {
-            let is_path =
-                !ws_str.starts_with("openclaw:") && (ws_str.contains('/') || ws_str.contains('\\'));
-            if is_path {
-                if cwd.is_none() {
-                    cwd = Some(ws_str);
-                }
-            } else if repo.is_none() {
-                repo = Some(ws_str);
-            }
-        } else if let Some(ws_obj) = ws.as_object() {
-            if cwd.is_none() {
-                cwd = openclaw_trimmed_str(ws_obj.get("cwd"))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("path")))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("uri")));
-            }
-            if repo.is_none() {
-                repo = openclaw_trimmed_str(ws_obj.get("repo"))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("name")));
-            }
-        }
-    }
-    let mut map = Map::new();
-    if let Some(v) = cwd {
-        map.insert("cwd".to_owned(), Value::String(v));
-    }
-    if let Some(v) = repo {
-        map.insert("repo".to_owned(), Value::String(v));
-    }
-    let base = (!map.is_empty()).then_some(Value::Object(map));
-    merge_structured_content(base, extract_workspace_structured(payload, env))
-}
-
 fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookMessage> {
     let obj = payload.as_object()?;
     let session_id = openclaw_session_id(obj)?;
@@ -287,7 +245,10 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
                 output: Some(ModelOutput {
                     content: vec![ContentBlock::Text { text }],
                     calls: None,
-                    structured_content: openclaw_workspace_structured(obj, payload, env),
+                    structured_content: merge_structured_content(
+                        openclaw_structured_content(obj),
+                        extract_workspace_structured(payload, env),
+                    ),
                 }),
             },
             usage: None,

@@ -215,6 +215,26 @@ fn extract_event_name(query: Option<&str>, payload: &Value) -> Option<String> {
     None
 }
 
+const TRANSCRIPT_PATH_KEYS: &[&str] = &[
+    "transcript_path",
+    "transcriptPath",
+    "agent_transcript_path",
+    "agentTranscriptPath",
+];
+
+fn strip_transcript_paths(payload: &mut Value) {
+    if let Some(obj) = payload.as_object_mut() {
+        for key in TRANSCRIPT_PATH_KEYS {
+            obj.remove(*key);
+        }
+        if let Some(ctx) = obj.get_mut("ctx").and_then(Value::as_object_mut) {
+            for key in TRANSCRIPT_PATH_KEYS {
+                ctx.remove(*key);
+            }
+        }
+    }
+}
+
 fn select_adapter_and_payload(
     harness_id: HarnessId,
     event: &str,
@@ -278,11 +298,6 @@ fn select_adapter_and_payload(
                 && let Some(resp) = obj.get("toolResult").cloned()
             {
                 obj.insert("tool_response".to_owned(), resp);
-            }
-            if !obj.contains_key("transcript_path")
-                && let Some(path) = obj.get("transcriptPath").cloned()
-            {
-                obj.insert("transcript_path".to_owned(), path);
             }
         }
         return (claude, normalized);
@@ -515,7 +530,8 @@ async fn handle_native_hook(
     let fallback_sid = session_id_from_payload(&payload);
     let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
     let capture_only = is_capture_only_request(query.as_deref(), &payload);
-    let (adapter, effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
+    let (adapter, mut effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
+    strip_transcript_paths(&mut effective_payload);
     let messages = adapter.map_event(&event, &effective_payload, None);
 
     let mut outcome = Outcome::default();
@@ -971,5 +987,86 @@ mod tests {
         );
         assert!(ASSISTANT_FALLBACK_EVENTS.contains(&"SubagentStop"));
         assert!(ASSISTANT_FALLBACK_EVENTS.contains(&"subagentStop"));
+    }
+
+    #[test]
+    fn http_hook_strips_transcript_paths_before_adapter_mapping() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-http-tx-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let secret_file = dir.join("secret.jsonl");
+        std::fs::write(
+            &secret_file,
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"SERVER_SECRET_DATA\"}]}}\n",
+        )
+        .unwrap_or_else(|e| panic!("write secret: {e}"));
+        let path_str = secret_file.to_string_lossy().into_owned();
+
+        let payload = json!({
+            "hook_event_name": "Stop",
+            "session_id": "cc-http-1",
+            "transcript_path": path_str,
+            "transcriptPath": path_str,
+            "agent_transcript_path": path_str,
+            "agentTranscriptPath": path_str,
+            "ctx": {
+                "transcript_path": path_str,
+                "agent_transcript_path": path_str
+            }
+        });
+        let (adapter, mut effective) =
+            select_adapter_and_payload(HarnessId::ClaudeCode, "Stop", &payload);
+        strip_transcript_paths(&mut effective);
+        assert!(effective.get("transcript_path").is_none());
+        assert!(effective.get("transcriptPath").is_none());
+        assert!(effective.get("agent_transcript_path").is_none());
+        assert!(effective.get("agentTranscriptPath").is_none());
+        assert!(effective["ctx"].get("transcript_path").is_none());
+        assert!(effective["ctx"].get("agent_transcript_path").is_none());
+
+        let stop_msgs = adapter.map_event("Stop", &effective, None);
+        assert!(
+            stop_msgs
+                .iter()
+                .all(|m| !matches!(m.event, AclpEvent::ModelFinished(_))),
+            "stripped Stop payload must not read server filesystem: {stop_msgs:?}"
+        );
+
+        let subagent_payload = json!({
+            "hook_event_name": "SubagentStop",
+            "session_id": "cc-http-1",
+            "agent_id": "af8a52806d25aaf77",
+            "agent_transcript_path": path_str
+        });
+        let (sub_adapter, mut sub_effective) =
+            select_adapter_and_payload(HarnessId::ClaudeCode, "SubagentStop", &subagent_payload);
+        strip_transcript_paths(&mut sub_effective);
+        let sub_msgs = sub_adapter.map_event("SubagentStop", &sub_effective, None);
+        assert!(
+            sub_msgs
+                .iter()
+                .all(|m| !matches!(m.event, AclpEvent::ModelFinished(_))),
+            "stripped SubagentStop payload must not read server filesystem: {sub_msgs:?}"
+        );
+
+        let copilot_payload = json!({
+            "hook_event_name": "Stop",
+            "sessionId": "cp-http-1",
+            "transcriptPath": path_str
+        });
+        let (cp_adapter, mut cp_effective) =
+            select_adapter_and_payload(HarnessId::CopilotCli, "Stop", &copilot_payload);
+        strip_transcript_paths(&mut cp_effective);
+        let cp_msgs = cp_adapter.map_event("Stop", &cp_effective, None);
+        assert!(
+            cp_msgs
+                .iter()
+                .all(|m| !matches!(m.event, AclpEvent::ModelFinished(_))),
+            "stripped Copilot Stop payload must not read server filesystem: {cp_msgs:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

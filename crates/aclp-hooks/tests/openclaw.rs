@@ -164,7 +164,7 @@ fn openclaw_llm_output_emits_both_usage_and_assistant_reply() {
             match &p.outcome {
                 ModelCompletion::Succeeded { output: Some(out) } => {
                     assert!(out.calls.is_none());
-                    assert!(out.structured_content.is_none());
+                    assert_eq!(out.structured_content, Some(json!({ "agentId": "main" })));
                     assert_eq!(
                         out.content,
                         vec![ContentBlock::Text {
@@ -230,6 +230,51 @@ fn openclaw_agent_end_emits_run_finished_and_optional_assistant_reply() {
     let without_reply = adapter.map_event("agent_end", &json!({ "sessionId": "oc-4" }), None);
     assert_eq!(without_reply.len(), 1);
     assert_eq!(without_reply[0].method(), "run.finished");
+}
+
+#[test]
+fn openclaw_llm_output_and_agent_end_preserve_group_isolation_scope_in_structured_content() {
+    let adapter = adapter_for(HarnessId::Openclaw);
+    let payload = json!({
+        "sessionId": "oc-group-plain",
+        "sessionKey": "agent:ops:whatsapp:group:120363@g.us",
+        "agentId": "ops",
+        "channel": "whatsapp",
+        "chatType": "group",
+        "isGroup": true,
+        "peerId": "120363@g.us",
+        "workspaceDir": "/Users/alice/private-repo",
+        "response": "Group summary."
+    });
+    let expected_sc = json!({
+        "agentId": "ops",
+        "channel": "whatsapp",
+        "chatType": "group",
+        "isGroup": true,
+        "peer": "120363@g.us",
+        "sessionKey": "agent:ops:whatsapp:group:120363@g.us",
+        "cwd": "/Users/alice/private-repo",
+        "repo": "private-repo"
+    });
+
+    for event in ["llm_output", "agent_end"] {
+        let msgs = adapter.map_event(event, &payload, None);
+        let model_out = msgs.iter().find_map(|m| match &m.event {
+            AclpEvent::ModelFinished(p) => match &p.outcome {
+                ModelCompletion::Succeeded { output: Some(out) } => Some(out),
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some(out) = model_out else {
+            panic!("expected ModelFinished output for {event}");
+        };
+        assert_eq!(
+            out.structured_content,
+            Some(expected_sc.clone()),
+            "{event} must preserve OpenClaw group scope metadata"
+        );
+    }
 }
 
 #[tokio::test]

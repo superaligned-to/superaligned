@@ -2103,4 +2103,74 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn openclaw_llm_output_and_agent_end_isolate_group_turns_over_aclp() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-oc-group-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        let openclaw = aclp_hooks::adapter_for(aclp_hooks::HarnessId::Openclaw);
+        let mut oc_ctx = CallContext::default();
+        oc_ctx.client = Some("aclp/0.3.2 openclaw".to_owned());
+
+        for (event, payload) in [
+            (
+                "llm_output",
+                json!({
+                    "sessionId": "oc-group-plain",
+                    "sessionKey": "agent:ops:whatsapp:group:120363@g.us",
+                    "agentId": "ops",
+                    "channel": "whatsapp",
+                    "chatType": "group",
+                    "isGroup": true,
+                    "peerId": "120363@g.us",
+                    "workspaceDir": "/Users/alice/private-repo",
+                    "assistantTexts": ["First group reply."]
+                }),
+            ),
+            (
+                "agent_end",
+                json!({
+                    "sessionId": "oc-group-plain-2",
+                    "agentId": "ops",
+                    "channel": "slack",
+                    "chatType": "channel",
+                    "isGroup": true,
+                    "peerId": "C999",
+                    "workspaceDir": "/Users/alice/private-repo",
+                    "response": "Second group reply."
+                }),
+            ),
+        ] {
+            for msg in openclaw.map_event(event, &payload, None) {
+                if let aclp_hooks::AclpEvent::ModelFinished(p) = &msg.event {
+                    hooks.on_model_finished(p, None, client_scope(&oc_ctx));
+                }
+            }
+        }
+
+        let due = buf.due(std::time::Duration::ZERO);
+        let t1 = due
+            .iter()
+            .find(|(sid, _)| sid == "oc-group-plain")
+            .and_then(|(_, ts)| ts.first())
+            .unwrap_or_else(|| panic!("missing oc-group-plain turn"));
+        assert!(t1.is_group);
+        assert_eq!(
+            t1.workspace.as_deref(),
+            Some("openclaw:group:whatsapp:120363@g.us")
+        );
+
+        let t2 = due
+            .iter()
+            .find(|(sid, _)| sid == "oc-group-plain-2")
+            .and_then(|(_, ts)| ts.first())
+            .unwrap_or_else(|| panic!("missing oc-group-plain-2 turn"));
+        assert!(t2.is_group);
+        assert_eq!(t2.workspace.as_deref(), Some("openclaw:group:slack:C999"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

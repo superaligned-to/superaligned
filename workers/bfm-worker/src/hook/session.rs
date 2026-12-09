@@ -218,16 +218,21 @@ fn bool_or_ctx(v: &Value, key: &str) -> Option<bool> {
     })
 }
 
-fn normalized_path(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if trimmed == "/" {
-        return trimmed;
+fn normalized_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    if replaced == "/" {
+        return replaced;
     }
-    trimmed.trim_end_matches(['/', '\\'])
+    replaced.trim_end_matches('/').to_owned()
 }
 
 fn same_path(a: &str, b: &str) -> bool {
     normalized_path(a) == normalized_path(b)
+}
+
+fn path_contains_component(path: &str, name: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|part| !part.is_empty() && part == name)
 }
 
 fn first_non_empty_array_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -261,10 +266,15 @@ fn uri_to_path(uri: &str) -> Option<String> {
 
 impl Workspace {
     pub(super) fn merge(&mut self, incoming: Self) {
-        let switched_path = matches!(
-            (&self.path, &incoming.path),
-            (Some(old), Some(new)) if !same_path(old, new)
-        );
+        let switched_path = match (&self.path, &incoming.path) {
+            (Some(old), Some(new)) => !same_path(old, new),
+            (Some(old), None) => {
+                !incoming.name.is_empty()
+                    && incoming.name != self.name
+                    && !path_contains_component(old, &incoming.name)
+            }
+            _ => false,
+        };
         if !incoming.name.is_empty() {
             let incoming_is_basename = incoming
                 .path
@@ -284,6 +294,8 @@ impl Workspace {
         }
         if let Some(path) = incoming.path {
             self.path = Some(path);
+        } else if switched_path {
+            self.path = None;
         }
         if switched_path {
             self.branch = incoming.branch;
@@ -350,6 +362,7 @@ impl Workspace {
             .map(str::to_owned);
         let mut name = field(v, "repo").map(str::to_owned);
         let mut branch = field(v, "branch").map(str::to_owned);
+        let mut raw_uri_fallback: Option<&str> = None;
 
         if let Some(raw_ws) = v.get("workspace") {
             if let Some(s) = raw_ws.as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -368,49 +381,50 @@ impl Workspace {
                 if branch.is_none() {
                     branch = field(raw_ws, "branch").map(str::to_owned);
                 }
+                let ws_uri = field(raw_ws, "uri").or_else(|| field(raw_ws, "path"));
+                raw_uri_fallback = ws_uri;
                 if path.is_none() {
                     path = field(raw_ws, "cwd")
                         .or_else(|| field(raw_ws, "root"))
                         .map(str::to_owned)
-                        .or_else(|| {
-                            field(raw_ws, "uri")
-                                .or_else(|| field(raw_ws, "path"))
-                                .and_then(uri_to_path)
-                        });
+                        .or_else(|| ws_uri.and_then(uri_to_path));
                 }
                 if name.is_none() {
                     name = field(raw_ws, "repo")
                         .or_else(|| field(raw_ws, "name"))
-                        .or_else(|| {
-                            field(raw_ws, "uri")
-                                .or_else(|| field(raw_ws, "path"))
-                                .and_then(base)
-                        })
                         .map(str::to_owned);
                 }
             }
         }
 
-        if let Some(ctx) = v.get("ctx").filter(|c| c.is_object())
-            && let Some(ctx_ws) = Self::from_hook_payload(ctx)
-        {
-            if path.is_none() {
-                path = ctx_ws.path;
-            }
-            if name.is_none() {
-                name = Some(ctx_ws.name);
-            }
-            if branch.is_none() {
-                branch = ctx_ws.branch;
-            }
-        }
-
-        let resolved_name = name.or_else(|| path.as_deref().and_then(base).map(str::to_owned))?;
-        Some(Self {
+        let top_name = name
+            .or_else(|| path.as_deref().and_then(base).map(str::to_owned))
+            .or_else(|| raw_uri_fallback.and_then(base).map(str::to_owned));
+        let top_ws = top_name.map(|resolved_name| Self {
             name: resolved_name,
             path,
-            branch,
-        })
+            branch: branch.clone(),
+        });
+
+        let ctx_ws = v
+            .get("ctx")
+            .filter(|c| c.is_object())
+            .and_then(Self::from_hook_payload);
+
+        match (ctx_ws, top_ws) {
+            (Some(mut base_ws), Some(override_ws)) => {
+                base_ws.merge(override_ws);
+                Some(base_ws)
+            }
+            (None, Some(ws)) => Some(ws),
+            (Some(mut ws), None) => {
+                if let Some(top_branch) = branch {
+                    ws.branch = Some(top_branch);
+                }
+                Some(ws)
+            }
+            (None, None) => None,
+        }
     }
 }
 
@@ -913,5 +927,82 @@ mod tests {
                 branch: None,
             })
         );
+
+        let top_overrides_ctx = json!({
+            "cwd": "/Users/alice/work/top-repo",
+            "ctx": {
+                "workspaceDir": "/Users/alice/work/ctx-repo",
+                "repo": "ctx-repo",
+                "branch": "stale"
+            }
+        });
+        assert_eq!(
+            Workspace::from_hook_payload(&top_overrides_ctx),
+            Some(Workspace {
+                name: "top-repo".to_owned(),
+                path: Some("/Users/alice/work/top-repo".to_owned()),
+                branch: None,
+            })
+        );
+
+        let top_branch_over_ctx = json!({
+            "branch": "feat-x",
+            "ctx": {
+                "workspaceDir": "/Users/alice/work/ctx-repo"
+            }
+        });
+        assert_eq!(
+            Workspace::from_hook_payload(&top_branch_over_ctx),
+            Some(Workspace {
+                name: "ctx-repo".to_owned(),
+                path: Some("/Users/alice/work/ctx-repo".to_owned()),
+                branch: Some("feat-x".to_owned()),
+            })
+        );
+
+        let percent_uri = json!({
+            "workspace": {"uri": "file:///Users/alice/my%20repo"}
+        });
+        assert_eq!(
+            Workspace::from_hook_payload(&percent_uri),
+            Some(Workspace {
+                name: "my repo".to_owned(),
+                path: Some("/Users/alice/my repo".to_owned()),
+                branch: None,
+            })
+        );
+    }
+
+    #[test]
+    fn workspace_merge_clears_stale_path_on_pathless_switch_and_normalizes_slashes() {
+        let mut ws = Workspace {
+            name: "crates".to_owned(),
+            path: Some("C:\\work\\atlas\\crates".to_owned()),
+            branch: Some("main".to_owned()),
+        };
+        ws.merge(Workspace {
+            name: "crates".to_owned(),
+            path: Some("C:/work/atlas/crates/".to_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "atlas".to_owned(),
+            path: None,
+            branch: None,
+        });
+        assert_eq!(ws.name, "atlas");
+        assert_eq!(ws.path.as_deref(), Some("C:/work/atlas/crates/"));
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "unrelated".to_owned(),
+            path: None,
+            branch: None,
+        });
+        assert_eq!(ws.name, "unrelated");
+        assert_eq!(ws.path, None);
+        assert_eq!(ws.branch, None);
     }
 }

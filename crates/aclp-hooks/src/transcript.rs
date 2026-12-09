@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::Path;
 
 use aclp::events::{ModelCompletion, ModelFinishedParams, ModelRef, Usage};
@@ -23,13 +24,33 @@ pub fn non_neg_u64(value: Option<&Value>) -> u64 {
 }
 
 fn read_jsonl_objects(path: &Path) -> Vec<Map<String, Value>> {
-    let Ok(meta) = fs::metadata(path) else {
+    let Ok(pre_meta) = fs::metadata(path) else {
         return Vec::new();
     };
-    if meta.len() > MAX_TRANSCRIPT_BYTES {
+    if !pre_meta.is_file() || pre_meta.len() > MAX_TRANSCRIPT_BYTES {
         return Vec::new();
     }
-    let Ok(raw) = fs::read_to_string(path) else {
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(meta) = file.metadata() else {
+        return Vec::new();
+    };
+    if !meta.is_file() || meta.len() > MAX_TRANSCRIPT_BYTES {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_TRANSCRIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Vec::new();
+    }
+    if (bytes.len() as u64) > MAX_TRANSCRIPT_BYTES {
+        return Vec::new();
+    }
+    let Ok(raw) = String::from_utf8(bytes) else {
         return Vec::new();
     };
     raw.lines()
@@ -42,36 +63,29 @@ fn read_jsonl_objects(path: &Path) -> Vec<Map<String, Value>> {
         .collect()
 }
 
-fn is_prompt_line(entry: &Map<String, Value>) -> bool {
-    if entry.get("type").and_then(Value::as_str) != Some("user") {
-        return false;
-    }
-    if entry.get("isMeta").and_then(Value::as_bool) == Some(true)
-        || entry.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
-    {
-        return false;
-    }
-    let Some(message) = entry.get("message").and_then(Value::as_object) else {
-        return false;
-    };
-    match message.get("content") {
+fn is_prompt_content(content: Option<&Value>) -> bool {
+    match content {
         Some(Value::String(s)) => !s.trim().is_empty(),
         Some(Value::Array(items)) => {
             let mut has_text = false;
             for item in items {
-                let Some(obj) = item.as_object() else {
-                    continue;
-                };
-                match obj.get("type").and_then(Value::as_str) {
-                    Some("tool_result") => return false,
-                    Some("text")
-                        if obj
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.trim().is_empty()) =>
-                    {
+                match item {
+                    Value::String(s) if !s.trim().is_empty() => {
                         has_text = true;
                     }
+                    Value::Object(obj) => match obj.get("type").and_then(Value::as_str) {
+                        Some("tool_result") => return false,
+                        None | Some("text")
+                            if obj
+                                .get("text")
+                                .or_else(|| obj.get("content"))
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.trim().is_empty()) =>
+                        {
+                            has_text = true;
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -79,6 +93,24 @@ fn is_prompt_line(entry: &Map<String, Value>) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_prompt_line(entry: &Map<String, Value>) -> bool {
+    if entry.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || entry.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    if entry.get("type").and_then(Value::as_str) == Some("user") {
+        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+            return false;
+        };
+        return is_prompt_content(message.get("content"));
+    }
+    if entry.get("type").is_none() && entry.get("role").and_then(Value::as_str) == Some("user") {
+        return is_prompt_content(entry.get("content").or_else(|| entry.get("text")));
+    }
+    false
 }
 
 #[must_use]
@@ -234,9 +266,7 @@ fn assistant_entry_text_and_id(entry: &Map<String, Value>) -> Option<(Option<Str
     None
 }
 
-#[must_use]
-pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
-    let entries = read_jsonl_objects(path);
+fn claude_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<String> {
     let mut start = 0usize;
     for (idx, entry) in entries.iter().enumerate() {
         if is_prompt_line(entry) {
@@ -272,7 +302,7 @@ pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
     let mut combined: Vec<String> = Vec::new();
     for chunk in chunks_rev {
         if let Some(prev) = combined.last_mut() {
-            if *prev == chunk || prev.starts_with(&chunk) {
+            if *prev == chunk {
                 continue;
             }
             if chunk.starts_with(prev.as_str()) {
@@ -286,11 +316,15 @@ pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
 }
 
 #[must_use]
-pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
+pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
     let entries = read_jsonl_objects(path);
+    claude_last_assistant_text_entries(&entries)
+}
+
+fn codex_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<String> {
     let mut last_text: Option<String> = None;
 
-    for entry in &entries {
+    for entry in entries {
         let entry_type = entry.get("type").and_then(Value::as_str);
         let payload = entry.get("payload").and_then(Value::as_object);
 
@@ -344,11 +378,15 @@ pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
 }
 
 #[must_use]
-pub fn antigravity_last_assistant_text(path: &Path) -> Option<String> {
+pub fn codex_last_assistant_text(path: &Path) -> Option<String> {
     let entries = read_jsonl_objects(path);
+    codex_last_assistant_text_entries(&entries)
+}
+
+fn antigravity_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Option<String> {
     let mut last_text: Option<String> = None;
 
-    for entry in &entries {
+    for entry in entries {
         let entry_type = entry.get("type").and_then(Value::as_str);
         let source = entry.get("source").and_then(Value::as_str);
 
@@ -371,10 +409,17 @@ pub fn antigravity_last_assistant_text(path: &Path) -> Option<String> {
 }
 
 #[must_use]
+pub fn antigravity_last_assistant_text(path: &Path) -> Option<String> {
+    let entries = read_jsonl_objects(path);
+    antigravity_last_assistant_text_entries(&entries)
+}
+
+#[must_use]
 pub fn transcript_last_assistant_text(path: &Path) -> Option<String> {
-    claude_last_assistant_text(path)
-        .or_else(|| codex_last_assistant_text(path))
-        .or_else(|| antigravity_last_assistant_text(path))
+    let entries = read_jsonl_objects(path);
+    claude_last_assistant_text_entries(&entries)
+        .or_else(|| codex_last_assistant_text_entries(&entries))
+        .or_else(|| antigravity_last_assistant_text_entries(&entries))
 }
 
 #[must_use]
@@ -477,5 +522,46 @@ mod tests {
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn flat_transcript_respects_user_turn_boundary_and_keeps_shorter_follow_up_chunks() {
+        let boundary_path = write_temp_jsonl(
+            "flat-boundary",
+            concat!(
+                "{\"role\":\"user\",\"content\":\"First question\"}\n",
+                "{\"role\":\"assistant\",\"content\":\"First answer\"}\n",
+                "{\"role\":\"user\",\"content\":\"Second question\"}\n"
+            ),
+        );
+        assert_eq!(claude_last_assistant_text(&boundary_path), None);
+
+        let follow_up_path = write_temp_jsonl(
+            "shorter-chunk",
+            concat!(
+                "{\"role\":\"user\",\"content\":\"Run checks\"}\n",
+                "{\"role\":\"assistant\",\"id\":\"m-short\",\"content\":\"Done with phase 1.\"}\n",
+                "{\"role\":\"assistant\",\"id\":\"m-short\",\"content\":\"Done\"}\n"
+            ),
+        );
+        assert_eq!(
+            claude_last_assistant_text(&follow_up_path).as_deref(),
+            Some("Done with phase 1.\nDone")
+        );
+
+        let _ = fs::remove_file(&boundary_path);
+        let _ = fs::remove_file(&follow_up_path);
+    }
+
+    #[test]
+    fn non_regular_paths_are_rejected_without_reading() {
+        let dir = std::env::temp_dir();
+        assert!(read_jsonl_objects(&dir).is_empty());
+        assert_eq!(transcript_last_assistant_text(&dir), None);
+        #[cfg(unix)]
+        {
+            assert!(read_jsonl_objects(Path::new("/dev/null")).is_empty());
+            assert_eq!(transcript_last_assistant_text(Path::new("/dev/null")), None);
+        }
     }
 }
