@@ -564,9 +564,9 @@
                     "type": "array",
                     "items": {
                       "type": "object",
-                      "required": ["target", "kind"],
+                      "required": ["targetId", "kind"],
                       "properties": {
-                        "target": { "type": "string" },
+                        "targetId": { "type": "string" },
                         "kind": { "type": "string" },
                         "weight": { "type": "number" },
                         "label": { "type": "string" }
@@ -615,9 +615,9 @@
                     "type": "array",
                     "items": {
                       "type": "object",
-                      "required": ["target", "kind"],
+                      "required": ["targetId", "kind"],
                       "properties": {
-                        "target": { "type": "string" },
+                        "targetId": { "type": "string" },
                         "kind": { "type": "string" },
                         "weight": { "type": "number" },
                         "label": { "type": "string" }
