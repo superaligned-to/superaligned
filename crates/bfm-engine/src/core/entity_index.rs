@@ -6,6 +6,7 @@ use crate::core::temporal::{
     effective_invalid_at, effective_valid_at, is_derived, is_indexable, parse_instant,
 };
 use crate::core::types::{MemoryFile, MemoryFrontmatter};
+use crate::core::vocab::DEFAULT_BASE_IMPORTANCE;
 
 #[derive(Clone, Copy, Debug)]
 struct SupportingEntry {
@@ -28,7 +29,7 @@ pub fn supporting_sort_key(file: &MemoryFile) -> (f64, f64) {
         .and_then(|value| value.get("score"))
         .and_then(serde_json::Value::as_f64)
         .filter(|value| value.is_finite())
-        .unwrap_or(0.35);
+        .unwrap_or(DEFAULT_BASE_IMPORTANCE);
     let time_ms = file
         .frontmatter
         .get("observedAt")

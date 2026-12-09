@@ -14,7 +14,7 @@ use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{effective_invalid_at, is_derived, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, SourceNode};
-use crate::core::vocab::{EdgeRole, Vocabulary};
+use crate::core::vocab::{DEFAULT_BASE_IMPORTANCE, EdgeRole, Vocabulary};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -55,7 +55,7 @@ const SAME_WORKSPACE: f64 = 1.3;
 pub fn weights(mmr_lambda: f64, workspace: Option<&str>) -> Weights {
     Weights {
         importance: 0.5,
-        unscored: 0.35,
+        unscored: DEFAULT_BASE_IMPORTANCE,
         recency: 0.3,
         recency_days: 30.0,
         undated: 0.5,

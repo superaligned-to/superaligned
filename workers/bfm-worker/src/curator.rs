@@ -126,10 +126,20 @@ impl CuratedItem {
     }
 }
 
-#[derive(Default)]
 struct OutboxState {
     queues: HashMap<String, VecDeque<CuratedItem>>,
     generations: HashMap<String, u64>,
+    next_generation: u64,
+}
+
+impl Default for OutboxState {
+    fn default() -> Self {
+        Self {
+            queues: HashMap::new(),
+            generations: HashMap::new(),
+            next_generation: 1,
+        }
+    }
 }
 
 impl OutboxState {
@@ -297,9 +307,10 @@ impl SessionOutbox {
             let active: HashSet<String> = state.queues.keys().cloned().collect();
             state.generations.retain(|k, _| active.contains(k));
         }
-        let entry = state.generations.entry(session.to_owned()).or_insert(0);
-        *entry = entry.wrapping_add(1);
-        *entry
+        let next = state.next_generation;
+        state.next_generation = state.next_generation.wrapping_add(1).max(1);
+        state.generations.insert(session.to_owned(), next);
+        next
     }
 
     #[must_use]
@@ -376,6 +387,8 @@ struct SessionRunnerState {
 
 struct CuratorInner {
     cfg: CuratorConfig,
+    strict_workspace: bool,
+    min_relevance: Option<f64>,
     client: Client,
     http: Option<reqwest::Client>,
     permits: Arc<Semaphore>,
@@ -617,6 +630,15 @@ fn build_user_prompt(
 
 impl Curator {
     pub fn new(cfg: CuratorConfig, client: Client) -> Result<Self, String> {
+        Self::new_with_recall_options(cfg, client, true, None)
+    }
+
+    pub fn new_with_recall_options(
+        cfg: CuratorConfig,
+        client: Client,
+        strict_workspace: bool,
+        min_relevance: Option<f64>,
+    ) -> Result<Self, String> {
         let enabled = cfg.mode == CuratorMode::Async
             && cfg
                 .base_url
@@ -637,6 +659,8 @@ impl Curator {
         Ok(Self {
             inner: Arc::new(CuratorInner {
                 cfg,
+                strict_workspace,
+                min_relevance,
                 client,
                 http,
                 permits: Arc::new(Semaphore::new(MAX_CONCURRENT_CURATOR_RUNS)),
@@ -860,10 +884,16 @@ impl CuratorInner {
             .include_source(false)
             .include_context(false)
             .with_memories(true);
+        if let Some(mr) = self.min_relevance {
+            req = req.min_relevance(mr);
+        }
         if let Some(group_ws) = &trigger.isolated_group_ws {
-            req = req.workspace(group_ws.clone());
-        } else if let Some(ws) = &trigger.workspace {
-            req = req.workspace(ws.clone());
+            req = req.workspace(group_ws.clone()).strict_workspace(true);
+        } else {
+            req = req.strict_workspace(self.strict_workspace);
+            if let Some(ws) = &trigger.workspace {
+                req = req.workspace(ws.clone());
+            }
         }
 
         let recalled = match self.client.graphs().recall(&trigger.graph, &req).await {

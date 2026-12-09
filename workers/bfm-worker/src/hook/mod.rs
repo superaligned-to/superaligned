@@ -2793,10 +2793,16 @@ impl Hooks {
             .include_source(false)
             .include_context(false)
             .with_memories(true);
+        if let Some(mr) = self.meta.min_relevance {
+            req = req.min_relevance(mr);
+        }
         if let Some(group_ws) = &isolated_group_ws {
-            req = req.workspace(group_ws.clone());
-        } else if let Some(w) = workspace_name {
-            req = req.workspace(w);
+            req = req.workspace(group_ws.clone()).strict_workspace(true);
+        } else {
+            req = req.strict_workspace(self.meta.strict_workspace);
+            if let Some(w) = workspace_name {
+                req = req.workspace(w);
+            }
         }
         let res = self
             .client
@@ -3293,7 +3299,12 @@ pub async fn serve(
     }
     let schema = context_schema()?;
     let tool_schema = tool_guard_schema()?;
-    let curator = Curator::new(meta.curator.clone(), client.clone())?;
+    let curator = Curator::new_with_recall_options(
+        meta.curator.clone(),
+        client.clone(),
+        meta.strict_workspace,
+        meta.min_relevance,
+    )?;
     let hooks = Arc::new(Hooks {
         client,
         routes,

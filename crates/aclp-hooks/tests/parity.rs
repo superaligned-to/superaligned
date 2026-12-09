@@ -968,13 +968,13 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
             HarnessId::Amp,
             "session.start",
             "tool.result",
-            json!({"session_id": "s1", "tool_name": "bash"}),
+            json!({"threadId": "s1", "tool": "bash"}),
         ),
         (
             HarnessId::ClineCli,
             "session.start",
             "tool.after",
-            json!({"session_id": "s1", "tool_name": "bash"}),
+            json!({"sessionId": "s1", "toolName": "bash"}),
         ),
         (
             HarnessId::Openclaw,
@@ -984,7 +984,7 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
         ),
         (
             HarnessId::Hermes,
-            "session_start",
+            "on_session_start",
             "post_tool_call",
             json!({"session_id": "s1", "tool_name": "bash"}),
         ),
@@ -997,11 +997,16 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
     ] {
         let adapter = adapter_for(harness);
         let ss = adapter.map_event(ss_event, &payload, None);
+        assert!(!ss.is_empty(), "{harness} {ss_event} must emit an event");
         assert!(
             ss.iter().all(|m| !m.guarded),
             "{harness} {ss_event} must not be guarded"
         );
         let post = adapter.map_event(post_event, &payload, None);
+        assert!(
+            !post.is_empty(),
+            "{harness} {post_event} must emit an event"
+        );
         assert!(
             post.iter().all(|m| !m.guarded),
             "{harness} {post_event} must not be guarded"

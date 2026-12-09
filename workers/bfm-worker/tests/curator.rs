@@ -710,6 +710,8 @@ async fn per_session_dedup_respects_budget_clears_on_compaction_and_end_and_togg
         .unwrap_or(Value::Null);
     assert_eq!(recall_body["budgetTokens"], 600);
     assert_eq!(recall_body["limit"], 8);
+    assert_eq!(recall_body["strictWorkspace"], true);
+    assert!(recall_body.get("minRelevance").is_none());
 
     let turn2: InputSubmittedParams = event(json!({
         "sessionId": "s-dedup",
@@ -795,6 +797,14 @@ async fn per_session_dedup_respects_budget_clears_on_compaction_and_end_and_togg
     assert_eq!(hz["features"]["session_dedup"], false);
     assert_eq!(hz["features"]["strict_workspace"], false);
     assert_eq!(hz["features"]["min_relevance"], 0.42);
+    let last_recall_body = engine
+        .calls
+        .lock()
+        .ok()
+        .and_then(|c| c.last().map(|(_, b)| b.clone()))
+        .unwrap_or(Value::Null);
+    assert_eq!(last_recall_body["strictWorkspace"], false);
+    assert_eq!(last_recall_body["minRelevance"], 0.42);
 
     halt(live_off).await;
     let _ = std::fs::remove_dir_all(&dir_off);
