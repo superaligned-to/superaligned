@@ -366,7 +366,7 @@ async fn install_with_progress_downloads_verifies_sha256_and_cleans_up_failures(
     let bytes = mock_tarball(&h);
     let port = serve_tarball(bytes.clone());
     let l = Layout::local(&h.to_string_lossy());
-    let client = http_client().unwrap_or_else(|e| panic!("{e}"));
+    let client = crate::http::client().unwrap_or_else(|e| panic!("{e}"));
 
     let mut bad_pin = fake_pin(&bytes);
     bad_pin.sha256 = "0000";

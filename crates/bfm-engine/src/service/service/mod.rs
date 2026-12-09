@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use crate::core::vocab::Vocabulary;
+
 mod agent;
 mod batch;
 mod clock;
@@ -6,7 +10,6 @@ pub mod graph_ops;
 mod graphs;
 mod ids;
 mod ops;
-mod policy;
 pub mod projection;
 mod rank;
 mod read;
@@ -14,6 +17,11 @@ mod recorder;
 mod search;
 mod warm;
 mod write;
+
+#[derive(Clone, Debug)]
+pub struct WritePolicy {
+    pub vocab: Arc<Vocabulary>,
+}
 
 pub use crate::service::fault::{Fault, ServiceCode};
 pub use agent::clamp;
@@ -27,7 +35,6 @@ pub use deps::{MemoryService, ServiceDeps};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{memory_id_shape, require_text};
-pub use policy::WritePolicy;
 pub use rank::{Laps, RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, snapshot};

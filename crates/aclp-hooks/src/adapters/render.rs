@@ -47,16 +47,6 @@ pub fn format_context(outcome: &Outcome) -> String {
 }
 
 #[must_use]
-pub fn joined(outcome: &Outcome) -> String {
-    format_context(outcome)
-}
-
-#[must_use]
-pub const fn quiet() -> HookOutput {
-    HookOutput::ok()
-}
-
-#[must_use]
 pub fn fail_open(outcome: &Outcome) -> HookOutput {
     match &outcome.blocked {
         None => HookOutput::ok(),
@@ -87,7 +77,7 @@ pub fn context_hook(
     if let Some(reason) = &outcome.blocked {
         return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 2);
     }
-    let context = joined(outcome);
+    let context = format_context(outcome);
     if context.is_empty() {
         return HookOutput::ok();
     }
@@ -121,7 +111,7 @@ pub fn plugin_render(
         let body = json!({ "blocked": reason });
         return HookOutput::stdout(format!("{body}\n"));
     }
-    let context = joined(outcome);
+    let context = format_context(outcome);
     if context.is_empty() {
         return HookOutput::ok();
     }

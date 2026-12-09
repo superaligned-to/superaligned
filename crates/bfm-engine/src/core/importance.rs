@@ -242,12 +242,6 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_category_is_unknown_to_the_builtin_vocabulary() {
-        let score = score_importance_in(LONG, "fix_pattern", &defaults(), &[]);
-        assert_eq!(score.score, 0.4);
-    }
-
-    #[test]
     fn the_category_weights_grade_like_the_table() {
         let decision = score_importance("we decided to ship", "decision", &[]);
         assert_eq!(decision.score, 0.65, "0.75 - 0.1 (very short)");

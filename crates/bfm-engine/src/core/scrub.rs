@@ -4,11 +4,10 @@ const MIN_RUN: usize = 32;
 const MIN_SUFFIX: usize = 16;
 const MIN_SEG: usize = 4;
 const PREFIXES: [&str; 7] = ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"];
-const SECRET_KEYS: [&str; 26] = [
+const SECRET_KEYS: [&str; 25] = [
     "token",
     "authtoken",
     "authorization",
-    "orization",
     "apikey",
     "secret",
     "password",

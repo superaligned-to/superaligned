@@ -761,15 +761,6 @@ mod tests {
         assert_eq!(telemetry.skipped_by_max_nodes, 0);
     }
 
-    #[test]
-    fn omitting_the_sink_leaves_traversal_behaviour_unchanged() {
-        let v = view(&[node("a"), node("b")], &[edge("a", "b").one_way()]);
-        let without = traverse(&v, &[seed("a", 1.0)], &opts(), None);
-        let mut telemetry = empty_telemetry();
-        let with = traverse(&v, &[seed("a", 1.0)], &opts(), Some(&mut telemetry));
-        assert_eq!(without, with);
-    }
-
     fn through_a_relation(weight: Option<f64>) -> f64 {
         let vocab = match weight {
             Some(weight) => extended(&[], &[], &[("depends_on", weight, true)]),

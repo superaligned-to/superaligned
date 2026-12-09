@@ -20,65 +20,29 @@ const DELETE_RELATIONS: &str = "delete from entity_relations where memory_id = $
 const INSERT_RELATIONS: &str = "insert into entity_relations(memory_id, ord, type, target) select * from unnest($1::text[], $2::integer[], $3::text[], $4::text[]) on conflict do nothing";
 
 #[derive(Default)]
-struct Edges<'a> {
+struct LinkBatch<'a> {
     from: Vec<&'a str>,
     ord: Vec<i32>,
     kind: Vec<&'a str>,
     target: Vec<&'a str>,
 }
 
-impl<'a> Edges<'a> {
-    fn push(&mut self, f: &'a GraphFacts) {
-        for (i, (kind, target)) in f.links.iter().enumerate() {
-            self.from.push(&f.id);
+impl<'a> LinkBatch<'a> {
+    fn push(&mut self, from: &'a str, items: &'a [(String, String)]) {
+        for (i, (kind, target)) in items.iter().enumerate() {
+            self.from.push(from);
             self.ord.push(i32::try_from(i).unwrap_or(i32::MAX));
             self.kind.push(kind);
             self.target.push(target);
         }
     }
 
-    async fn insert(&self, client: &Client) -> Result<(), StoreError> {
+    async fn insert(&self, client: &Client, sql: &str) -> Result<(), StoreError> {
         if self.from.is_empty() {
             return Ok(());
         }
         client
-            .execute(
-                INSERT_EDGES,
-                &[&self.from, &self.ord, &self.kind, &self.target],
-            )
-            .await
-            .map_err(store_error)?;
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct Relations<'a> {
-    from: Vec<&'a str>,
-    ord: Vec<i32>,
-    kind: Vec<&'a str>,
-    target: Vec<&'a str>,
-}
-
-impl<'a> Relations<'a> {
-    fn push(&mut self, f: &'a GraphFacts) {
-        for (i, (kind, target)) in f.relations.iter().enumerate() {
-            self.from.push(&f.id);
-            self.ord.push(i32::try_from(i).unwrap_or(i32::MAX));
-            self.kind.push(kind);
-            self.target.push(target);
-        }
-    }
-
-    async fn insert(&self, client: &Client) -> Result<(), StoreError> {
-        if self.from.is_empty() {
-            return Ok(());
-        }
-        client
-            .execute(
-                INSERT_RELATIONS,
-                &[&self.from, &self.ord, &self.kind, &self.target],
-            )
+            .execute(sql, &[&self.from, &self.ord, &self.kind, &self.target])
             .await
             .map_err(store_error)?;
         Ok(())
@@ -113,16 +77,16 @@ impl Backend {
             .execute(DELETE_EDGES, &[&f.id])
             .await
             .map_err(store_error)?;
-        let mut edges = Edges::default();
-        edges.push(&f);
-        edges.insert(&client).await?;
+        let mut edges = LinkBatch::default();
+        edges.push(&f.id, &f.links);
+        edges.insert(&client, INSERT_EDGES).await?;
         client
             .execute(DELETE_RELATIONS, &[&f.id])
             .await
             .map_err(store_error)?;
-        let mut relations = Relations::default();
-        relations.push(&f);
-        relations.insert(&client).await
+        let mut relations = LinkBatch::default();
+        relations.push(&f.id, &f.relations);
+        relations.insert(&client, INSERT_RELATIONS).await
     }
 }
 

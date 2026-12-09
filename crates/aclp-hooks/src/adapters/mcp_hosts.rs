@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, MapOptions, claude_input, extract_workspace_structured, merge_structured_content,
-    quiet, to_messages,
+    to_messages,
 };
 use crate::paths::{HookEnv, Platform};
 use crate::types::{
@@ -109,7 +109,7 @@ impl Adapter for ClaudeDesktopAdapter {
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-        quiet()
+        HookOutput::ok()
     }
 }
 
@@ -173,7 +173,7 @@ impl Adapter for ChatgptDesktopAdapter {
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-        quiet()
+        HookOutput::ok()
     }
 }
 
@@ -228,6 +228,6 @@ impl Adapter for ZedAdapter {
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-        quiet()
+        HookOutput::ok()
     }
 }

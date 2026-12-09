@@ -165,8 +165,8 @@ mod tests {
     use super::*;
     use crate::core::compat::Env;
     use crate::service::config::parse_config;
-    use crate::service::test_support::temp_dir;
     use crate::store::port::StorageLike;
+    use crate::store::testing::temp_dir;
 
     #[tokio::test]
     async fn new_service_methods_refuse_wrong_graph_permit() {

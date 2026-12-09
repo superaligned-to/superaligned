@@ -15,7 +15,7 @@ use crate::transcript::{UsageRecord, transcript_last_assistant_text, usage_messa
 use crate::types::{AclpEvent, HarnessId, HookMessage, HookRuntime};
 
 pub use crate::adapters::render::{
-    LIVE_LOOP_GUIDANCE, context_hook, fail_open, format_context, joined, plugin_render, quiet,
+    LIVE_LOOP_GUIDANCE, context_hook, fail_open, format_context, plugin_render,
 };
 
 pub const MAX_OUTPUT_BYTES: usize = 8_192;

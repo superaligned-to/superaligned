@@ -151,7 +151,7 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
     let store = open(&url, &schema).await;
     let storage = store.storage();
     let vocab = vocab("about");
-    ok(storage.materialize(&vocab).await);
+    ok(storage.materialize_with_schema(&vocab, false).await);
     let check = |step: &'static str| {
         let (store, vocab) = (&store, &vocab);
         async move {
@@ -264,7 +264,10 @@ async fn rows_behind_their_records_are_derived_whole_at_the_next_start() {
     assert_eq!(held(&plain).await, (BTreeSet::new(), BTreeSet::new()));
 
     let store = open(&url, &schema).await;
-    assert!(ok(store.storage().materialize(&vocab).await));
+    assert!(ok(store
+        .storage()
+        .materialize_with_schema(&vocab, false)
+        .await));
     assert_eq!(held(&store).await, assembled(&store, &vocab).await);
     assert!(in_step(&store).await);
 
@@ -284,7 +287,10 @@ async fn rows_behind_their_records_are_derived_whole_at_the_next_start() {
         "a later write does not hide the gap"
     );
 
-    assert!(ok(store.storage().materialize(&vocab).await));
+    assert!(ok(store
+        .storage()
+        .materialize_with_schema(&vocab, false)
+        .await));
     let rows = held(&store).await;
     assert_eq!(rows, assembled(&store, &vocab).await);
     assert_eq!(rows.0, set(&["acme ", "ann person"]));

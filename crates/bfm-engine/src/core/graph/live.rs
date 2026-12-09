@@ -11,18 +11,13 @@ use crate::core::graph::types::{
 };
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Owner {
-    Fact(String),
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct LiveGraph {
     aliases: Option<AliasTable>,
     vocab: Vocabulary,
     facts: HashMap<String, GraphFacts>,
     edges: BTreeMap<String, GraphEdge>,
-    owned: HashMap<Owner, Vec<String>>,
+    owned: HashMap<String, Vec<String>>,
     incident: HashMap<String, BTreeSet<String>>,
     by_entity: HashMap<String, BTreeSet<String>>,
     by_relto: HashMap<String, BTreeSet<String>>,
@@ -65,7 +60,7 @@ impl LiveGraph {
         for f in facts {
             g.index(f.clone());
         }
-        let owners: Vec<Owner> = g.facts.keys().cloned().map(Owner::Fact).collect();
+        let owners: Vec<String> = g.facts.keys().cloned().collect();
         let mut touched = HashSet::new();
         for owner in owners {
             let fresh = g.owner_edges(&owner);
@@ -97,7 +92,7 @@ impl LiveGraph {
     }
 
     pub fn patch(&mut self, changed: &[String], fresh: Vec<GraphFacts>) -> bool {
-        let mut owners: HashSet<Owner> = HashSet::new();
+        let mut owners: HashSet<String> = HashSet::new();
         let mut entities: HashSet<String> = HashSet::new();
         for id in changed {
             if let Some(old) = self.unindex(id) {
@@ -117,9 +112,9 @@ impl LiveGraph {
             self.index(f);
         }
         for id in changed {
-            owners.insert(Owner::Fact(id.clone()));
+            owners.insert(id.clone());
             for src in self.by_target.get(id).into_iter().flatten() {
-                owners.insert(Owner::Fact(src.clone()));
+                owners.insert(src.clone());
             }
         }
         let mut touched = HashSet::new();
@@ -202,7 +197,7 @@ impl LiveGraph {
             .collect()
     }
 
-    fn owner_edges(&self, owner: &Owner) -> Vec<GraphEdge> {
+    fn owner_edges(&self, id: &str) -> Vec<GraphEdge> {
         let mut out: BTreeMap<String, GraphEdge> = BTreeMap::new();
         let mut add = |edge: GraphEdge| {
             if edge.from == edge.to {
@@ -213,44 +208,40 @@ impl LiveGraph {
                 out.insert(key, edge);
             }
         };
-        match owner {
-            Owner::Fact(id) => {
-                let Some(f) = self.facts.get(id) else {
-                    return Vec::new();
-                };
-                if let Some((e, _)) = self.entity_of(f) {
-                    for (to, _, label) in self.relation_nodes(f) {
-                        let mut edge = GraphEdge::relation(e.clone(), to, &label, id)
-                            .stamped(&self.vocab)
-                            .confident(f.confidence);
-                        if !edge.is_timeless() {
-                            edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
-                        }
-                        add(edge);
-                    }
-                    if let Some(mention) = self.vocab.edge_for(EdgeRole::Mention) {
-                        add(GraphEdge::new(id.clone(), e, &mention.name).stamped(&self.vocab));
-                    }
+        let Some(f) = self.facts.get(id) else {
+            return Vec::new();
+        };
+        if let Some((e, _)) = self.entity_of(f) {
+            for (to, _, label) in self.relation_nodes(f) {
+                let mut edge = GraphEdge::relation(e.clone(), to, &label, id)
+                    .stamped(&self.vocab)
+                    .confident(f.confidence);
+                if !edge.is_timeless() {
+                    edge = edge.between(f.valid_at.clone(), f.invalid_at.clone());
                 }
-                for (kind, target) in &f.links {
-                    if !self.facts.contains_key(target) {
-                        continue;
-                    }
-                    if let Some(edge) = raw_link(f, kind, target, &self.vocab) {
-                        add(edge);
-                    }
-                }
-                if let Some(s) = f.superseded_by.as_deref()
-                    && self.facts.contains_key(s)
-                {
-                    add(GraphEdge::new(s, id.clone(), SUPERSEDES).stamped(&self.vocab));
-                }
+                add(edge);
             }
+            if let Some(mention) = self.vocab.edge_for(EdgeRole::Mention) {
+                add(GraphEdge::new(id, e, &mention.name).stamped(&self.vocab));
+            }
+        }
+        for (kind, target) in &f.links {
+            if !self.facts.contains_key(target) {
+                continue;
+            }
+            if let Some(edge) = raw_link(f, kind, target, &self.vocab) {
+                add(edge);
+            }
+        }
+        if let Some(s) = f.superseded_by.as_deref()
+            && self.facts.contains_key(s)
+        {
+            add(GraphEdge::new(s, id, SUPERSEDES).stamped(&self.vocab));
         }
         out.into_values().collect()
     }
 
-    fn place(&mut self, owner: Owner, edges: Vec<GraphEdge>, touched: &mut HashSet<String>) {
+    fn place(&mut self, owner: String, edges: Vec<GraphEdge>, touched: &mut HashSet<String>) {
         let mut ids = Vec::with_capacity(edges.len());
         for edge in edges {
             let id = edge_id(&edge);

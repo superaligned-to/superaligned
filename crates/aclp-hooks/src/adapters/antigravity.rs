@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_assistant_text,
-    extract_workspace_structured, hook_line, joined, non_empty_str, spec_timeout_ms, to_messages,
+    extract_workspace_structured, format_context, hook_line, non_empty_str, spec_timeout_ms,
+    to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -204,7 +205,7 @@ impl Adapter for AntigravityAdapter {
                 });
                 return HookOutput::stdout(format!("{body}\n"));
             }
-            let context = joined(outcome);
+            let context = format_context(outcome);
             if !context.is_empty() {
                 let body = json!({
                     "injectSteps": [{ "systemMessage": { "systemMessage": context } }]

@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, extract_assistant_text, extract_content_text,
-    extract_workspace_structured, hook_line, joined, non_empty_str, to_messages,
+    extract_workspace_structured, format_context, hook_line, non_empty_str, to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::HookEnv;
@@ -217,7 +217,7 @@ impl Adapter for MoltisAdapter {
         if let Some(reason) = &outcome.blocked {
             return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 1);
         }
-        let injected = joined(outcome);
+        let injected = format_context(outcome);
         if injected.is_empty() {
             return HookOutput::ok();
         }

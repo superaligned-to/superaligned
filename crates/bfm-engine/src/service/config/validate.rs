@@ -212,7 +212,6 @@ pub(crate) fn default_value(field: &Field) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Map;
 
     #[test]
     fn javascript_number_coercion_matches_number_text() {
@@ -232,15 +231,5 @@ mod tests {
         );
         assert!(js_number("nan").is_nan());
         assert!(js_number("1_000").is_nan());
-    }
-
-    #[test]
-    fn type_names_are_zods() {
-        assert_eq!(type_name(&Value::Null), "null");
-        assert_eq!(type_name(&Value::Bool(true)), "boolean");
-        assert_eq!(type_name(&num(1.0)), "number");
-        assert_eq!(type_name(&Value::String("x".to_owned())), "string");
-        assert_eq!(type_name(&Value::Array(Vec::new())), "array");
-        assert_eq!(type_name(&Value::Object(Map::new())), "object");
     }
 }

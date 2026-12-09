@@ -97,4 +97,3 @@ pub use parse::{
     AuthMode, Config, LogLevel, NO_DATABASE_URL, home_config_path, is_loopback_host,
     load_config_file, parse_config, read_config_path, require_database_url,
 };
-pub use schema::{config_key_count, config_keys};

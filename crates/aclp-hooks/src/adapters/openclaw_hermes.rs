@@ -6,8 +6,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, claude_input, extract_assistant_text, extract_content_text,
-    extract_workspace_structured, joined, merge_structured_content, non_empty_str, plugin_render,
-    to_messages, trimmed_str,
+    extract_workspace_structured, format_context, merge_structured_content, non_empty_str,
+    plugin_render, to_messages, trimmed_str,
 };
 use crate::adapters::plugins::{hermes_python_module, hermes_yaml, openclaw_plugin_file};
 use crate::edits::MANAGED;
@@ -43,89 +43,76 @@ fn openclaw_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a Valu
     })
 }
 
-fn openclaw_trimmed_str(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-#[must_use]
-pub fn openclaw_assistant_text(payload: &Value) -> Option<String> {
-    extract_assistant_text(payload)
-}
-
 fn openclaw_session_id(obj: &Map<String, Value>) -> Option<String> {
     non_empty_str(openclaw_field(obj, "sessionId"))
         .or_else(|| non_empty_str(openclaw_field(obj, "sessionKey")))
 }
 
 fn openclaw_agent_id(obj: &Map<String, Value>) -> Option<String> {
-    openclaw_trimmed_str(openclaw_field(obj, "agentId"))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "agent_id")))
+    trimmed_str(openclaw_field(obj, "agentId"))
+        .or_else(|| trimmed_str(openclaw_field(obj, "agent_id")))
 }
 
 fn openclaw_model(obj: &Map<String, Value>) -> Option<ModelRef> {
-    let top_provider = openclaw_trimmed_str(openclaw_field(obj, "provider"));
+    let top_provider = trimmed_str(openclaw_field(obj, "provider"));
     let raw = obj.get("model")?;
-    if let Some(name) = openclaw_trimmed_str(Some(raw)) {
+    if let Some(name) = trimmed_str(Some(raw)) {
         return Some(ModelRef {
             name,
             provider: top_provider,
         });
     }
     let m = raw.as_object()?;
-    let name = openclaw_trimmed_str(m.get("name")).or_else(|| openclaw_trimmed_str(m.get("id")))?;
-    let provider = openclaw_trimmed_str(m.get("provider")).or(top_provider);
+    let name = trimmed_str(m.get("name")).or_else(|| trimmed_str(m.get("id")))?;
+    let provider = trimmed_str(m.get("provider")).or(top_provider);
     Some(ModelRef { name, provider })
 }
 
 fn openclaw_peer(obj: &Map<String, Value>) -> Option<String> {
     if let Some(raw) = openclaw_field(obj, "peer") {
-        if let Some(direct) = openclaw_trimmed_str(Some(raw)) {
+        if let Some(direct) = trimmed_str(Some(raw)) {
             return Some(direct);
         }
         if let Some(nested) = raw
             .as_object()
-            .and_then(|peer_obj| openclaw_trimmed_str(peer_obj.get("id")))
+            .and_then(|peer_obj| trimmed_str(peer_obj.get("id")))
         {
             return Some(nested);
         }
     }
-    openclaw_trimmed_str(openclaw_field(obj, "peerId"))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "groupId")))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "conversationId")))
+    trimmed_str(openclaw_field(obj, "peerId"))
+        .or_else(|| trimmed_str(openclaw_field(obj, "groupId")))
+        .or_else(|| trimmed_str(openclaw_field(obj, "conversationId")))
 }
 
 fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
     let mut map = Map::new();
 
-    let session_key = openclaw_trimmed_str(openclaw_field(obj, "sessionKey"));
+    let session_key = trimmed_str(openclaw_field(obj, "sessionKey"));
     let agent_id = openclaw_agent_id(obj);
-    let channel = openclaw_trimmed_str(openclaw_field(obj, "channel"))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "channelId")))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "messageProvider")));
-    let chat_type = openclaw_trimmed_str(openclaw_field(obj, "chatType"));
+    let channel = trimmed_str(openclaw_field(obj, "channel"))
+        .or_else(|| trimmed_str(openclaw_field(obj, "channelId")))
+        .or_else(|| trimmed_str(openclaw_field(obj, "messageProvider")));
+    let chat_type = trimmed_str(openclaw_field(obj, "chatType"));
     let peer = openclaw_peer(obj);
 
     let explicit_is_group = openclaw_field(obj, "isGroup").and_then(Value::as_bool);
     let inferred_group = chat_type
         .as_deref()
         .is_some_and(|ct| ct.eq_ignore_ascii_case("group") || ct.eq_ignore_ascii_case("channel"))
-        || openclaw_trimmed_str(openclaw_field(obj, "groupId")).is_some()
+        || trimmed_str(openclaw_field(obj, "groupId")).is_some()
         || session_key.as_deref().is_some_and(|sk| {
             let lower = sk.to_ascii_lowercase();
             lower.contains(":group:") || lower.contains(":channel:")
         });
     let is_group = explicit_is_group.or_else(|| inferred_group.then_some(true));
 
-    let mut cwd = openclaw_trimmed_str(openclaw_field(obj, "cwd"))
-        .or_else(|| openclaw_trimmed_str(openclaw_field(obj, "workspaceDir")));
-    let mut repo = openclaw_trimmed_str(openclaw_field(obj, "repo"));
+    let mut cwd = trimmed_str(openclaw_field(obj, "cwd"))
+        .or_else(|| trimmed_str(openclaw_field(obj, "workspaceDir")));
+    let mut repo = trimmed_str(openclaw_field(obj, "repo"));
 
     if let Some(ws) = openclaw_field(obj, "workspace") {
-        if let Some(ws_str) = openclaw_trimmed_str(Some(ws)) {
+        if let Some(ws_str) = trimmed_str(Some(ws)) {
             let is_path =
                 !ws_str.starts_with("openclaw:") && (ws_str.contains('/') || ws_str.contains('\\'));
             if is_path {
@@ -137,13 +124,12 @@ fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
             }
         } else if let Some(ws_obj) = ws.as_object() {
             if cwd.is_none() {
-                cwd = openclaw_trimmed_str(ws_obj.get("cwd"))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("path")))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("uri")));
+                cwd = trimmed_str(ws_obj.get("cwd"))
+                    .or_else(|| trimmed_str(ws_obj.get("path")))
+                    .or_else(|| trimmed_str(ws_obj.get("uri")));
             }
             if repo.is_none() {
-                repo = openclaw_trimmed_str(ws_obj.get("repo"))
-                    .or_else(|| openclaw_trimmed_str(ws_obj.get("name")));
+                repo = trimmed_str(ws_obj.get("repo")).or_else(|| trimmed_str(ws_obj.get("name")));
             }
         }
     }
@@ -233,7 +219,7 @@ fn openclaw_usage(payload: &Value) -> Vec<HookMessage> {
 fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookMessage> {
     let obj = payload.as_object()?;
     let session_id = openclaw_session_id(obj)?;
-    let text = openclaw_assistant_text(payload)?;
+    let text = extract_assistant_text(payload)?;
     Some(HookMessage::new(
         AclpEvent::ModelFinished(ModelFinishedParams {
             session_id,
@@ -533,7 +519,7 @@ impl Adapter for HermesAdapter {
         let body = if let Some(reason) = &outcome.blocked {
             json!({ "blocked": reason })
         } else {
-            let context = joined(outcome);
+            let context = format_context(outcome);
             if context.is_empty() {
                 json!({})
             } else {

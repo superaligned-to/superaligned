@@ -62,6 +62,58 @@ pub fn last_of<'a>(parsed: &'a [(String, String)], name: &str) -> Option<&'a str
         .map(|(_, v)| v.as_str())
 }
 
+pub(crate) type MixedArgs = (Vec<String>, Vec<(String, String)>);
+
+pub(crate) fn parse_mixed(
+    rest: &[String],
+    valued: &[&str],
+    bare: &[&str],
+) -> Result<MixedArgs, String> {
+    let mut pos: Vec<String> = Vec::new();
+    let mut flags: Vec<(String, String)> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let tok = rest[i].as_str();
+        i += 1;
+        if tok == "-h" {
+            flags.push(("--help".to_owned(), String::new()));
+            continue;
+        }
+        if !tok.starts_with("--") {
+            pos.push(tok.to_owned());
+            continue;
+        }
+        let eq = tok.find('=');
+        let name = eq.map_or(tok, |e| &tok[..e]);
+        let is_bare = bare.contains(&name);
+        if !is_bare && !valued.contains(&name) {
+            return Err(format!("unknown flag: {name}"));
+        }
+        if is_bare {
+            if eq.is_some() {
+                return Err(format!("{name} takes no value"));
+            }
+            flags.push((name.to_owned(), String::new()));
+            continue;
+        }
+        let val = match eq {
+            Some(e) => Some(tok[e + 1..].to_owned()),
+            None => match rest.get(i) {
+                Some(n) if !n.starts_with("--") => {
+                    i += 1;
+                    Some(n.clone())
+                }
+                _ => None,
+            },
+        };
+        match val {
+            Some(v) if !v.is_empty() => flags.push((name.to_owned(), v)),
+            _ => return Err(format!("{name} requires a value")),
+        }
+    }
+    Ok((pos, flags))
+}
+
 pub fn strip_config(argv: &[String]) -> Result<(Option<String>, Vec<String>), String> {
     let mut config: Option<String> = None;
     let mut rest = Vec::with_capacity(argv.len());

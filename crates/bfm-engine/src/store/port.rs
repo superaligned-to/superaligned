@@ -25,18 +25,6 @@ impl StoreError {
     }
 
     #[must_use]
-    pub fn unsafe_segment(what: &str, value: &str) -> Self {
-        StoreError::message(format!("unsafe {what}: {}", Value::from(value)))
-    }
-
-    #[must_use]
-    pub fn not_iso_timestamp(value: &str) -> Self {
-        StoreError::message(format!(
-            "memory \"created\" is not an ISO timestamp: {value}"
-        ))
-    }
-
-    #[must_use]
     pub fn is_persistence(&self) -> bool {
         matches!(self, StoreError::Persistence(_))
     }
@@ -484,18 +472,6 @@ impl From<StoreError> for String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn refusal_messages_are_the_node_texts() {
-        assert_eq!(
-            StoreError::unsafe_segment("memory id", "../../escape").to_string(),
-            "unsafe memory id: \"../../escape\""
-        );
-        assert_eq!(
-            StoreError::not_iso_timestamp("yesterday").to_string(),
-            "memory \"created\" is not an ISO timestamp: yesterday"
-        );
-    }
 
     #[test]
     fn a_persistence_error_keeps_its_cause_and_generic_message() {

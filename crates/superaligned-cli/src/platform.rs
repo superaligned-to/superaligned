@@ -19,6 +19,18 @@ pub const EXTRA_BIN_DIRS: &[&str] = if cfg!(target_os = "macos") {
 };
 
 #[must_use]
+pub fn app_dirs(home: &str) -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        vec![
+            PathBuf::from("/Applications"),
+            Path::new(home).join("Applications"),
+        ]
+    } else {
+        Vec::new()
+    }
+}
+
+#[must_use]
 pub(crate) fn opts(mode: u32) -> OpenOptions {
     #[cfg(unix)]
     return {

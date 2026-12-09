@@ -14,7 +14,6 @@ mod graph;
 mod graphs;
 #[cfg(test)]
 mod graphs_tests;
-mod locking;
 mod memory;
 mod memory_stats;
 #[cfg(test)]
@@ -852,7 +851,8 @@ impl StorageLike for PostgresStorage {
         id: &str,
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
-        self.read_locked(id, namespace).await
+        let file = self.backend.record_for_update(id).await?;
+        Ok(file.filter(|f| namespace.is_none_or(|ns| namespace_of(&f.frontmatter) == ns)))
     }
 
     async fn read_all_memories(

@@ -1,6 +1,6 @@
 use std::io::{self, IsTerminal};
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bfm_engine::core::compat::{Env, env_value};
 #[cfg(unix)]
@@ -113,21 +113,9 @@ fn validate_non_empty(raw: &str) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn app_dirs(home: &str) -> Vec<PathBuf> {
-    if cfg!(target_os = "macos") {
-        vec![
-            PathBuf::from("/Applications"),
-            Path::new(home).join("Applications"),
-        ]
-    } else {
-        Vec::new()
-    }
-}
-
-#[cfg(unix)]
 fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
     let path = platform::cli_search_path(&sys.home, &sys.env);
-    let apps = app_dirs(&sys.home);
+    let apps = platform::app_dirs(&sys.home);
     let mut list = status_all(&sys.home, &sys.env, &apps, &path, false);
     list.sort_by_key(|h| (!h.found, !h.registered));
     list

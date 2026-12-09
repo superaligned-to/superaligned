@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-use sha2::{Digest, Sha256};
+use crate::core::content_hash::sha256_hex;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -513,13 +513,7 @@ impl Caller {
 
 #[must_use]
 pub fn token_hash(token: &str) -> String {
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(token.as_bytes()) {
-        hex.push(char::from(HEX[usize::from(byte >> 4)]));
-        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    hex
+    sha256_hex(token)
 }
 
 #[cfg(test)]

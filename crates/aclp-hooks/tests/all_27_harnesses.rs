@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aclp::events::{ContentBlock, ModelCompletion};
+use aclp_hooks::adapters::command::extract_assistant_text;
 use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, format_context};
-use aclp_hooks::adapters::openclaw_hermes::openclaw_assistant_text;
 use aclp_hooks::adapters::plugins::{
     amp_plugin_file, cline_plugin_file, hermes_python_module, openclaw_plugin_file,
     opencode_plugin_file, pi_extension_file,
@@ -743,14 +743,14 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     );
 
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "messages": [{ "role": "assistant", "text": "Direct msg.text reply" }]
         }))
         .as_deref(),
         Some("Direct msg.text reply")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "messages": [{ "role": "assistant", "content": [{ "type": "output_text", "text": "Output block reply" }] }]
         }))
         .as_deref(),

@@ -9,8 +9,6 @@ use crate::core::graph::types::{
 use crate::core::types::MemoryFile;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 
-pub const THREAD_NEIGHBOUR_SPAN: usize = 2;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltGraph {
     pub nodes: BTreeMap<String, GraphNode>,
@@ -298,51 +296,6 @@ pub fn assemble<F: Borrow<GraphFacts>>(
     BuiltGraph { nodes, edges }
 }
 
-#[must_use]
-pub fn thread_edges<F: Borrow<GraphFacts>>(facts: &[F], vocab: &Vocabulary) -> Vec<GraphEdge> {
-    let Some(thread) = vocab.edge_for(EdgeRole::Thread) else {
-        return Vec::new();
-    };
-    let mut by_thread: BTreeMap<&str, Vec<&GraphFacts>> = BTreeMap::new();
-    for f in facts {
-        let f = f.borrow();
-        if let Some(thread) = f.thread.as_deref() {
-            by_thread.entry(thread).or_default().push(f);
-        }
-    }
-
-    let mut out = Vec::new();
-    for bucket in by_thread.values_mut() {
-        chain_thread(bucket, &thread.name, vocab, |edge| out.push(edge));
-    }
-    out
-}
-
-pub(crate) fn chain_thread(
-    bucket: &mut [&GraphFacts],
-    kind: &str,
-    vocab: &Vocabulary,
-    mut add: impl FnMut(GraphEdge),
-) {
-    bucket.sort_by(|a, b| {
-        let (at, bt) = (a.created_ms.unwrap_or(0.0), b.created_ms.unwrap_or(0.0));
-        if at != bt {
-            return at.partial_cmp(&bt).unwrap_or(std::cmp::Ordering::Equal);
-        }
-        a.id.cmp(&b.id)
-    });
-    for (index, f) in bucket.iter().enumerate() {
-        for step in 1..=THREAD_NEIGHBOUR_SPAN {
-            let Some(next) = bucket.get(index + step) else {
-                break;
-            };
-            add(GraphEdge::new(f.id.clone(), next.id.clone(), kind)
-                .stamped(vocab)
-                .confident(1.0 / (step as f64 + 1.0)));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,11 +320,6 @@ mod tests {
             frontmatter,
             content: format!("content of {id}"),
         }
-    }
-
-    fn chain(corpus: &[MemoryFile]) -> Vec<GraphEdge> {
-        let facts: Vec<GraphFacts> = corpus.iter().filter_map(graph_facts).collect();
-        thread_edges(&facts, &FIXTURE)
     }
 
     fn kinds_between(edges: &[GraphEdge], a: &str, b: &str) -> Vec<String> {
@@ -513,84 +461,6 @@ mod tests {
             between[0].from, "new",
             "directed from current truth toward history"
         );
-    }
-
-    #[test]
-    fn a_thread_chains_its_members_rather_than_making_a_clique() {
-        let many: Vec<MemoryFile> = (0..12)
-            .map(|index| {
-                mem(
-                    &format!("t{index:02}"),
-                    &[
-                        ("threadId", "s-1".into()),
-                        (
-                            "created",
-                            serde_json::Value::String(format!("2026-03-01T00:00:{index:02}.000Z")),
-                        ),
-                    ],
-                )
-            })
-            .collect();
-        let edges = chain(&many);
-        let clique = many.len() * (many.len() - 1) / 2;
-        assert!(
-            edges.len() < clique,
-            "{} edges is clique-shaped",
-            edges.len()
-        );
-        assert!(edges.len() <= many.len() * THREAD_NEIGHBOUR_SPAN);
-        assert!(edges.iter().all(|edge| edge.kind == "co_occurs"));
-        assert!(
-            edges
-                .iter()
-                .all(|edge| edge.confidence == 0.5
-                    || (edge.confidence - 1.0 / 3.0).abs() < f64::EPSILON),
-            "adjacent links weigh 1/2 and two-apart links 1/3"
-        );
-    }
-
-    #[test]
-    fn thread_edges_weaken_with_distance_along_the_chain() {
-        let many: Vec<MemoryFile> = (0..4)
-            .map(|index| {
-                mem(
-                    &format!("t{index}"),
-                    &[
-                        ("threadId", "s-1".into()),
-                        (
-                            "created",
-                            serde_json::Value::String(format!("2026-03-01T00:00:0{index}.000Z")),
-                        ),
-                    ],
-                )
-            })
-            .collect();
-        let edges = chain(&many);
-        let (Some(adjacent), Some(two_apart)) = (
-            edges
-                .iter()
-                .find(|edge| edge.from == "t0" && edge.to == "t1"),
-            edges
-                .iter()
-                .find(|edge| edge.from == "t0" && edge.to == "t2"),
-        ) else {
-            panic!("the chain edges are missing");
-        };
-        assert!(adjacent.confidence > two_apart.confidence);
-    }
-
-    #[test]
-    fn memories_in_different_threads_are_never_joined_by_co_occurrence() {
-        let edges = chain(&[
-            mem("a", &[("threadId", "s-1".into())]),
-            mem("b", &[("threadId", "s-2".into())]),
-        ]);
-        assert!(edges.is_empty());
-    }
-
-    #[test]
-    fn a_memory_with_no_thread_id_joins_no_chain() {
-        assert!(chain(&[mem("a", &[]), mem("b", &[])]).is_empty());
     }
 
     #[test]

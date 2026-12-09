@@ -464,7 +464,7 @@ mod tests {
     use tokio::sync::{Notify, watch};
 
     use super::*;
-    use crate::service::test_support::temp_dir;
+    use crate::store::testing::temp_dir;
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
     const LIMIT: Duration = Duration::from_secs(30);

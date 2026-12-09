@@ -5,7 +5,6 @@ use std::time::Duration;
 use bfm_engine::core::compat::{env_value, state_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
 use crate::args::has;
@@ -199,14 +198,7 @@ pub type CheckpointMap = BTreeMap<String, CheckpointEntry>;
 
 #[must_use]
 pub fn sha256_hex(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    out
+    bfm_engine::core::content_hash::sha256_hex(text)
 }
 
 #[must_use]

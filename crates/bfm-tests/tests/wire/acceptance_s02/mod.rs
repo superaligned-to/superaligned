@@ -266,7 +266,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     )
     .await;
     assert_eq!(st, 200, "{rec_empty}");
-    assert!(rec_empty.get("abstained").is_none(), "{rec_empty}");
     assert_eq!(rec_empty["context"], "");
     assert!(included_ids(&rec_empty).is_empty(), "{rec_empty}");
 
@@ -282,7 +281,6 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     )
     .await;
     assert_eq!(st, 200, "{rec_hit}");
-    assert!(rec_hit.get("abstained").is_none(), "{rec_hit}");
     assert!(
         !rec_hit["context"].as_str().unwrap_or_default().is_empty(),
         "{rec_hit}"

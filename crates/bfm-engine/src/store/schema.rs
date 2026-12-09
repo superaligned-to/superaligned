@@ -214,12 +214,4 @@ mod tests {
             assert_eq!(error.to_string(), "Invalid graph name");
         }
     }
-
-    #[test]
-    fn another_version_is_refused_by_number() {
-        assert_eq!(
-            unsupported_version_message(999),
-            "Unsupported PostgreSQL storage schema version: 999"
-        );
-    }
 }

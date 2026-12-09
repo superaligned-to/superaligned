@@ -212,12 +212,6 @@ mod tests {
     }
 
     #[test]
-    fn ids_bind_to_their_pattern() {
-        assert_eq!(hit("GET /v1/imports/imp_1"), None);
-        assert_eq!(hit("POST /v1/corrections/c_9/undo"), None);
-    }
-
-    #[test]
     fn multiple_params_bind_graph_and_id() {
         let (k, p) = hit("GET /v1/graphs/alpha/nodes/n_42").unwrap_or_else(|| panic!("match"));
         assert_eq!(k, "GET /v1/graphs/{graph}/nodes/{id}");

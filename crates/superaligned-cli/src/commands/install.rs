@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use aclp_hooks::HarnessId;
 use bfm_engine::core::compat::env_value;
@@ -115,17 +115,6 @@ fn resolve_connect_args(
     })
 }
 
-fn app_dirs(home: &str) -> Vec<PathBuf> {
-    if cfg!(target_os = "macos") {
-        vec![
-            PathBuf::from("/Applications"),
-            Path::new(home).join("Applications"),
-        ]
-    } else {
-        Vec::new()
-    }
-}
-
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedHarness {
@@ -145,7 +134,7 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let json_out = parsed.iter().any(|(k, _)| k == "--json");
     let cur = env_value(&sys.env, "PATH").unwrap_or_default();
     let path = path_with(&cur, crate::platform::EXTRA_BIN_DIRS);
-    let apps = app_dirs(&sys.home);
+    let apps = crate::platform::app_dirs(&sys.home);
     let mcp_detected = detect_all(&apps, &path, true);
     let hook_env = hook_env_from_sys(sys);
     let aclp_found = aclp_hooks::detect_all(&hook_env);
@@ -203,7 +192,7 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
 fn install_all(cfg: Option<&Config>, rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let cur = env_value(&sys.env, "PATH").unwrap_or_default();
     let path = path_with(&cur, crate::platform::EXTRA_BIN_DIRS);
-    let apps = app_dirs(&sys.home);
+    let apps = crate::platform::app_dirs(&sys.home);
     install_all_with(cfg, rest, sys, &apps, &path)
 }
 
@@ -430,6 +419,8 @@ fn install_inner(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use aclp_hooks::{ALL_HARNESSES, HarnessScope, find_server};
 
     use super::*;

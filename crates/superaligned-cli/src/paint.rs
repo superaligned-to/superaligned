@@ -15,11 +15,6 @@ impl Paint {
     }
 
     #[must_use]
-    pub fn stderr() -> Self {
-        Self::detect(std::io::stderr().is_terminal(), |k| std::env::var(k).ok())
-    }
-
-    #[must_use]
     pub fn detect(tty: bool, get: impl Fn(&str) -> Option<String>) -> Self {
         let mono = matches!(
             get("SUPERALIGNED_COLOR").as_deref(),
@@ -45,11 +40,6 @@ impl Paint {
             || nonempty("TERM_PROGRAM")
             || nonempty("TERM")
             || get("CLICOLOR_FORCE").is_some_and(|v| !v.is_empty() && v != "0")
-    }
-
-    #[must_use]
-    pub fn enabled(self) -> bool {
-        self.0
     }
 
     fn sgr(self, code: &str, s: &str) -> String {
@@ -79,8 +69,8 @@ mod tests {
                 None
             }
         };
-        assert!(Paint::detect(true, base).enabled());
-        assert!(!Paint::detect(false, base).enabled());
+        assert!(Paint::detect(true, base).0);
+        assert!(!Paint::detect(false, base).0);
         assert!(
             !Paint::detect(true, |k| {
                 if k == "NO_COLOR" {
@@ -89,7 +79,7 @@ mod tests {
                     base(k)
                 }
             })
-            .enabled()
+            .0
         );
         assert!(
             Paint::detect(true, |k| {
@@ -99,7 +89,7 @@ mod tests {
                     base(k)
                 }
             })
-            .enabled()
+            .0
         );
         assert!(
             !Paint::detect(true, |k| {
@@ -109,7 +99,7 @@ mod tests {
                     base(k)
                 }
             })
-            .enabled()
+            .0
         );
         for off in ["mono", "none", "off"] {
             assert!(
@@ -120,11 +110,11 @@ mod tests {
                         base(k)
                     }
                 })
-                .enabled()
+                .0
             );
         }
         #[cfg(windows)]
-        assert!(!Paint::detect(true, |_| None).enabled());
+        assert!(!Paint::detect(true, |_| None).0);
     }
 
     #[test]

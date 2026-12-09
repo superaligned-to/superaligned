@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text,
-    extract_workspace_structured, flat, model_finished_text_with, non_empty_str, quiet,
-    spec_timeout_ms, to_messages,
+    extract_workspace_structured, flat, model_finished_text_with, non_empty_str, spec_timeout_ms,
+    to_messages,
 };
 use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
@@ -81,7 +81,7 @@ const WINDSURF_EVENTS: &[&str] = &[
 ];
 
 fn render_quiet(_event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-    quiet()
+    HookOutput::ok()
 }
 
 fn cursor_extra() -> Map<String, Value> {
@@ -412,7 +412,7 @@ impl Adapter for WindsurfAdapter {
     }
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-        quiet()
+        HookOutput::ok()
     }
 }
 

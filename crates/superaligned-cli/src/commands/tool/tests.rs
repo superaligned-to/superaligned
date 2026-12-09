@@ -959,3 +959,91 @@ async fn paginated_commands_default_bound_merge_all_and_emit_stderr_hint() {
         assert_eq!(args, &json!({}));
     }
 }
+
+#[tokio::test]
+async fn graph_create_aliases_route_through_ontology_handler() {
+    let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_srv = Arc::clone(&seen);
+    let stub = super::super::test_http::serve(move |req| {
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let name = rpc
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let args = rpc
+            .pointer("/params/arguments")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if let Ok(mut list) = seen_srv.lock() {
+            list.push((name.clone(), args.clone()));
+        }
+        let payload = if name == "graph_ontology_import" {
+            json!({"revision": 1, "node_types": 1, "edge_types": 0})
+        } else {
+            json!({"name": args.get("name").cloned().unwrap_or(Value::Null)})
+        };
+        (
+            200,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"content": [{"type": "text", "text": payload.to_string()}]}
+            })
+            .to_string(),
+        )
+    })
+    .await;
+
+    let s = temp_sys("graph-create-alias");
+    let schema_file = std::path::Path::new(&s.home).join("schema.yaml");
+    std::fs::write(&schema_file, "node_types:\n  - name: service\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let schema_str = schema_file.to_string_lossy().into_owned();
+
+    let dashed = run(
+        &strs(&[
+            "graph-create",
+            "alpha",
+            "--schema",
+            &schema_str,
+            "--use",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("graph-create"));
+    assert_eq!(dashed.exit_code, 0, "{:?}", dashed.err);
+    assert_eq!(read_saved_graph(&s.home).as_deref(), Some("alpha"));
+
+    let underscored = run(
+        &strs(&["graph_create", "beta", "--use", "--url", &stub.url]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("graph_create"));
+    assert_eq!(underscored.exit_code, 0, "{:?}", underscored.err);
+    assert_eq!(read_saved_graph(&s.home).as_deref(), Some("beta"));
+
+    let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(calls.len(), 4, "{calls:?}");
+    assert_eq!(calls[0].0, "graph_create");
+    assert_eq!(calls[0].1["name"], json!("alpha_ontology"));
+    assert_eq!(calls[0].1["ontology"], json!("metamodel"));
+    assert_eq!(calls[1].0, "graph_ontology_import");
+    assert_eq!(calls[2].0, "graph_create");
+    assert_eq!(calls[2].1["name"], json!("alpha"));
+    assert_eq!(
+        calls[2].1["ontology"],
+        json!({"graph": "alpha_ontology", "revision": 1})
+    );
+    assert_eq!(calls[3].0, "graph_create");
+    assert_eq!(calls[3].1["name"], json!("beta"));
+
+    let _ = std::fs::remove_dir_all(&s.home);
+}

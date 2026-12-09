@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::args::last_of;
+use crate::args::{last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::harness::settings::read_settings;
 use crate::result::CommandResult;
@@ -10,81 +10,8 @@ use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body};
 
 const DRY_RUN: &str = "--dry-run";
 
-type MixedArgs = (Vec<String>, Vec<(String, String)>);
-
-fn parse_mixed(rest: &[String], valued: &[&str], bare: &[&str]) -> Result<MixedArgs, String> {
-    let mut pos: Vec<String> = Vec::new();
-    let mut flags: Vec<(String, String)> = Vec::new();
-    let mut i = 0;
-    while i < rest.len() {
-        let tok = rest[i].as_str();
-        i += 1;
-        if tok == "-h" {
-            flags.push((HELP.to_owned(), String::new()));
-            continue;
-        }
-        if !tok.starts_with("--") {
-            pos.push(tok.to_owned());
-            continue;
-        }
-        let eq = tok.find('=');
-        let name = eq.map_or(tok, |e| &tok[..e]);
-        let is_bare = bare.contains(&name);
-        if !is_bare && !valued.contains(&name) {
-            return Err(format!("unknown flag: {name}"));
-        }
-        if is_bare {
-            if eq.is_some() {
-                return Err(format!("{name} takes no value"));
-            }
-            flags.push((name.to_owned(), String::new()));
-            continue;
-        }
-        let val = match eq {
-            Some(e) => Some(tok[e + 1..].to_owned()),
-            None => match rest.get(i) {
-                Some(n) if !n.starts_with("--") => {
-                    i += 1;
-                    Some(n.clone())
-                }
-                _ => None,
-            },
-        };
-        match val {
-            Some(v) if !v.is_empty() => flags.push((name.to_owned(), v)),
-            _ => return Err(format!("{name} requires a value")),
-        }
-    }
-    Ok((pos, flags))
-}
-
 pub(crate) fn gc_help() -> Vec<String> {
-    if let Some(pg) = crate::help::page("graph gc") {
-        return crate::help::render_page(&pg);
-    }
-    crate::help::render_dynamic_page(
-        &["graph gc [graph] [options]".to_owned()],
-        "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, and repair malformed memory nodes.",
-        &[
-            (
-                "--graph <name>".to_owned(),
-                "Graph name (default: active graph)".to_owned(),
-            ),
-            (
-                "--dry-run".to_owned(),
-                "Preview counts without modifying the graph".to_owned(),
-            ),
-            (
-                "--json".to_owned(),
-                "Print the full JSON response".to_owned(),
-            ),
-            ("--url <url>".to_owned(), "Server base URL".to_owned()),
-            ("--config <path>".to_owned(), "Config file path".to_owned()),
-            ("-h, --help".to_owned(), "Print help".to_owned()),
-        ],
-        None,
-        Some("superaligned graph gc default --dry-run"),
-    )
+    crate::help::for_topic("graph gc")
 }
 
 pub(crate) fn format_gc(body: &str, fallback_graph: &str) -> Vec<String> {

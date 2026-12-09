@@ -320,7 +320,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
         path: &c.env_path,
         home: &c.home,
     });
-    if let Err(e) = write_mode(&plist, &body, 0o600) {
+    if let Err(e) = crate::private_file::write_private(&plist, &body) {
         return res(1, Vec::new(), vec![e.to_string()]);
     }
     if !bootout_agents(c).await {
@@ -387,7 +387,7 @@ async fn install_worker<O: Ops>(
         path: &c.env_path,
         home: &c.home,
     });
-    write_mode(&worker_plist, &body, 0o600).map_err(|e| e.to_string())?;
+    crate::private_file::write_private(&worker_plist, &body).map_err(|e| e.to_string())?;
     if !bootout_all_domains(c, WORKER_LABEL).await {
         return Err(format!(
             "the previous {WORKER_LABEL} did not unload in time"
@@ -411,17 +411,6 @@ async fn install_worker<O: Ops>(
     out.push(format!("worker log: {worker_log}"));
     out.push(format!("worker port: {aclp_port}"));
     Ok(())
-}
-
-pub fn write_mode(path: &str, body: &str, mode: u32) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut f = crate::platform::opts(mode)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    crate::platform::set_file_mode(&f, mode)?;
-    f.write_all(body.as_bytes())
 }
 
 async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {

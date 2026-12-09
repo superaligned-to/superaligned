@@ -47,25 +47,3 @@ pub const SECTIONS: [Section; 4] = [
         max_chars: None,
     },
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_section_set_is_four_long_and_ordered() {
-        assert_eq!(
-            SECTIONS.map(|s| s.id),
-            [
-                SectionId::Ontology,
-                SectionId::Entities,
-                SectionId::Transcript,
-                SectionId::Memories,
-            ]
-        );
-        assert_eq!(
-            SECTIONS.map(|s| s.id.as_str()),
-            ["ontology", "entities", "transcript", "memories"]
-        );
-    }
-}

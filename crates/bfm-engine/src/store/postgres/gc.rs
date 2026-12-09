@@ -763,7 +763,7 @@ mod tests {
             }],
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        ok(storage.materialize(&vocab).await);
+        ok(storage.materialize_with_schema(&vocab, false).await);
 
         let promotable = ok(storage
             .add_node(Node {
@@ -1047,7 +1047,7 @@ mod tests {
         let store = open(&url, &schema).await;
         let storage = store.storage();
         let vocab = test_vocab();
-        ok(storage.materialize(&vocab).await);
+        ok(storage.materialize_with_schema(&vocab, false).await);
 
         ok(storage
             .write_memory(memory(
@@ -1175,7 +1175,7 @@ mod tests {
         let store = open(&url, &schema).await;
         let storage = store.storage();
         let vocab = test_vocab();
-        ok(storage.materialize(&vocab).await);
+        ok(storage.materialize_with_schema(&vocab, false).await);
 
         let pure_null_empty = ok(storage
             .add_node(Node {

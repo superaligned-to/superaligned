@@ -34,10 +34,9 @@ pub fn mcp_binary_path() -> String {
 }
 
 pub fn default_url(cfg: &Config) -> String {
-    let host = if cfg.listen_address == "0.0.0.0" {
-        "127.0.0.1"
-    } else {
-        cfg.listen_address.as_str()
+    let host = match cfg.listen_address.as_str() {
+        "0.0.0.0" | "::" | "" => "127.0.0.1",
+        other => other,
     };
     let bracketed = if host.contains(':') {
         format!("[{host}]")

@@ -7,6 +7,3 @@ mod provenance;
 #[allow(clippy::module_inception)]
 pub mod service;
 pub mod tls;
-
-#[cfg(test)]
-pub(crate) mod test_support;

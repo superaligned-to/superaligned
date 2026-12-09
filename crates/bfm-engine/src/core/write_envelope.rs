@@ -327,27 +327,14 @@ pub fn compose_memory_envelope_in(
     if let Some(sources) = sources {
         frontmatter.set(
             "sources",
-            serde_json::to_string(&sources).map_or(Value::Null, |raw| {
-                serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
-            }),
+            serde_json::to_value(&sources).unwrap_or(Value::Null),
         );
     }
     if let Some(links) = &input.links {
-        let kept: Vec<_> = links
-            .iter()
-            .filter(|link| vocab.is_link(&link.kind))
-            .collect();
-        if kept.len() != links.len() {
+        if links.iter().any(|link| !vocab.is_link(&link.kind)) {
             return Err(fatal("links is invalid: contained an unknown link kind"));
         }
-        if !kept.is_empty() || links.is_empty() {
-            frontmatter.set(
-                "links",
-                serde_json::to_string(&kept).map_or(Value::Null, |raw| {
-                    serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null)
-                }),
-            );
-        }
+        frontmatter.set("links", serde_json::to_value(links).unwrap_or(Value::Null));
     }
     if let Some(supersedes) = &input.supersedes {
         frontmatter.set("supersedes", supersedes.clone());

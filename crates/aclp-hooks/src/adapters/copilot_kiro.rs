@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, claude_input, extract_assistant_text,
-    extract_workspace_structured, fail_open, flat, hook_line, joined, merge_structured_content,
-    non_empty_str, spec_timeout_ms, to_messages,
+    extract_workspace_structured, fail_open, flat, format_context, hook_line,
+    merge_structured_content, non_empty_str, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -202,7 +202,7 @@ impl Adapter for CopilotCliAdapter {
         if outcome.blocked.is_some() {
             return fail_open(outcome);
         }
-        let context = joined(outcome);
+        let context = format_context(outcome);
         if context.is_empty() {
             return HookOutput::ok();
         }
@@ -344,7 +344,7 @@ impl Adapter for KiroCliAdapter {
         if outcome.blocked.is_some() {
             return fail_open(outcome);
         }
-        let context = joined(outcome);
+        let context = format_context(outcome);
         if context.is_empty() {
             return HookOutput::ok();
         }

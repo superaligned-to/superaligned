@@ -640,10 +640,6 @@ impl Backend {
 }
 
 impl PostgresStorage {
-    pub async fn materialize(&self, vocab: &Vocabulary) -> Result<bool, StoreError> {
-        self.backend.materialize_with_schema(vocab, false).await
-    }
-
     pub async fn materialize_with_schema(
         &self,
         vocab: &Vocabulary,

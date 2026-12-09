@@ -324,23 +324,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(outcome)
     }
 
-    pub async fn retract(
-        &self,
-        p: Permit<'_, Lifecycle>,
-        op: &BatchRetractOp,
-    ) -> Result<ApplyOutcome, Fault> {
-        self.apply_batch(
-            None,
-            Some(p),
-            &ApplyRequest {
-                idempotency_key: None,
-                session_key: None,
-                operations: vec![BatchOp::Retract(op.clone())],
-            },
-        )
-        .await
-    }
-
     async fn execute_batch_tx(
         &self,
         req: &ApplyRequest,

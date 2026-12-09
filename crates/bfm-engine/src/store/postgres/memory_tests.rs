@@ -513,7 +513,7 @@ async fn erase_removes_all_versions_and_derived_rows() {
     .unwrap_or_else(|err| panic!("{err}"));
 
     let storage = store.storage();
-    ok(storage.materialize(&vocab).await);
+    ok(storage.materialize_with_schema(&vocab, false).await);
 
     ok(storage
         .write_memory(memory(

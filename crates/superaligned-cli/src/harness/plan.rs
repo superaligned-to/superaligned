@@ -411,16 +411,6 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
     obj(entries)
 }
 
-#[must_use]
-pub fn mcp_snippet(url: &str) -> String {
-    let mcp_url = mcp_endpoint_url(url).unwrap_or_else(|_| url.to_owned());
-    let doc = obj(vec![(
-        "mcpServers",
-        obj(vec![(MCP_NAME, mcp_entry("claude-code", &mcp_url, None))]),
-    )]);
-    serde_json::to_string_pretty(&doc).unwrap_or_default()
-}
-
 fn xdg_config_home(home: &str, env: &Env) -> String {
     env_value(env, "XDG_CONFIG_HOME")
         .filter(|v| is_absolute(v))
@@ -486,10 +476,6 @@ fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTar
     }
 }
 
-pub fn plan_for(opts: &InstallOpts) -> Result<InstallPlan, InstallError> {
-    plan_for_env(opts, &Env::default())
-}
-
 pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> {
     let mcp_url = validate(opts)?;
     let header_token = opts.token.as_deref();
@@ -540,12 +526,15 @@ mod tests {
     }
 
     fn plan_of_with_token(h: &str, token: Option<&str>) -> InstallPlan {
-        plan_for(&InstallOpts {
-            harness: h.to_owned(),
-            url: "http://127.0.0.1:8787".to_owned(),
-            token: token.map(str::to_owned),
-            home: "/home/test".to_owned(),
-        })
+        plan_for_env(
+            &InstallOpts {
+                harness: h.to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: token.map(str::to_owned),
+                home: "/home/test".to_owned(),
+            },
+            &Env::default(),
+        )
         .unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -687,16 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn mcp_snippet_formats_http_json() {
-        let snip = mcp_snippet("http://127.0.0.1:8787");
-        let parsed: Value = serde_json::from_str(&snip).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            parsed,
-            serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}})
-        );
-    }
-
-    #[test]
     fn windows_drive_and_unc_paths_are_absolute_joined_and_dirname_safe() {
         assert!(is_absolute("/home/alice"));
         assert!(is_absolute(r"C:\Users\alice"));
@@ -743,21 +722,27 @@ mod tests {
         assert_eq!(path_dirname(r"\\server\share\mcp.json"), r"\\server\share");
         assert_eq!(path_dirname(r"\\server\share"), r"\\server\share");
 
-        let win_plan = plan_for(&InstallOpts {
-            harness: "cursor".to_owned(),
-            url: "http://127.0.0.1:8787".to_owned(),
-            token: None,
-            home: r"C:\Users\alice".to_owned(),
-        })
+        let win_plan = plan_for_env(
+            &InstallOpts {
+                harness: "cursor".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                home: r"C:\Users\alice".to_owned(),
+            },
+            &Env::default(),
+        )
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(win_plan.targets[0].path, r"C:\Users\alice\.cursor\mcp.json");
 
-        let unc_plan = plan_for(&InstallOpts {
-            harness: "claude-code".to_owned(),
-            url: "http://127.0.0.1:8787".to_owned(),
-            token: None,
-            home: r"\\fileserver\profiles\alice".to_owned(),
-        })
+        let unc_plan = plan_for_env(
+            &InstallOpts {
+                harness: "claude-code".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                home: r"\\fileserver\profiles\alice".to_owned(),
+            },
+            &Env::default(),
+        )
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             unc_plan.targets[0].path,

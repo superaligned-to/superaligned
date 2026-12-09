@@ -101,22 +101,8 @@ pub(crate) const FIELDS: [Field; 12] = [
     },
 ];
 
-#[must_use]
-pub fn config_key_count() -> usize {
-    config_fields().count()
-}
-
 pub(crate) fn config_fields() -> impl Iterator<Item = &'static Field> {
     FIELDS.iter()
-}
-
-#[must_use]
-pub fn config_keys() -> Vec<&'static str> {
-    config_keys_of(&FIELDS)
-}
-
-pub(crate) fn config_keys_of(fields: &[Field]) -> Vec<&'static str> {
-    fields.iter().map(|field| field.key).collect()
 }
 
 #[cfg(test)]

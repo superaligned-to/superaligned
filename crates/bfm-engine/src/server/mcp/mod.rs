@@ -6,20 +6,9 @@ use serde_json::Value;
 pub mod dispatch;
 pub mod tools;
 
+pub use crate::service::fault::ServiceCode;
 pub use dispatch::{call_tool, dispatch_mcp};
 pub use tools::tools;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceCode {
-    Forbidden,
-    NotFound,
-    BadRequest,
-    Conflict,
-    RateLimited,
-    TooLarge,
-    CursorInvalid,
-    Unavailable,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrKind {

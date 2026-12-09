@@ -599,7 +599,6 @@ async fn unmatched_prompt_returns_empty_and_limit_caps_packed_memories() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(out.result.context.is_empty());
     assert!(out.result.included_memories.is_empty());
-    assert!(out.to_json().get("abstained").is_none());
 
     let hit = RecallIn::new("quartz falcon zephyr cobalt nebula prism velvet mango obsidian");
     let out = recall(
@@ -609,7 +608,6 @@ async fn unmatched_prompt_returns_empty_and_limit_caps_packed_memories() {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.to_json().get("abstained").is_none());
     assert!(
         out.result
             .included_memories

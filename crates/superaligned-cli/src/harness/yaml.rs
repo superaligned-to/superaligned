@@ -373,19 +373,6 @@ fn reindent_entry(
     out
 }
 
-pub fn merge_yaml_mcp(
-    path: &str,
-    incoming_name: &str,
-    incoming_entry: &Value,
-    key: &[&str],
-) -> Result<String, InstallError> {
-    let Some(&section) = key.first() else {
-        return fail("planned YAML config has no section key".to_owned());
-    };
-    let doc = render_yaml_doc(section, incoming_name, incoming_entry);
-    merge_yaml_doc(path, &doc, key)
-}
-
 pub fn remove_yaml_at(
     path: &str,
     key: &[&str],
@@ -467,8 +454,9 @@ mod tests {
             "type": "streamable_http",
             "uri": "http://127.0.0.1:8787/mcp"
         });
-        let merged = merge_yaml_mcp(&p, "superaligned", &entry, &["extensions"])
-            .unwrap_or_else(|e| panic!("{e}"));
+        let entry_doc = render_yaml_doc("extensions", "superaligned", &entry);
+        let merged =
+            merge_yaml_doc(&p, &entry_doc, &["extensions"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(merged.contains("# Goose config\nGOOSE_PROVIDER: anthropic\n"));
         assert!(merged.contains("  developer:\n"));
         assert!(merged.contains("  superaligned:\n"));
@@ -480,8 +468,8 @@ mod tests {
         );
 
         fs::write(&path, &merged).unwrap_or_else(|e| panic!("{e}"));
-        let again = merge_yaml_mcp(&p, "superaligned", &entry, &["extensions"])
-            .unwrap_or_else(|e| panic!("{e}"));
+        let again =
+            merge_yaml_doc(&p, &entry_doc, &["extensions"]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(again, merged);
 
         let removed = remove_yaml_at(&p, &["extensions"], true).unwrap_or_else(|e| panic!("{e}"));
@@ -493,8 +481,8 @@ mod tests {
 
         let collision = "extensions:\n  superaligned:\n    cmd: /usr/bin/other\n    type: stdio\n";
         fs::write(&path, collision).unwrap_or_else(|e| panic!("{e}"));
-        let merged_col = merge_yaml_mcp(&p, "superaligned", &entry, &["extensions"])
-            .unwrap_or_else(|e| panic!("{e}"));
+        let merged_col =
+            merge_yaml_doc(&p, &entry_doc, &["extensions"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(merged_col.contains("cmd: /usr/bin/other"), "{merged_col}");
         assert!(
             merged_col.contains("  superaligned-local:\n"),

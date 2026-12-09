@@ -509,10 +509,6 @@ pub fn host_pin() -> Result<Pin, String> {
     pins::pin(t).ok_or_else(|| format!("no PostgreSQL pin for {t}"))
 }
 
-pub fn http_client() -> Result<reqwest::Client, String> {
-    crate::http::client()
-}
-
 pub async fn run_install(l: &Layout) -> Result<Vec<String>, String> {
     refuse_root_for_local_pg()?;
     let pin = host_pin()?;
@@ -524,7 +520,7 @@ pub async fn run_install(l: &Layout) -> Result<Vec<String>, String> {
             pin.size / 1_000_000
         );
     }
-    install(l, &pin, &http_client()?).await
+    install(l, &pin, &crate::http::client()?).await
 }
 
 #[cfg(test)]

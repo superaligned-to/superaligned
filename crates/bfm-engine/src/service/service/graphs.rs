@@ -527,7 +527,7 @@ mod tests {
     use super::*;
     use crate::service::config::parse_config;
     use crate::service::service::projection::Projection;
-    use crate::service::test_support::temp_dir;
+    use crate::store::testing::temp_dir;
 
     const AT: &str = "2026-06-01T00:00:00.000Z";
 

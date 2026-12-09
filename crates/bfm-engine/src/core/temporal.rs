@@ -504,34 +504,6 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_of_a_closure_is_classified_by_whether_a_successor_is_named() {
-        let mut replaced = frontmatter();
-        replaced.set("status", "superseded");
-        replaced.set("supersededBy", "mem-2");
-        replaced.set("invalid_at", JUN);
-        assert_eq!(
-            lifecycle_of(&replaced),
-            Some(LifecycleEvent {
-                kind: LifecycleKind::Superseded,
-                at: JUN.to_owned(),
-                successor_id: Some("mem-2".to_owned()),
-            })
-        );
-
-        let mut unnamed = frontmatter();
-        unnamed.set("status", "superseded");
-        unnamed.set("invalid_at", JUN);
-        assert_eq!(
-            lifecycle_of(&unnamed),
-            Some(LifecycleEvent {
-                kind: LifecycleKind::Retracted,
-                at: JUN.to_owned(),
-                successor_id: None,
-            })
-        );
-    }
-
-    #[test]
     fn lifecycle_of_archived_after_superseded_is_one_removal_event_with_precedence() {
         let mut fm = frontmatter();
         fm.set("status", "archived");

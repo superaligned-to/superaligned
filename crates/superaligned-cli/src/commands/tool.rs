@@ -2,7 +2,7 @@ use std::io::Read as _;
 use std::time::Duration;
 
 use bfm_engine::server::mcp::tools::find_tool;
-use bfm_engine::service::config::{Config, load_config_file, read_config_path};
+use bfm_engine::service::config::{load_config_file, read_config_path};
 use serde_json::{Map, Value, json};
 
 use super::gc;
@@ -14,6 +14,7 @@ use crate::graph_state::{
 };
 use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
+use crate::install_paths::default_url;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -470,19 +471,6 @@ fn format_recall(body: &str) -> String {
     out
 }
 
-fn config_base_url(cfg: &Config) -> String {
-    let host = match cfg.listen_address.as_str() {
-        "0.0.0.0" | "::" | "" => "127.0.0.1",
-        other => other,
-    };
-    let bracketed = if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    format!("http://{bracketed}:{}", cfg.listen_port)
-}
-
 pub(crate) fn base_of(
     explicit_config: Option<&str>,
     given: Option<&str>,
@@ -496,12 +484,12 @@ pub(crate) fn base_of(
     }
     if let Some(path) = explicit_config {
         let cfg = load_config_file(path, &sys.env, false).map_err(|e| e.text().to_owned())?;
-        return Ok(config_base_url(&cfg));
+        return Ok(default_url(&cfg));
     }
     let from_cfg = read_config_path(&[], &sys.cwd, &sys.home)
         .ok()
         .and_then(|path| load_config_file(&path, &sys.env, false).ok())
-        .map(|cfg| config_base_url(&cfg));
+        .map(|cfg| default_url(&cfg));
     Ok(from_cfg.unwrap_or_else(|| DEFAULT_URL.to_owned()))
 }
 
@@ -870,9 +858,6 @@ async fn run_tool(
     if name_of(tool) == "recall_run" {
         bare.push(JSON_OUT.to_owned());
     }
-    if name_of(tool) == "graph_create" {
-        bare.push(USE_FLAG.to_owned());
-    }
     if let Some(s) = spec {
         bare.push(ALL_FLAG.to_owned());
         if s.client_side {
@@ -902,7 +887,6 @@ async fn run_tool(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let want_json = parsed.iter().any(|(k, _)| k == JSON_OUT);
-    let use_after = parsed.iter().any(|(k, _)| k == USE_FLAG);
     let show_all = parsed.iter().any(|(k, _)| k == ALL_FLAG);
     let pretty_json = name_of(tool) != "recall_run" || want_json;
     let base = match base_of(explicit_config, last_of(&parsed, "--url"), sys) {
@@ -910,9 +894,6 @@ async fn run_tool(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = read_settings(&sys.env).token;
-    let created_name = (name_of(tool) == "graph_create" && use_after)
-        .then(|| args.get("name").and_then(Value::as_str).map(str::to_owned))
-        .flatten();
     let deleted_name = (name_of(tool) == "graph_delete")
         .then(|| args.get("graph").and_then(Value::as_str).map(str::to_owned))
         .flatten();
@@ -943,17 +924,11 @@ async fn run_tool(
         }
         None => call(&base, token.as_deref(), name_of(tool), args, pretty_json).await,
     };
-    if res.exit_code == 0 {
-        if let Some(name) = created_name
-            && let Err(e) = write_saved_graph(&sys.home, &name)
-        {
-            return CommandResult::fail(vec![e]);
-        }
-        if let Some(name) = deleted_name
-            && let Err(e) = clear_saved_graph_if_matches(&sys.home, &name)
-        {
-            return CommandResult::fail(vec![e]);
-        }
+    if res.exit_code == 0
+        && let Some(name) = deleted_name
+        && let Err(e) = clear_saved_graph_if_matches(&sys.home, &name)
+    {
+        return CommandResult::fail(vec![e]);
     }
     res
 }
@@ -1000,6 +975,9 @@ pub async fn run(
         }
         return None;
     };
+    if name_of(tool) == "graph_create" {
+        return Some(ontology::run_graph_create(&argv[used..], explicit_config, sys).await);
+    }
     Some(
         run_tool(
             tool,

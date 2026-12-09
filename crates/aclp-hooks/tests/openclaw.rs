@@ -8,7 +8,7 @@ use aclp::events::{
     ContentBlock, InputSubmittedParams, ModelCompletion, ModelFinishedParams, RunFinishedParams,
 };
 use aclp::{Callbacks, Client, ClientOptions, Server, ServerOptions};
-use aclp_hooks::adapters::openclaw_hermes::openclaw_assistant_text;
+use aclp_hooks::adapters::command::extract_assistant_text;
 use aclp_hooks::adapters::plugins::openclaw_plugin_file;
 use aclp_hooks::{
     AclpEvent, ChangeAction, HarnessId, HookEnv, HookRuntime, PlanOptions, adapter_for, install,
@@ -54,45 +54,45 @@ impl Drop for TempDir {
 #[test]
 fn openclaw_assistant_text_extracts_all_supported_shapes() {
     assert_eq!(
-        openclaw_assistant_text(&json!({ "response": "  Direct reply  " })).as_deref(),
+        extract_assistant_text(&json!({ "response": "  Direct reply  " })).as_deref(),
         Some("Direct reply")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({ "assistantMessage": "From camelCase" })).as_deref(),
+        extract_assistant_text(&json!({ "assistantMessage": "From camelCase" })).as_deref(),
         Some("From camelCase")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({ "assistant_message": "From snake_case" })).as_deref(),
+        extract_assistant_text(&json!({ "assistant_message": "From snake_case" })).as_deref(),
         Some("From snake_case")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({ "text": "Plain text" })).as_deref(),
+        extract_assistant_text(&json!({ "text": "Plain text" })).as_deref(),
         Some("Plain text")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "assistantTexts": ["First line", "   ", "Second line"]
         }))
         .as_deref(),
         Some("First line\nSecond line")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({ "output": "String output" })).as_deref(),
+        extract_assistant_text(&json!({ "output": "String output" })).as_deref(),
         Some("String output")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({ "output": { "text": "Output text" } })).as_deref(),
+        extract_assistant_text(&json!({ "output": { "text": "Output text" } })).as_deref(),
         Some("Output text")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "output": { "content": [{ "type": "text", "text": "Block A" }, { "type": "tool_use" }, { "type": "text", "text": "Block B" }] }
         }))
         .as_deref(),
         Some("Block A\nBlock B")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "messages": [
                 { "role": "user", "content": "Question" },
                 { "role": "assistant", "content": "Earlier reply" },
@@ -103,7 +103,7 @@ fn openclaw_assistant_text_extracts_all_supported_shapes() {
         Some("Final block")
     );
     assert_eq!(
-        openclaw_assistant_text(&json!({
+        extract_assistant_text(&json!({
             "messages": [
                 { "role": "user", "content": "Only user" }
             ]

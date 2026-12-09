@@ -410,9 +410,7 @@ fn put_optional(put: &mut impl FnMut(&str, Value), key: &str, value: Option<&str
 mod tests {
     use super::*;
     use crate::core::compat::env_of;
-    use crate::service::config::{
-        config_key_count, config_keys, expand_tilde_in, is_loopback_host,
-    };
+    use crate::service::config::{expand_tilde_in, is_loopback_host};
 
     fn parse(raw: &str) -> Result<Config, ConfigError> {
         let value = match serde_json::from_str::<Value>(raw) {
@@ -509,13 +507,6 @@ mod tests {
             parse("{}").map(|cfg| cfg.auth_mode),
             Ok(super::AuthMode::None)
         );
-    }
-
-    #[test]
-    fn the_schema_views_agree_with_the_table() {
-        let fields = config_fields().count();
-        assert_eq!(config_keys().len(), fields);
-        assert_eq!(config_key_count(), fields);
     }
 
     #[test]

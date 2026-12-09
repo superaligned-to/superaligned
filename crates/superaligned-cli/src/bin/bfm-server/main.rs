@@ -16,7 +16,7 @@ const ENV_ALIASES: [(&str, &str); 11] = [
     ("SUPERALIGNED_AUTH_MODE", "BFM_AUTH_MODE"),
     ("SUPERALIGNED_PUBLIC_URL", "BFM_PUBLIC_URL"),
     ("SUPERALIGNED_ALLOWED_HOSTS", "BFM_ALLOWED_HOSTS"),
-    ("SUPERALIGNED_ADMIN_TOKEN", "BFM_ADMIN_TOKEN"),
+    (ADMIN_TOKEN_ENV, "BFM_ADMIN_TOKEN"),
     ("SUPERALIGNED_LOG_LEVEL", "BFM_LOG_LEVEL"),
     ("SUPERALIGNED_PG_POOL_MAX", "BFM_PG_POOL_MAX"),
     (
@@ -47,13 +47,6 @@ fn effective_env(env: &Env) -> Env {
             out.insert(legacy.to_owned(), val);
         }
     }
-    if let Some(token) = trimmed_alias(env, "SUPERALIGNED_ADMIN_TOKEN", "BFM_ADMIN_TOKEN")
-        .or_else(|| trimmed(env, ADMIN_TOKEN_ENV))
-    {
-        out.insert("SUPERALIGNED_ADMIN_TOKEN".to_owned(), token.clone());
-        out.insert("BFM_ADMIN_TOKEN".to_owned(), token.clone());
-        out.insert(ADMIN_TOKEN_ENV.to_owned(), token);
-    }
     out
 }
 
@@ -78,8 +71,7 @@ fn config_of(env: &Env) -> Result<Config, String> {
             ));
         }
     }
-    if let Some(token) = trimmed_alias(env, "SUPERALIGNED_ADMIN_TOKEN", "BFM_ADMIN_TOKEN")
-        .or_else(|| trimmed(env, ADMIN_TOKEN_ENV))
+    if let Some(token) = trimmed_alias(env, ADMIN_TOKEN_ENV, "BFM_ADMIN_TOKEN")
         && !(token.len() >= 32
             && token
                 .bytes()
@@ -97,8 +89,7 @@ fn config_of(env: &Env) -> Result<Config, String> {
 }
 
 fn run() -> Result<(), String> {
-    let env = effective_env(&process_env());
-    let cfg = config_of(&env)?;
+    let cfg = config_of(&process_env())?;
     let rt = runtime().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let booted = boot(cfg, BootOpts::default())

@@ -300,7 +300,15 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     assert_eq!(fault_code(&forbidden), Some(ServiceCode::Forbidden));
 
     let retract_out = svc
-        .retract(lifecycle_permit(&access, &graph), &retract_op)
+        .apply_batch(
+            None,
+            Some(lifecycle_permit(&access, &graph)),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Retract(retract_op.clone())],
+            },
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -367,8 +375,13 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
         other => panic!("expected Written, got {other:?}"),
     };
     let op = BatchRetractOp::new(&id, SupersessionCause::Correction);
+    let retract_req = ApplyRequest {
+        idempotency_key: None,
+        session_key: None,
+        operations: vec![BatchOp::Retract(op)],
+    };
     let first = svc
-        .retract(lifecycle_permit(&access, &graph), &op)
+        .apply_batch(None, Some(lifecycle_permit(&access, &graph)), &retract_req)
         .await
         .unwrap();
     assert_eq!(
@@ -379,7 +392,7 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
         }]
     );
     let again = svc
-        .retract(lifecycle_permit(&access, &graph), &op)
+        .apply_batch(None, Some(lifecycle_permit(&access, &graph)), &retract_req)
         .await
         .unwrap();
     assert_eq!(
