@@ -486,9 +486,90 @@ pub fn write_worker_config_preserving_with_options(
             "min_relevance must be between 0.0 and 1.0, got {v}"
         ));
     }
-    if let Some(ref u) = options.curator_base_url {
-        crate::commands::config::validate_curator_base_url(u)?;
+    if let Some(n) = options.inject_max_items
+        && (n == 0 || i64::try_from(n).is_err())
+    {
+        return Err(format!(
+            "inject_max_items must be a positive integer, got {n}"
+        ));
     }
+    if let Some(n) = options.inject_max_tokens
+        && (n == 0 || i64::try_from(n).is_err())
+    {
+        return Err(format!(
+            "inject_max_tokens must be a positive integer, got {n}"
+        ));
+    }
+    if let Some(ms) = options.curator_timeout_ms
+        && (ms == 0 || i64::try_from(ms).is_err())
+    {
+        return Err(format!(
+            "curator.timeout_ms must be a positive integer, got {ms}"
+        ));
+    }
+    if let Some(n) = options.curator_max_items
+        && (n == 0 || i64::try_from(n).is_err())
+    {
+        return Err(format!(
+            "curator.max_items must be a positive integer, got {n}"
+        ));
+    }
+    if let Some(n) = options.curator_max_tokens
+        && (n == 0 || i64::try_from(n).is_err())
+    {
+        return Err(format!(
+            "curator.max_tokens must be a positive integer, got {n}"
+        ));
+    }
+    if let Some(secs) = options.curator_ttl_secs
+        && (secs == 0 || i64::try_from(secs).is_err())
+    {
+        return Err(format!(
+            "curator.ttl_secs must be a positive integer, got {secs}"
+        ));
+    }
+    if let Some(ms) = options.curator_min_interval_ms
+        && i64::try_from(ms).is_err()
+    {
+        return Err(format!("curator.min_interval_ms out of range: {ms}"));
+    }
+    if let Some(limit) = options.curator_candidate_limit
+        && limit == 0
+    {
+        return Err("curator.candidate_limit must be a positive integer, got 0".to_owned());
+    }
+    let validated_curator_mode = match options.curator_mode.as_deref() {
+        Some(raw) => Some(crate::commands::config::parse_curator_mode(
+            "curator.mode",
+            raw,
+        )?),
+        None => None,
+    };
+    let validated_curator_url = match options.curator_base_url.as_deref() {
+        Some(u) => Some(crate::commands::config::validate_curator_base_url(u)?),
+        None => None,
+    };
+    let validated_curator_model = match options.curator_model.as_deref() {
+        Some(m) => {
+            let trimmed = m.trim();
+            if trimmed.is_empty() {
+                return Err("curator.model must be a non-empty string".to_owned());
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    let validated_curator_key = match options.curator_api_key.as_deref() {
+        Some(k) => {
+            let trimmed = k.trim();
+            if trimmed.is_empty() {
+                return Err("curator.api_key must be a non-empty string".to_owned());
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+
     let path = crate::harness::aclp::worker_config_path(home);
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -499,8 +580,11 @@ pub fn write_worker_config_preserving_with_options(
     let mut doc = if path.exists() {
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        raw.parse::<DocumentMut>()
-            .map_err(|e| format!("could not parse {}: {e}", path.display()))?
+        let parsed = raw
+            .parse::<DocumentMut>()
+            .map_err(|e| format!("could not parse {}: {e}", path.display()))?;
+        crate::commands::config::reject_server_config_doc(&path, &parsed)?;
+        parsed
     } else {
         DocumentMut::new()
     };
@@ -585,16 +669,16 @@ pub fn write_worker_config_preserving_with_options(
     }
     if options.has_curator_updates() {
         let tbl = crate::commands::config::curator_table_mut(&mut doc)?;
-        if let Some(ref mode) = options.curator_mode {
+        if let Some(mode) = validated_curator_mode {
             tbl.insert("mode", toml_edit::value(mode.as_str()));
         }
-        if let Some(ref url) = options.curator_base_url {
+        if let Some(ref url) = validated_curator_url {
             tbl.insert("base_url", toml_edit::value(url.as_str()));
         }
-        if let Some(ref model) = options.curator_model {
+        if let Some(ref model) = validated_curator_model {
             tbl.insert("model", toml_edit::value(model.as_str()));
         }
-        if let Some(ref key) = options.curator_api_key {
+        if let Some(ref key) = validated_curator_key {
             tbl.insert("api_key", toml_edit::value(key.as_str()));
         }
         if let Some(ms) = options.curator_timeout_ms {
@@ -626,8 +710,13 @@ pub fn write_worker_config_preserving_with_options(
             tbl.insert("candidate_limit", toml_edit::value(i64::from(limit)));
         }
     }
-    if options.curator_mode.as_deref() == Some("async") {
-        crate::commands::config::validate_curator_enable_prereqs(&doc)?;
+    if crate::commands::config::doc_effective_explicit_curator_mode(&doc)
+        == Some(crate::commands::config::CuratorMode::Async)
+        && let Err(e) = crate::commands::config::validate_curator_enable_prereqs(&doc)
+    {
+        return Err(format!(
+            "{e} (or pass --curator off, or --curator-base-url <url> --curator-model <model>)"
+        ));
     }
 
     let mut body = doc.to_string();

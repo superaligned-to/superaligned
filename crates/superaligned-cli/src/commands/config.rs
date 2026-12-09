@@ -30,6 +30,19 @@ pub const DEFAULT_CURATOR_CANDIDATE_LIMIT: u32 = 16;
 const DEFAULT_ACLP_LISTEN: &str = "127.0.0.1";
 const DEFAULT_GRAPH: &str = "default";
 const SHOW_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+const SERVER_CONFIG_KEYS: &[&str] = &[
+    "database_url",
+    "listen_address",
+    "listen_port",
+    "auth_mode",
+    "public_url",
+    "allowed_hosts",
+    "pg_pool_max",
+    "http_max_connections",
+    "projection_memory_mb",
+    "users",
+    "tokens",
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CuratorMode {
@@ -327,23 +340,43 @@ pub(crate) fn parse_positive_u32(label: &str, raw: &str) -> Result<u32, String> 
 
 pub(crate) fn validate_curator_base_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    let parsed = url::Url::parse(trimmed)
-        .map_err(|e| format!("invalid curator base_url {trimmed:?}: {e}"))?;
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("invalid curator base_url: {e}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("curator base_url must not include embedded credentials".to_owned());
+    }
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!(
-            "curator base_url must use http or https scheme, got {trimmed:?}"
+            "curator base_url must use http or https scheme, got {:?}",
+            parsed.scheme()
         ));
     }
     if parsed.host().is_none() {
-        return Err(format!("curator base_url must include a host: {trimmed:?}"));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("curator base_url must not include embedded credentials".to_owned());
+        return Err("curator base_url must include a host".to_owned());
     }
     if parsed.fragment().is_some() {
         return Err("curator base_url must not include a URL fragment".to_owned());
     }
     Ok(trimmed.to_owned())
+}
+
+pub(crate) fn scrub_url_credentials(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(mut parsed) = url::Url::parse(trimmed) {
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            return parsed.to_string();
+        }
+        return trimmed.to_owned();
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(auth_end);
+        if let Some((_, host_part)) = authority.rsplit_once('@') {
+            return format!("{scheme}://{host_part}{tail}");
+        }
+    }
+    trimmed.to_owned()
 }
 
 #[must_use]
@@ -387,8 +420,61 @@ fn expand_path(raw: &str, cwd: &str, home: &str) -> PathBuf {
     }
 }
 
-pub(crate) fn resolve_worker_config_path(explicit_config: Option<&str>, sys: &Sys) -> PathBuf {
-    if let Some(p) = explicit_config.map(str::trim).filter(|s| !s.is_empty()) {
+fn strip_worker_config(argv: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let mut worker_config: Option<String> = None;
+    let mut rest = Vec::with_capacity(argv.len());
+    let mut i = 0;
+    while i < argv.len() {
+        let arg = argv[i].as_str();
+        if arg == "--worker-config" {
+            match argv.get(i + 1) {
+                Some(v) if !v.is_empty() && !v.starts_with("--") => {
+                    worker_config = Some(v.clone());
+                    i += 2;
+                    continue;
+                }
+                _ => return Err("--worker-config requires a path".to_owned()),
+            }
+        }
+        if let Some(v) = arg.strip_prefix("--worker-config=") {
+            if v.is_empty() {
+                return Err("--worker-config requires a path".to_owned());
+            }
+            worker_config = Some(v.to_owned());
+            i += 1;
+            continue;
+        }
+        rest.push(argv[i].clone());
+        i += 1;
+    }
+    Ok((worker_config, rest))
+}
+
+fn reject_server_config_value(path: &Path, doc: &Value) -> Result<(), String> {
+    let Some(obj) = doc.as_object() else {
+        return Ok(());
+    };
+    if let Some(found) = SERVER_CONFIG_KEYS.iter().find(|&&k| obj.contains_key(k)) {
+        return Err(format!(
+            "{} appears to be a server config (bfm.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn reject_server_config_doc(path: &Path, doc: &DocumentMut) -> Result<(), String> {
+    if let Some(found) = SERVER_CONFIG_KEYS.iter().find(|&&k| doc.get(k).is_some()) {
+        return Err(format!(
+            "{} appears to be a server config (bfm.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_worker_config_path(worker_config: Option<&str>, sys: &Sys) -> PathBuf {
+    if let Some(p) = worker_config.map(str::trim).filter(|s| !s.is_empty()) {
         return expand_path(p, &sys.cwd, &sys.home);
     }
     if let Some((_, p)) = env_first(
@@ -428,8 +514,10 @@ pub fn load_effective_worker_config(
     let doc = if exists {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        bfm_engine::core::toml_json::parse(&raw)
-            .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?
+        let parsed = bfm_engine::core::toml_json::parse(&raw)
+            .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
+        reject_server_config_value(path, &parsed)?;
+        parsed
     } else {
         Value::Object(serde_json::Map::new())
     };
@@ -611,7 +699,9 @@ pub fn load_effective_worker_config(
         (None, None, false)
     };
     let inherited_primary_url = explicit_curator_base.is_none();
-    let base_url = explicit_curator_base.or(fallback_base);
+    let base_url = explicit_curator_base
+        .or(fallback_base)
+        .map(|u| scrub_url_credentials(&u));
     let base_url_inherited = inherited_primary_url && base_url.is_some();
     let model_was_explicit = explicit_curator_model.is_some();
     let model = explicit_curator_model.or(fallback_model);
@@ -767,7 +857,14 @@ pub(crate) fn validate_curator_enable_prereqs(doc: &DocumentMut) -> Result<(), S
     }
 }
 
-fn default_listen_port(sys: &Sys) -> u16 {
+pub(crate) fn doc_effective_explicit_curator_mode(doc: &DocumentMut) -> Option<CuratorMode> {
+    doc_curator_str(doc, "mode").and_then(|m| CuratorMode::parse(&m))
+}
+
+fn default_listen_port(server_config: Option<&str>, sys: &Sys) -> u16 {
+    if let Some(p) = server_config {
+        return listen_port_from_config(Path::new(p));
+    }
     read_config_path(&[], &sys.cwd, &sys.home)
         .ok()
         .map(|p| listen_port_from_config(Path::new(&p)))
@@ -782,9 +879,11 @@ fn load_doc_for_edit(
     if path.exists() {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        return raw
+        let doc = raw
             .parse::<DocumentMut>()
-            .map_err(|e| format!("could not parse {}: {e}", path.display()));
+            .map_err(|e| format!("could not parse {}: {e}", path.display()))?;
+        reject_server_config_doc(path, &doc)?;
+        return Ok(doc);
     }
     let mut doc = DocumentMut::new();
     if create_defaults {
@@ -1129,6 +1228,7 @@ fn run_toggle(
     enable: bool,
     argv: &[String],
     path: &Path,
+    listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
 ) -> CommandResult {
@@ -1161,7 +1261,7 @@ fn run_toggle(
         )]);
     };
 
-    let mut doc = match load_doc_for_edit(path, true, default_listen_port(sys)) {
+    let mut doc = match load_doc_for_edit(path, true, listen_port) {
         Ok(d) => d,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1202,16 +1302,20 @@ fn run_toggle(
             doc["allow_dm_in_groups"] = toml_edit::value(on);
             format!("{}: {}", feature.display_name(), on_off(on))
         }
-        (Feature::RelevanceThreshold, true) => match doc_float(&doc, "min_relevance") {
-            Some(v) if v > 0.0 => {
+        (Feature::RelevanceThreshold, true) => {
+            if doc.get("min_relevance").is_none() {
+                format!("relevance-threshold: on (default {DEFAULT_MIN_RELEVANCE})")
+            } else if let Some(v) = doc_float(&doc, "min_relevance")
+                && v.is_finite()
+                && v > 0.0
+                && v <= 1.0
+            {
                 format!("relevance-threshold: on (keeping min_relevance = {v})")
-            }
-            Some(_) => {
+            } else {
                 doc.remove("min_relevance");
                 format!("relevance-threshold: on (restored default {DEFAULT_MIN_RELEVANCE})")
             }
-            None => format!("relevance-threshold: on (default {DEFAULT_MIN_RELEVANCE})"),
-        },
+        }
         (Feature::RelevanceThreshold, false) => {
             doc["min_relevance"] = toml_edit::value(0.0_f64);
             "relevance-threshold: off (min_relevance = 0.0)".to_owned()
@@ -1229,6 +1333,7 @@ fn run_toggle(
 fn run_set(
     argv: &[String],
     path: &Path,
+    listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
 ) -> CommandResult {
@@ -1258,7 +1363,7 @@ fn run_set(
         )]);
     };
 
-    let mut doc = match load_doc_for_edit(path, true, default_listen_port(sys)) {
+    let mut doc = match load_doc_for_edit(path, true, listen_port) {
         Ok(d) => d,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1482,6 +1587,7 @@ fn run_set(
 fn run_reset(
     argv: &[String],
     path: &Path,
+    listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
 ) -> CommandResult {
@@ -1524,7 +1630,7 @@ fn run_reset(
         };
     }
 
-    let mut doc = match load_doc_for_edit(path, false, default_listen_port(sys)) {
+    let mut doc = match load_doc_for_edit(path, false, listen_port) {
         Ok(d) => d,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1555,8 +1661,7 @@ fn run_reset(
     out.push(format!("reset {} to default", key.display_name()));
 
     if matches!(key, ConfigKey::CuratorBaseUrl | ConfigKey::CuratorModel)
-        && doc_curator_str(&doc, "mode").and_then(|m| CuratorMode::parse(&m))
-            == Some(CuratorMode::Async)
+        && doc_effective_explicit_curator_mode(&doc) == Some(CuratorMode::Async)
         && let Err(warn) = validate_curator_enable_prereqs(&doc)
     {
         out.push(format!("warning: {warn}"));
@@ -1567,27 +1672,32 @@ fn run_reset(
 
 async fn run_config_with_restart(
     argv: &[String],
-    explicit_config: Option<&str>,
+    server_config: Option<&str>,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
 ) -> CommandResult {
-    let path = resolve_worker_config_path(explicit_config, sys);
-    let Some(first) = argv.first().map(String::as_str) else {
+    let (worker_config, stripped) = match strip_worker_config(argv) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let path = resolve_worker_config_path(worker_config.as_deref(), sys);
+    let listen_port = default_listen_port(server_config, sys);
+    let Some(first) = stripped.first().map(String::as_str) else {
         return run_show(&[], &path, sys).await;
     };
     if first == "--help" || first == "-h" {
         return CommandResult::ok(config_usage());
     }
     if first.starts_with("--") {
-        return run_show(argv, &path, sys).await;
+        return run_show(&stripped, &path, sys).await;
     }
-    let rest = &argv[1..];
+    let rest = &stripped[1..];
     match first {
         "show" => run_show(rest, &path, sys).await,
-        "enable" => run_toggle(true, rest, &path, sys, restart_fn),
-        "disable" => run_toggle(false, rest, &path, sys, restart_fn),
-        "set" => run_set(rest, &path, sys, restart_fn),
-        "reset" => run_reset(rest, &path, sys, restart_fn),
+        "enable" => run_toggle(true, rest, &path, listen_port, sys, restart_fn),
+        "disable" => run_toggle(false, rest, &path, listen_port, sys, restart_fn),
+        "set" => run_set(rest, &path, listen_port, sys, restart_fn),
+        "reset" => run_reset(rest, &path, listen_port, sys, restart_fn),
         other => {
             let mut err = vec![format!("unknown config command: {other}")];
             err.extend(config_usage());
@@ -1596,12 +1706,8 @@ async fn run_config_with_restart(
     }
 }
 
-pub async fn run_config(
-    argv: &[String],
-    explicit_config: Option<&str>,
-    sys: &Sys,
-) -> CommandResult {
-    run_config_with_restart(argv, explicit_config, sys, &restart_worker_process).await
+pub async fn run_config(argv: &[String], server_config: Option<&str>, sys: &Sys) -> CommandResult {
+    run_config_with_restart(argv, server_config, sys, &restart_worker_process).await
 }
 
 #[cfg(test)]

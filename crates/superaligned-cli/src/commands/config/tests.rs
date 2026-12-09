@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::args::strs;
 use crate::commands::test_http;
+use crate::commands::worker::run_worker;
 use crate::dispatch;
 
 #[derive(Debug, Default, Deserialize)]
@@ -97,13 +98,25 @@ fn noop_restart(_sys: &Sys) -> Result<(), String> {
     Ok(())
 }
 
+fn with_worker_cfg(worker_cfg: &str, args: &[&str]) -> Vec<String> {
+    let mut out = vec!["--worker-config".to_owned(), worker_cfg.to_owned()];
+    out.extend(strs(args));
+    out
+}
+
 #[tokio::test]
 async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_secrets() {
     let mut sys = temp_sys("show");
     let custom_cfg = Path::new(&sys.home).join("custom-worker.toml");
     let custom_str = custom_cfg.to_string_lossy().into_owned();
 
-    let empty = run_config_with_restart(&[], Some(&custom_str), &sys, &noop_restart).await;
+    let empty = run_config_with_restart(
+        &with_worker_cfg(&custom_str, &[]),
+        None,
+        &sys,
+        &noop_restart,
+    )
+    .await;
     assert_eq!(empty.exit_code, 0, "{:?}", empty.err);
     let empty_text = empty.out.join("\n");
     assert!(empty_text.contains("(missing)"), "{empty_text}");
@@ -164,8 +177,13 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
-    let show =
-        run_config_with_restart(&strs(&["show"]), Some(&custom_str), &sys, &noop_restart).await;
+    let show = run_config_with_restart(
+        &with_worker_cfg(&custom_str, &["show"]),
+        None,
+        &sys,
+        &noop_restart,
+    )
+    .await;
     assert_eq!(show.exit_code, 0, "{:?}", show.err);
     let human = show.out.join("\n");
     assert!(human.contains("daemon: running (version 0.3.2)"), "{human}");
@@ -176,8 +194,8 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     assert!(!human.contains(curator_secret), "{human}");
 
     let show_json = run_config_with_restart(
-        &strs(&["show", "--json"]),
-        Some(&custom_str),
+        &with_worker_cfg(&custom_str, &["show", "--json"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -244,8 +262,11 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
         env_secret.to_owned(),
     );
 
-    let via_dispatch =
-        dispatch::main_fn(&strs(&["config", "--config", &custom_str, "--json"]), &sys).await;
+    let via_dispatch = dispatch::main_fn(
+        &strs(&["config", "--worker-config", &custom_str, "--json"]),
+        &sys,
+    )
+    .await;
     assert_eq!(via_dispatch.exit_code, 0, "{:?}", via_dispatch.err);
     let env_text = via_dispatch.out.join("\n");
     assert!(!env_text.contains(env_secret), "{env_text}");
@@ -270,6 +291,195 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
 }
 
 #[tokio::test]
+async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_as_worker_config() {
+    let mut sys = temp_sys("bfm-guard");
+    let bfm_path = Path::new(&sys.home).join("bfm.toml");
+    let bfm_original = "listen_address = \"127.0.0.1\"\nlisten_port = 9876\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
+    std::fs::write(&bfm_path, bfm_original).unwrap_or_else(|e| panic!("{e}"));
+    let bfm_str = bfm_path.to_string_lossy().into_owned();
+
+    let via_global = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &bfm_str,
+            "config",
+            "set",
+            "min-relevance",
+            "0.55",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(via_global.exit_code, 0, "{:?}", via_global.err);
+    assert_eq!(
+        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
+        bfm_original
+    );
+    let worker_path = worker_config_path(&sys.home);
+    assert!(worker_path.exists());
+    let worker_parsed =
+        parse_strict_worker_toml(&std::fs::read_to_string(&worker_path).unwrap_or_default());
+    assert_eq!(
+        worker_parsed.server_url.as_deref(),
+        Some("http://127.0.0.1:9876")
+    );
+    assert_eq!(worker_parsed.min_relevance, Some(0.55));
+
+    let refused_show = dispatch::main_fn(
+        &strs(&["config", "show", "--worker-config", &bfm_str]),
+        &sys,
+    )
+    .await;
+    assert_eq!(refused_show.exit_code, 1);
+    assert!(
+        refused_show.err.join("\n").contains("bfm.toml"),
+        "{:?}",
+        refused_show.err
+    );
+
+    let refused_set = dispatch::main_fn(
+        &strs(&[
+            "config",
+            "set",
+            "min-relevance",
+            "0.4",
+            &format!("--worker-config={bfm_str}"),
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(refused_set.exit_code, 1);
+    assert_eq!(
+        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
+        bfm_original
+    );
+
+    sys.env
+        .insert("SUPERALIGNED_WORKER_CONFIG".to_owned(), bfm_str.clone());
+    let refused_env_show = dispatch::main_fn(&strs(&["config", "show"]), &sys).await;
+    assert_eq!(refused_env_show.exit_code, 1);
+    let refused_env_toggle =
+        dispatch::main_fn(&strs(&["config", "disable", "mid-turn"]), &sys).await;
+    assert_eq!(refused_env_toggle.exit_code, 1);
+    assert_eq!(
+        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
+        bfm_original
+    );
+
+    let missing_path = dispatch::main_fn(&strs(&["config", "--worker-config"]), &sys).await;
+    assert_eq!(missing_path.exit_code, 1);
+    assert!(
+        missing_path
+            .err
+            .join("\n")
+            .contains("--worker-config requires a path"),
+        "{:?}",
+        missing_path.err
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_url_credentials_never_leak_in_errors_or_show_outputs() {
+    let sys = temp_sys("url-creds");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let cfg_path = sa_dir.join("worker.toml");
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    let ftp_secret = "secret_ftp_cred_99";
+    let bad_ftp = run_config_with_restart(
+        &with_worker_cfg(
+            &cfg_str,
+            &[
+                "set",
+                "curator.base-url",
+                &format!("ftp://user:{ftp_secret}@example.com/v1"),
+            ],
+        ),
+        None,
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(bad_ftp.exit_code, 1);
+    let ftp_combined = format!("{}\n{}", bad_ftp.out.join("\n"), bad_ftp.err.join("\n"));
+    assert!(!ftp_combined.contains(ftp_secret), "{ftp_combined}");
+
+    let port_secret = "secret_port_cred_99";
+    let bad_port = run_config_with_restart(
+        &with_worker_cfg(
+            &cfg_str,
+            &[
+                "set",
+                "curator.base-url",
+                &format!("https://user:{port_secret}@:99999/v1"),
+            ],
+        ),
+        None,
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(bad_port.exit_code, 1);
+    let port_combined = format!("{}\n{}", bad_port.out.join("\n"), bad_port.err.join("\n"));
+    assert!(!port_combined.contains(port_secret), "{port_combined}");
+
+    let llm_url_secret = "secret_llm_url_99";
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "server_url = \"http://127.0.0.1:1\"\naclp_port = 1\nprovider = \"openai\"\nllm_base_url = \"https://user:{llm_url_secret}@api.example.com/v1\"\nllm_model = \"gpt-4.1-mini\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let show = run_config_with_restart(&strs(&["show"]), None, &sys, &noop_restart).await;
+    assert_eq!(show.exit_code, 0, "{:?}", show.err);
+    let show_text = show.out.join("\n");
+    assert!(!show_text.contains(llm_url_secret), "{show_text}");
+    assert!(
+        show_text.contains("https://api.example.com/v1"),
+        "{show_text}"
+    );
+
+    let show_json =
+        run_config_with_restart(&strs(&["show", "--json"]), None, &sys, &noop_restart).await;
+    assert_eq!(show_json.exit_code, 0, "{:?}", show_json.err);
+    let show_json_text = show_json.out.join("\n");
+    assert!(!show_json_text.contains(llm_url_secret), "{show_json_text}");
+    let doc: Value = serde_json::from_str(&show_json_text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["curator"]["base_url"], "https://api.example.com/v1");
+
+    let wk_status = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(wk_status.exit_code, 0, "{:?}", wk_status.err);
+    let wk_text = wk_status.out.join("\n");
+    assert!(!wk_text.contains(llm_url_secret), "{wk_text}");
+    let wk_doc: Value = serde_json::from_str(&wk_text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(wk_doc["curator"]["base_url"], "https://api.example.com/v1");
+
+    let unparsable_secret = "secret_unparsable_99";
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "server_url = \"http://127.0.0.1:1\"\naclp_port = 1\n\n[curator]\nbase_url = \"https://user:{unparsable_secret}@:99999/v1\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let bad_show =
+        run_config_with_restart(&strs(&["show", "--json"]), None, &sys, &noop_restart).await;
+    assert_eq!(bad_show.exit_code, 0, "{:?}", bad_show.err);
+    assert!(
+        !bad_show.out.join("\n").contains(unparsable_secret),
+        "{:?}",
+        bad_show.out
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
 async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard() {
     let sys = temp_sys("toggle");
     let cfg_path = Path::new(&sys.home)
@@ -278,8 +488,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     let cfg_str = cfg_path.to_string_lossy().into_owned();
 
     let blocked = run_config_with_restart(
-        &strs(&["enable", "curator"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "curator"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -287,7 +497,9 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(blocked.exit_code, 1);
     let err_text = blocked.err.join("\n");
     assert!(
-        err_text.contains("superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"),
+        err_text.contains(
+            "superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"
+        ),
         "{err_text}"
     );
     assert!(!cfg_path.exists());
@@ -301,8 +513,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     .unwrap_or_else(|e| panic!("{e}"));
 
     let harness_blocked = run_config_with_restart(
-        &strs(&["enable", "async-curator"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "async-curator"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -316,8 +528,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     .unwrap_or_else(|e| panic!("{e}"));
 
     let inherited_ok = run_config_with_restart(
-        &strs(&["enable", "ASYNC-CURATOR"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "ASYNC-CURATOR"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -327,8 +539,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(parsed.curator.mode.as_deref(), Some("async"));
 
     let curator_off = run_config_with_restart(
-        &strs(&["disable", "curator"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["disable", "curator"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -344,8 +556,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
         ("dm-in-groups", "allow-dm-in-groups"),
     ] {
         let off = run_config_with_restart(
-            &strs(&["disable", disable_alias]),
-            Some(&cfg_str),
+            &with_worker_cfg(&cfg_str, &["disable", disable_alias]),
+            None,
             &sys,
             &noop_restart,
         )
@@ -353,8 +565,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
         assert_eq!(off.exit_code, 0, "{disable_alias}: {:?}", off.err);
 
         let on = run_config_with_restart(
-            &strs(&["enable", enable_alias]),
-            Some(&cfg_str),
+            &with_worker_cfg(&cfg_str, &["enable", enable_alias]),
+            None,
             &sys,
             &noop_restart,
         )
@@ -368,8 +580,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(parsed.allow_dm_in_groups, Some(true));
 
     let rel_off = run_config_with_restart(
-        &strs(&["disable", "relevance-threshold"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["disable", "relevance-threshold"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -379,8 +591,8 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(parsed.min_relevance, Some(0.0));
 
     let rel_on = run_config_with_restart(
-        &strs(&["enable", "min-relevance"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "min-relevance"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -390,16 +602,16 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(parsed.min_relevance, None);
 
     let set_custom = run_config_with_restart(
-        &strs(&["set", "min-relevance", "0.55"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["set", "min-relevance", "0.55"]),
+        None,
         &sys,
         &noop_restart,
     )
     .await;
     assert_eq!(set_custom.exit_code, 0, "{:?}", set_custom.err);
     let keep_custom = run_config_with_restart(
-        &strs(&["enable", "relevance-threshold"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "relevance-threshold"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -409,13 +621,50 @@ async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard(
     assert_eq!(parsed.min_relevance, Some(0.55));
 
     let unknown = run_config_with_restart(
-        &strs(&["enable", "nope"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "nope"]),
+        None,
         &sys,
         &noop_restart,
     )
     .await;
     assert_eq!(unknown.exit_code, 1);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_enable_relevance_threshold_sanitizes_out_of_range_and_corrupt_values() {
+    let sys = temp_sys("rel-sanitize");
+    let cfg_path = Path::new(&sys.home).join("worker.toml");
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    for bad_line in [
+        "min_relevance = 1.5",
+        "min_relevance = -0.25",
+        "min_relevance = \"bad\"",
+    ] {
+        std::fs::write(
+            &cfg_path,
+            format!("server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\n{bad_line}\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let res = run_config_with_restart(
+            &with_worker_cfg(&cfg_str, &["enable", "relevance-threshold"]),
+            None,
+            &sys,
+            &noop_restart,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{bad_line}: {:?}", res.err);
+        assert!(
+            res.out.join("\n").contains("restored default 0.42"),
+            "{bad_line}: {:?}",
+            res.out
+        );
+        let parsed =
+            parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+        assert_eq!(parsed.min_relevance, None, "{bad_line}");
+    }
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
@@ -433,8 +682,8 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
     .unwrap_or_else(|e| panic!("{e}"));
 
     let curator_mode_before_url = run_config_with_restart(
-        &strs(&["set", "curator.mode", "async"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["set", "curator.mode", "async"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -465,8 +714,8 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
 
     for (key, val) in valid_sets {
         let res = run_config_with_restart(
-            &strs(&["set", key, val]),
-            Some(&cfg_str),
+            &with_worker_cfg(&cfg_str, &["set", key, val]),
+            None,
             &sys,
             &noop_restart,
         )
@@ -555,8 +804,8 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
     ];
     for (key, val) in invalid_sets {
         let res = run_config_with_restart(
-            &strs(&["set", key, val]),
-            Some(&cfg_str),
+            &with_worker_cfg(&cfg_str, &["set", key, val]),
+            None,
             &sys,
             &noop_restart,
         )
@@ -569,8 +818,8 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
     }
 
     let warn_reset = run_config_with_restart(
-        &strs(&["reset", "curator.model"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["reset", "curator.model"]),
+        None,
         &sys,
         &noop_restart,
     )
@@ -601,9 +850,13 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
         "curator.min-interval-ms",
         "curator.candidate-limit",
     ] {
-        let res =
-            run_config_with_restart(&strs(&["reset", key]), Some(&cfg_str), &sys, &noop_restart)
-                .await;
+        let res = run_config_with_restart(
+            &with_worker_cfg(&cfg_str, &["reset", key]),
+            None,
+            &sys,
+            &noop_restart,
+        )
+        .await;
         assert_eq!(res.exit_code, 0, "reset {key}: {:?}", res.err);
     }
 
@@ -645,8 +898,8 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
     };
 
     let no_restart = run_config_with_restart(
-        &strs(&["disable", "mid-turn"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["disable", "mid-turn"]),
+        None,
         &sys,
         &ok_hook,
     )
@@ -665,8 +918,8 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
     }
 
     let with_restart = run_config_with_restart(
-        &strs(&["enable", "mid-turn", "--restart"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["enable", "mid-turn", "--restart"]),
+        None,
         &sys,
         &ok_hook,
     )
@@ -685,8 +938,8 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
     let fail_hook =
         |_s: &Sys| -> Result<(), String> { Err("worker service not loaded".to_owned()) };
     let failed_restart = run_config_with_restart(
-        &strs(&["set", "inject-max-items", "5", "--restart"]),
-        Some(&cfg_str),
+        &with_worker_cfg(&cfg_str, &["set", "inject-max-items", "5", "--restart"]),
+        None,
         &sys,
         &fail_hook,
     )

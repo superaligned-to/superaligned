@@ -324,7 +324,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     &[
                         JSON_ROW,
                         ("--restart", "Restart the background worker after saving"),
-                        ("--config <path>", "Worker config file path"),
+                        ("--worker-config <path>", "Worker config file path"),
                         HELP_ROW,
                     ],
                 ),
@@ -342,7 +342,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 "Options",
                 &[
                     JSON_ROW,
-                    ("--config <path>", "Worker config file path"),
+                    ("--worker-config <path>", "Worker config file path"),
                     HELP_ROW,
                 ],
             )],
@@ -381,7 +381,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     "Options",
                     &[
                         ("--restart", "Restart the background worker after saving"),
-                        ("--config <path>", "Worker config file path"),
+                        ("--worker-config <path>", "Worker config file path"),
                         HELP_ROW,
                     ],
                 ),
@@ -421,7 +421,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     "Options",
                     &[
                         ("--restart", "Restart the background worker after saving"),
-                        ("--config <path>", "Worker config file path"),
+                        ("--worker-config <path>", "Worker config file path"),
                         HELP_ROW,
                     ],
                 ),
@@ -473,7 +473,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     "Options",
                     &[
                         ("--restart", "Restart the background worker after saving"),
-                        ("--config <path>", "Worker config file path"),
+                        ("--worker-config <path>", "Worker config file path"),
                         HELP_ROW,
                     ],
                 ),
@@ -489,7 +489,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 "Options",
                 &[
                     ("--restart", "Restart the background worker after saving"),
-                    ("--config <path>", "Worker config file path"),
+                    ("--worker-config <path>", "Worker config file path"),
                     HELP_ROW,
                 ],
             )],

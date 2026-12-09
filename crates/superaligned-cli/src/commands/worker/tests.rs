@@ -890,3 +890,104 @@ async fn setup_accepts_feature_and_curator_flags_validates_and_preserves_tables(
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_zero_options() {
+    let sys = temp_sys("setup-curator-guard");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let wpath = sa_dir.join("worker.toml");
+    let original = "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\n\n[curator]\nmode = \"async\"\n";
+    std::fs::write(&wpath, original).unwrap_or_else(|e| panic!("{e}"));
+
+    let blocked = run_worker(&strs(&["setup", "--provider", "claude-code"]), None, &sys).await;
+    assert_eq!(blocked.exit_code, 1);
+    let err = blocked.err.join("\n");
+    assert!(err.contains("--curator off"), "{err}");
+    assert!(err.contains("--curator-base-url"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&wpath).unwrap_or_default(),
+        original
+    );
+
+    let disable_ok = run_worker(
+        &strs(&["setup", "--provider", "claude-code", "--curator", "off"]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(disable_ok.exit_code, 0, "{:?}", disable_ok.err);
+    let raw_off = std::fs::read_to_string(&wpath).unwrap_or_default();
+    let doc_off = bfm_engine::core::toml_json::parse(&raw_off).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc_off["provider"], "claude-code");
+    assert_eq!(doc_off["curator"]["mode"], "off");
+
+    std::fs::write(&wpath, original).unwrap_or_else(|e| panic!("{e}"));
+    let explicit_ok = run_worker(
+        &strs(&[
+            "setup",
+            "--provider",
+            "claude-code",
+            "--curator-base-url",
+            "https://curator.example.com/v1",
+            "--curator-model",
+            "gpt-4.1-nano",
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(explicit_ok.exit_code, 0, "{:?}", explicit_ok.err);
+    let raw_exp = std::fs::read_to_string(&wpath).unwrap_or_default();
+    let doc_exp = bfm_engine::core::toml_json::parse(&raw_exp).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc_exp["provider"], "claude-code");
+    assert_eq!(doc_exp["curator"]["mode"], "async");
+    assert_eq!(
+        doc_exp["curator"]["base_url"],
+        "https://curator.example.com/v1"
+    );
+    assert_eq!(doc_exp["curator"]["model"], "gpt-4.1-nano");
+
+    let bad_cases = [
+        WorkerFeatureOptions {
+            curator_mode: Some("bogus".to_owned()),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            inject_max_items: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            inject_max_tokens: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            curator_timeout_ms: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            curator_max_items: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            curator_max_tokens: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            curator_ttl_secs: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+        WorkerFeatureOptions {
+            curator_candidate_limit: Some(0),
+            ..WorkerFeatureOptions::default()
+        },
+    ];
+    for opts in &bad_cases {
+        let res = write_worker_config_preserving_with_options(
+            &sys.home, 8787, None, None, None, None, opts,
+        );
+        assert!(res.is_err(), "expected validation failure for {opts:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
