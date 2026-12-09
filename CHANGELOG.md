@@ -2,6 +2,27 @@
 
 All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.4.1] - 2026-12-09
+
+### Fixes
+
+- **worker:** Support OpenCode v2 code-mode tool permissions and detection
+- **cli:** Map IPv6 wildcard bind host to ::1 and strengthen test assertions
+
+### Documentation
+
+- **release:** Restore full changelog for 0.4.0
+
+### Tests
+
+- **crates:** Fix vacuous isolation, artifact, diversification, and TTY tests
+
+### Chores
+
+- **worker:** Prune dead code, duplicate helpers, and obsolete tests
+- **crates:** Prune dead code, obsolete tests, and duplicate helpers
+- **release:** Prepare 0.4.1
+
 ## [0.4.0] - 2026-12-09
 
 ### Features
