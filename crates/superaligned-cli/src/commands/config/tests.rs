@@ -1,0 +1,707 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bfm_engine::core::compat::Env;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::args::strs;
+use crate::commands::test_http;
+use crate::dispatch;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StrictCuratorFileConfig {
+    mode: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
+    api_key: Option<String>,
+    timeout_ms: Option<u64>,
+    max_items: Option<usize>,
+    max_tokens: Option<usize>,
+    ttl_secs: Option<u64>,
+    min_interval_ms: Option<u64>,
+    candidate_limit: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StrictGraphFileConfig {
+    instructions: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StrictWorkerFileConfig {
+    server_url: Option<String>,
+    token: Option<String>,
+    provider: Option<String>,
+    llm_base_url: Option<String>,
+    llm_model: Option<String>,
+    llm_api_key: Option<String>,
+    harness_bin: Option<String>,
+    aclp_listen_address: Option<String>,
+    aclp_port: Option<u16>,
+    aclp_token: Option<String>,
+    allow_dm_in_groups: Option<bool>,
+    capture_tools: Vec<String>,
+    state_dir: Option<String>,
+    idle_flush_ms: Option<u64>,
+    max_concurrency: Option<usize>,
+    concurrency: Option<usize>,
+    inject_max_items: Option<usize>,
+    inject_max_tokens: Option<usize>,
+    mid_turn_injection: Option<bool>,
+    session_dedup: Option<bool>,
+    strict_workspace: Option<bool>,
+    min_relevance: Option<f64>,
+    curator: StrictCuratorFileConfig,
+    default_graph: Option<String>,
+    workspaces: BTreeMap<String, String>,
+    agent_graphs: BTreeMap<String, String>,
+    graphs: BTreeMap<String, StrictGraphFileConfig>,
+}
+
+fn parse_strict_worker_toml(raw: &str) -> StrictWorkerFileConfig {
+    let val = bfm_engine::core::toml_json::parse(raw)
+        .unwrap_or_else(|e| panic!("invalid TOML: {e}\n{raw}"));
+    serde_json::from_value(val)
+        .unwrap_or_else(|e| panic!("failed WorkerFileConfig schema check: {e}\n{raw}"))
+}
+
+fn temp_sys(tag: &str) -> Sys {
+    let dir = std::env::temp_dir().join(format!(
+        "sa-config-{tag}-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let h = dir.to_string_lossy().into_owned();
+    Sys {
+        home: h.clone(),
+        cwd: h,
+        env: Env::new(),
+    }
+}
+
+fn port_of(url: &str) -> u16 {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.port())
+        .unwrap_or(0)
+}
+
+fn noop_restart(_sys: &Sys) -> Result<(), String> {
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_secrets() {
+    let mut sys = temp_sys("show");
+    let custom_cfg = Path::new(&sys.home).join("custom-worker.toml");
+    let custom_str = custom_cfg.to_string_lossy().into_owned();
+
+    let empty = run_config_with_restart(&[], Some(&custom_str), &sys, &noop_restart).await;
+    assert_eq!(empty.exit_code, 0, "{:?}", empty.err);
+    let empty_text = empty.out.join("\n");
+    assert!(empty_text.contains("(missing)"), "{empty_text}");
+    assert!(empty_text.contains("curator"), "{empty_text}");
+    assert!(empty_text.contains("default (0.42)"), "{empty_text}");
+    assert!(empty_text.contains("inject-max-items"), "{empty_text}");
+    assert!(empty_text.contains("inject-max-tokens"), "{empty_text}");
+
+    let worker_srv = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "version": "0.3.2",
+                    "provider": "openai",
+                    "model": "gpt-4.1-mini",
+                    "default_graph": "default",
+                    "spool_sessions": 0,
+                    "spool_turns": 0,
+                    "failed_turns": 0,
+                    "features": {
+                        "curator": "off",
+                        "mid_turn_injection": true,
+                        "session_dedup": true,
+                        "strict_workspace": true,
+                        "min_relevance": null,
+                        "inject_max_items": 4,
+                        "inject_max_tokens": 600
+                    },
+                    "curator": {
+                        "mode": "off",
+                        "runs": 0,
+                        "queued": 0,
+                        "delivered": 0,
+                        "dropped_ungrounded": 0,
+                        "dropped_dedup": 0,
+                        "errors": 0,
+                        "timeouts": 0
+                    }
+                })
+                .to_string(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let port = port_of(&worker_srv.url);
+
+    let llm_secret = "sk-primary-super-secret-999";
+    let curator_secret = "sk-curator-super-secret-888";
+    std::fs::write(
+        &custom_cfg,
+        format!(
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {port}\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\nllm_api_key = \"{llm_secret}\"\ndefault_graph = \"eng\"\nallow_dm_in_groups = true\ninject_max_items = 6\ninject_max_tokens = 900\nmid_turn_injection = false\nsession_dedup = false\nstrict_workspace = false\nmin_relevance = 0.0\n\n[curator]\nmode = \"async\"\nbase_url = \"https://curator.example.com/v1\"\nmodel = \"gpt-4.1-nano\"\napi_key = \"{curator_secret}\"\ntimeout_ms = 5000\nmax_items = 2\nmax_tokens = 300\nttl_secs = 120\nmin_interval_ms = 0\ncandidate_limit = 20\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let show =
+        run_config_with_restart(&strs(&["show"]), Some(&custom_str), &sys, &noop_restart).await;
+    assert_eq!(show.exit_code, 0, "{:?}", show.err);
+    let human = show.out.join("\n");
+    assert!(human.contains("daemon: running (version 0.3.2)"), "{human}");
+    assert!(human.contains("off (0.0)"), "{human}");
+    assert!(human.contains("configured"), "{human}");
+    assert!(human.contains("live worker settings differ"), "{human}");
+    assert!(!human.contains(llm_secret), "{human}");
+    assert!(!human.contains(curator_secret), "{human}");
+
+    let show_json = run_config_with_restart(
+        &strs(&["show", "--json"]),
+        Some(&custom_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(show_json.exit_code, 0, "{:?}", show_json.err);
+    let json_text = show_json.out.join("\n");
+    assert!(!json_text.contains(llm_secret), "{json_text}");
+    assert!(!json_text.contains(curator_secret), "{json_text}");
+    let doc: Value = serde_json::from_str(&json_text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["daemon"], "running");
+    assert_eq!(doc["llm_api_key_set"], true);
+    assert_eq!(doc["default_graph"], "eng");
+    assert_eq!(doc["features"]["curator"], "async");
+    assert_eq!(doc["features"]["mid_turn_injection"], false);
+    assert_eq!(doc["features"]["session_dedup"], false);
+    assert_eq!(doc["features"]["strict_workspace"], false);
+    assert_eq!(doc["features"]["min_relevance"], 0.0);
+    assert_eq!(doc["features"]["relevance_threshold_enabled"], false);
+    assert_eq!(doc["features"]["inject_max_items"], 6);
+    assert_eq!(doc["features"]["inject_max_tokens"], 900);
+    assert_eq!(doc["features"]["allow_dm_in_groups"], true);
+    assert_eq!(doc["curator"]["mode"], "async");
+    assert_eq!(doc["curator"]["base_url"], "https://curator.example.com/v1");
+    assert_eq!(doc["curator"]["model"], "gpt-4.1-nano");
+    assert_eq!(doc["curator"]["api_key_set"], true);
+    assert_eq!(doc["curator"]["timeout_ms"], 5000);
+    assert_eq!(doc["curator"]["max_items"], 2);
+    assert_eq!(doc["curator"]["max_tokens"], 300);
+    assert_eq!(doc["curator"]["ttl_secs"], 120);
+    assert_eq!(doc["curator"]["min_interval_ms"], 0);
+    assert_eq!(doc["curator"]["candidate_limit"], 20);
+
+    let env_secret = "sk-env-curator-secret-777";
+    sys.env
+        .insert("SUPERALIGNED_CURATOR_MODE".to_owned(), "off".to_owned());
+    sys.env.insert(
+        "SUPERALIGNED_MID_TURN_INJECTION".to_owned(),
+        "true".to_owned(),
+    );
+    sys.env
+        .insert("SUPERALIGNED_SESSION_DEDUP".to_owned(), "true".to_owned());
+    sys.env.insert(
+        "SUPERALIGNED_STRICT_WORKSPACE".to_owned(),
+        "true".to_owned(),
+    );
+    sys.env
+        .insert("SUPERALIGNED_MIN_RELEVANCE".to_owned(), "0.65".to_owned());
+    sys.env
+        .insert("SUPERALIGNED_INJECT_MAX_ITEMS".to_owned(), "9".to_owned());
+    sys.env.insert(
+        "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
+        "1200".to_owned(),
+    );
+    sys.env.insert(
+        "SUPERALIGNED_CURATOR_BASE_URL".to_owned(),
+        "https://env-curator.example.com/v1".to_owned(),
+    );
+    sys.env.insert(
+        "SUPERALIGNED_CURATOR_MODEL".to_owned(),
+        "env-model".to_owned(),
+    );
+    sys.env.insert(
+        "SUPERALIGNED_CURATOR_API_KEY".to_owned(),
+        env_secret.to_owned(),
+    );
+
+    let via_dispatch =
+        dispatch::main_fn(&strs(&["config", "--config", &custom_str, "--json"]), &sys).await;
+    assert_eq!(via_dispatch.exit_code, 0, "{:?}", via_dispatch.err);
+    let env_text = via_dispatch.out.join("\n");
+    assert!(!env_text.contains(env_secret), "{env_text}");
+    assert!(!env_text.contains(llm_secret), "{env_text}");
+    assert!(!env_text.contains(curator_secret), "{env_text}");
+    let env_doc: Value = serde_json::from_str(&env_text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(env_doc["features"]["curator"], "off");
+    assert_eq!(env_doc["features"]["mid_turn_injection"], true);
+    assert_eq!(env_doc["features"]["session_dedup"], true);
+    assert_eq!(env_doc["features"]["strict_workspace"], true);
+    assert_eq!(env_doc["features"]["min_relevance"], 0.65);
+    assert_eq!(env_doc["features"]["inject_max_items"], 9);
+    assert_eq!(env_doc["features"]["inject_max_tokens"], 1200);
+    assert_eq!(
+        env_doc["curator"]["base_url"],
+        "https://env-curator.example.com/v1"
+    );
+    assert_eq!(env_doc["curator"]["model"], "env-model");
+    assert_eq!(env_doc["curator"]["api_key_set"], true);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_enable_and_disable_cover_all_features_aliases_and_curator_guard() {
+    let sys = temp_sys("toggle");
+    let cfg_path = Path::new(&sys.home)
+        .join(".superaligned")
+        .join("worker.toml");
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    let blocked = run_config_with_restart(
+        &strs(&["enable", "curator"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(blocked.exit_code, 1);
+    let err_text = blocked.err.join("\n");
+    assert!(
+        err_text.contains("superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"),
+        "{err_text}"
+    );
+    assert!(!cfg_path.exists());
+
+    std::fs::create_dir_all(cfg_path.parent().unwrap_or_else(|| Path::new(&sys.home)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &cfg_path,
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"claude-code\"\nllm_model = \"claude-sonnet\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let harness_blocked = run_config_with_restart(
+        &strs(&["enable", "async-curator"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(harness_blocked.exit_code, 1);
+
+    std::fs::write(
+        &cfg_path,
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\n\n[curator]\nmode = \"off\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let inherited_ok = run_config_with_restart(
+        &strs(&["enable", "ASYNC-CURATOR"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(inherited_ok.exit_code, 0, "{:?}", inherited_ok.err);
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.curator.mode.as_deref(), Some("async"));
+
+    let curator_off = run_config_with_restart(
+        &strs(&["disable", "curator"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(curator_off.exit_code, 0, "{:?}", curator_off.err);
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.curator.mode.as_deref(), Some("off"));
+
+    for (disable_alias, enable_alias) in [
+        ("mid-turn", "mid-turn-injection"),
+        ("dedup", "session-dedup"),
+        ("strict-workspace", "workspace-scoping"),
+        ("dm-in-groups", "allow-dm-in-groups"),
+    ] {
+        let off = run_config_with_restart(
+            &strs(&["disable", disable_alias]),
+            Some(&cfg_str),
+            &sys,
+            &noop_restart,
+        )
+        .await;
+        assert_eq!(off.exit_code, 0, "{disable_alias}: {:?}", off.err);
+
+        let on = run_config_with_restart(
+            &strs(&["enable", enable_alias]),
+            Some(&cfg_str),
+            &sys,
+            &noop_restart,
+        )
+        .await;
+        assert_eq!(on.exit_code, 0, "{enable_alias}: {:?}", on.err);
+    }
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.mid_turn_injection, Some(true));
+    assert_eq!(parsed.session_dedup, Some(true));
+    assert_eq!(parsed.strict_workspace, Some(true));
+    assert_eq!(parsed.allow_dm_in_groups, Some(true));
+
+    let rel_off = run_config_with_restart(
+        &strs(&["disable", "relevance-threshold"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(rel_off.exit_code, 0, "{:?}", rel_off.err);
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.min_relevance, Some(0.0));
+
+    let rel_on = run_config_with_restart(
+        &strs(&["enable", "min-relevance"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(rel_on.exit_code, 0, "{:?}", rel_on.err);
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.min_relevance, None);
+
+    let set_custom = run_config_with_restart(
+        &strs(&["set", "min-relevance", "0.55"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(set_custom.exit_code, 0, "{:?}", set_custom.err);
+    let keep_custom = run_config_with_restart(
+        &strs(&["enable", "relevance-threshold"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(keep_custom.exit_code, 0, "{:?}", keep_custom.err);
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.min_relevance, Some(0.55));
+
+    let unknown = run_config_with_restart(
+        &strs(&["enable", "nope"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(unknown.exit_code, 1);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_tables() {
+    let sys = temp_sys("set-reset");
+    let cfg_path = Path::new(&sys.home).join("worker.toml");
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    std::fs::write(
+        &cfg_path,
+        "server_url = \"http://127.0.0.1:9999\"\ntoken = \"srv-tok\"\naclp_port = 1\naclp_token = \"aclp-tok\"\nprovider = \"claude-code\"\ndefault_graph = \"default\"\n\n[workspaces]\n\"/tmp/repo\" = \"coding\"\n\n[agent_graphs]\n\"main\" = \"personal\"\n\n[graphs.coding]\ninstructions = \"focus on architecture\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let curator_mode_before_url = run_config_with_restart(
+        &strs(&["set", "curator.mode", "async"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(curator_mode_before_url.exit_code, 1);
+
+    let secret_key = "sk-never-echo-this-key-42";
+    let valid_sets = [
+        ("min-relevance", "0.52"),
+        ("inject_max_items", "7"),
+        ("inject-max-tokens", "850"),
+        ("strict_workspace", "off"),
+        ("mid-turn", "false"),
+        ("session_dedup", "0"),
+        ("dm-in-groups", "on"),
+        ("default_graph", "coding"),
+        ("curator.base-url", "https://openrouter.ai/api/v1"),
+        ("curator.model", "openai/gpt-4.1-mini"),
+        ("curator.api_key", secret_key),
+        ("curator.mode", "on"),
+        ("curator.timeout_ms", "6500"),
+        ("curator.max-items", "4"),
+        ("curator.max_tokens", "500"),
+        ("curator.ttl-secs", "240"),
+        ("curator.min_interval_ms", "0"),
+        ("curator.candidate-limit", "24"),
+    ];
+
+    for (key, val) in valid_sets {
+        let res = run_config_with_restart(
+            &strs(&["set", key, val]),
+            Some(&cfg_str),
+            &sys,
+            &noop_restart,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{key}={val}: {:?}", res.err);
+        let combined = format!("{}\n{}", res.out.join("\n"), res.err.join("\n"));
+        assert!(!combined.contains(secret_key), "{key}: leaked secret");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&cfg_path)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let raw = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+    let parsed = parse_strict_worker_toml(&raw);
+    assert_eq!(parsed.server_url.as_deref(), Some("http://127.0.0.1:9999"));
+    assert_eq!(parsed.token.as_deref(), Some("srv-tok"));
+    assert_eq!(parsed.aclp_token.as_deref(), Some("aclp-tok"));
+    assert_eq!(
+        parsed.workspaces.get("/tmp/repo").map(String::as_str),
+        Some("coding")
+    );
+    assert_eq!(
+        parsed.agent_graphs.get("main").map(String::as_str),
+        Some("personal")
+    );
+    assert_eq!(
+        parsed
+            .graphs
+            .get("coding")
+            .and_then(|g| g.instructions.as_deref()),
+        Some("focus on architecture")
+    );
+    assert_eq!(parsed.min_relevance, Some(0.52));
+    assert_eq!(parsed.inject_max_items, Some(7));
+    assert_eq!(parsed.inject_max_tokens, Some(850));
+    assert_eq!(parsed.strict_workspace, Some(false));
+    assert_eq!(parsed.mid_turn_injection, Some(false));
+    assert_eq!(parsed.session_dedup, Some(false));
+    assert_eq!(parsed.allow_dm_in_groups, Some(true));
+    assert_eq!(parsed.default_graph.as_deref(), Some("coding"));
+    assert_eq!(parsed.curator.mode.as_deref(), Some("async"));
+    assert_eq!(
+        parsed.curator.base_url.as_deref(),
+        Some("https://openrouter.ai/api/v1")
+    );
+    assert_eq!(parsed.curator.model.as_deref(), Some("openai/gpt-4.1-mini"));
+    assert_eq!(parsed.curator.api_key.as_deref(), Some(secret_key));
+    assert_eq!(parsed.curator.timeout_ms, Some(6500));
+    assert_eq!(parsed.curator.max_items, Some(4));
+    assert_eq!(parsed.curator.max_tokens, Some(500));
+    assert_eq!(parsed.curator.ttl_secs, Some(240));
+    assert_eq!(parsed.curator.min_interval_ms, Some(0));
+    assert_eq!(parsed.curator.candidate_limit, Some(24));
+
+    let invalid_sets = [
+        ("min-relevance", "-0.1"),
+        ("min-relevance", "1.1"),
+        ("min-relevance", "NaN"),
+        ("min-relevance", "inf"),
+        ("inject-max-items", "0"),
+        ("inject-max-tokens", "0"),
+        ("strict-workspace", "maybe"),
+        ("default-graph", "Bad-Name"),
+        ("curator.mode", "invalid"),
+        ("curator.base-url", "ftp://example.com/v1"),
+        ("curator.base-url", "not-a-url"),
+        ("curator.base-url", "https://user:secretpwd@example.com/v1"),
+        ("curator.base-url", "https://example.com/v1#frag"),
+        ("curator.model", "   "),
+        ("curator.api-key", "   "),
+        ("curator.timeout-ms", "0"),
+        ("curator.max-items", "0"),
+        ("curator.max-tokens", "0"),
+        ("curator.ttl-secs", "0"),
+        ("curator.min-interval-ms", "-5"),
+        ("curator.candidate-limit", "0"),
+        ("unknown.key", "1"),
+    ];
+    for (key, val) in invalid_sets {
+        let res = run_config_with_restart(
+            &strs(&["set", key, val]),
+            Some(&cfg_str),
+            &sys,
+            &noop_restart,
+        )
+        .await;
+        assert_eq!(res.exit_code, 1, "expected failure for {key}={val}");
+        assert!(
+            !res.err.join("\n").contains("secretpwd"),
+            "error must not echo embedded URL credentials"
+        );
+    }
+
+    let warn_reset = run_config_with_restart(
+        &strs(&["reset", "curator.model"]),
+        Some(&cfg_str),
+        &sys,
+        &noop_restart,
+    )
+    .await;
+    assert_eq!(warn_reset.exit_code, 0, "{:?}", warn_reset.err);
+    assert!(
+        warn_reset.out.join("\n").contains("warning:"),
+        "{:?}",
+        warn_reset.out
+    );
+
+    for key in [
+        "min-relevance",
+        "inject-max-items",
+        "inject-max-tokens",
+        "strict-workspace",
+        "mid-turn-injection",
+        "session-dedup",
+        "allow-dm-in-groups",
+        "default-graph",
+        "curator.mode",
+        "curator.base-url",
+        "curator.api-key",
+        "curator.timeout-ms",
+        "curator.max-items",
+        "curator.max-tokens",
+        "curator.ttl-secs",
+        "curator.min-interval-ms",
+        "curator.candidate-limit",
+    ] {
+        let res =
+            run_config_with_restart(&strs(&["reset", key]), Some(&cfg_str), &sys, &noop_restart)
+                .await;
+        assert_eq!(res.exit_code, 0, "reset {key}: {:?}", res.err);
+    }
+
+    let after_reset = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+    assert!(!after_reset.contains("[curator]"), "{after_reset}");
+    let parsed_after = parse_strict_worker_toml(&after_reset);
+    assert_eq!(parsed_after.min_relevance, None);
+    assert_eq!(parsed_after.default_graph, None);
+    assert_eq!(
+        parsed_after.workspaces.get("/tmp/repo").map(String::as_str),
+        Some("coding")
+    );
+    assert_eq!(
+        parsed_after.agent_graphs.get("main").map(String::as_str),
+        Some("personal")
+    );
+    assert_eq!(
+        parsed_after
+            .graphs
+            .get("coding")
+            .and_then(|g| g.instructions.as_deref()),
+        Some("focus on architecture")
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
+    let sys = temp_sys("restart");
+    let cfg_path = Path::new(&sys.home).join("worker.toml");
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ok = Arc::clone(&calls);
+    let ok_hook = move |_s: &Sys| -> Result<(), String> {
+        calls_ok.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+
+    let no_restart = run_config_with_restart(
+        &strs(&["disable", "mid-turn"]),
+        Some(&cfg_str),
+        &sys,
+        &ok_hook,
+    )
+    .await;
+    assert_eq!(no_restart.exit_code, 0, "{:?}", no_restart.err);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    if cfg!(unix) {
+        assert!(
+            no_restart
+                .out
+                .join("\n")
+                .contains("next: run superaligned service restart to apply changes"),
+            "{:?}",
+            no_restart.out
+        );
+    }
+
+    let with_restart = run_config_with_restart(
+        &strs(&["enable", "mid-turn", "--restart"]),
+        Some(&cfg_str),
+        &sys,
+        &ok_hook,
+    )
+    .await;
+    assert_eq!(with_restart.exit_code, 0, "{:?}", with_restart.err);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        with_restart
+            .out
+            .join("\n")
+            .contains("restarted worker service"),
+        "{:?}",
+        with_restart.out
+    );
+
+    let fail_hook =
+        |_s: &Sys| -> Result<(), String> { Err("worker service not loaded".to_owned()) };
+    let failed_restart = run_config_with_restart(
+        &strs(&["set", "inject-max-items", "5", "--restart"]),
+        Some(&cfg_str),
+        &sys,
+        &fail_hook,
+    )
+    .await;
+    assert_eq!(failed_restart.exit_code, 1);
+    assert!(
+        failed_restart
+            .err
+            .join("\n")
+            .contains("worker service not loaded"),
+        "{:?}",
+        failed_restart.err
+    );
+    let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
+    assert_eq!(parsed.inject_max_items, Some(5));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

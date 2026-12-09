@@ -1,0 +1,1608 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bfm_engine::core::access::GraphName;
+use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::rank::DEFAULT_MIN_RELEVANCE;
+use bfm_engine::service::config::read_config_path;
+use serde_json::{Value, json};
+use toml_edit::{DocumentMut, Item, Table};
+
+use crate::args::{has, parse_long, parse_mixed};
+use crate::commands::init::{DEFAULT_LISTEN_PORT, listen_port_from_config};
+use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
+use crate::commands::{service, systemd};
+use crate::harness::aclp::{DEFAULT_ACLP_PORT, worker_config_path};
+use crate::harness::settings::read_worker_token;
+use crate::private_file::write_private;
+use crate::result::CommandResult;
+use crate::sys::Sys;
+
+pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
+pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
+pub const DEFAULT_CURATOR_MAX_ITEMS: usize = 3;
+pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
+pub const DEFAULT_CURATOR_TTL_SECS: u64 = 300;
+pub const DEFAULT_CURATOR_MIN_INTERVAL_MS: u64 = 1_500;
+pub const DEFAULT_CURATOR_CANDIDATE_LIMIT: u32 = 16;
+
+const DEFAULT_ACLP_LISTEN: &str = "127.0.0.1";
+const DEFAULT_GRAPH: &str = "default";
+const SHOW_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CuratorMode {
+    #[default]
+    Off,
+    Async,
+}
+
+impl CuratorMode {
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "false" | "0" => Some(Self::Off),
+            "async" | "on" | "true" | "1" => Some(Self::Async),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Async => "async",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedCuratorConfig {
+    pub mode: CuratorMode,
+    pub explicit_mode: Option<CuratorMode>,
+    pub base_url: Option<String>,
+    pub base_url_inherited: bool,
+    pub model: Option<String>,
+    pub model_inherited: bool,
+    pub api_key_set: bool,
+    pub api_key_inherited: bool,
+    pub timeout_ms: u64,
+    pub max_items: usize,
+    pub max_tokens: usize,
+    pub ttl_secs: u64,
+    pub min_interval_ms: u64,
+    pub candidate_limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedWorkerConfig {
+    pub path: PathBuf,
+    pub exists: bool,
+    pub aclp_listen_address: String,
+    pub aclp_port: u16,
+    pub aclp_token: Option<String>,
+    pub provider: String,
+    pub llm_api_key_set: bool,
+    pub default_graph: String,
+    pub allow_dm_in_groups: bool,
+    pub inject_max_items: usize,
+    pub inject_max_tokens: usize,
+    pub mid_turn_injection: bool,
+    pub session_dedup: bool,
+    pub strict_workspace: bool,
+    pub min_relevance: Option<f64>,
+    pub curator: ResolvedCuratorConfig,
+    pub env_overrides: Vec<String>,
+}
+
+impl ResolvedWorkerConfig {
+    #[must_use]
+    pub fn aclp_endpoint(&self) -> String {
+        let host = match self.aclp_listen_address.trim() {
+            "" | "0.0.0.0" => "127.0.0.1",
+            "::" | "::0" => "::1",
+            other => other,
+        };
+        if host.contains(':') {
+            format!("http://[{host}]:{}", self.aclp_port)
+        } else {
+            format!("http://{host}:{}", self.aclp_port)
+        }
+    }
+
+    fn has_env(&self, key: &str) -> bool {
+        self.env_overrides.iter().any(|k| k == key)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Feature {
+    Curator,
+    MidTurn,
+    Dedup,
+    StrictWorkspace,
+    RelevanceThreshold,
+    DmInGroups,
+}
+
+impl Feature {
+    fn parse(raw: &str) -> Option<Self> {
+        let norm = normalize_ident(raw);
+        match norm.as_str() {
+            "curator" | "async-curator" => Some(Self::Curator),
+            "mid-turn" | "mid-turn-injection" => Some(Self::MidTurn),
+            "dedup" | "session-dedup" => Some(Self::Dedup),
+            "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
+            "relevance-threshold" | "min-relevance" => Some(Self::RelevanceThreshold),
+            "dm-in-groups" | "allow-dm-in-groups" => Some(Self::DmInGroups),
+            _ => None,
+        }
+    }
+
+    const fn display_name(self) -> &'static str {
+        match self {
+            Self::Curator => "curator",
+            Self::MidTurn => "mid-turn",
+            Self::Dedup => "dedup",
+            Self::StrictWorkspace => "strict-workspace",
+            Self::RelevanceThreshold => "relevance-threshold",
+            Self::DmInGroups => "dm-in-groups",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfigKey {
+    MinRelevance,
+    InjectMaxItems,
+    InjectMaxTokens,
+    StrictWorkspace,
+    MidTurnInjection,
+    SessionDedup,
+    AllowDmInGroups,
+    DefaultGraph,
+    CuratorMode,
+    CuratorBaseUrl,
+    CuratorModel,
+    CuratorApiKey,
+    CuratorTimeoutMs,
+    CuratorMaxItems,
+    CuratorMaxTokens,
+    CuratorTtlSecs,
+    CuratorMinIntervalMs,
+    CuratorCandidateLimit,
+}
+
+impl ConfigKey {
+    fn parse(raw: &str) -> Option<Self> {
+        let norm = normalize_ident(raw);
+        match norm.as_str() {
+            "min-relevance" | "relevance-threshold" => Some(Self::MinRelevance),
+            "inject-max-items" => Some(Self::InjectMaxItems),
+            "inject-max-tokens" => Some(Self::InjectMaxTokens),
+            "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
+            "mid-turn-injection" | "mid-turn" => Some(Self::MidTurnInjection),
+            "session-dedup" | "dedup" => Some(Self::SessionDedup),
+            "allow-dm-in-groups" | "dm-in-groups" => Some(Self::AllowDmInGroups),
+            "default-graph" => Some(Self::DefaultGraph),
+            "curator.mode" => Some(Self::CuratorMode),
+            "curator.base-url" => Some(Self::CuratorBaseUrl),
+            "curator.model" => Some(Self::CuratorModel),
+            "curator.api-key" => Some(Self::CuratorApiKey),
+            "curator.timeout-ms" => Some(Self::CuratorTimeoutMs),
+            "curator.max-items" => Some(Self::CuratorMaxItems),
+            "curator.max-tokens" => Some(Self::CuratorMaxTokens),
+            "curator.ttl-secs" => Some(Self::CuratorTtlSecs),
+            "curator.min-interval-ms" => Some(Self::CuratorMinIntervalMs),
+            "curator.candidate-limit" => Some(Self::CuratorCandidateLimit),
+            _ => None,
+        }
+    }
+
+    const fn display_name(self) -> &'static str {
+        match self {
+            Self::MinRelevance => "min-relevance",
+            Self::InjectMaxItems => "inject-max-items",
+            Self::InjectMaxTokens => "inject-max-tokens",
+            Self::StrictWorkspace => "strict-workspace",
+            Self::MidTurnInjection => "mid-turn-injection",
+            Self::SessionDedup => "session-dedup",
+            Self::AllowDmInGroups => "allow-dm-in-groups",
+            Self::DefaultGraph => "default-graph",
+            Self::CuratorMode => "curator.mode",
+            Self::CuratorBaseUrl => "curator.base-url",
+            Self::CuratorModel => "curator.model",
+            Self::CuratorApiKey => "curator.api-key",
+            Self::CuratorTimeoutMs => "curator.timeout-ms",
+            Self::CuratorMaxItems => "curator.max-items",
+            Self::CuratorMaxTokens => "curator.max-tokens",
+            Self::CuratorTtlSecs => "curator.ttl-secs",
+            Self::CuratorMinIntervalMs => "curator.min-interval-ms",
+            Self::CuratorCandidateLimit => "curator.candidate-limit",
+        }
+    }
+
+    const fn toml_location(self) -> (Option<&'static str>, &'static str) {
+        match self {
+            Self::MinRelevance => (None, "min_relevance"),
+            Self::InjectMaxItems => (None, "inject_max_items"),
+            Self::InjectMaxTokens => (None, "inject_max_tokens"),
+            Self::StrictWorkspace => (None, "strict_workspace"),
+            Self::MidTurnInjection => (None, "mid_turn_injection"),
+            Self::SessionDedup => (None, "session_dedup"),
+            Self::AllowDmInGroups => (None, "allow_dm_in_groups"),
+            Self::DefaultGraph => (None, "default_graph"),
+            Self::CuratorMode => (Some("curator"), "mode"),
+            Self::CuratorBaseUrl => (Some("curator"), "base_url"),
+            Self::CuratorModel => (Some("curator"), "model"),
+            Self::CuratorApiKey => (Some("curator"), "api_key"),
+            Self::CuratorTimeoutMs => (Some("curator"), "timeout_ms"),
+            Self::CuratorMaxItems => (Some("curator"), "max_items"),
+            Self::CuratorMaxTokens => (Some("curator"), "max_tokens"),
+            Self::CuratorTtlSecs => (Some("curator"), "ttl_secs"),
+            Self::CuratorMinIntervalMs => (Some("curator"), "min_interval_ms"),
+            Self::CuratorCandidateLimit => (Some("curator"), "candidate_limit"),
+        }
+    }
+}
+
+fn normalize_ident(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase().replace('_', "-")
+}
+
+pub fn config_usage() -> Vec<String> {
+    crate::help::for_topic("config")
+}
+
+pub fn config_sub_usage(sub: &str) -> Vec<String> {
+    crate::help::for_topic(&format!("config {sub}"))
+}
+
+pub(crate) fn parse_bool_value(label: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err(format!(
+            "{label} takes true, false, on, off, 1, or 0, got {raw:?}"
+        )),
+    }
+}
+
+pub(crate) fn parse_min_relevance(label: &str, raw: &str) -> Result<f64, String> {
+    let val = raw
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{label} takes a number between 0.0 and 1.0, got {raw:?}"))?;
+    if !val.is_finite() || !(0.0..=1.0).contains(&val) {
+        return Err(format!("{label} must be between 0.0 and 1.0, got {raw:?}"));
+    }
+    Ok(val)
+}
+
+pub(crate) fn parse_curator_mode(label: &str, raw: &str) -> Result<CuratorMode, String> {
+    CuratorMode::parse(raw)
+        .ok_or_else(|| format!("{label} takes off, async, on, true, or false, got {raw:?}"))
+}
+
+pub(crate) fn parse_positive_usize(label: &str, raw: &str) -> Result<usize, String> {
+    let val = raw
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|&v| v > 0 && i64::try_from(v).is_ok())
+        .ok_or_else(|| format!("{label} takes a positive integer, got {raw:?}"))?;
+    Ok(val)
+}
+
+pub(crate) fn parse_positive_u64(label: &str, raw: &str) -> Result<u64, String> {
+    let val = raw
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&v| v > 0 && i64::try_from(v).is_ok())
+        .ok_or_else(|| format!("{label} takes a positive integer, got {raw:?}"))?;
+    Ok(val)
+}
+
+pub(crate) fn parse_non_negative_u64(label: &str, raw: &str) -> Result<u64, String> {
+    let val = raw
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&v| i64::try_from(v).is_ok())
+        .ok_or_else(|| format!("{label} takes a non-negative integer, got {raw:?}"))?;
+    Ok(val)
+}
+
+pub(crate) fn parse_positive_u32(label: &str, raw: &str) -> Result<u32, String> {
+    let val = raw
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&v| v > 0)
+        .ok_or_else(|| format!("{label} takes a positive integer, got {raw:?}"))?;
+    Ok(val)
+}
+
+pub(crate) fn validate_curator_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|e| format!("invalid curator base_url {trimmed:?}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "curator base_url must use http or https scheme, got {trimmed:?}"
+        ));
+    }
+    if parsed.host().is_none() {
+        return Err(format!("curator base_url must include a host: {trimmed:?}"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("curator base_url must not include embedded credentials".to_owned());
+    }
+    if parsed.fragment().is_some() {
+        return Err("curator base_url must not include a URL fragment".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[must_use]
+pub(crate) fn format_min_relevance(val: Option<f64>) -> String {
+    match val {
+        None => format!("default ({DEFAULT_MIN_RELEVANCE})"),
+        Some(v) if v <= 0.0 => "off (0.0)".to_owned(),
+        Some(v) => format!("{v}"),
+    }
+}
+
+#[must_use]
+pub(crate) fn on_off(flag: bool) -> &'static str {
+    if flag { "on" } else { "off" }
+}
+
+fn env_trimmed(env: &Env, name: &str) -> Option<String> {
+    env_value(env, name)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+fn env_first(env: &Env, names: &[&str]) -> Option<(String, String)> {
+    names
+        .iter()
+        .find_map(|name| env_trimmed(env, name).map(|val| ((*name).to_owned(), val)))
+}
+
+fn expand_path(raw: &str, cwd: &str, home: &str) -> PathBuf {
+    if raw == "~" {
+        return PathBuf::from(home);
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return Path::new(home).join(rest);
+    }
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        Path::new(cwd).join(p)
+    }
+}
+
+pub(crate) fn resolve_worker_config_path(explicit_config: Option<&str>, sys: &Sys) -> PathBuf {
+    if let Some(p) = explicit_config.map(str::trim).filter(|s| !s.is_empty()) {
+        return expand_path(p, &sys.cwd, &sys.home);
+    }
+    if let Some((_, p)) = env_first(
+        &sys.env,
+        &["SUPERALIGNED_WORKER_CONFIG", "BFM_WORKER_CONFIG"],
+    ) {
+        return expand_path(&p, &sys.cwd, &sys.home);
+    }
+    worker_config_path(&sys.home)
+}
+
+fn str_field(doc: &Value, key: &str) -> Option<String> {
+    doc.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn u64_positive(doc: &Value, key: &str) -> Option<u64> {
+    doc.get(key).and_then(Value::as_u64).filter(|&n| n > 0)
+}
+
+fn usize_positive(doc: &Value, key: &str) -> Option<usize> {
+    u64_positive(doc, key).and_then(|n| usize::try_from(n).ok())
+}
+
+fn u32_positive(doc: &Value, key: &str) -> Option<u32> {
+    u64_positive(doc, key).and_then(|n| u32::try_from(n).ok())
+}
+
+pub fn load_effective_worker_config(
+    path: &Path,
+    env: &Env,
+) -> Result<ResolvedWorkerConfig, String> {
+    let exists = path.exists();
+    let doc = if exists {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        bfm_engine::core::toml_json::parse(&raw)
+            .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?
+    } else {
+        Value::Object(serde_json::Map::new())
+    };
+    let curator_doc = doc
+        .get("curator")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+
+    let mut env_overrides = Vec::new();
+    let mut note_env = |name: String| {
+        if !env_overrides.contains(&name) {
+            env_overrides.push(name);
+        }
+    };
+
+    let aclp_listen_address =
+        str_field(&doc, "aclp_listen_address").unwrap_or_else(|| DEFAULT_ACLP_LISTEN.to_owned());
+    let aclp_port = doc
+        .get("aclp_port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(DEFAULT_ACLP_PORT);
+    let aclp_token = read_worker_token(env).or_else(|| str_field(&doc, "aclp_token"));
+
+    let provider_raw = match env_first(env, &["SUPERALIGNED_PROVIDER", "BFM_PROVIDER"]) {
+        Some((k, v)) => {
+            note_env(k);
+            Some(v)
+        }
+        None => str_field(&doc, "provider"),
+    };
+    let llm_base_url = match env_first(env, &["SUPERALIGNED_LLM_BASE_URL", "BFM_LLM_BASE_URL"]) {
+        Some((k, v)) => {
+            note_env(k);
+            Some(v)
+        }
+        None => str_field(&doc, "llm_base_url"),
+    };
+    let llm_model = match env_first(env, &["SUPERALIGNED_LLM_MODEL", "BFM_LLM_MODEL"]) {
+        Some((k, v)) => {
+            note_env(k);
+            Some(v)
+        }
+        None => str_field(&doc, "llm_model"),
+    };
+    let llm_api_key_set = match env_first(env, &["SUPERALIGNED_LLM_API_KEY", "BFM_LLM_API_KEY"]) {
+        Some((k, _)) => {
+            note_env(k);
+            true
+        }
+        None => str_field(&doc, "llm_api_key").is_some(),
+    };
+
+    let (provider, is_openai) = match provider_raw {
+        Some(p) => {
+            let lower = p.to_ascii_lowercase();
+            let canonical = if lower == "claude" {
+                "claude-code".to_owned()
+            } else {
+                lower
+            };
+            let openai = canonical == "openai";
+            (canonical, openai)
+        }
+        None => {
+            if llm_base_url.is_some() && llm_model.is_some() {
+                ("openai".to_owned(), true)
+            } else {
+                ("passthrough".to_owned(), false)
+            }
+        }
+    };
+
+    let default_graph = match env_first(env, &["SUPERALIGNED_GRAPH", "BFM_DEFAULT_GRAPH"]) {
+        Some((k, v)) => {
+            note_env(k);
+            v
+        }
+        None => str_field(&doc, "default_graph").unwrap_or_else(|| DEFAULT_GRAPH.to_owned()),
+    };
+
+    let allow_dm_in_groups = doc
+        .get("allow_dm_in_groups")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let mut inject_max_items =
+        usize_positive(&doc, "inject_max_items").unwrap_or(DEFAULT_INJECT_MAX_ITEMS);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_INJECT_MAX_ITEMS") {
+        inject_max_items = parse_positive_usize("SUPERALIGNED_INJECT_MAX_ITEMS", &raw)?;
+        note_env("SUPERALIGNED_INJECT_MAX_ITEMS".to_owned());
+    }
+
+    let mut inject_max_tokens =
+        usize_positive(&doc, "inject_max_tokens").unwrap_or(DEFAULT_INJECT_MAX_TOKENS);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_INJECT_MAX_TOKENS") {
+        inject_max_tokens = parse_positive_usize("SUPERALIGNED_INJECT_MAX_TOKENS", &raw)?;
+        note_env("SUPERALIGNED_INJECT_MAX_TOKENS".to_owned());
+    }
+
+    let mut mid_turn_injection = doc
+        .get("mid_turn_injection")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_MID_TURN_INJECTION") {
+        mid_turn_injection = parse_bool_value("SUPERALIGNED_MID_TURN_INJECTION", &raw)?;
+        note_env("SUPERALIGNED_MID_TURN_INJECTION".to_owned());
+    }
+
+    let mut session_dedup = doc
+        .get("session_dedup")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_SESSION_DEDUP") {
+        session_dedup = parse_bool_value("SUPERALIGNED_SESSION_DEDUP", &raw)?;
+        note_env("SUPERALIGNED_SESSION_DEDUP".to_owned());
+    }
+
+    let mut strict_workspace = doc
+        .get("strict_workspace")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_STRICT_WORKSPACE") {
+        strict_workspace = parse_bool_value("SUPERALIGNED_STRICT_WORKSPACE", &raw)?;
+        note_env("SUPERALIGNED_STRICT_WORKSPACE".to_owned());
+    }
+
+    let mut min_relevance = match doc.get("min_relevance").and_then(Value::as_f64) {
+        Some(v) if v.is_finite() && (0.0..=1.0).contains(&v) => Some(v),
+        Some(v) => {
+            return Err(format!(
+                "min_relevance in {} must be between 0.0 and 1.0, got {v}",
+                path.display()
+            ));
+        }
+        None => None,
+    };
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_MIN_RELEVANCE") {
+        min_relevance = Some(parse_min_relevance("SUPERALIGNED_MIN_RELEVANCE", &raw)?);
+        note_env("SUPERALIGNED_MIN_RELEVANCE".to_owned());
+    }
+
+    let mut explicit_curator_mode = match str_field(&curator_doc, "mode") {
+        Some(raw) => Some(parse_curator_mode("curator.mode", &raw)?),
+        None => None,
+    };
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_CURATOR_MODE") {
+        explicit_curator_mode = Some(parse_curator_mode("SUPERALIGNED_CURATOR_MODE", &raw)?);
+        note_env("SUPERALIGNED_CURATOR_MODE".to_owned());
+    }
+
+    let explicit_curator_base = match env_trimmed(env, "SUPERALIGNED_CURATOR_BASE_URL") {
+        Some(v) => {
+            note_env("SUPERALIGNED_CURATOR_BASE_URL".to_owned());
+            Some(v)
+        }
+        None => str_field(&curator_doc, "base_url"),
+    };
+    let explicit_curator_model = match env_trimmed(env, "SUPERALIGNED_CURATOR_MODEL") {
+        Some(v) => {
+            note_env("SUPERALIGNED_CURATOR_MODEL".to_owned());
+            Some(v)
+        }
+        None => str_field(&curator_doc, "model"),
+    };
+    let explicit_curator_key_set = match env_trimmed(env, "SUPERALIGNED_CURATOR_API_KEY") {
+        Some(_) => {
+            note_env("SUPERALIGNED_CURATOR_API_KEY".to_owned());
+            true
+        }
+        None => str_field(&curator_doc, "api_key").is_some(),
+    };
+
+    let (fallback_base, fallback_model, fallback_key_set) = if is_openai {
+        (llm_base_url, llm_model, llm_api_key_set)
+    } else {
+        (None, None, false)
+    };
+    let inherited_primary_url = explicit_curator_base.is_none();
+    let base_url = explicit_curator_base.or(fallback_base);
+    let base_url_inherited = inherited_primary_url && base_url.is_some();
+    let model_was_explicit = explicit_curator_model.is_some();
+    let model = explicit_curator_model.or(fallback_model);
+    let model_inherited = !model_was_explicit && model.is_some();
+    let api_key_inherited = !explicit_curator_key_set && inherited_primary_url && fallback_key_set;
+    let api_key_set = explicit_curator_key_set || api_key_inherited;
+
+    let curator_mode = match explicit_curator_mode {
+        Some(m) => m,
+        None => {
+            if base_url.is_some() && model.is_some() {
+                CuratorMode::Async
+            } else {
+                CuratorMode::Off
+            }
+        }
+    };
+
+    let curator = ResolvedCuratorConfig {
+        mode: curator_mode,
+        explicit_mode: explicit_curator_mode,
+        base_url,
+        base_url_inherited,
+        model,
+        model_inherited,
+        api_key_set,
+        api_key_inherited,
+        timeout_ms: u64_positive(&curator_doc, "timeout_ms").unwrap_or(DEFAULT_CURATOR_TIMEOUT_MS),
+        max_items: usize_positive(&curator_doc, "max_items").unwrap_or(DEFAULT_CURATOR_MAX_ITEMS),
+        max_tokens: usize_positive(&curator_doc, "max_tokens")
+            .unwrap_or(DEFAULT_CURATOR_MAX_TOKENS),
+        ttl_secs: u64_positive(&curator_doc, "ttl_secs").unwrap_or(DEFAULT_CURATOR_TTL_SECS),
+        min_interval_ms: curator_doc
+            .get("min_interval_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_CURATOR_MIN_INTERVAL_MS),
+        candidate_limit: u32_positive(&curator_doc, "candidate_limit")
+            .unwrap_or(DEFAULT_CURATOR_CANDIDATE_LIMIT),
+    };
+
+    Ok(ResolvedWorkerConfig {
+        path: path.to_path_buf(),
+        exists,
+        aclp_listen_address,
+        aclp_port,
+        aclp_token,
+        provider,
+        llm_api_key_set,
+        default_graph,
+        allow_dm_in_groups,
+        inject_max_items,
+        inject_max_tokens,
+        mid_turn_injection,
+        session_dedup,
+        strict_workspace,
+        min_relevance,
+        curator,
+        env_overrides,
+    })
+}
+
+fn doc_str(doc: &DocumentMut, key: &str) -> Option<String> {
+    doc.get(key)
+        .and_then(Item::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn doc_curator_str(doc: &DocumentMut, key: &str) -> Option<String> {
+    doc.get("curator")
+        .and_then(Item::as_table_like)
+        .and_then(|t| t.get(key))
+        .and_then(Item::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn doc_float(doc: &DocumentMut, key: &str) -> Option<f64> {
+    let item = doc.get(key)?;
+    if let Some(f) = item.as_float() {
+        return Some(f);
+    }
+    item.as_integer().map(|i| i as f64)
+}
+
+pub(crate) fn curator_table_mut(
+    doc: &mut DocumentMut,
+) -> Result<&mut dyn toml_edit::TableLike, String> {
+    if doc.get("curator").is_none() {
+        doc.insert("curator", Item::Table(Table::new()));
+    }
+    doc.get_mut("curator")
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| "curator in worker.toml must be a table".to_owned())
+}
+
+fn remove_curator_key(doc: &mut DocumentMut, key: &str) -> Result<bool, String> {
+    let Some(item) = doc.get_mut("curator") else {
+        return Ok(false);
+    };
+    let Some(tbl) = item.as_table_like_mut() else {
+        return Err("curator in worker.toml must be a table".to_owned());
+    };
+    let removed = tbl.remove(key).is_some();
+    let empty = tbl.is_empty();
+    if empty {
+        doc.remove("curator");
+    }
+    Ok(removed)
+}
+
+pub(crate) fn validate_curator_enable_prereqs(doc: &DocumentMut) -> Result<(), String> {
+    if let Some(item) = doc.get("curator")
+        && item.as_table_like().is_none()
+    {
+        return Err("curator in worker.toml must be a table".to_owned());
+    }
+    let provider = doc_str(doc, "provider").map(|s| s.to_ascii_lowercase());
+    let llm_base = doc_str(doc, "llm_base_url");
+    let llm_model = doc_str(doc, "llm_model");
+    let is_openai = match provider.as_deref() {
+        Some("openai") => true,
+        None => llm_base.is_some() && llm_model.is_some(),
+        _ => false,
+    };
+    let (fallback_base, fallback_model) = if is_openai {
+        (llm_base, llm_model)
+    } else {
+        (None, None)
+    };
+    let base_url = doc_curator_str(doc, "base_url").or(fallback_base);
+    let model = doc_curator_str(doc, "model").or(fallback_model);
+
+    match (base_url, model) {
+        (None, None) => Err(
+            "cannot enable curator: curator.base_url and curator.model are not configured; run: superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"
+                .to_owned(),
+        ),
+        (None, Some(_)) => Err(
+            "cannot enable curator: curator.base_url is not configured; run: superaligned config set curator.base-url <url>"
+                .to_owned(),
+        ),
+        (Some(_), None) => Err(
+            "cannot enable curator: curator.model is not configured; run: superaligned config set curator.model <model>"
+                .to_owned(),
+        ),
+        (Some(u), Some(_)) => {
+            validate_curator_base_url(&u)?;
+            Ok(())
+        }
+    }
+}
+
+fn default_listen_port(sys: &Sys) -> u16 {
+    read_config_path(&[], &sys.cwd, &sys.home)
+        .ok()
+        .map(|p| listen_port_from_config(Path::new(&p)))
+        .unwrap_or(DEFAULT_LISTEN_PORT)
+}
+
+fn load_doc_for_edit(
+    path: &Path,
+    create_defaults: bool,
+    listen_port: u16,
+) -> Result<DocumentMut, String> {
+    if path.exists() {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        return raw
+            .parse::<DocumentMut>()
+            .map_err(|e| format!("could not parse {}: {e}", path.display()));
+    }
+    let mut doc = DocumentMut::new();
+    if create_defaults {
+        doc["server_url"] = toml_edit::value(format!("http://127.0.0.1:{listen_port}"));
+        doc["aclp_port"] = toml_edit::value(i64::from(DEFAULT_ACLP_PORT));
+        doc["default_graph"] = toml_edit::value(DEFAULT_GRAPH);
+    }
+    Ok(doc)
+}
+
+fn save_doc(path: &Path, doc: &DocumentMut) -> Result<String, String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    let mut body = doc.to_string();
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let path_str = path.to_string_lossy().into_owned();
+    write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
+    Ok(path_str)
+}
+
+fn wrote_line(path: &str) -> String {
+    if cfg!(unix) {
+        format!("wrote {path} (mode 600)")
+    } else {
+        format!("wrote {path}")
+    }
+}
+
+fn restart_worker_process(sys: &Sys) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        service::restart_worker_only(&service::real_ctx(sys))
+    } else if cfg!(target_os = "linux") {
+        systemd::restart_worker_only(&systemd::real_ctx(sys))
+    } else {
+        Err("background service management is not supported on this platform; restart `bfm-worker` manually".to_owned())
+    }
+}
+
+fn finish_mutation(
+    mut out: Vec<String>,
+    restart: bool,
+    sys: &Sys,
+    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+) -> CommandResult {
+    if restart {
+        match restart_fn(sys) {
+            Ok(()) => {
+                out.push("restarted worker service".to_owned());
+                CommandResult::ok(out)
+            }
+            Err(e) => CommandResult {
+                exit_code: 1,
+                out,
+                err: vec![
+                    format!("restart failed: {e}"),
+                    "hint: run `superaligned service install` or `superaligned service restart`"
+                        .to_owned(),
+                ],
+            },
+        }
+    } else {
+        out.push(
+            if cfg!(unix) {
+                "next: run superaligned service restart to apply changes"
+            } else {
+                "next: restart bfm-worker to apply changes"
+            }
+            .to_owned(),
+        );
+        CommandResult::ok(out)
+    }
+}
+
+fn live_differs_from_config(cfg: &ResolvedWorkerConfig, health: &WorkerHealth) -> bool {
+    let Some(ref live) = health.features else {
+        return false;
+    };
+    if live
+        .curator
+        .as_deref()
+        .is_some_and(|m| m != cfg.curator.mode.as_str())
+    {
+        return true;
+    }
+    if live
+        .mid_turn_injection
+        .is_some_and(|v| v != cfg.mid_turn_injection)
+    {
+        return true;
+    }
+    if live.session_dedup.is_some_and(|v| v != cfg.session_dedup) {
+        return true;
+    }
+    if live
+        .strict_workspace
+        .is_some_and(|v| v != cfg.strict_workspace)
+    {
+        return true;
+    }
+    if live
+        .inject_max_items
+        .is_some_and(|v| v != cfg.inject_max_items)
+    {
+        return true;
+    }
+    if live
+        .inject_max_tokens
+        .is_some_and(|v| v != cfg.inject_max_tokens)
+    {
+        return true;
+    }
+    match (live.min_relevance, cfg.min_relevance) {
+        (None, None) => false,
+        (Some(a), Some(b)) => (a - b).abs() > 1e-9,
+        _ => true,
+    }
+}
+
+async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(config_sub_usage("show"));
+    }
+    let parsed = match parse_long(argv, &[], &["--json"]) {
+        Ok(p) => p,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(config_sub_usage("show"));
+            return CommandResult::fail(err);
+        }
+    };
+    let as_json = parsed.iter().any(|(k, _)| k == "--json");
+    let cfg = match load_effective_worker_config(path, &sys.env) {
+        Ok(c) => c,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let endpoint = cfg.aclp_endpoint();
+    let health =
+        probe_worker_healthz_timeout(&endpoint, cfg.aclp_token.as_deref(), SHOW_HEALTH_TIMEOUT)
+            .await
+            .ok();
+
+    if as_json {
+        let effective_min_rel = cfg.min_relevance.unwrap_or(DEFAULT_MIN_RELEVANCE);
+        let payload = json!({
+            "config_path": cfg.path.display().to_string(),
+            "config_exists": cfg.exists,
+            "daemon": if health.is_some() { "running" } else { "not_reachable" },
+            "live_health": health,
+            "provider": cfg.provider,
+            "llm_api_key_set": cfg.llm_api_key_set,
+            "default_graph": cfg.default_graph,
+            "features": {
+                "curator": cfg.curator.mode.as_str(),
+                "mid_turn_injection": cfg.mid_turn_injection,
+                "session_dedup": cfg.session_dedup,
+                "strict_workspace": cfg.strict_workspace,
+                "min_relevance": cfg.min_relevance,
+                "effective_min_relevance": effective_min_rel,
+                "relevance_threshold_enabled": effective_min_rel > 0.0,
+                "inject_max_items": cfg.inject_max_items,
+                "inject_max_tokens": cfg.inject_max_tokens,
+                "allow_dm_in_groups": cfg.allow_dm_in_groups,
+            },
+            "curator": {
+                "mode": cfg.curator.mode.as_str(),
+                "base_url": cfg.curator.base_url,
+                "model": cfg.curator.model,
+                "api_key_set": cfg.curator.api_key_set,
+                "timeout_ms": cfg.curator.timeout_ms,
+                "max_items": cfg.curator.max_items,
+                "max_tokens": cfg.curator.max_tokens,
+                "ttl_secs": cfg.curator.ttl_secs,
+                "min_interval_ms": cfg.curator.min_interval_ms,
+                "candidate_limit": cfg.curator.candidate_limit,
+            },
+            "env_overrides": cfg.env_overrides,
+        });
+        let rendered = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned());
+        return CommandResult::ok(vec![rendered]);
+    }
+
+    let mut out = Vec::new();
+    let state = if cfg.exists { "present" } else { "missing" };
+    out.push(format!("config: {} ({state})", cfg.path.display()));
+    out.push(format!("provider: {}", cfg.provider));
+    match &health {
+        Some(h) => {
+            let ver = h
+                .version
+                .as_deref()
+                .map(|v| format!(" (version {v})"))
+                .unwrap_or_default();
+            out.push(format!("daemon: running{ver}"));
+        }
+        None => {
+            out.push(format!("daemon: not reachable ({endpoint}/healthz)"));
+        }
+    }
+
+    let tag_env = |val: String, env_keys: &[&str]| -> String {
+        if env_keys.iter().any(|k| cfg.has_env(k)) {
+            format!("{val} [env]")
+        } else {
+            val
+        }
+    };
+
+    out.push(String::new());
+    out.push("Features:".to_owned());
+    let rows = [
+        (
+            "curator",
+            tag_env(
+                cfg.curator.mode.as_str().to_owned(),
+                &["SUPERALIGNED_CURATOR_MODE"],
+            ),
+        ),
+        (
+            "mid-turn",
+            tag_env(
+                on_off(cfg.mid_turn_injection).to_owned(),
+                &["SUPERALIGNED_MID_TURN_INJECTION"],
+            ),
+        ),
+        (
+            "dedup",
+            tag_env(
+                on_off(cfg.session_dedup).to_owned(),
+                &["SUPERALIGNED_SESSION_DEDUP"],
+            ),
+        ),
+        (
+            "strict-workspace",
+            tag_env(
+                on_off(cfg.strict_workspace).to_owned(),
+                &["SUPERALIGNED_STRICT_WORKSPACE"],
+            ),
+        ),
+        (
+            "relevance-threshold",
+            tag_env(
+                format_min_relevance(cfg.min_relevance),
+                &["SUPERALIGNED_MIN_RELEVANCE"],
+            ),
+        ),
+        (
+            "inject-max-items",
+            tag_env(
+                cfg.inject_max_items.to_string(),
+                &["SUPERALIGNED_INJECT_MAX_ITEMS"],
+            ),
+        ),
+        (
+            "inject-max-tokens",
+            tag_env(
+                cfg.inject_max_tokens.to_string(),
+                &["SUPERALIGNED_INJECT_MAX_TOKENS"],
+            ),
+        ),
+        ("dm-in-groups", on_off(cfg.allow_dm_in_groups).to_owned()),
+        (
+            "default-graph",
+            tag_env(
+                cfg.default_graph.clone(),
+                &["SUPERALIGNED_GRAPH", "BFM_DEFAULT_GRAPH"],
+            ),
+        ),
+    ];
+    for (label, value) in rows {
+        out.push(format!("  {label:<22}{value}"));
+    }
+
+    out.push(String::new());
+    out.push("Curator:".to_owned());
+    let base_url_display = match &cfg.curator.base_url {
+        Some(u) if cfg.curator.base_url_inherited => format!("{u} (inherited)"),
+        Some(u) => tag_env(u.clone(), &["SUPERALIGNED_CURATOR_BASE_URL"]),
+        None => "(unset)".to_owned(),
+    };
+    let model_display = match &cfg.curator.model {
+        Some(m) if cfg.curator.model_inherited => format!("{m} (inherited)"),
+        Some(m) => tag_env(m.clone(), &["SUPERALIGNED_CURATOR_MODEL"]),
+        None => "(unset)".to_owned(),
+    };
+    let api_key_display = if cfg.curator.api_key_set {
+        if cfg.curator.api_key_inherited {
+            "configured (inherited)".to_owned()
+        } else {
+            tag_env("configured".to_owned(), &["SUPERALIGNED_CURATOR_API_KEY"])
+        }
+    } else {
+        "unset".to_owned()
+    };
+    let curator_rows = [
+        (
+            "curator.mode",
+            tag_env(
+                cfg.curator.mode.as_str().to_owned(),
+                &["SUPERALIGNED_CURATOR_MODE"],
+            ),
+        ),
+        ("curator.base-url", base_url_display),
+        ("curator.model", model_display),
+        ("curator.api-key", api_key_display),
+        ("curator.timeout-ms", cfg.curator.timeout_ms.to_string()),
+        ("curator.max-items", cfg.curator.max_items.to_string()),
+        ("curator.max-tokens", cfg.curator.max_tokens.to_string()),
+        ("curator.ttl-secs", cfg.curator.ttl_secs.to_string()),
+        (
+            "curator.min-interval-ms",
+            cfg.curator.min_interval_ms.to_string(),
+        ),
+        (
+            "curator.candidate-limit",
+            cfg.curator.candidate_limit.to_string(),
+        ),
+    ];
+    for (label, value) in curator_rows {
+        out.push(format!("  {label:<25}{value}"));
+    }
+
+    if let Some(ref h) = health
+        && live_differs_from_config(&cfg, h)
+    {
+        out.push(String::new());
+        out.push(
+            "note: live worker settings differ from config; run superaligned service restart to apply"
+                .to_owned(),
+        );
+    }
+
+    CommandResult::ok(out)
+}
+
+fn run_toggle(
+    enable: bool,
+    argv: &[String],
+    path: &Path,
+    sys: &Sys,
+    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+) -> CommandResult {
+    let sub = if enable { "enable" } else { "disable" };
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(config_sub_usage(sub));
+    }
+    let (pos, flags) = match parse_mixed(argv, &[], &["--restart", "--help"]) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(config_sub_usage(sub));
+            return CommandResult::fail(err);
+        }
+    };
+    if flags.iter().any(|(k, _)| k == "--help") {
+        return CommandResult::ok(config_sub_usage(sub));
+    }
+    let restart = flags.iter().any(|(k, _)| k == "--restart");
+    let [raw_feature] = pos.as_slice() else {
+        let mut err = vec![format!(
+            "config {sub} takes exactly one feature name (curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups)"
+        )];
+        err.extend(config_sub_usage(sub));
+        return CommandResult::fail(err);
+    };
+    let Some(feature) = Feature::parse(raw_feature) else {
+        return CommandResult::fail(vec![format!(
+            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups"
+        )]);
+    };
+
+    let mut doc = match load_doc_for_edit(path, true, default_listen_port(sys)) {
+        Ok(d) => d,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+
+    let detail = match (feature, enable) {
+        (Feature::Curator, true) => {
+            if let Err(e) = validate_curator_enable_prereqs(&doc) {
+                return CommandResult::fail(vec![e]);
+            }
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("mode", toml_edit::value("async"));
+            "curator: async".to_owned()
+        }
+        (Feature::Curator, false) => {
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("mode", toml_edit::value("off"));
+            "curator: off".to_owned()
+        }
+        (Feature::MidTurn, on) => {
+            doc["mid_turn_injection"] = toml_edit::value(on);
+            format!("{}: {}", feature.display_name(), on_off(on))
+        }
+        (Feature::Dedup, on) => {
+            doc["session_dedup"] = toml_edit::value(on);
+            format!("{}: {}", feature.display_name(), on_off(on))
+        }
+        (Feature::StrictWorkspace, on) => {
+            doc["strict_workspace"] = toml_edit::value(on);
+            format!("{}: {}", feature.display_name(), on_off(on))
+        }
+        (Feature::DmInGroups, on) => {
+            doc["allow_dm_in_groups"] = toml_edit::value(on);
+            format!("{}: {}", feature.display_name(), on_off(on))
+        }
+        (Feature::RelevanceThreshold, true) => match doc_float(&doc, "min_relevance") {
+            Some(v) if v > 0.0 => {
+                format!("relevance-threshold: on (keeping min_relevance = {v})")
+            }
+            Some(_) => {
+                doc.remove("min_relevance");
+                format!("relevance-threshold: on (restored default {DEFAULT_MIN_RELEVANCE})")
+            }
+            None => format!("relevance-threshold: on (default {DEFAULT_MIN_RELEVANCE})"),
+        },
+        (Feature::RelevanceThreshold, false) => {
+            doc["min_relevance"] = toml_edit::value(0.0_f64);
+            "relevance-threshold: off (min_relevance = 0.0)".to_owned()
+        }
+    };
+
+    let written = match save_doc(path, &doc) {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let out = vec![wrote_line(&written), detail];
+    finish_mutation(out, restart, sys, restart_fn)
+}
+
+fn run_set(
+    argv: &[String],
+    path: &Path,
+    sys: &Sys,
+    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(config_sub_usage("set"));
+    }
+    let (pos, flags) = match parse_mixed(argv, &[], &["--restart", "--help"]) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(config_sub_usage("set"));
+            return CommandResult::fail(err);
+        }
+    };
+    if flags.iter().any(|(k, _)| k == "--help") {
+        return CommandResult::ok(config_sub_usage("set"));
+    }
+    let restart = flags.iter().any(|(k, _)| k == "--restart");
+    let [raw_key, raw_val] = pos.as_slice() else {
+        let mut err = vec!["config set requires <key> <value>".to_owned()];
+        err.extend(config_sub_usage("set"));
+        return CommandResult::fail(err);
+    };
+    let Some(key) = ConfigKey::parse(raw_key) else {
+        return CommandResult::fail(vec![format!(
+            "unknown config key {raw_key:?}; run `superaligned config set --help` to see supported keys"
+        )]);
+    };
+
+    let mut doc = match load_doc_for_edit(path, true, default_listen_port(sys)) {
+        Ok(d) => d,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+
+    let display_val = match key {
+        ConfigKey::MinRelevance => {
+            let v = match parse_min_relevance(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["min_relevance"] = toml_edit::value(v);
+            format!("{v}")
+        }
+        ConfigKey::InjectMaxItems => {
+            let v = match parse_positive_usize(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            doc["inject_max_items"] = toml_edit::value(n);
+            v.to_string()
+        }
+        ConfigKey::InjectMaxTokens => {
+            let v = match parse_positive_usize(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            doc["inject_max_tokens"] = toml_edit::value(n);
+            v.to_string()
+        }
+        ConfigKey::StrictWorkspace => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["strict_workspace"] = toml_edit::value(v);
+            v.to_string()
+        }
+        ConfigKey::MidTurnInjection => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["mid_turn_injection"] = toml_edit::value(v);
+            v.to_string()
+        }
+        ConfigKey::SessionDedup => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["session_dedup"] = toml_edit::value(v);
+            v.to_string()
+        }
+        ConfigKey::AllowDmInGroups => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["allow_dm_in_groups"] = toml_edit::value(v);
+            v.to_string()
+        }
+        ConfigKey::DefaultGraph => {
+            let g = raw_val.trim();
+            if GraphName::parse(g).is_none() {
+                return CommandResult::fail(vec![format!(
+                    "invalid graph name {g:?} (must start with a lowercase letter and use only lowercase letters, digits, or _)"
+                )]);
+            }
+            doc["default_graph"] = toml_edit::value(g);
+            g.to_owned()
+        }
+        ConfigKey::CuratorMode => {
+            let mode = match parse_curator_mode(key.display_name(), raw_val) {
+                Ok(m) => m,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            if mode == CuratorMode::Async
+                && let Err(e) = validate_curator_enable_prereqs(&doc)
+            {
+                return CommandResult::fail(vec![e]);
+            }
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("mode", toml_edit::value(mode.as_str()));
+            mode.as_str().to_owned()
+        }
+        ConfigKey::CuratorBaseUrl => {
+            let validated = match validate_curator_base_url(raw_val) {
+                Ok(u) => u,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("base_url", toml_edit::value(validated.as_str()));
+            validated
+        }
+        ConfigKey::CuratorModel => {
+            let trimmed = raw_val.trim();
+            if trimmed.is_empty() {
+                return CommandResult::fail(vec![
+                    "curator.model must be a non-empty string".to_owned(),
+                ]);
+            }
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("model", toml_edit::value(trimmed));
+            trimmed.to_owned()
+        }
+        ConfigKey::CuratorApiKey => {
+            let trimmed = raw_val.trim();
+            if trimmed.is_empty() {
+                return CommandResult::fail(vec![
+                    "curator.api-key must be a non-empty string".to_owned(),
+                ]);
+            }
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("api_key", toml_edit::value(trimmed));
+            "(set)".to_owned()
+        }
+        ConfigKey::CuratorTimeoutMs => {
+            let v = match parse_positive_u64(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("timeout_ms", toml_edit::value(n));
+            v.to_string()
+        }
+        ConfigKey::CuratorMaxItems => {
+            let v = match parse_positive_usize(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("max_items", toml_edit::value(n));
+            v.to_string()
+        }
+        ConfigKey::CuratorMaxTokens => {
+            let v = match parse_positive_usize(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("max_tokens", toml_edit::value(n));
+            v.to_string()
+        }
+        ConfigKey::CuratorTtlSecs => {
+            let v = match parse_positive_u64(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("ttl_secs", toml_edit::value(n));
+            v.to_string()
+        }
+        ConfigKey::CuratorMinIntervalMs => {
+            let v = match parse_non_negative_u64(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let n = i64::try_from(v).unwrap_or(i64::MAX);
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("min_interval_ms", toml_edit::value(n));
+            v.to_string()
+        }
+        ConfigKey::CuratorCandidateLimit => {
+            let v = match parse_positive_u32(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let tbl = match curator_table_mut(&mut doc) {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("candidate_limit", toml_edit::value(i64::from(v)));
+            v.to_string()
+        }
+    };
+
+    let written = match save_doc(path, &doc) {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let out = vec![
+        wrote_line(&written),
+        format!("set {} = {display_val}", key.display_name()),
+    ];
+    finish_mutation(out, restart, sys, restart_fn)
+}
+
+fn run_reset(
+    argv: &[String],
+    path: &Path,
+    sys: &Sys,
+    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(config_sub_usage("reset"));
+    }
+    let (pos, flags) = match parse_mixed(argv, &[], &["--restart", "--help"]) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(config_sub_usage("reset"));
+            return CommandResult::fail(err);
+        }
+    };
+    if flags.iter().any(|(k, _)| k == "--help") {
+        return CommandResult::ok(config_sub_usage("reset"));
+    }
+    let restart = flags.iter().any(|(k, _)| k == "--restart");
+    let [raw_key] = pos.as_slice() else {
+        let mut err = vec!["config reset requires <key>".to_owned()];
+        err.extend(config_sub_usage("reset"));
+        return CommandResult::fail(err);
+    };
+    let Some(key) = ConfigKey::parse(raw_key) else {
+        return CommandResult::fail(vec![format!(
+            "unknown config key {raw_key:?}; run `superaligned config reset --help` to see supported keys"
+        )]);
+    };
+
+    if !path.exists() {
+        let out = vec![format!(
+            "{} is already at default (no config at {})",
+            key.display_name(),
+            path.display()
+        )];
+        return if restart {
+            finish_mutation(out, true, sys, restart_fn)
+        } else {
+            CommandResult::ok(out)
+        };
+    }
+
+    let mut doc = match load_doc_for_edit(path, false, default_listen_port(sys)) {
+        Ok(d) => d,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+
+    let removed = match key.toml_location() {
+        (None, toml_key) => doc.remove(toml_key).is_some(),
+        (Some(_), toml_key) => match remove_curator_key(&mut doc, toml_key) {
+            Ok(r) => r,
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
+    };
+
+    if !removed {
+        let out = vec![format!("{} is already at default", key.display_name())];
+        return if restart {
+            finish_mutation(out, true, sys, restart_fn)
+        } else {
+            CommandResult::ok(out)
+        };
+    }
+
+    let mut out = Vec::new();
+    let written = match save_doc(path, &doc) {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    out.push(wrote_line(&written));
+    out.push(format!("reset {} to default", key.display_name()));
+
+    if matches!(key, ConfigKey::CuratorBaseUrl | ConfigKey::CuratorModel)
+        && doc_curator_str(&doc, "mode").and_then(|m| CuratorMode::parse(&m))
+            == Some(CuratorMode::Async)
+        && let Err(warn) = validate_curator_enable_prereqs(&doc)
+    {
+        out.push(format!("warning: {warn}"));
+    }
+
+    finish_mutation(out, restart, sys, restart_fn)
+}
+
+async fn run_config_with_restart(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+) -> CommandResult {
+    let path = resolve_worker_config_path(explicit_config, sys);
+    let Some(first) = argv.first().map(String::as_str) else {
+        return run_show(&[], &path, sys).await;
+    };
+    if first == "--help" || first == "-h" {
+        return CommandResult::ok(config_usage());
+    }
+    if first.starts_with("--") {
+        return run_show(argv, &path, sys).await;
+    }
+    let rest = &argv[1..];
+    match first {
+        "show" => run_show(rest, &path, sys).await,
+        "enable" => run_toggle(true, rest, &path, sys, restart_fn),
+        "disable" => run_toggle(false, rest, &path, sys, restart_fn),
+        "set" => run_set(rest, &path, sys, restart_fn),
+        "reset" => run_reset(rest, &path, sys, restart_fn),
+        other => {
+            let mut err = vec![format!("unknown config command: {other}")];
+            err.extend(config_usage());
+            CommandResult::fail(err)
+        }
+    }
+}
+
+pub async fn run_config(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    run_config_with_restart(argv, explicit_config, sys, &restart_worker_process).await
+}
+
+#[cfg(test)]
+mod tests;

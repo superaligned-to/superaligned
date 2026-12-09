@@ -25,6 +25,10 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("init", "Set up local storage, config, and worker"),
             (
+                "config [action]",
+                "Inspect, toggle, and tune worker features",
+            ),
+            (
                 "connect <harness>",
                 "Connect an agent harness (MCP and hooks)",
             ),
@@ -272,6 +276,227 @@ pub fn page(topic: &str) -> Option<Page> {
             example: Some("superaligned init --yes --provider opencode"),
             footer: None,
         },
+        "config" => Page {
+            usage: &[
+                "config [show] [--json]",
+                "config enable <feature> [--restart]",
+                "config disable <feature> [--restart]",
+                "config set <key> <value> [--restart]",
+                "config reset <key> [--restart]",
+            ],
+            about: "Inspect, toggle, and tune smart retrieval, dynamic injection, and async context curator features in ~/.superaligned/worker.toml.",
+            sections: &[
+                (
+                    "Commands",
+                    &[
+                        ("show", "Print effective feature toggles and settings"),
+                        ("enable <feature>", "Enable a feature toggle"),
+                        ("disable <feature>", "Disable a feature toggle"),
+                        ("set <key> <value>", "Set a worker configuration value"),
+                        ("reset <key>", "Remove a key so its default applies"),
+                    ],
+                ),
+                (
+                    "Features",
+                    &[
+                        ("curator", "Async context curator (alias: async-curator)"),
+                        (
+                            "mid-turn",
+                            "Mid-turn hook injection (alias: mid-turn-injection)",
+                        ),
+                        ("dedup", "Per-session memory dedup (alias: session-dedup)"),
+                        (
+                            "strict-workspace",
+                            "Strict workspace recall (alias: workspace-scoping)",
+                        ),
+                        (
+                            "relevance-threshold",
+                            "Recall relevance filter (alias: min-relevance)",
+                        ),
+                        (
+                            "dm-in-groups",
+                            "DM recall in group chats (alias: allow-dm-in-groups)",
+                        ),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        JSON_ROW,
+                        ("--restart", "Restart the background worker after saving"),
+                        ("--config <path>", "Worker config file path"),
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: Some(
+                "Keys accept kebab-case or snake_case. API keys are stored with mode 600 and never printed.",
+            ),
+            example: Some("superaligned config enable curator --restart"),
+            footer: Some("Run `superaligned config <action> --help` for an action's options."),
+        },
+        "config show" => Page {
+            usage: &["config show [options]", "config [--json]"],
+            about: "Display effective worker feature toggles and curator settings from worker.toml with environment overrides and optional live daemon status.",
+            sections: &[(
+                "Options",
+                &[
+                    JSON_ROW,
+                    ("--config <path>", "Worker config file path"),
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned config show --json"),
+            footer: None,
+        },
+        "config enable" => Page {
+            usage: &["config enable <feature> [--restart]"],
+            about: "Enable a worker retrieval, injection, or curator feature in worker.toml.",
+            sections: &[
+                (
+                    "Features",
+                    &[
+                        ("curator", "Async context curator (alias: async-curator)"),
+                        (
+                            "mid-turn",
+                            "Mid-turn hook injection (alias: mid-turn-injection)",
+                        ),
+                        ("dedup", "Per-session memory dedup (alias: session-dedup)"),
+                        (
+                            "strict-workspace",
+                            "Strict workspace recall (alias: workspace-scoping)",
+                        ),
+                        (
+                            "relevance-threshold",
+                            "Recall relevance filter (alias: min-relevance)",
+                        ),
+                        (
+                            "dm-in-groups",
+                            "DM recall in group chats (alias: allow-dm-in-groups)",
+                        ),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--restart", "Restart the background worker after saving"),
+                        ("--config <path>", "Worker config file path"),
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: None,
+            example: Some("superaligned config enable curator --restart"),
+            footer: None,
+        },
+        "config disable" => Page {
+            usage: &["config disable <feature> [--restart]"],
+            about: "Disable a worker retrieval, injection, or curator feature in worker.toml.",
+            sections: &[
+                (
+                    "Features",
+                    &[
+                        ("curator", "Async context curator (alias: async-curator)"),
+                        (
+                            "mid-turn",
+                            "Mid-turn hook injection (alias: mid-turn-injection)",
+                        ),
+                        ("dedup", "Per-session memory dedup (alias: session-dedup)"),
+                        (
+                            "strict-workspace",
+                            "Strict workspace recall (alias: workspace-scoping)",
+                        ),
+                        (
+                            "relevance-threshold",
+                            "Recall relevance filter (sets min_relevance = 0.0)",
+                        ),
+                        (
+                            "dm-in-groups",
+                            "DM recall in group chats (alias: allow-dm-in-groups)",
+                        ),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--restart", "Restart the background worker after saving"),
+                        ("--config <path>", "Worker config file path"),
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: None,
+            example: Some("superaligned config disable mid-turn --restart"),
+            footer: None,
+        },
+        "config set" => Page {
+            usage: &["config set <key> <value> [--restart]"],
+            about: "Set a validated worker configuration value in worker.toml while preserving all existing tables and keys.",
+            sections: &[
+                (
+                    "Keys",
+                    &[
+                        ("min-relevance", "Recall relevance threshold (0.0..=1.0)"),
+                        ("inject-max-items", "Max memory items injected per hook"),
+                        ("inject-max-tokens", "Max token budget injected per hook"),
+                        ("strict-workspace", "Restrict recall to active workspace"),
+                        (
+                            "mid-turn-injection",
+                            "Mid-turn hook injection (alias: mid-turn)",
+                        ),
+                        ("session-dedup", "Per-session dedup (alias: dedup)"),
+                        (
+                            "allow-dm-in-groups",
+                            "DM recall in groups (alias: dm-in-groups)",
+                        ),
+                        ("default-graph", "Default graph name for recall and writes"),
+                        ("curator.mode", "Curator mode (off|async|on|true|false)"),
+                        ("curator.base-url", "OpenAI-compatible HTTP(S) base URL"),
+                        ("curator.model", "Curator model name"),
+                        ("curator.api-key", "Curator API key (stored mode 600)"),
+                        ("curator.timeout-ms", "Curator request timeout in ms"),
+                        ("curator.max-items", "Max curated items queued per run"),
+                        ("curator.max-tokens", "Max curated token budget per drain"),
+                        ("curator.ttl-secs", "Curator outbox item TTL in seconds"),
+                        (
+                            "curator.min-interval-ms",
+                            "Min interval between curator runs in ms",
+                        ),
+                        (
+                            "curator.candidate-limit",
+                            "Max recall candidates sent to curator",
+                        ),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--restart", "Restart the background worker after saving"),
+                        ("--config <path>", "Worker config file path"),
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: Some("All keys also accept snake_case spelling."),
+            example: Some("superaligned config set min-relevance 0.5 --restart"),
+            footer: None,
+        },
+        "config reset" => Page {
+            usage: &["config reset <key> [--restart]"],
+            about: "Remove a configuration key from worker.toml so the default value applies.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--restart", "Restart the background worker after saving"),
+                    ("--config <path>", "Worker config file path"),
+                    HELP_ROW,
+                ],
+            )],
+            note: Some("Accepts any key supported by `superaligned config set`."),
+            example: Some("superaligned config reset min-relevance"),
+            footer: None,
+        },
         "connect" | "install" => Page {
             usage: &["connect <harness|--all|--list> [options]"],
             about: "Connect one or all detected AI agent harnesses to Superaligned via MCP and ACLP lifecycle hooks.",
@@ -424,7 +649,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "worker status" => Page {
             usage: &["worker status [options]"],
-            about: "Show worker configuration, live ACLP daemon health, and pending or failed spool queue counts.",
+            about: "Show worker configuration, live ACLP daemon health, feature toggles, curator metrics, and pending or failed spool queue counts.",
             sections: &[("Options", &[JSON_ROW, HELP_ROW])],
             note: None,
             example: Some("superaligned worker status --json"),
@@ -432,7 +657,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "worker setup" => Page {
             usage: &["worker setup [options]"],
-            about: "Write or update ~/.superaligned/worker.toml with LLM extraction provider settings and routing options.",
+            about: "Write or update ~/.superaligned/worker.toml with LLM extraction provider, retrieval, injection, and async curator options.",
             sections: &[(
                 "Options",
                 &[
@@ -450,6 +675,44 @@ pub fn page(topic: &str) -> Option<Page> {
                     (
                         "--allow-dm-in-groups",
                         "Allow DM memory recall in group sessions (=true|=false)",
+                    ),
+                    ("--curator <mode>", "Async curator mode: off, async, or on"),
+                    (
+                        "--curator-base-url <url>",
+                        "OpenAI-compatible base URL for curator",
+                    ),
+                    (
+                        "--curator-model <model>",
+                        "Model name for the async curator",
+                    ),
+                    ("--curator-api-key <key>", "API key for the async curator"),
+                    (
+                        "--curator-timeout-ms <ms>",
+                        "Curator request timeout in milliseconds",
+                    ),
+                    (
+                        "--inject-max-items <n>",
+                        "Max memory items injected per hook",
+                    ),
+                    (
+                        "--inject-max-tokens <n>",
+                        "Max token budget injected per hook",
+                    ),
+                    (
+                        "--min-relevance <0..1>",
+                        "Minimum recall relevance threshold (0 disables)",
+                    ),
+                    (
+                        "--mid-turn-injection",
+                        "Enable mid-turn injection (=true|=false)",
+                    ),
+                    (
+                        "--session-dedup",
+                        "Deduplicate injected memories (=true|=false)",
+                    ),
+                    (
+                        "--strict-workspace",
+                        "Restrict recall to active workspace (=true|=false)",
                     ),
                     CONFIG_ROW,
                     HELP_ROW,
@@ -828,6 +1091,12 @@ mod tests {
 
     const TOPICS: &[&str] = &[
         "init",
+        "config",
+        "config show",
+        "config enable",
+        "config disable",
+        "config set",
+        "config reset",
         "connect",
         "disconnect",
         "import",

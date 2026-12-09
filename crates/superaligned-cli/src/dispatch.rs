@@ -4,7 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    doctor, hook, import, init, install, mcp, serve, service, tool, uninstall, update, worker,
+    config, doctor, hook, import, init, install, mcp, serve, service, tool, uninstall, update,
+    worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -67,6 +68,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     let rest = &stripped[1..];
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "config" {
+        return config::run_config(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "update" {
         return update::run_update(rest, explicit_config.as_deref(), sys).await;
@@ -209,6 +213,7 @@ mod tests {
         }
         for cmd in [
             "init",
+            "config [action]",
             "connect <harness>",
             "disconnect <harness>",
             "import <source>",
@@ -264,6 +269,12 @@ mod tests {
             &["connect", "--help"],
             &["disconnect", "--help"],
             &["init", "--help"],
+            &["config", "--help"],
+            &["config", "show", "--help"],
+            &["config", "enable", "--help"],
+            &["config", "disable", "--help"],
+            &["config", "set", "--help"],
+            &["config", "reset", "--help"],
             &["update", "--help"],
             &["hook", "--help"],
             &["mcp", "--help"],
@@ -284,6 +295,8 @@ mod tests {
             &["doctor", "--bogus"],
             &["service", "status", "--bogus"],
             &["init", "--path", &target],
+            &["config", "--bogus"],
+            &["config", "show", "--bogus"],
             &["update", "--bogus"],
             &["worker", "status", "--bogus"],
             &["worker", "setup", "--bogus"],

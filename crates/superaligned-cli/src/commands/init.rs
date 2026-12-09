@@ -408,6 +408,42 @@ pub fn ensure_worker_config(
     ensure_worker_config_with(home, listen_port, &WorkerProviderChoice::Passthrough, force)
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorkerFeatureOptions {
+    pub inject_max_items: Option<usize>,
+    pub inject_max_tokens: Option<usize>,
+    pub mid_turn_injection: Option<bool>,
+    pub session_dedup: Option<bool>,
+    pub strict_workspace: Option<bool>,
+    pub min_relevance: Option<f64>,
+    pub curator_mode: Option<String>,
+    pub curator_base_url: Option<String>,
+    pub curator_model: Option<String>,
+    pub curator_api_key: Option<String>,
+    pub curator_timeout_ms: Option<u64>,
+    pub curator_max_items: Option<usize>,
+    pub curator_max_tokens: Option<usize>,
+    pub curator_ttl_secs: Option<u64>,
+    pub curator_min_interval_ms: Option<u64>,
+    pub curator_candidate_limit: Option<u32>,
+}
+
+impl WorkerFeatureOptions {
+    #[must_use]
+    pub fn has_curator_updates(&self) -> bool {
+        self.curator_mode.is_some()
+            || self.curator_base_url.is_some()
+            || self.curator_model.is_some()
+            || self.curator_api_key.is_some()
+            || self.curator_timeout_ms.is_some()
+            || self.curator_max_items.is_some()
+            || self.curator_max_tokens.is_some()
+            || self.curator_ttl_secs.is_some()
+            || self.curator_min_interval_ms.is_some()
+            || self.curator_candidate_limit.is_some()
+    }
+}
+
 pub fn write_worker_config_preserving(
     home: &str,
     listen_port: u16,
@@ -416,12 +452,42 @@ pub fn write_worker_config_preserving(
     default_graph: Option<&str>,
     allow_dm_in_groups: Option<bool>,
 ) -> Result<String, String> {
+    write_worker_config_preserving_with_options(
+        home,
+        listen_port,
+        provider,
+        harness_model,
+        default_graph,
+        allow_dm_in_groups,
+        &WorkerFeatureOptions::default(),
+    )
+}
+
+pub fn write_worker_config_preserving_with_options(
+    home: &str,
+    listen_port: u16,
+    provider: Option<&WorkerProviderChoice>,
+    harness_model: Option<&str>,
+    default_graph: Option<&str>,
+    allow_dm_in_groups: Option<bool>,
+    options: &WorkerFeatureOptions,
+) -> Result<String, String> {
     if let Some(g) = default_graph
         && GraphName::parse(g).is_none()
     {
         return Err(format!(
             "invalid graph name '{g}' (must start with a lowercase letter and use only lowercase letters, digits, or _)"
         ));
+    }
+    if let Some(v) = options.min_relevance
+        && (!v.is_finite() || !(0.0..=1.0).contains(&v))
+    {
+        return Err(format!(
+            "min_relevance must be between 0.0 and 1.0, got {v}"
+        ));
+    }
+    if let Some(ref u) = options.curator_base_url {
+        crate::commands::config::validate_curator_base_url(u)?;
     }
     let path = crate::harness::aclp::worker_config_path(home);
     if let Some(parent) = path.parent()
@@ -454,6 +520,26 @@ pub fn write_worker_config_preserving(
     }
     if let Some(allow) = allow_dm_in_groups {
         doc["allow_dm_in_groups"] = toml_edit::value(allow);
+    }
+    if let Some(n) = options.inject_max_items {
+        let val = i64::try_from(n).map_err(|_| format!("inject_max_items out of range: {n}"))?;
+        doc["inject_max_items"] = toml_edit::value(val);
+    }
+    if let Some(n) = options.inject_max_tokens {
+        let val = i64::try_from(n).map_err(|_| format!("inject_max_tokens out of range: {n}"))?;
+        doc["inject_max_tokens"] = toml_edit::value(val);
+    }
+    if let Some(v) = options.mid_turn_injection {
+        doc["mid_turn_injection"] = toml_edit::value(v);
+    }
+    if let Some(v) = options.session_dedup {
+        doc["session_dedup"] = toml_edit::value(v);
+    }
+    if let Some(v) = options.strict_workspace {
+        doc["strict_workspace"] = toml_edit::value(v);
+    }
+    if let Some(v) = options.min_relevance {
+        doc["min_relevance"] = toml_edit::value(v);
     }
     if let Some(choice) = provider {
         match choice {
@@ -496,6 +582,52 @@ pub fn write_worker_config_preserving(
                 }
             }
         }
+    }
+    if options.has_curator_updates() {
+        let tbl = crate::commands::config::curator_table_mut(&mut doc)?;
+        if let Some(ref mode) = options.curator_mode {
+            tbl.insert("mode", toml_edit::value(mode.as_str()));
+        }
+        if let Some(ref url) = options.curator_base_url {
+            tbl.insert("base_url", toml_edit::value(url.as_str()));
+        }
+        if let Some(ref model) = options.curator_model {
+            tbl.insert("model", toml_edit::value(model.as_str()));
+        }
+        if let Some(ref key) = options.curator_api_key {
+            tbl.insert("api_key", toml_edit::value(key.as_str()));
+        }
+        if let Some(ms) = options.curator_timeout_ms {
+            let val =
+                i64::try_from(ms).map_err(|_| format!("curator.timeout_ms out of range: {ms}"))?;
+            tbl.insert("timeout_ms", toml_edit::value(val));
+        }
+        if let Some(n) = options.curator_max_items {
+            let val =
+                i64::try_from(n).map_err(|_| format!("curator.max_items out of range: {n}"))?;
+            tbl.insert("max_items", toml_edit::value(val));
+        }
+        if let Some(n) = options.curator_max_tokens {
+            let val =
+                i64::try_from(n).map_err(|_| format!("curator.max_tokens out of range: {n}"))?;
+            tbl.insert("max_tokens", toml_edit::value(val));
+        }
+        if let Some(secs) = options.curator_ttl_secs {
+            let val = i64::try_from(secs)
+                .map_err(|_| format!("curator.ttl_secs out of range: {secs}"))?;
+            tbl.insert("ttl_secs", toml_edit::value(val));
+        }
+        if let Some(ms) = options.curator_min_interval_ms {
+            let val = i64::try_from(ms)
+                .map_err(|_| format!("curator.min_interval_ms out of range: {ms}"))?;
+            tbl.insert("min_interval_ms", toml_edit::value(val));
+        }
+        if let Some(limit) = options.curator_candidate_limit {
+            tbl.insert("candidate_limit", toml_edit::value(i64::from(limit)));
+        }
+    }
+    if options.curator_mode.as_deref() == Some("async") {
+        crate::commands::config::validate_curator_enable_prereqs(&doc)?;
     }
 
     let mut body = doc.to_string();

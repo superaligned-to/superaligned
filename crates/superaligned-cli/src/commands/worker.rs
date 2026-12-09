@@ -12,10 +12,16 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use crate::args::{has, last_of, parse_long};
+use crate::commands::config::{
+    format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
+    parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
+    validate_curator_base_url,
+};
 use crate::commands::doctor::harness::missing_aclp_hooks;
 use crate::commands::init::{
-    DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerProviderChoice, listen_port_from_config,
-    parse_worker_harness_provider, validate_llm_base_url, write_worker_config_preserving,
+    DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerFeatureOptions, WorkerProviderChoice,
+    listen_port_from_config, parse_worker_harness_provider, validate_llm_base_url,
+    write_worker_config_preserving, write_worker_config_preserving_with_options,
 };
 use crate::commands::init_wizard::is_interactive;
 #[cfg(unix)]
@@ -123,7 +129,45 @@ impl WorkerConfigSummary {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkerHealthFeatures {
+    #[serde(default)]
+    pub curator: Option<String>,
+    #[serde(default)]
+    pub mid_turn_injection: Option<bool>,
+    #[serde(default)]
+    pub session_dedup: Option<bool>,
+    #[serde(default)]
+    pub strict_workspace: Option<bool>,
+    #[serde(default)]
+    pub min_relevance: Option<f64>,
+    #[serde(default)]
+    pub inject_max_items: Option<usize>,
+    #[serde(default)]
+    pub inject_max_tokens: Option<usize>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerHealthCurator {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub runs: u64,
+    #[serde(default)]
+    pub queued: u64,
+    #[serde(default)]
+    pub delivered: u64,
+    #[serde(default)]
+    pub dropped_ungrounded: u64,
+    #[serde(default)]
+    pub dropped_dedup: u64,
+    #[serde(default)]
+    pub errors: u64,
+    #[serde(default)]
+    pub timeouts: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkerHealth {
     #[serde(default)]
     pub ok: bool,
@@ -141,6 +185,10 @@ pub struct WorkerHealth {
     pub spool_turns: Option<usize>,
     #[serde(default)]
     pub failed_turns: Option<usize>,
+    #[serde(default)]
+    pub features: Option<WorkerHealthFeatures>,
+    #[serde(default)]
+    pub curator: Option<WorkerHealthCurator>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -374,9 +422,17 @@ pub async fn probe_worker_healthz(
     endpoint: &str,
     aclp_token: Option<&str>,
 ) -> Result<WorkerHealth, String> {
+    probe_worker_healthz_timeout(endpoint, aclp_token, HEALTH_TIMEOUT).await
+}
+
+pub(crate) async fn probe_worker_healthz_timeout(
+    endpoint: &str,
+    aclp_token: Option<&str>,
+    timeout: Duration,
+) -> Result<WorkerHealth, String> {
     let http = client()?;
     let url = format!("{}/healthz", endpoint.trim_end_matches('/'));
-    let mut req = http.get(&url).timeout(HEALTH_TIMEOUT);
+    let mut req = http.get(&url).timeout(timeout);
     if let Some(tok) = aclp_token.filter(|t| !t.trim().is_empty()) {
         req = req.bearer_auth(tok);
     }
@@ -556,6 +612,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    let effective = match load_effective_worker_config(&cfg.path, &sys.env) {
+        Ok(c) => c,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
     let endpoint = cfg.aclp_endpoint();
     let health = probe_worker_healthz(&endpoint, cfg.aclp_token.as_deref()).await;
     let spool = inspect_spool(&cfg.state_dir);
@@ -578,6 +638,32 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         .or_else(|| cfg.llm_model.clone());
     let is_passthrough = effective_provider == "passthrough";
 
+    let live_features = health.as_ref().ok().and_then(|h| h.features.as_ref());
+    let live_curator = health.as_ref().ok().and_then(|h| h.curator.as_ref());
+    let inject_max_items = live_features
+        .and_then(|f| f.inject_max_items)
+        .unwrap_or(effective.inject_max_items);
+    let inject_max_tokens = live_features
+        .and_then(|f| f.inject_max_tokens)
+        .unwrap_or(effective.inject_max_tokens);
+    let session_dedup = live_features
+        .and_then(|f| f.session_dedup)
+        .unwrap_or(effective.session_dedup);
+    let mid_turn_injection = live_features
+        .and_then(|f| f.mid_turn_injection)
+        .unwrap_or(effective.mid_turn_injection);
+    let strict_workspace = live_features
+        .and_then(|f| f.strict_workspace)
+        .unwrap_or(effective.strict_workspace);
+    let min_relevance = match live_features {
+        Some(f) => f.min_relevance,
+        None => effective.min_relevance,
+    };
+    let curator_mode = live_curator
+        .and_then(|c| c.mode.clone())
+        .or_else(|| live_features.and_then(|f| f.curator.clone()))
+        .unwrap_or_else(|| effective.curator.mode.as_str().to_owned());
+
     if as_json {
         let payload = json!({
             "config_path": cfg.path.display().to_string(),
@@ -592,6 +678,22 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "aclp_endpoint": endpoint,
             "default_graph": cfg.default_graph,
             "allow_dm_in_groups": cfg.allow_dm_in_groups,
+            "features": {
+                "curator": curator_mode,
+                "mid_turn_injection": mid_turn_injection,
+                "session_dedup": session_dedup,
+                "strict_workspace": strict_workspace,
+                "min_relevance": min_relevance,
+                "inject_max_items": inject_max_items,
+                "inject_max_tokens": inject_max_tokens,
+            },
+            "curator": {
+                "mode": curator_mode,
+                "model": effective.curator.model,
+                "base_url": effective.curator.base_url,
+                "api_key_set": effective.curator.api_key_set,
+                "metrics": live_curator,
+            },
             "workspace_routes": cfg.workspace_routes,
             "agent_routes": cfg.agent_routes,
             "graph_instructions": cfg.graph_instructions,
@@ -637,6 +739,38 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     out.push(format!("server: {}", cfg.server_url));
     out.push(format!("aclp: {endpoint}"));
     out.push(format!("default graph: {}", cfg.default_graph));
+    out.push(format!(
+        "injection: max {inject_max_items} items, max {inject_max_tokens} tokens, dedup: {}, mid-turn: {}, strict-workspace: {}, min-relevance: {}",
+        on_off(session_dedup),
+        on_off(mid_turn_injection),
+        on_off(strict_workspace),
+        format_min_relevance(min_relevance),
+    ));
+    let curator_model_suffix = if curator_mode == "async" {
+        effective
+            .curator
+            .model
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .map(|m| format!(" (model: {m})"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let curator_line = match live_curator {
+        Some(m) if curator_mode == "async" || m.runs > 0 => {
+            let mut line = format!(
+                "curator: {curator_mode}{curator_model_suffix} - runs: {}, queued: {}, delivered: {}, dropped_ungrounded: {}, errors: {}",
+                m.runs, m.queued, m.delivered, m.dropped_ungrounded, m.errors
+            );
+            if m.timeouts > 0 {
+                line.push_str(&format!(", timeouts: {}", m.timeouts));
+            }
+            line
+        }
+        _ => format!("curator: {curator_mode}{curator_model_suffix}"),
+    };
+    out.push(curator_line);
     out.push(format!(
         "routing: {} workspace route(s), {} agent route(s)",
         cfg.workspace_routes, cfg.agent_routes
@@ -684,6 +818,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     CommandResult::ok(out)
 }
 
+#[derive(Default)]
 struct SetupArgs {
     provider: Option<String>,
     llm_base_url: Option<String>,
@@ -691,6 +826,17 @@ struct SetupArgs {
     llm_api_key: Option<String>,
     default_graph: Option<String>,
     allow_dm_in_groups: Option<bool>,
+    curator_mode: Option<String>,
+    curator_base_url: Option<String>,
+    curator_model: Option<String>,
+    curator_api_key: Option<String>,
+    curator_timeout_ms: Option<u64>,
+    inject_max_items: Option<usize>,
+    inject_max_tokens: Option<usize>,
+    min_relevance: Option<f64>,
+    mid_turn_injection: Option<bool>,
+    session_dedup: Option<bool>,
+    strict_workspace: Option<bool>,
 }
 
 impl SetupArgs {
@@ -701,28 +847,44 @@ impl SetupArgs {
             && self.llm_api_key.is_none()
             && self.default_graph.is_none()
             && self.allow_dm_in_groups.is_none()
+            && self.curator_mode.is_none()
+            && self.curator_base_url.is_none()
+            && self.curator_model.is_none()
+            && self.curator_api_key.is_none()
+            && self.curator_timeout_ms.is_none()
+            && self.inject_max_items.is_none()
+            && self.inject_max_tokens.is_none()
+            && self.min_relevance.is_none()
+            && self.mid_turn_injection.is_none()
+            && self.session_dedup.is_none()
+            && self.strict_workspace.is_none()
     }
 }
 
-fn parse_bool_str(raw: &str) -> Result<bool, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" => Ok(true),
-        "false" | "0" | "no" => Ok(false),
-        other => Err(format!(
-            "invalid boolean for --allow-dm-in-groups: {other:?} (expected true or false)"
-        )),
+fn parse_optional_bool_flag(
+    name: &str,
+    tok: &str,
+    eq: Option<usize>,
+    argv: &[String],
+    idx: &mut usize,
+) -> Result<bool, String> {
+    if let Some(eq_idx) = eq {
+        return parse_bool_value(name, &tok[eq_idx + 1..]);
     }
+    if let Some(next) = argv.get(*idx)
+        && matches!(
+            next.trim().to_ascii_lowercase().as_str(),
+            "true" | "false" | "1" | "0" | "yes" | "no" | "on" | "off"
+        )
+    {
+        *idx += 1;
+        return parse_bool_value(name, next);
+    }
+    Ok(true)
 }
 
 fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
-    let mut out = SetupArgs {
-        provider: None,
-        llm_base_url: None,
-        llm_model: None,
-        llm_api_key: None,
-        default_graph: None,
-        allow_dm_in_groups: None,
-    };
+    let mut out = SetupArgs::default();
     let mut i = 0;
     while i < argv.len() {
         let tok = argv[i].as_str();
@@ -732,25 +894,42 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
         }
         let eq = tok.find('=');
         let name = eq.map_or(tok, |idx| &tok[..idx]);
-        if name == "--allow-dm-in-groups" {
-            if let Some(idx) = eq {
-                out.allow_dm_in_groups = Some(parse_bool_str(&tok[idx + 1..])?);
-            } else if let Some(next) = argv.get(i)
-                && matches!(
-                    next.to_ascii_lowercase().as_str(),
-                    "true" | "false" | "1" | "0" | "yes" | "no"
-                )
-            {
-                out.allow_dm_in_groups = Some(parse_bool_str(next)?);
-                i += 1;
-            } else {
-                out.allow_dm_in_groups = Some(true);
+        match name {
+            "--allow-dm-in-groups" => {
+                out.allow_dm_in_groups =
+                    Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
             }
-            continue;
+            "--mid-turn-injection" => {
+                out.mid_turn_injection =
+                    Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
+            }
+            "--session-dedup" => {
+                out.session_dedup = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
+            }
+            "--strict-workspace" => {
+                out.strict_workspace = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
+            }
+            _ => {}
         }
         if !matches!(
             name,
-            "--provider" | "--llm-base-url" | "--llm-model" | "--llm-api-key" | "--default-graph"
+            "--provider"
+                | "--llm-base-url"
+                | "--llm-model"
+                | "--llm-api-key"
+                | "--default-graph"
+                | "--curator"
+                | "--curator-base-url"
+                | "--curator-model"
+                | "--curator-api-key"
+                | "--curator-timeout-ms"
+                | "--inject-max-items"
+                | "--inject-max-tokens"
+                | "--min-relevance"
         ) {
             return Err(format!("unknown flag: {name}"));
         }
@@ -764,7 +943,7 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
                 _ => None,
             },
         };
-        let Some(v) = val.filter(|s| !s.is_empty()) else {
+        let Some(v) = val.filter(|s| !s.trim().is_empty()) else {
             return Err(format!("{name} requires a value"));
         };
         match name {
@@ -773,6 +952,27 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             "--llm-model" => out.llm_model = Some(v),
             "--llm-api-key" => out.llm_api_key = Some(v),
             "--default-graph" => out.default_graph = Some(v),
+            "--curator" => {
+                let mode = parse_curator_mode(name, &v)?;
+                out.curator_mode = Some(mode.as_str().to_owned());
+            }
+            "--curator-base-url" => {
+                out.curator_base_url = Some(validate_curator_base_url(&v)?);
+            }
+            "--curator-model" => out.curator_model = Some(v.trim().to_owned()),
+            "--curator-api-key" => out.curator_api_key = Some(v.trim().to_owned()),
+            "--curator-timeout-ms" => {
+                out.curator_timeout_ms = Some(parse_positive_u64(name, &v)?);
+            }
+            "--inject-max-items" => {
+                out.inject_max_items = Some(parse_positive_usize(name, &v)?);
+            }
+            "--inject-max-tokens" => {
+                out.inject_max_tokens = Some(parse_positive_usize(name, &v)?);
+            }
+            "--min-relevance" => {
+                out.min_relevance = Some(parse_min_relevance(name, &v)?);
+            }
             _ => {}
         }
     }
@@ -879,13 +1079,28 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
         }
     };
     let port = resolved_listen_port(explicit_config, sys);
-    let wp = match write_worker_config_preserving(
+    let feature_opts = WorkerFeatureOptions {
+        inject_max_items: args.inject_max_items,
+        inject_max_tokens: args.inject_max_tokens,
+        mid_turn_injection: args.mid_turn_injection,
+        session_dedup: args.session_dedup,
+        strict_workspace: args.strict_workspace,
+        min_relevance: args.min_relevance,
+        curator_mode: args.curator_mode.clone(),
+        curator_base_url: args.curator_base_url.clone(),
+        curator_model: args.curator_model.clone(),
+        curator_api_key: args.curator_api_key.clone(),
+        curator_timeout_ms: args.curator_timeout_ms,
+        ..WorkerFeatureOptions::default()
+    };
+    let wp = match write_worker_config_preserving_with_options(
         &sys.home,
         port,
         provider_choice.as_ref(),
         args.llm_model.as_deref(),
         args.default_graph.as_deref(),
         args.allow_dm_in_groups,
+        &feature_opts,
     ) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -920,6 +1135,39 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
     }
     if let Some(allow) = args.allow_dm_in_groups {
         out.push(format!("allow_dm_in_groups: {allow}"));
+    }
+    if let Some(n) = args.inject_max_items {
+        out.push(format!("inject_max_items: {n}"));
+    }
+    if let Some(n) = args.inject_max_tokens {
+        out.push(format!("inject_max_tokens: {n}"));
+    }
+    if let Some(v) = args.min_relevance {
+        out.push(format!("min_relevance: {v}"));
+    }
+    if let Some(v) = args.mid_turn_injection {
+        out.push(format!("mid_turn_injection: {v}"));
+    }
+    if let Some(v) = args.session_dedup {
+        out.push(format!("session_dedup: {v}"));
+    }
+    if let Some(v) = args.strict_workspace {
+        out.push(format!("strict_workspace: {v}"));
+    }
+    if let Some(ref mode) = args.curator_mode {
+        out.push(format!("curator.mode: {mode}"));
+    }
+    if let Some(ref url) = args.curator_base_url {
+        out.push(format!("curator.base_url: {url}"));
+    }
+    if let Some(ref model) = args.curator_model {
+        out.push(format!("curator.model: {model}"));
+    }
+    if args.curator_api_key.is_some() {
+        out.push("curator.api_key: (set)".to_owned());
+    }
+    if let Some(ms) = args.curator_timeout_ms {
+        out.push(format!("curator.timeout_ms: {ms}"));
     }
     out.push(
         if cfg!(unix) {

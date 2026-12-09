@@ -684,3 +684,209 @@ fn worker_check_failure_strips_duplicate_prefix_and_falls_back_cleanly() {
         "{blank}"
     );
 }
+
+#[tokio::test]
+async fn status_displays_live_features_and_curator_metrics_and_redacts_api_keys() {
+    let sys = temp_sys("status-features");
+    let worker_srv = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "version": "0.3.2",
+                    "provider": "openai",
+                    "model": "gpt-4.1-mini",
+                    "default_graph": "default",
+                    "spool_sessions": 0,
+                    "spool_turns": 0,
+                    "failed_turns": 0,
+                    "features": {
+                        "curator": "async",
+                        "mid_turn_injection": true,
+                        "session_dedup": true,
+                        "strict_workspace": false,
+                        "min_relevance": 0.5,
+                        "inject_max_items": 5,
+                        "inject_max_tokens": 750
+                    },
+                    "curator": {
+                        "mode": "async",
+                        "runs": 14,
+                        "queued": 9,
+                        "delivered": 7,
+                        "dropped_ungrounded": 2,
+                        "dropped_dedup": 1,
+                        "errors": 1,
+                        "timeouts": 0
+                    }
+                })
+                .to_string(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let port = port_of(&worker_srv.url);
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let curator_secret = "sk-curator-live-secret-555";
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"http://127.0.0.1:1\"\naclp_port = {port}\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\nllm_api_key = \"sk-primary-555\"\n\n[curator]\nmode = \"async\"\nbase_url = \"https://curator.example.com/v1\"\nmodel = \"gpt-4.1-nano\"\napi_key = \"{curator_secret}\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let status = run_worker(&strs(&["status"]), None, &sys).await;
+    assert_eq!(status.exit_code, 0, "{:?}", status.err);
+    let human = status.out.join("\n");
+    assert!(
+        human.contains(
+            "injection: max 5 items, max 750 tokens, dedup: on, mid-turn: on, strict-workspace: off, min-relevance: 0.5"
+        ),
+        "{human}"
+    );
+    assert!(
+        human.contains(
+            "curator: async (model: gpt-4.1-nano) - runs: 14, queued: 9, delivered: 7, dropped_ungrounded: 2, errors: 1"
+        ),
+        "{human}"
+    );
+    assert!(!human.contains(curator_secret), "{human}");
+    assert!(!human.contains("sk-primary-555"), "{human}");
+
+    let status_json = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(status_json.exit_code, 0, "{:?}", status_json.err);
+    let raw_json = status_json.out.join("\n");
+    assert!(!raw_json.contains(curator_secret), "{raw_json}");
+    assert!(!raw_json.contains("sk-primary-555"), "{raw_json}");
+    let doc: Value = serde_json::from_str(&raw_json).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["features"]["curator"], "async");
+    assert_eq!(doc["features"]["inject_max_items"], 5);
+    assert_eq!(doc["features"]["inject_max_tokens"], 750);
+    assert_eq!(doc["features"]["strict_workspace"], false);
+    assert_eq!(doc["features"]["min_relevance"], 0.5);
+    assert_eq!(doc["curator"]["mode"], "async");
+    assert_eq!(doc["curator"]["model"], "gpt-4.1-nano");
+    assert_eq!(doc["curator"]["api_key_set"], true);
+    assert_eq!(doc["curator"]["metrics"]["runs"], 14);
+    assert_eq!(doc["curator"]["metrics"]["queued"], 9);
+    assert_eq!(doc["curator"]["metrics"]["delivered"], 7);
+    assert_eq!(doc["curator"]["metrics"]["dropped_ungrounded"], 2);
+    assert_eq!(doc["curator"]["metrics"]["errors"], 1);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn setup_accepts_feature_and_curator_flags_validates_and_preserves_tables() {
+    let sys = temp_sys("setup-features");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let wpath = sa_dir.join("worker.toml");
+    std::fs::write(
+        &wpath,
+        "server_url = \"http://127.0.0.1:9999\"\naclp_port = 1\naclp_token = \"tok-keep\"\ndefault_graph = \"default\"\n\n[workspaces]\n\"/tmp/proj\" = \"work\"\n\n[agent_graphs]\n\"ops\" = \"work\"\n\n[graphs.work]\ninstructions = \"keep these instructions\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let missing_prereqs = run_worker(&strs(&["setup", "--curator", "async"]), None, &sys).await;
+    assert_eq!(missing_prereqs.exit_code, 1);
+    let before_raw = std::fs::read_to_string(&wpath).unwrap_or_default();
+    assert!(!before_raw.contains("[curator]"), "{before_raw}");
+
+    let bad_url = run_worker(
+        &strs(&[
+            "setup",
+            "--curator-base-url",
+            "https://user:my_secret_pwd_99@example.com/v1",
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(bad_url.exit_code, 1);
+    assert!(!bad_url.err.join("\n").contains("my_secret_pwd_99"));
+
+    let bad_rel = run_worker(&strs(&["setup", "--min-relevance", "1.5"]), None, &sys).await;
+    assert_eq!(bad_rel.exit_code, 1);
+
+    let curator_key = "sk-setup-curator-secret-999";
+    let res = run_worker(
+        &strs(&[
+            "setup",
+            "--curator",
+            "on",
+            "--curator-base-url",
+            "https://openrouter.ai/api/v1",
+            "--curator-model",
+            "openai/gpt-4.1-nano",
+            "--curator-api-key",
+            curator_key,
+            "--curator-timeout-ms",
+            "6000",
+            "--inject-max-items",
+            "6",
+            "--inject-max-tokens",
+            "800",
+            "--min-relevance",
+            "0.48",
+            "--mid-turn-injection=false",
+            "--session-dedup=false",
+            "--strict-workspace=false",
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let stdout = res.out.join("\n");
+    assert!(!stdout.contains(curator_key), "{stdout}");
+    assert!(stdout.contains("curator.api_key: (set)"), "{stdout}");
+
+    let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
+    let doc = bfm_engine::core::toml_json::parse(&raw).unwrap_or_else(|e| panic!("{e}\n{raw}"));
+    assert_eq!(doc["aclp_token"], "tok-keep");
+    assert_eq!(doc["workspaces"]["/tmp/proj"], "work");
+    assert_eq!(doc["agent_graphs"]["ops"], "work");
+    assert_eq!(
+        doc["graphs"]["work"]["instructions"],
+        "keep these instructions"
+    );
+    assert_eq!(doc["inject_max_items"], 6);
+    assert_eq!(doc["inject_max_tokens"], 800);
+    assert_eq!(doc["min_relevance"], 0.48);
+    assert_eq!(doc["mid_turn_injection"], false);
+    assert_eq!(doc["session_dedup"], false);
+    assert_eq!(doc["strict_workspace"], false);
+    assert_eq!(doc["curator"]["mode"], "async");
+    assert_eq!(doc["curator"]["base_url"], "https://openrouter.ai/api/v1");
+    assert_eq!(doc["curator"]["model"], "openai/gpt-4.1-nano");
+    assert_eq!(doc["curator"]["api_key"], curator_key);
+    assert_eq!(doc["curator"]["timeout_ms"], 6000);
+
+    let switch_provider = run_worker(
+        &strs(&["setup", "--provider", "claude-code", "--mid-turn-injection"]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(switch_provider.exit_code, 0, "{:?}", switch_provider.err);
+    let raw2 = std::fs::read_to_string(&wpath).unwrap_or_default();
+    let doc2 = bfm_engine::core::toml_json::parse(&raw2).unwrap_or_else(|e| panic!("{e}\n{raw2}"));
+    assert_eq!(doc2["provider"], "claude-code");
+    assert_eq!(doc2["mid_turn_injection"], true);
+    assert_eq!(doc2["inject_max_items"], 6);
+    assert_eq!(doc2["curator"]["mode"], "async");
+    assert_eq!(doc2["curator"]["model"], "openai/gpt-4.1-nano");
+    assert_eq!(doc2["workspaces"]["/tmp/proj"], "work");
+    assert_eq!(
+        doc2["graphs"]["work"]["instructions"],
+        "keep these instructions"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
