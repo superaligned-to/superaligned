@@ -561,7 +561,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                 reason: h.reason,
                 parent_session_id: None,
             }),
-            opts.guarded,
+            false,
         )],
         Canonical::SessionEnd => vec![HookMessage::new(
             AclpEvent::SessionEnded(SessionEndedParams {
@@ -633,7 +633,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                     },
                     outcome,
                 }),
-                opts.guarded,
+                false,
             )]
         }
         Canonical::PreCompact => vec![HookMessage::new(

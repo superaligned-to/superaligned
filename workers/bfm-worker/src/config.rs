@@ -478,6 +478,27 @@ fn parse_curator_mode(flag: &str, raw: &str) -> Result<CuratorMode, String> {
         .ok_or_else(|| format!("{flag} takes off or async (or true/false), got {raw:?}"))
 }
 
+fn validate_curator_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|e| format!("invalid curator base_url {trimmed:?}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "curator base_url must use http or https scheme, got {trimmed:?}"
+        ));
+    }
+    if parsed.host().is_none() {
+        return Err(format!("curator base_url must include a host: {trimmed:?}"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("curator base_url must not include embedded credentials".to_owned());
+    }
+    if parsed.fragment().is_some() {
+        return Err("curator base_url must not include a URL fragment".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn load_file_config(path: &Path) -> Result<WorkerFileConfig, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("read worker config {}: {e}", path.display()))?;
@@ -968,16 +989,39 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
         InferenceProvider::Passthrough | InferenceProvider::Harness { .. } => (None, None, None),
     };
-    let resolved_curator_base = curator_base_url.or(fallback_base);
+    let inherited_primary_url = curator_base_url.is_none();
+    let resolved_curator_base = match curator_base_url.or(fallback_base) {
+        Some(url) => Some(validate_curator_base_url(&url)?),
+        None => None,
+    };
     let resolved_curator_model = curator_model.or(fallback_model);
-    let resolved_curator_key = curator_api_key.or(fallback_key);
-    let resolved_curator_mode = curator_mode.unwrap_or_else(|| {
-        if resolved_curator_base.is_some() && resolved_curator_model.is_some() {
+    let resolved_curator_key =
+        curator_api_key.or_else(|| inherited_primary_url.then_some(fallback_key).flatten());
+    let resolved_curator_mode = match curator_mode {
+        Some(CuratorMode::Async) => {
+            if resolved_curator_base.is_none() {
+                return Err(
+                    "curator.mode = async requires curator.base_url (or --provider openai with llm_base_url)"
+                        .to_owned(),
+                );
+            }
+            if resolved_curator_model.is_none() {
+                return Err(
+                    "curator.mode = async requires curator.model (or --provider openai with llm_model)"
+                        .to_owned(),
+                );
+            }
             CuratorMode::Async
-        } else {
-            CuratorMode::Off
         }
-    });
+        Some(CuratorMode::Off) => CuratorMode::Off,
+        None => {
+            if resolved_curator_base.is_some() && resolved_curator_model.is_some() {
+                CuratorMode::Async
+            } else {
+                CuratorMode::Off
+            }
+        }
+    };
     let curator = CuratorConfig {
         mode: resolved_curator_mode,
         base_url: resolved_curator_base,
@@ -2044,5 +2088,62 @@ candidate_limit = 12
             .is_err()
         );
         assert!(parse_args(&["--curator-mode".to_owned(), "sync".to_owned()], &empty).is_err());
+
+        let (dir_iso, args_iso) = write_cfg(
+            r#"provider = "openai"
+llm_base_url = "http://127.0.0.1:8080/v1"
+llm_model = "gpt-4.1-mini"
+llm_api_key = "sk-primary-secret"
+
+[curator]
+base_url = "http://127.0.0.1:9090/v1"
+model = "local-curator"
+"#,
+        );
+        let Ok(ParseOutcome::Run(iso_cfg)) = parse_args(&args_iso, &empty) else {
+            panic!("expected Run");
+        };
+        assert_eq!(iso_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(iso_cfg.curator.api_key, None);
+        let _ = std::fs::remove_dir_all(&dir_iso);
+
+        assert!(parse_args(&["--curator-mode".to_owned(), "async".to_owned()], &empty).is_err());
+        assert!(
+            parse_args(
+                &[
+                    "--curator-mode".to_owned(),
+                    "async".to_owned(),
+                    "--curator-base-url".to_owned(),
+                    "http://127.0.0.1:8080/v1".to_owned(),
+                ],
+                &empty
+            )
+            .is_err()
+        );
+
+        let with_creds = format!("http://{}:{}@127.0.0.1:8080/v1", "alice", "pw");
+        for bad_url in [
+            "file:///etc/passwd",
+            "ftp://127.0.0.1:8080/v1",
+            with_creds.as_str(),
+            "http://127.0.0.1:8080/v1#frag",
+            "not-a-url",
+        ] {
+            assert!(
+                parse_args(
+                    &[
+                        "--curator-mode".to_owned(),
+                        "async".to_owned(),
+                        "--curator-base-url".to_owned(),
+                        bad_url.to_owned(),
+                        "--curator-model".to_owned(),
+                        "m1".to_owned(),
+                    ],
+                    &empty
+                )
+                .is_err(),
+                "{bad_url} should be rejected"
+            );
+        }
     }
 }

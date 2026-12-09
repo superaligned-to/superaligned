@@ -565,6 +565,13 @@ impl Sessions {
         })
     }
 
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(id)
+    }
+
     pub(super) fn end(&self, id: &str) {
         self.0
             .lock()

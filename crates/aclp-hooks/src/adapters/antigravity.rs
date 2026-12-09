@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use aclp::events::{Failure, RunCompletion, RunFinishedParams};
+use aclp::events::{Failure, InputSubmittedParams, RunCompletion, RunFinishedParams};
 use serde_json::{Map, Value, json};
 
 use crate::adapters::Adapter;
@@ -156,8 +156,39 @@ impl Adapter for AntigravityAdapter {
             usage: None,
         };
         match event {
-            "SessionStart" => to_messages(Canonical::SessionStart, input, opts),
-            "PreInvocation" => to_messages(Canonical::UserPromptSubmit, input, opts),
+            "SessionStart" => {
+                let mut msgs = to_messages(Canonical::SessionStart, input, opts);
+                for msg in &mut msgs {
+                    msg.guarded = true;
+                }
+                msgs
+            }
+            "PreInvocation" => {
+                let invocation_num = payload
+                    .as_object()
+                    .and_then(|o| o.get("invocationNum"))
+                    .and_then(Value::as_u64);
+                let has_prompt = input
+                    .prompt
+                    .as_deref()
+                    .is_some_and(|p| !p.trim().is_empty());
+                if has_prompt {
+                    to_messages(Canonical::UserPromptSubmit, input, opts)
+                } else if invocation_num.is_some_and(|n| n > 0) {
+                    vec![HookMessage::new(
+                        AclpEvent::InputSubmitted(InputSubmittedParams {
+                            session_id,
+                            run_id: None,
+                            agent_id: input.agent_id,
+                            content: Vec::new(),
+                            structured_content: input.structured_content,
+                        }),
+                        true,
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
             "PreToolUse" => to_messages(Canonical::PreToolUse, input, opts),
             "PostToolUse" => {
                 let kind = if input.error.is_some() {

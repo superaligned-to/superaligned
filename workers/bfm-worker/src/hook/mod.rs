@@ -20,7 +20,9 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::buffer::{Buffer, Turn};
 use crate::config::{CuratorConfig, GraphRouter};
-use crate::curator::{Curator, CuratorTrigger, CuratorTriggerKind, estimate_tokens};
+use crate::curator::{
+    Curator, CuratorScope, CuratorTrigger, CuratorTriggerKind, DrainBudget, estimate_tokens,
+};
 
 mod http_hooks;
 mod session;
@@ -2464,63 +2466,65 @@ struct Hooks {
     meta: ServeMeta,
 }
 
-fn client_has_any_token(ctx: &CallContext, names: &[&str]) -> bool {
-    ctx.client.as_deref().is_some_and(|raw| {
-        raw.split_whitespace().any(|tok| {
-            let lower = tok.to_ascii_lowercase();
-            let base = lower.split_once('/').map_or(lower.as_str(), |(n, _)| n);
-            names.contains(&base)
-        })
-    })
+pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -> bool {
+    matches!(
+        harness,
+        aclp_hooks::HarnessId::ClaudeCode
+            | aclp_hooks::HarnessId::Codex
+            | aclp_hooks::HarnessId::GeminiCli
+            | aclp_hooks::HarnessId::DevinCli
+            | aclp_hooks::HarnessId::QwenCode
+            | aclp_hooks::HarnessId::Droid
+            | aclp_hooks::HarnessId::Openhands
+            | aclp_hooks::HarnessId::Continue
+            | aclp_hooks::HarnessId::Antigravity
+    )
+}
+
+pub(super) fn harness_supports_tool_context(harness: aclp_hooks::HarnessId) -> bool {
+    matches!(
+        harness,
+        aclp_hooks::HarnessId::ClaudeCode
+            | aclp_hooks::HarnessId::Codex
+            | aclp_hooks::HarnessId::GeminiCli
+            | aclp_hooks::HarnessId::DevinCli
+            | aclp_hooks::HarnessId::QwenCode
+            | aclp_hooks::HarnessId::Droid
+            | aclp_hooks::HarnessId::Openhands
+            | aclp_hooks::HarnessId::Continue
+    )
+}
+
+fn aclp_client_harness(ctx: &CallContext) -> Option<aclp_hooks::HarnessId> {
+    let raw = ctx.client.as_deref()?;
+    for tok in raw.split_whitespace() {
+        let lower = tok.to_ascii_lowercase();
+        let base = lower.split_once('/').map_or(lower.as_str(), |(n, _)| n);
+        if base == "copilot" {
+            return Some(aclp_hooks::HarnessId::CopilotCli);
+        }
+        if let Some(id) = aclp_hooks::HarnessId::parse(base) {
+            return Some(id);
+        }
+    }
+    None
 }
 
 fn is_openclaw_client(ctx: &CallContext) -> bool {
-    client_has_any_token(ctx, &["openclaw"])
+    aclp_client_harness(ctx) == Some(aclp_hooks::HarnessId::Openclaw)
 }
 
-const NO_SESSION_CONTEXT_HARNESSES: &[&str] = &[
-    "cursor",
-    "windsurf",
-    "auggie",
-    "goose",
-    "crush",
-    "openclaw",
-    "hermes",
-    "pi",
-    "opencode",
-    "copilot-cli",
-    "copilot",
-    "kiro-cli",
-    "moltis",
-    "amp",
-    "cline",
-];
-
-const NO_TOOL_CONTEXT_HARNESSES: &[&str] = &[
-    "antigravity",
-    "cursor",
-    "windsurf",
-    "auggie",
-    "goose",
-    "crush",
-    "openclaw",
-    "hermes",
-    "pi",
-    "opencode",
-    "copilot-cli",
-    "copilot",
-    "kiro-cli",
-    "moltis",
-    "amp",
-    "cline",
-];
-
 fn aclp_client_supports_session_context(ctx: &CallContext) -> bool {
-    !client_has_any_token(ctx, NO_SESSION_CONTEXT_HARNESSES)
+    aclp_client_harness(ctx).is_none_or(harness_supports_session_context)
 }
 
 fn aclp_client_supports_tool_context(ctx: &CallContext) -> bool {
-    !client_has_any_token(ctx, NO_TOOL_CONTEXT_HARNESSES)
+    aclp_client_harness(ctx).is_none_or(harness_supports_tool_context)
+}
+
+fn aclp_client_supports_prompt_context(ctx: &CallContext) -> bool {
+    aclp_client_harness(ctx)
+        .is_none_or(|id| aclp_hooks::adapter_for(id).support() == aclp_hooks::Support::Lifecycle)
 }
 
 fn client_scope(ctx: &CallContext) -> Option<SessionScope> {
@@ -2690,6 +2694,15 @@ impl Hooks {
         }
     }
 
+    fn current_curator_scope(&self, session: &str) -> CuratorScope {
+        let (graph, workspace, isolated_group_ws) = self.resolve_recall_scope(session);
+        CuratorScope {
+            graph,
+            workspace,
+            isolated_group_ws,
+        }
+    }
+
     fn drain_outbox_for(
         &self,
         session: &str,
@@ -2698,9 +2711,17 @@ impl Hooks {
         max_bytes: usize,
     ) -> (Vec<ContextItem>, Vec<String>) {
         let already = self.effective_injected_ids(session);
-        let (items, sources) = self
-            .curator
-            .drain(session, max_items, max_tokens, max_bytes, &already);
+        let scope = self.current_curator_scope(session);
+        let (items, sources) = self.curator.drain(
+            session,
+            DrainBudget {
+                max_items,
+                max_tokens,
+                max_bytes,
+            },
+            &already,
+            &scope,
+        );
         self.mark_delivered_ids(session, sources.iter().cloned());
         (items, sources)
     }
@@ -2807,9 +2828,19 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
+        let existed = self.sessions.contains(session);
+        let prev_scope = existed.then(|| self.current_curator_scope(session));
+        let prev_group = existed && self.sessions.is_group(session);
         self.sessions.merge_scope(session, scope);
         if let Some(w) = workspace {
             self.sessions.set_workspace(session, Some(w));
+        }
+        if let Some(old_scope) = prev_scope {
+            let next_scope = self.current_curator_scope(session);
+            let next_group = self.sessions.is_group(session);
+            if old_scope != next_scope || prev_group != next_group {
+                self.curator.clear_session(session);
+            }
         }
     }
 
@@ -2819,6 +2850,7 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
         allow_drain: bool,
+        allow_curate: bool,
     ) -> ContextReply {
         let id = params.session_id.as_str();
         self.record_session_metadata(
@@ -2837,18 +2869,20 @@ impl Hooks {
         } else {
             Vec::new()
         };
-        let query = if let Some(ws) = self.sessions.effective_workspace(id) {
-            format!("workspace {ws} conventions architecture decisions preferences")
-        } else if let Some(agent) = self.sessions.agent_id(id) {
-            format!("agent {agent} conventions decisions preferences")
-        } else {
-            "session start conventions decisions preferences".to_owned()
-        };
-        self.curator.trigger(self.build_curator_trigger(
-            id,
-            CuratorTriggerKind::SessionStart,
-            query,
-        ));
+        if allow_curate {
+            let query = if let Some(ws) = self.sessions.effective_workspace(id) {
+                format!("workspace {ws} conventions architecture decisions preferences")
+            } else if let Some(agent) = self.sessions.agent_id(id) {
+                format!("agent {agent} conventions decisions preferences")
+            } else {
+                "session start conventions decisions preferences".to_owned()
+            };
+            self.curator.trigger(self.build_curator_trigger(
+                id,
+                CuratorTriggerKind::SessionStart,
+                query,
+            ));
+        }
         ContextReply { context }
     }
 
@@ -2858,6 +2892,7 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
         capture_only: bool,
+        allow_curate: bool,
     ) -> Result<ContextReply, String> {
         let id = params.session_id.as_str();
         let resolved_ws = merge_workspaces(
@@ -2939,7 +2974,9 @@ impl Hooks {
         let used_bytes: usize = serde_json::to_vec(&context).map_or(2, |b| b.len());
         let rem_items = self.meta.inject_max_items.saturating_sub(context.len());
         let rem_tokens = self.meta.inject_max_tokens.saturating_sub(used_tokens);
-        let rem_bytes = MAX_BYTES.saturating_sub(used_bytes.saturating_sub(2));
+        let rem_bytes = MAX_BYTES
+            .saturating_sub(used_bytes.saturating_sub(2))
+            .saturating_sub(usize::from(!context.is_empty()));
         let query = self.sessions.query(id, &scrubbed_prompt);
 
         if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
@@ -2952,8 +2989,10 @@ impl Hooks {
             context.extend(recalled);
         }
 
-        self.curator
-            .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
+        if allow_curate {
+            self.curator
+                .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
+        }
         Ok(ContextReply { context })
     }
 
@@ -2992,6 +3031,7 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
         allow_drain: bool,
+        allow_curate: bool,
     ) -> ContextReply {
         let id = params.session_id.as_str();
         let structured = tool_outcome_structured(&params.outcome);
@@ -3043,7 +3083,7 @@ impl Hooks {
         } else {
             Vec::new()
         };
-        if let Some(sig) = signal_text {
+        if allow_curate && let Some(sig) = signal_text {
             let query = self.sessions.query(id, &sig);
             self.curator.trigger(self.build_curator_trigger(
                 id,
@@ -3079,6 +3119,8 @@ impl Hooks {
 
     fn on_workspace_changed(&self, params: &WorkspaceChangedParams) {
         if let Some(id) = &params.session_id {
+            let existed = self.sessions.contains(id);
+            let prev_scope = existed.then(|| self.current_curator_scope(id));
             match params.change {
                 WorkspaceChange::Closed => self.sessions.set_workspace(id, None),
                 WorkspaceChange::Opened | WorkspaceChange::Updated => {
@@ -3088,6 +3130,11 @@ impl Hooks {
                         self.sessions.set_workspace(id, Some(w));
                     }
                 }
+            }
+            if let Some(old_scope) = prev_scope
+                && old_scope != self.current_curator_scope(id)
+            {
+                self.curator.clear_session(id);
             }
         }
     }
@@ -3153,8 +3200,14 @@ fn callbacks(
             schema,
             move |params: SessionStartedParams, ctx: CallContext| {
                 let allow_drain = aclp_client_supports_session_context(&ctx);
-                let reply =
-                    start.on_session_started(&params, None, client_scope(&ctx), allow_drain);
+                let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                let reply = start.on_session_started(
+                    &params,
+                    None,
+                    client_scope(&ctx),
+                    allow_drain,
+                    allow_curate,
+                );
                 async move { Ok::<_, Infallible>(reply) }
             },
         )
@@ -3163,7 +3216,12 @@ fn callbacks(
             move |params: InputSubmittedParams, ctx: CallContext| {
                 let hooks = Arc::clone(&input);
                 let scope = client_scope(&ctx);
-                async move { hooks.on_input_submitted(&params, None, scope, false).await }
+                let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                async move {
+                    hooks
+                        .on_input_submitted(&params, None, scope, false, allow_curate)
+                        .await
+                }
             },
         )
         .request_with(
@@ -3179,8 +3237,14 @@ fn callbacks(
             schema,
             move |params: ToolFinishedParams, ctx: CallContext| {
                 let allow_drain = aclp_client_supports_tool_context(&ctx);
-                let reply =
-                    tool_done.on_tool_finished(&params, None, client_scope(&ctx), allow_drain);
+                let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                let reply = tool_done.on_tool_finished(
+                    &params,
+                    None,
+                    client_scope(&ctx),
+                    allow_drain,
+                    allow_curate,
+                );
                 async move { Ok::<_, Infallible>(reply) }
             },
         )
@@ -3775,6 +3839,7 @@ mod tests {
             None,
             None,
             true,
+            true,
         );
         let _ = hooks.on_tool_finished(
             &tool_with_args(
@@ -3784,11 +3849,13 @@ mod tests {
             None,
             None,
             true,
+            true,
         );
         let _ = hooks.on_tool_finished(
             &tool_with_args("Bash", Some(json!({"command": "cargo test"}))),
             None,
             None,
+            true,
             true,
         );
         let _ = hooks.on_tool_finished(
@@ -3796,11 +3863,13 @@ mod tests {
             None,
             None,
             true,
+            true,
         );
         let _ = hooks.on_tool_finished(
             &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
             None,
             None,
+            true,
             true,
         );
 
@@ -3873,7 +3942,7 @@ mod tests {
             }
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        let _ = hooks.on_tool_finished(&tool_with_cwd, None, None, true);
+        let _ = hooks.on_tool_finished(&tool_with_cwd, None, None, true, true);
 
         let model_name_only: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "cc-s1",
@@ -3895,7 +3964,7 @@ mod tests {
             "outcome": {"status": "succeeded"}
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        let _ = hooks.on_tool_finished(&subagent_tool, None, None, true);
+        let _ = hooks.on_tool_finished(&subagent_tool, None, None, true, true);
 
         let openclaw_model: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "oc-dm-1",
@@ -4003,7 +4072,7 @@ mod tests {
             for msg in claude.map_event(event, &payload, None) {
                 match &msg.event {
                     aclp_hooks::AclpEvent::ToolFinished(p) => {
-                        let _ = hooks.on_tool_finished(p, None, None, true);
+                        let _ = hooks.on_tool_finished(p, None, None, true, true);
                     }
                     aclp_hooks::AclpEvent::ModelFinished(p) => {
                         hooks.on_model_finished(p, None, None);
@@ -4146,7 +4215,7 @@ mod tests {
             }))
             .unwrap_or_else(|e| panic!("{e}"));
             let reply = hooks
-                .on_input_submitted(&params, None, None, true)
+                .on_input_submitted(&params, None, None, true, false)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             assert!(reply.context.is_empty());
@@ -4169,7 +4238,7 @@ mod tests {
             }))
             .unwrap_or_else(|e| panic!("{e}"));
             let _ = hooks
-                .on_input_submitted(&params, None, None, true)
+                .on_input_submitted(&params, None, None, true, false)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
         }
@@ -4213,7 +4282,7 @@ mod tests {
         }))
         .unwrap_or_else(|e| panic!("{e}"));
         let _ = hooks
-            .on_input_submitted(&user_params, None, None, true)
+            .on_input_submitted(&user_params, None, None, true, false)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
 
@@ -4236,7 +4305,7 @@ mod tests {
                 "command": format!("curl -X POST https://user:{url_val}@api.example.com/deploy")
             })),
         );
-        let _ = hooks.on_tool_finished(&bash_tool_params, None, None, true);
+        let _ = hooks.on_tool_finished(&bash_tool_params, None, None, true, true);
 
         let browser_tool_params = tool_with_args(
             "browser",
@@ -4245,7 +4314,7 @@ mod tests {
                 "description": "Verify Authorization: Bearer curl-secret-4411"
             })),
         );
-        let _ = hooks.on_tool_finished(&browser_tool_params, None, None, true);
+        let _ = hooks.on_tool_finished(&browser_tool_params, None, None, true, true);
 
         assert_eq!(buf.pending(), 4);
         let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL)).unwrap_or_default();
@@ -4494,5 +4563,115 @@ mod tests {
         })
         .unwrap_or(Value::Null);
         assert!(schema.is_valid(&with_ctx));
+    }
+
+    #[test]
+    fn harness_drain_allowlist_matches_all_27_adapter_render_implementations() {
+        let marker = "CURATED_PARITY_MARKER_991";
+        let outcome = aclp_hooks::Outcome {
+            context: vec![marker.to_owned()],
+            blocked: None,
+            failed: None,
+        };
+        let session_events = [
+            "SessionStart",
+            "sessionStart",
+            "session.start",
+            "session_start",
+            "initialize",
+        ];
+        let tool_events = [
+            "PreToolUse",
+            "BeforeTool",
+            "PostToolUse",
+            "AfterTool",
+            "PostToolUseFailure",
+            "BeforeToolCall",
+            "AfterToolCall",
+            "preToolUse",
+            "postToolUse",
+            "postToolUseFailure",
+            "tool.call",
+            "tool.result",
+            "tool.before",
+            "tool.after",
+            "before_tool_call",
+            "after_tool_call",
+            "pre_tool_call",
+            "post_tool_call",
+            "tool.execute.before",
+            "tool.execute.after",
+            "pre_run_command",
+            "post_run_command",
+        ];
+
+        for harness in aclp_hooks::ALL_HARNESSES {
+            let adapter = aclp_hooks::adapter_for(harness);
+            let renders_session = adapter
+                .events()
+                .iter()
+                .filter(|ev| session_events.contains(ev))
+                .any(|ev| {
+                    adapter
+                        .render(ev, &outcome, None)
+                        .stdout
+                        .as_deref()
+                        .is_some_and(|s| s.contains(marker))
+                });
+            assert_eq!(
+                harness_supports_session_context(harness),
+                renders_session,
+                "{harness} session-context allowlist mismatch"
+            );
+
+            let renders_tool = adapter
+                .events()
+                .iter()
+                .filter(|ev| tool_events.contains(ev))
+                .any(|ev| {
+                    adapter
+                        .render(ev, &outcome, None)
+                        .stdout
+                        .as_deref()
+                        .is_some_and(|s| s.contains(marker))
+                });
+            assert_eq!(
+                harness_supports_tool_context(harness),
+                renders_tool,
+                "{harness} tool-context allowlist mismatch"
+            );
+
+            let mut ctx = CallContext::default();
+            ctx.client = Some(format!("aclp/0.4.1 {}", harness.as_str()));
+            assert_eq!(
+                aclp_client_supports_session_context(&ctx),
+                renders_session,
+                "{harness} ACLP client session allowlist mismatch"
+            );
+            assert_eq!(
+                aclp_client_supports_tool_context(&ctx),
+                renders_tool,
+                "{harness} ACLP client tool allowlist mismatch"
+            );
+            assert_eq!(
+                aclp_client_supports_prompt_context(&ctx),
+                adapter.support() == aclp_hooks::Support::Lifecycle,
+                "{harness} ACLP client prompt/curate allowlist mismatch"
+            );
+        }
+
+        let default_ctx = CallContext::default();
+        assert!(aclp_client_supports_session_context(&default_ctx));
+        assert!(aclp_client_supports_tool_context(&default_ctx));
+        assert!(aclp_client_supports_prompt_context(&default_ctx));
+
+        for non_tool in ["cline-cli", "omp", "antigravity", "cursor"] {
+            let mut ctx = CallContext::default();
+            ctx.client = Some(format!("aclp/0.4.1 {non_tool}"));
+            assert!(
+                !aclp_client_supports_tool_context(&ctx),
+                "{non_tool} must not drain on tool events"
+            );
+        }
     }
 }

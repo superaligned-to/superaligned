@@ -911,4 +911,126 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
     );
     assert_eq!(post_msgs.len(), 1);
     assert!(!post_msgs[0].guarded);
+
+    let ss_msgs = ag.map_event(
+        "SessionStart",
+        &json!({
+            "conversationId": "ag-inv",
+            "cwd": "/Users/alice/repos/orbit"
+        }),
+        None,
+    );
+    assert_eq!(ss_msgs.len(), 1);
+    assert!(ss_msgs[0].guarded);
+
+    let no_prompt_inv1 = ag.map_event(
+        "PreInvocation",
+        &json!({
+            "conversationId": "ag-inv",
+            "invocationNum": 1,
+            "workspacePaths": ["/Users/alice/repos/orbit"]
+        }),
+        None,
+    );
+    assert_eq!(no_prompt_inv1.len(), 1);
+    assert!(no_prompt_inv1[0].guarded);
+    let inv1_val = no_prompt_inv1[0]
+        .event
+        .to_value()
+        .unwrap_or_else(|err| panic!("serialize failed: {err}"));
+    assert_eq!(inv1_val["content"], json!([]));
+    assert_eq!(inv1_val["structuredContent"]["invocationNum"], json!(1));
+
+    let no_prompt_inv0 = ag.map_event(
+        "PreInvocation",
+        &json!({
+            "conversationId": "ag-inv",
+            "invocationNum": 0
+        }),
+        None,
+    );
+    assert!(no_prompt_inv0.is_empty());
+
+    for (harness, ss_event, post_event, payload) in [
+        (
+            HarnessId::CopilotCli,
+            "sessionStart",
+            "postToolUse",
+            json!({"sessionId": "s1", "toolName": "bash"}),
+        ),
+        (
+            HarnessId::KiroCli,
+            "SessionStart",
+            "PostToolUse",
+            json!({"session_id": "s1", "tool_name": "bash"}),
+        ),
+        (
+            HarnessId::Amp,
+            "session.start",
+            "tool.result",
+            json!({"session_id": "s1", "tool_name": "bash"}),
+        ),
+        (
+            HarnessId::ClineCli,
+            "session.start",
+            "tool.after",
+            json!({"session_id": "s1", "tool_name": "bash"}),
+        ),
+        (
+            HarnessId::Openclaw,
+            "session_start",
+            "after_tool_call",
+            json!({"sessionId": "s1", "toolName": "exec"}),
+        ),
+        (
+            HarnessId::Hermes,
+            "session_start",
+            "post_tool_call",
+            json!({"session_id": "s1", "tool_name": "bash"}),
+        ),
+        (
+            HarnessId::Moltis,
+            "SessionStart",
+            "AfterToolCall",
+            json!({"session_id": "s1", "tool_name": "bash"}),
+        ),
+    ] {
+        let adapter = adapter_for(harness);
+        let ss = adapter.map_event(ss_event, &payload, None);
+        assert!(
+            ss.iter().all(|m| !m.guarded),
+            "{harness} {ss_event} must not be guarded"
+        );
+        let post = adapter.map_event(post_event, &payload, None);
+        assert!(
+            post.iter().all(|m| !m.guarded),
+            "{harness} {post_event} must not be guarded"
+        );
+    }
+
+    for harness in [
+        HarnessId::ClaudeCode,
+        HarnessId::Codex,
+        HarnessId::DevinCli,
+        HarnessId::QwenCode,
+        HarnessId::Droid,
+        HarnessId::Openhands,
+        HarnessId::Continue,
+    ] {
+        let adapter = adapter_for(harness);
+        let ss = adapter.map_event("SessionStart", &json!({"session_id": "s1"}), None);
+        assert!(
+            ss.iter().all(|m| m.guarded),
+            "{harness} SessionStart must be guarded"
+        );
+        let post = adapter.map_event(
+            "PostToolUse",
+            &json!({"session_id": "s1", "tool_name": "Write"}),
+            None,
+        );
+        assert!(
+            post.iter().all(|m| m.guarded),
+            "{harness} PostToolUse must be guarded"
+        );
+    }
 }

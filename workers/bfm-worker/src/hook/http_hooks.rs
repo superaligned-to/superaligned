@@ -17,7 +17,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 use super::session::{SessionScope, Workspace};
-use super::{Hooks, is_capture_only_value, reply_text};
+use super::{
+    Hooks, harness_supports_session_context, harness_supports_tool_context, is_capture_only_value,
+    reply_text,
+};
 
 pub const MAX_HOOK_BODY_BYTES: usize = 1024 * 1024;
 
@@ -488,35 +491,6 @@ fn scope_for_harness(
     scope
 }
 
-fn harness_supports_session_context(harness_id: HarnessId) -> bool {
-    matches!(
-        harness_id,
-        HarnessId::ClaudeCode
-            | HarnessId::Codex
-            | HarnessId::GeminiCli
-            | HarnessId::DevinCli
-            | HarnessId::QwenCode
-            | HarnessId::Droid
-            | HarnessId::Openhands
-            | HarnessId::Continue
-            | HarnessId::Antigravity
-    )
-}
-
-fn harness_supports_tool_context(harness_id: HarnessId) -> bool {
-    matches!(
-        harness_id,
-        HarnessId::ClaudeCode
-            | HarnessId::Codex
-            | HarnessId::GeminiCli
-            | HarnessId::DevinCli
-            | HarnessId::QwenCode
-            | HarnessId::Droid
-            | HarnessId::Openhands
-            | HarnessId::Continue
-    )
-}
-
 async fn handle_native_hook(
     harness_name: &str,
     req: Request<Incoming>,
@@ -567,8 +541,9 @@ async fn handle_native_hook(
     let mut captured_model_output = false;
     let mut run_finished_session: Option<String> = None;
 
-    let allow_session_drain = !capture_only && harness_supports_session_context(harness_id);
-    let allow_tool_drain = !capture_only && harness_supports_tool_context(harness_id);
+    let allow_curate = !capture_only && adapter.support() == Support::Lifecycle;
+    let allow_session_drain = allow_curate && harness_supports_session_context(harness_id);
+    let allow_tool_drain = allow_curate && harness_supports_tool_context(harness_id);
 
     for msg in &messages {
         match &msg.event {
@@ -578,6 +553,7 @@ async fn handle_native_hook(
                     workspace.clone(),
                     scope.clone(),
                     allow_session_drain,
+                    allow_curate,
                 );
                 outcome
                     .context
@@ -585,7 +561,13 @@ async fn handle_native_hook(
             }
             AclpEvent::InputSubmitted(params) => {
                 match hooks
-                    .on_input_submitted(params, workspace.clone(), scope.clone(), capture_only)
+                    .on_input_submitted(
+                        params,
+                        workspace.clone(),
+                        scope.clone(),
+                        capture_only,
+                        allow_curate,
+                    )
                     .await
                 {
                     Ok(reply) => {
@@ -604,6 +586,7 @@ async fn handle_native_hook(
                     workspace.clone(),
                     scope.clone(),
                     allow_tool_drain,
+                    allow_curate,
                 );
                 outcome
                     .context

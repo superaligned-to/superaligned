@@ -87,14 +87,25 @@ impl Adapter for HookAdapter {
             input.structured_content,
             extract_workspace_structured(payload, env),
         );
-        to_messages(
+        let mut msgs = to_messages(
             canonical,
             input,
             MapOptions {
                 guarded: self.support == Support::Lifecycle,
                 usage: self.usage,
             },
-        )
+        );
+        if self.support == Support::Lifecycle
+            && matches!(
+                canonical,
+                Canonical::SessionStart | Canonical::PostToolUse | Canonical::PostToolUseFailure
+            )
+        {
+            for msg in &mut msgs {
+                msg.guarded = true;
+            }
+        }
+        msgs
     }
 
     fn render(&self, event: &str, outcome: &Outcome, payload: Option<&Value>) -> HookOutput {
