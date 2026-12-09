@@ -7,8 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    extract_assistant_text, extract_workspace_structured, model_finished_text, non_empty_str,
-    output_text, plugin_render,
+    extract_assistant_text, extract_workspace_structured, model_finished_text_with, non_empty_str,
+    output_payload, plugin_render,
 };
 use crate::adapters::plugins::opencode_plugin_file;
 use crate::paths::HookEnv;
@@ -152,7 +152,12 @@ impl Adapter for OpencodeAdapter {
                     return Vec::new();
                 }
                 match extract_assistant_text(payload) {
-                    Some(text) => vec![model_finished_text(session_id, None, text)],
+                    Some(text) => vec![model_finished_text_with(
+                        session_id,
+                        None,
+                        text,
+                        extract_workspace_structured(payload, env),
+                    )],
                     None => Vec::new(),
                 }
             }
@@ -167,7 +172,12 @@ impl Adapter for OpencodeAdapter {
                     false,
                 )];
                 if let Some(text) = extract_assistant_text(payload) {
-                    out.push(model_finished_text(session_id, None, text));
+                    out.push(model_finished_text_with(
+                        session_id,
+                        None,
+                        text,
+                        extract_workspace_structured(payload, env),
+                    ));
                 }
                 out
             }
@@ -199,9 +209,10 @@ impl Adapter for OpencodeAdapter {
                     return Vec::new();
                 };
                 let status = obj.get("status").and_then(Value::as_str);
+                let structured = extract_workspace_structured(payload, env);
                 let outcome = if status.is_none() || status == Some("completed") {
                     ToolCompletion::Succeeded {
-                        output: output_text(obj.get("output")),
+                        output: output_payload(obj.get("output"), structured),
                     }
                 } else {
                     ToolCompletion::Failed {
@@ -210,7 +221,7 @@ impl Adapter for OpencodeAdapter {
                                 .unwrap_or_else(|| "Tool failed".to_owned()),
                             code: None,
                         }),
-                        output: None,
+                        output: output_payload(None, structured),
                     }
                 };
                 vec![HookMessage::new(

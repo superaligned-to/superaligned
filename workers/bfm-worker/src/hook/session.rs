@@ -26,6 +26,7 @@ pub struct SessionScope {
     pub chat_type: Option<String>,
     pub is_group: bool,
     pub peer: Option<String>,
+    pub is_openclaw: bool,
 }
 
 fn normalize_chat_type(raw: &str) -> Option<String> {
@@ -59,6 +60,7 @@ impl SessionScope {
                 chat_type: (second.eq_ignore_ascii_case("main")).then(|| "dm".to_owned()),
                 is_group: false,
                 peer: None,
+                is_openclaw: true,
             });
         };
         let chat_type = normalize_chat_type(third)?;
@@ -69,6 +71,7 @@ impl SessionScope {
                 chat_type: None,
                 is_group: false,
                 peer: None,
+                is_openclaw: true,
             });
         }
         let is_group = matches!(chat_type.as_str(), "group" | "channel");
@@ -83,34 +86,33 @@ impl SessionScope {
             chat_type: Some(chat_type),
             is_group,
             peer,
+            is_openclaw: true,
         })
     }
 
     #[must_use]
     pub fn from_value(v: &Value, fallback_session_id: Option<&str>) -> Option<Self> {
-        let key_source = field(v, "sessionKey")
-            .or_else(|| field(v, "session_key"))
-            .or_else(|| field(v, "sessionId"))
-            .or_else(|| field(v, "session_id"))
+        let key_source = field_or_ctx(v, "sessionKey")
+            .or_else(|| field_or_ctx(v, "session_key"))
+            .or_else(|| field_or_ctx(v, "sessionId"))
+            .or_else(|| field_or_ctx(v, "session_id"))
             .or(fallback_session_id);
         let parsed = key_source.and_then(Self::from_session_key);
 
-        let explicit_agent = field(v, "agentId").or_else(|| field(v, "agent_id"));
-        let explicit_channel = field(v, "channel")
-            .or_else(|| field(v, "channelId"))
-            .or_else(|| field(v, "channel_id"));
-        let explicit_chat_type = field(v, "chatType")
-            .or_else(|| field(v, "chat_type"))
+        let explicit_agent = field_or_ctx(v, "agentId").or_else(|| field_or_ctx(v, "agent_id"));
+        let explicit_channel = field_or_ctx(v, "channel")
+            .or_else(|| field_or_ctx(v, "channelId"))
+            .or_else(|| field_or_ctx(v, "channel_id"))
+            .or_else(|| field_or_ctx(v, "messageProvider"));
+        let explicit_chat_type = field_or_ctx(v, "chatType")
+            .or_else(|| field_or_ctx(v, "chat_type"))
             .and_then(normalize_chat_type);
-        let explicit_group_id = field(v, "groupId").or_else(|| field(v, "group_id"));
-        let explicit_peer = field(v, "peer")
-            .or_else(|| field(v, "peerId"))
-            .or_else(|| field(v, "peer_id"))
+        let explicit_group_id = field_or_ctx(v, "groupId").or_else(|| field_or_ctx(v, "group_id"));
+        let explicit_peer = field_or_ctx(v, "peer")
+            .or_else(|| field_or_ctx(v, "peerId"))
+            .or_else(|| field_or_ctx(v, "peer_id"))
             .or(explicit_group_id);
-        let explicit_is_group = v
-            .get("isGroup")
-            .or_else(|| v.get("is_group"))
-            .and_then(Value::as_bool);
+        let explicit_is_group = bool_or_ctx(v, "isGroup").or_else(|| bool_or_ctx(v, "is_group"));
 
         let agent_id = explicit_agent
             .map(str::to_owned)
@@ -131,12 +133,12 @@ impl SessionScope {
         if is_group && chat_type.is_none() {
             chat_type = Some("group".to_owned());
         }
-        if agent_id.is_none()
-            && channel.is_none()
-            && chat_type.is_none()
-            && peer.is_none()
-            && !is_group
-        {
+        let is_openclaw = parsed.is_some()
+            || channel.is_some()
+            || chat_type.is_some()
+            || peer.is_some()
+            || is_group;
+        if agent_id.is_none() && !is_openclaw {
             return None;
         }
         Some(Self {
@@ -145,6 +147,7 @@ impl SessionScope {
             chat_type,
             is_group,
             peer,
+            is_openclaw,
         })
     }
 
@@ -161,6 +164,7 @@ impl SessionScope {
         if let Some(p) = incoming.peer {
             self.peer = Some(p);
         }
+        self.is_openclaw = self.is_openclaw || incoming.is_openclaw;
         self.is_group = self.is_group
             || incoming.is_group
             || matches!(self.chat_type.as_deref(), Some("group" | "channel"));
@@ -182,7 +186,10 @@ pub(super) fn effective_workspace(
     if let Some(ws) = workspace {
         return Some(ws.name.clone());
     }
-    if let Some(agent_id) = scope.and_then(|sc| sc.agent_id.as_deref()) {
+    if let Some(sc) = scope
+        && sc.is_openclaw
+        && let Some(agent_id) = sc.agent_id.as_deref()
+    {
         return Some(format!("openclaw:dm:{agent_id}"));
     }
     None
@@ -197,6 +204,39 @@ fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+fn field_or_ctx<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    field(v, key).or_else(|| v.get("ctx").and_then(|ctx| field(ctx, key)))
+}
+
+fn bool_or_ctx(v: &Value, key: &str) -> Option<bool> {
+    v.get(key).and_then(Value::as_bool).or_else(|| {
+        v.get("ctx")
+            .and_then(|ctx| ctx.get(key))
+            .and_then(Value::as_bool)
+    })
+}
+
+fn normalized_path(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed == "/" {
+        return trimmed;
+    }
+    trimmed.trim_end_matches(['/', '\\'])
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    normalized_path(a) == normalized_path(b)
+}
+
+fn first_non_empty_array_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_array).and_then(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+    })
 }
 
 fn uri_to_path(uri: &str) -> Option<String> {
@@ -220,6 +260,38 @@ fn uri_to_path(uri: &str) -> Option<String> {
 }
 
 impl Workspace {
+    pub(super) fn merge(&mut self, incoming: Self) {
+        let switched_path = matches!(
+            (&self.path, &incoming.path),
+            (Some(old), Some(new)) if !same_path(old, new)
+        );
+        if !incoming.name.is_empty() {
+            let incoming_is_basename = incoming
+                .path
+                .as_deref()
+                .and_then(base)
+                .is_some_and(|b| b == incoming.name);
+            let existing_is_explicit = self
+                .path
+                .as_deref()
+                .and_then(base)
+                .is_some_and(|b| b != self.name);
+            if switched_path
+                || !(self.path.is_some() && incoming_is_basename && existing_is_explicit)
+            {
+                self.name = incoming.name;
+            }
+        }
+        if let Some(path) = incoming.path {
+            self.path = Some(path);
+        }
+        if switched_path {
+            self.branch = incoming.branch;
+        } else if let Some(branch) = incoming.branch {
+            self.branch = Some(branch);
+        }
+    }
+
     #[must_use]
     pub(super) fn from_structured(v: &Value) -> Option<Self> {
         let path = field(v, "cwd")
@@ -252,79 +324,93 @@ impl Workspace {
 
     #[must_use]
     pub(super) fn from_hook_payload(v: &Value) -> Option<Self> {
-        if let Some(ws) = Self::from_structured(v) {
-            return Some(ws);
-        }
-        let branch = field(v, "branch").map(str::to_owned);
-        if let Some(root) = v
-            .get("workspace_roots")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.iter().find_map(Value::as_str))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && let Some(name) = field(v, "repo").or_else(|| base(root))
-        {
-            return Some(Self {
-                name: name.to_owned(),
-                path: Some(root.to_owned()),
-                branch,
-            });
-        }
-        for key in [
-            "project_dir",
-            "projectDir",
-            "workspaceDir",
-            "directory",
-            "working_directory",
-            "workingDirectory",
-        ] {
-            if let Some(dir) = field(v, key)
-                && let Some(name) = field(v, "repo").or_else(|| base(dir))
-            {
-                return Some(Self {
-                    name: name.to_owned(),
-                    path: Some(dir.to_owned()),
-                    branch,
-                });
-            }
-        }
-        if let Some(tool_info) = v.get("tool_info").filter(|ti| ti.is_object())
-            && let Some(dir) = field(tool_info, "cwd")
-            && let Some(name) = field(v, "repo").or_else(|| base(dir))
-        {
-            return Some(Self {
-                name: name.to_owned(),
-                path: Some(dir.to_owned()),
-                branch,
-            });
-        }
+        let mut path = field(v, "cwd")
+            .or_else(|| field(v, "root"))
+            .or_else(|| first_non_empty_array_str(v, "workspace_roots"))
+            .or_else(|| first_non_empty_array_str(v, "workspacePaths"))
+            .or_else(|| {
+                [
+                    "project_dir",
+                    "projectDir",
+                    "workspaceDir",
+                    "directory",
+                    "working_directory",
+                    "workingDirectory",
+                    "working_dir",
+                    "workingDir",
+                ]
+                .into_iter()
+                .find_map(|key| field(v, key))
+            })
+            .or_else(|| {
+                v.get("tool_info")
+                    .filter(|ti| ti.is_object())
+                    .and_then(|ti| field(ti, "cwd"))
+            })
+            .map(str::to_owned);
+        let mut name = field(v, "repo").map(str::to_owned);
+        let mut branch = field(v, "branch").map(str::to_owned);
+
         if let Some(raw_ws) = v.get("workspace") {
             if let Some(s) = raw_ws.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                let is_path = s.contains('/') || s.contains('\\');
-                let name = if is_path { base(s)? } else { s };
-                return Some(Self {
-                    name: name.to_owned(),
-                    path: is_path.then(|| s.to_owned()),
-                    branch,
-                });
-            }
-            if raw_ws.is_object() {
-                if let Some(ws) = Self::from_structured(raw_ws) {
-                    return Some(ws);
+                let is_path = !s.starts_with("openclaw:") && (s.contains('/') || s.contains('\\'));
+                if is_path {
+                    if path.is_none() {
+                        path = Some(s.to_owned());
+                    }
+                    if name.is_none() {
+                        name = base(s).map(str::to_owned);
+                    }
+                } else if name.is_none() {
+                    name = Some(s.to_owned());
                 }
-                if let Some(uri) = field(raw_ws, "uri").or_else(|| field(raw_ws, "path")) {
-                    return Self::from_ref(uri, field(raw_ws, "name"));
+            } else if raw_ws.is_object() {
+                if branch.is_none() {
+                    branch = field(raw_ws, "branch").map(str::to_owned);
                 }
-                if let Some(name) = field(raw_ws, "name") {
-                    return Some(Self {
-                        name: name.to_owned(),
-                        path: None,
-                        branch,
-                    });
+                if path.is_none() {
+                    path = field(raw_ws, "cwd")
+                        .or_else(|| field(raw_ws, "root"))
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            field(raw_ws, "uri")
+                                .or_else(|| field(raw_ws, "path"))
+                                .and_then(uri_to_path)
+                        });
+                }
+                if name.is_none() {
+                    name = field(raw_ws, "repo")
+                        .or_else(|| field(raw_ws, "name"))
+                        .or_else(|| {
+                            field(raw_ws, "uri")
+                                .or_else(|| field(raw_ws, "path"))
+                                .and_then(base)
+                        })
+                        .map(str::to_owned);
                 }
             }
         }
-        None
+
+        if let Some(ctx) = v.get("ctx").filter(|c| c.is_object())
+            && let Some(ctx_ws) = Self::from_hook_payload(ctx)
+        {
+            if path.is_none() {
+                path = ctx_ws.path;
+            }
+            if name.is_none() {
+                name = Some(ctx_ws.name);
+            }
+            if branch.is_none() {
+                branch = ctx_ws.branch;
+            }
+        }
+
+        let resolved_name = name.or_else(|| path.as_deref().and_then(base).map(str::to_owned))?;
+        Some(Self {
+            name: resolved_name,
+            path,
+            branch,
+        })
     }
 }
 
@@ -367,7 +453,13 @@ impl Sessions {
     }
 
     pub(super) fn set_workspace(&self, id: &str, workspace: Option<Workspace>) {
-        self.with(id, |s| s.workspace = workspace);
+        self.with(id, |s| match workspace {
+            Some(incoming) => match &mut s.workspace {
+                Some(existing) => existing.merge(incoming),
+                None => s.workspace = Some(incoming),
+            },
+            None => s.workspace = None,
+        });
     }
 
     pub(super) fn merge_scope(&self, id: &str, scope: Option<SessionScope>) {
@@ -450,8 +542,11 @@ impl Sessions {
 
     pub(super) fn query(&self, id: &str, prompt: &str, workspace: Option<Workspace>) -> String {
         self.with(id, |s| {
-            if workspace.is_some() {
-                s.workspace = workspace;
+            if let Some(incoming) = workspace {
+                match &mut s.workspace {
+                    Some(existing) => existing.merge(incoming),
+                    None => s.workspace = Some(incoming),
+                }
             }
 
             let mut query = prompt.to_owned();
@@ -697,6 +792,126 @@ mod tests {
         assert_eq!(
             sessions.query("agent:main:whatsapp:group:99@g.us", "dinner plans?", None),
             "dinner plans?"
+        );
+    }
+
+    #[test]
+    fn non_openclaw_subagent_id_never_synthesizes_openclaw_dm_workspace() {
+        let subagent = SessionScope::from_value(
+            &json!({"session_id": "cc-main", "agent_id": "af8a52806d25aaf77"}),
+            Some("cc-main"),
+        )
+        .unwrap_or_else(|| panic!("expected scope with agent_id"));
+        assert_eq!(subagent.agent_id.as_deref(), Some("af8a52806d25aaf77"));
+        assert!(!subagent.is_openclaw);
+        assert_eq!(effective_workspace(None, Some(&subagent)), None);
+
+        let sessions = Sessions::default();
+        sessions.merge_scope("cc-main", Some(subagent));
+        assert_eq!(sessions.effective_workspace("cc-main"), None);
+
+        let explicit_openclaw_dm =
+            SessionScope::from_value(&json!({"agentId": "work", "chatType": "dm"}), Some("oc-1"))
+                .unwrap_or_else(|| panic!("expected explicit dm scope"));
+        assert!(explicit_openclaw_dm.is_openclaw);
+        assert_eq!(
+            effective_workspace(None, Some(&explicit_openclaw_dm)).as_deref(),
+            Some("openclaw:dm:work")
+        );
+
+        let main_key = SessionScope::from_session_key("agent:main:main")
+            .unwrap_or_else(|| panic!("expected main scope"));
+        assert!(main_key.is_openclaw);
+        assert_eq!(
+            effective_workspace(None, Some(&main_key)).as_deref(),
+            Some("openclaw:dm:main")
+        );
+    }
+
+    #[test]
+    fn workspace_updates_preserve_path_branch_and_explicit_repo_across_events() {
+        let sessions = Sessions::default();
+        sessions.set_workspace(
+            "s1",
+            Some(Workspace {
+                name: "atlas".to_owned(),
+                path: Some("/Users/alice/work/atlas/crates".to_owned()),
+                branch: Some("main".to_owned()),
+            }),
+        );
+        sessions.set_workspace(
+            "s1",
+            Some(Workspace {
+                name: "atlas".to_owned(),
+                path: None,
+                branch: None,
+            }),
+        );
+        assert_eq!(
+            sessions.workspace_path("s1").as_deref(),
+            Some("/Users/alice/work/atlas/crates")
+        );
+        assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
+        assert_eq!(
+            sessions.query("s1", "check deploy", None),
+            "check deploy\natlas main"
+        );
+
+        sessions.set_workspace(
+            "s1",
+            Some(Workspace {
+                name: "crates".to_owned(),
+                path: Some("/Users/alice/work/atlas/crates/".to_owned()),
+                branch: None,
+            }),
+        );
+        assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
+        assert_eq!(
+            sessions.query("s1", "check deploy", None),
+            "check deploy\natlas main"
+        );
+
+        sessions.set_workspace(
+            "s1",
+            Some(Workspace {
+                name: "orbit".to_owned(),
+                path: Some("/Users/alice/work/orbit".to_owned()),
+                branch: None,
+            }),
+        );
+        assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("orbit"));
+        assert_eq!(
+            sessions.workspace_path("s1").as_deref(),
+            Some("/Users/alice/work/orbit")
+        );
+        assert_eq!(
+            sessions.query("s1", "check deploy", None),
+            "check deploy\norbit"
+        );
+
+        let with_repo_and_dir = json!({
+            "repo": "orbit",
+            "workspaceDir": "/Users/alice/work/orbit",
+            "branch": "release"
+        });
+        assert_eq!(
+            Workspace::from_hook_payload(&with_repo_and_dir),
+            Some(Workspace {
+                name: "orbit".to_owned(),
+                path: Some("/Users/alice/work/orbit".to_owned()),
+                branch: Some("release".to_owned()),
+            })
+        );
+        let antigravity = json!({
+            "workspacePaths": ["", "  ", "/Users/alice/repos/superaligned"]
+        });
+        assert_eq!(
+            Workspace::from_hook_payload(&antigravity),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some("/Users/alice/repos/superaligned".to_owned()),
+                branch: None,
+            })
         );
     }
 }

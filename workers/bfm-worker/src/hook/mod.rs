@@ -7,7 +7,7 @@ use aclp::events::{
     ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
     ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams,
 };
-use aclp::{CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
+use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use bfm::aclp::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items, context_result_schema, prompt_text,
 };
@@ -875,6 +875,71 @@ struct Hooks {
     meta: ServeMeta,
 }
 
+fn is_openclaw_client(ctx: &CallContext) -> bool {
+    ctx.client.as_deref().is_some_and(|raw| {
+        raw.split_whitespace().any(|tok| {
+            let lower = tok.to_ascii_lowercase();
+            lower == "openclaw" || lower.starts_with("openclaw/")
+        })
+    })
+}
+
+fn client_scope(ctx: &CallContext) -> Option<SessionScope> {
+    is_openclaw_client(ctx).then(|| SessionScope {
+        is_openclaw: true,
+        ..SessionScope::default()
+    })
+}
+
+fn merge_workspaces(base: Option<Workspace>, incoming: Option<Workspace>) -> Option<Workspace> {
+    match (base, incoming) {
+        (Some(mut a), Some(b)) => {
+            a.merge(b);
+            Some(a)
+        }
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn merge_scopes(
+    base: Option<SessionScope>,
+    incoming: Option<SessionScope>,
+) -> Option<SessionScope> {
+    match (base, incoming) {
+        (Some(mut a), Some(b)) => {
+            a.merge(b);
+            Some(a)
+        }
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn tool_outcome_structured(outcome: &ToolCompletion) -> Option<&Value> {
+    match outcome {
+        ToolCompletion::Succeeded { output }
+        | ToolCompletion::Failed { output, .. }
+        | ToolCompletion::Cancelled { output, .. }
+        | ToolCompletion::Unknown { output, .. } => {
+            output.as_ref().and_then(|p| p.structured_content.as_ref())
+        }
+        ToolCompletion::Denied { .. } => None,
+    }
+}
+
+fn model_outcome_structured(outcome: &ModelCompletion) -> Option<&Value> {
+    match outcome {
+        ModelCompletion::Succeeded { output }
+        | ModelCompletion::Failed { output, .. }
+        | ModelCompletion::Cancelled { output, .. } => {
+            output.as_ref().and_then(|o| o.structured_content.as_ref())
+        }
+    }
+}
+
 fn scope_with_agent(scope: Option<SessionScope>, agent_id: Option<&str>) -> Option<SessionScope> {
     let trimmed = agent_id.map(str::trim).filter(|s| !s.is_empty());
     match (scope, trimmed) {
@@ -1011,19 +1076,29 @@ impl Hooks {
         Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
     }
 
+    fn record_session_metadata(
+        &self,
+        session: &str,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+    ) {
+        self.sessions.merge_scope(session, scope);
+        if let Some(w) = workspace {
+            self.sessions.set_workspace(session, Some(w));
+        }
+    }
+
     fn on_session_started(
         &self,
         params: &SessionStartedParams,
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.sessions.merge_scope(
+        self.record_session_metadata(
             &params.session_id,
+            workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
-        if let Some(w) = workspace {
-            self.sessions.set_workspace(&params.session_id, Some(w));
-        }
     }
 
     async fn on_input_submitted(
@@ -1035,29 +1110,21 @@ impl Hooks {
     ) -> Result<ContextReply, String> {
         let prompt = prompt(params);
         let id = params.session_id.as_str();
-        let resolved_ws = params
-            .structured_content
-            .as_ref()
-            .and_then(Workspace::from_structured)
-            .or(workspace);
-        if let Some(w) = resolved_ws {
-            self.sessions.set_workspace(id, Some(w));
-        }
+        let resolved_ws = merge_workspaces(
+            workspace,
+            params
+                .structured_content
+                .as_ref()
+                .and_then(Workspace::from_structured),
+        );
         let structured_scope = params
             .structured_content
             .as_ref()
             .and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = match (scope, structured_scope) {
-            (Some(mut a), Some(b)) => {
-                a.merge(b);
-                Some(a)
-            }
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        self.sessions.merge_scope(
+        let merged_scope = merge_scopes(scope, structured_scope);
+        self.record_session_metadata(
             id,
+            resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
         if !prompt.is_empty() {
@@ -1082,15 +1149,19 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.sessions.merge_scope(
-            &params.session_id,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+        let id = params.session_id.as_str();
+        let structured = tool_outcome_structured(&params.outcome);
+        let resolved_ws =
+            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
+        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
+        let merged_scope = merge_scopes(scope, structured_scope);
+        self.record_session_metadata(
+            id,
+            resolved_ws,
+            scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if let Some(w) = workspace {
-            self.sessions.set_workspace(&params.session_id, Some(w));
-        }
         if let Some(t) = tool_text_with(params, &self.meta.capture_tools) {
-            self.capture(&params.session_id, "assistant", t);
+            self.capture(id, "assistant", t);
         }
     }
 
@@ -1100,27 +1171,34 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.sessions.merge_scope(
-            &params.session_id,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+        let id = params.session_id.as_str();
+        let structured = model_outcome_structured(&params.outcome);
+        let resolved_ws =
+            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
+        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
+        let merged_scope = merge_scopes(scope, structured_scope);
+        self.record_session_metadata(
+            id,
+            resolved_ws,
+            scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if let Some(w) = workspace {
-            self.sessions.set_workspace(&params.session_id, Some(w));
-        }
         if let Some(t) = reply_text(params) {
-            self.capture(&params.session_id, "assistant", t);
+            self.capture(id, "assistant", t);
         }
     }
 
     fn on_workspace_changed(&self, params: &WorkspaceChangedParams) {
         if let Some(id) = &params.session_id {
-            let w = match params.change {
-                WorkspaceChange::Closed => None,
+            match params.change {
+                WorkspaceChange::Closed => self.sessions.set_workspace(id, None),
                 WorkspaceChange::Opened | WorkspaceChange::Updated => {
-                    Workspace::from_ref(&params.workspace.uri, params.workspace.name.as_deref())
+                    if let Some(w) =
+                        Workspace::from_ref(&params.workspace.uri, params.workspace.name.as_deref())
+                    {
+                        self.sessions.set_workspace(id, Some(w));
+                    }
                 }
-            };
-            self.sessions.set_workspace(id, w);
+            }
         }
     }
 
@@ -1130,13 +1208,11 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.sessions.merge_scope(
+        self.record_session_metadata(
             &params.session_id,
+            workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
-        if let Some(w) = workspace {
-            self.sessions.set_workspace(&params.session_id, Some(w));
-        }
         self.buf.flush_now(&params.session_id);
         self.wake.notify_one();
     }
@@ -1154,10 +1230,7 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.sessions.merge_scope(session, scope);
-        if let Some(w) = workspace {
-            self.sessions.set_workspace(session, Some(w));
-        }
+        self.record_session_metadata(session, workspace, scope);
         let trimmed = text.trim();
         if !trimmed.is_empty() {
             self.capture(session, "assistant", trimmed.to_owned());
@@ -1176,30 +1249,36 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
         Arc::clone(hooks),
     );
     Callbacks::new()
-        .request(schema, move |params: InputSubmittedParams| {
-            let hooks = Arc::clone(&input);
-            async move { hooks.on_input_submitted(&params, None, None, false).await }
-        })
-        .notification(move |params: ToolFinishedParams| {
-            tool.on_tool_finished(&params, None, None);
+        .request_with(
+            schema,
+            move |params: InputSubmittedParams, ctx: CallContext| {
+                let hooks = Arc::clone(&input);
+                let scope = client_scope(&ctx);
+                async move { hooks.on_input_submitted(&params, None, scope, false).await }
+            },
+        )
+        .notification_with(move |params: ToolFinishedParams, ctx: CallContext| {
+            tool.on_tool_finished(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(move |params: ModelFinishedParams| {
-            reply.on_model_finished(&params, None, None);
+        .notification_with(move |params: ModelFinishedParams, ctx: CallContext| {
+            reply.on_model_finished(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(move |params: SessionStartedParams| {
-            start.on_session_started(&params, None, None);
+        .notification_with(move |params: SessionStartedParams, ctx: CallContext| {
+            start.on_session_started(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: WorkspaceChangedParams| {
             moved.on_workspace_changed(&params);
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(move |params: ContextCompactionRequestedParams| {
-            compact.on_compaction_requested(&params, None, None);
-            async { Ok::<_, Infallible>(()) }
-        })
+        .notification_with(
+            move |params: ContextCompactionRequestedParams, ctx: CallContext| {
+                compact.on_compaction_requested(&params, None, client_scope(&ctx));
+                async { Ok::<_, Infallible>(()) }
+            },
+        )
         .notification(move |params: SessionEndedParams| {
             end.on_session_ended(&params);
             async { Ok::<_, Infallible>(()) }
@@ -1805,6 +1884,222 @@ mod tests {
         assert!(spool.contains("cat a.txt > b.txt"), "{spool}");
         assert!(!spool.contains("git status"), "{spool}");
         assert!(!spool.contains("sed -n"), "{spool}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn make_test_hooks(dir: &std::path::Path) -> (Hooks, Arc<Buffer>) {
+        let buf = Arc::new(Buffer::open(dir).unwrap_or_else(|e| panic!("{e}")));
+        let client = Client::builder("http://127.0.0.1:1")
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let hooks = Hooks {
+            client,
+            routes: GraphRouter {
+                default_graph: "default".to_owned(),
+                workspace_graphs: std::collections::BTreeMap::new(),
+                agent_graphs: std::collections::BTreeMap::new(),
+            },
+            buf: Arc::clone(&buf),
+            sessions: Sessions::default(),
+            wake: Arc::new(Notify::new()),
+            meta: ServeMeta {
+                provider: "passthrough".to_owned(),
+                model: None,
+                default_graph: "default".to_owned(),
+                aclp_token: None,
+                allow_dm_in_groups: false,
+                capture_tools: Vec::new(),
+            },
+        };
+        (hooks, buf)
+    }
+
+    #[test]
+    fn hooks_preserve_workspace_path_capture_prose_and_avoid_fake_openclaw_dm() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-ws-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+
+        let tool_with_cwd: ToolFinishedParams = serde_json::from_value(json!({
+            "sessionId": "cc-s1",
+            "call": {"name": "Write", "arguments": {"file_path": "src/lib.rs"}},
+            "outcome": {
+                "status": "succeeded",
+                "output": {
+                    "content": [],
+                    "structuredContent": {"cwd": "/Users/alice/repos/superaligned", "repo": "superaligned"}
+                }
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_tool_finished(&tool_with_cwd, None, None);
+
+        let model_name_only: ModelFinishedParams = serde_json::from_value(json!({
+            "sessionId": "cc-s1",
+            "outcome": {
+                "status": "succeeded",
+                "output": {
+                    "content": [{"type": "text", "text": "Updated session capture logic."}],
+                    "structuredContent": {"repo": "superaligned"}
+                }
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_model_finished(&model_name_only, None, None);
+
+        let subagent_tool: ToolFinishedParams = serde_json::from_value(json!({
+            "sessionId": "cc-sub-no-cwd",
+            "agentId": "af8a52806d25aaf77",
+            "call": {"name": "Write", "arguments": {"file_path": "src/sub.rs"}},
+            "outcome": {"status": "succeeded"}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_tool_finished(&subagent_tool, None, None);
+
+        let openclaw_model: ModelFinishedParams = serde_json::from_value(json!({
+            "sessionId": "oc-dm-1",
+            "agentId": "main",
+            "outcome": {
+                "status": "succeeded",
+                "output": {"content": [{"type": "text", "text": "OpenClaw DM reply."}]}
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut openclaw_ctx = CallContext::default();
+        openclaw_ctx.client = Some("aclp/0.3.2 openclaw".to_owned());
+        hooks.on_model_finished(&openclaw_model, None, client_scope(&openclaw_ctx));
+
+        let due = buf.due(std::time::Duration::ZERO);
+        let cc_turns = due
+            .iter()
+            .find(|(sid, _)| sid == "cc-s1")
+            .map(|(_, turns)| turns.as_slice())
+            .unwrap_or_default();
+        assert_eq!(cc_turns.len(), 2);
+        assert_eq!(cc_turns[0].workspace.as_deref(), Some("superaligned"));
+        assert_eq!(
+            cc_turns[0].workspace_path.as_deref(),
+            Some("/Users/alice/repos/superaligned")
+        );
+        assert_eq!(cc_turns[1].role, "assistant");
+        assert_eq!(cc_turns[1].content, "Updated session capture logic.");
+        assert_eq!(cc_turns[1].workspace.as_deref(), Some("superaligned"));
+        assert_eq!(
+            cc_turns[1].workspace_path.as_deref(),
+            Some("/Users/alice/repos/superaligned")
+        );
+
+        let sub_turns = due
+            .iter()
+            .find(|(sid, _)| sid == "cc-sub-no-cwd")
+            .map(|(_, turns)| turns.as_slice())
+            .unwrap_or_default();
+        assert_eq!(sub_turns.len(), 1);
+        assert_eq!(sub_turns[0].workspace, None);
+        assert_eq!(sub_turns[0].workspace_path, None);
+
+        let oc_turns = due
+            .iter()
+            .find(|(sid, _)| sid == "oc-dm-1")
+            .map(|(_, turns)| turns.as_slice())
+            .unwrap_or_default();
+        assert_eq!(oc_turns.len(), 1);
+        assert_eq!(oc_turns[0].workspace.as_deref(), Some("openclaw:dm:main"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_code_transcript_stop_and_subagent_events_route_and_preserve_workspace_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-cc-flow-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (mut hooks, buf) = make_test_hooks(&dir);
+        hooks.routes.workspace_graphs.insert(
+            "/Users/alice/repos/superaligned".to_owned(),
+            "superaligned".to_owned(),
+        );
+        let tx_path = dir.join("claude-session.jsonl");
+        std::fs::write(
+            &tx_path,
+            concat!(
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Fix capture\"}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"Fixed workspace persistence.\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":10}}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"Captured assistant prose on Stop.\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":18}}}\n"
+            ),
+        )
+        .unwrap_or_else(|e| panic!("write transcript: {e}"));
+
+        let claude = aclp_hooks::adapter_for(aclp_hooks::HarnessId::ClaudeCode);
+        for (event, payload) in [
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-flow-1",
+                    "cwd": "/Users/alice/repos/superaligned",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": "workers/bfm-worker/src/hook/session.rs"}
+                }),
+            ),
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-flow-1",
+                    "agent_id": "af8a52806d25aaf77",
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": "workers/bfm-worker/src/lib.rs"}
+                }),
+            ),
+            (
+                "Stop",
+                json!({
+                    "session_id": "cc-flow-1",
+                    "transcript_path": tx_path.to_string_lossy()
+                }),
+            ),
+        ] {
+            for msg in claude.map_event(event, &payload, None) {
+                match &msg.event {
+                    aclp_hooks::AclpEvent::ToolFinished(p) => {
+                        hooks.on_tool_finished(p, None, None);
+                    }
+                    aclp_hooks::AclpEvent::ModelFinished(p) => {
+                        hooks.on_model_finished(p, None, None);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let due = buf.due(std::time::Duration::ZERO);
+        let turns = due
+            .iter()
+            .find(|(sid, _)| sid == "cc-flow-1")
+            .map(|(_, ts)| ts.as_slice())
+            .unwrap_or_default();
+        assert_eq!(turns.len(), 3, "{turns:?}");
+        for turn in turns {
+            assert_eq!(turn.workspace.as_deref(), Some("superaligned"));
+            assert_eq!(
+                turn.workspace_path.as_deref(),
+                Some("/Users/alice/repos/superaligned")
+            );
+        }
+        assert_eq!(turns[2].role, "assistant");
+        assert_eq!(
+            turns[2].content,
+            "Fixed workspace persistence.\nCaptured assistant prose on Stop."
+        );
+        let routed = hooks.routes.graph_for_scoped(
+            turns[2].agent_id.as_deref(),
+            turns[2].workspace_path.as_deref(),
+            turns[2].workspace.as_deref(),
+        );
+        assert_eq!(routed, "superaligned");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

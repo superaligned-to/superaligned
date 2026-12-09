@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text,
-    extract_workspace_structured, flat, model_finished_text, non_empty_str, quiet, spec_timeout_ms,
-    to_messages,
+    extract_workspace_structured, flat, model_finished_text_with, non_empty_str, quiet,
+    spec_timeout_ms, to_messages,
 };
 use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
@@ -195,7 +195,12 @@ impl Adapter for CursorAdapter {
             let Some(text) = input.assistant_message else {
                 return Vec::new();
             };
-            return vec![model_finished_text(session_id, input.agent_id, text)];
+            return vec![model_finished_text_with(
+                session_id,
+                input.agent_id,
+                text,
+                input.structured_content,
+            )];
         }
         let Some(canonical) = cursor_alias(event) else {
             return Vec::new();

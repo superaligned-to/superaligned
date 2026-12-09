@@ -147,6 +147,8 @@ const ASSISTANT_FALLBACK_EVENTS: &[&str] = &[
     "TurnEnd",
     "Stop",
     "stop",
+    "SubagentStop",
+    "subagentStop",
 ];
 
 fn session_id_from_object(obj: &serde_json::Map<String, Value>) -> Option<String> {
@@ -371,6 +373,8 @@ fn assistant_text_from_payload(payload: &Value) -> Option<String> {
     let obj = payload.as_object()?;
     for key in [
         "last_assistant_message",
+        "last-assistant-message",
+        "lastAssistantMessage",
         "prompt_response",
         "assistant_message",
         "assistantMessage",
@@ -449,6 +453,26 @@ async fn read_body_limited(
     }
 }
 
+fn scope_for_harness(
+    harness_id: HarnessId,
+    payload: &Value,
+    fallback_sid: Option<&str>,
+) -> Option<SessionScope> {
+    let mut scope = SessionScope::from_value(payload, fallback_sid);
+    if harness_id == HarnessId::Openclaw {
+        match scope.as_mut() {
+            Some(sc) => sc.is_openclaw = true,
+            None => {
+                scope = Some(SessionScope {
+                    is_openclaw: true,
+                    ..SessionScope::default()
+                });
+            }
+        }
+    }
+    scope
+}
+
 async fn handle_native_hook(
     harness_name: &str,
     req: Request<Incoming>,
@@ -489,7 +513,7 @@ async fn handle_native_hook(
 
     let workspace = Workspace::from_hook_payload(&payload);
     let fallback_sid = session_id_from_payload(&payload);
-    let scope = SessionScope::from_value(&payload, fallback_sid.as_deref());
+    let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
     let capture_only = is_capture_only_request(query.as_deref(), &payload);
     let (adapter, effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
     let messages = adapter.map_event(&event, &effective_payload, None);
@@ -534,11 +558,18 @@ async fn handle_native_hook(
                 hooks.on_session_ended(params);
             }
             AclpEvent::RunFinished(params) => {
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
                 run_finished_session = Some(params.session_id.clone());
             }
-            AclpEvent::ToolRequested(_)
-            | AclpEvent::AgentStarted(_)
-            | AclpEvent::AgentFinished(_) => {}
+            AclpEvent::ToolRequested(params) => {
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+            }
+            AclpEvent::AgentStarted(params) => {
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+            }
+            AclpEvent::AgentFinished(params) => {
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+            }
         }
     }
 
@@ -906,5 +937,39 @@ mod tests {
         assert!(!bearer_matches(Some("Bearer wrong"), Some("secret-1")));
         assert!(!bearer_matches(Some("Basic secret-1"), Some("secret-1")));
         assert_eq!(resolve_harness("openclaw"), Some(HarnessId::Openclaw));
+    }
+
+    #[test]
+    fn scope_for_harness_marks_only_openclaw_and_extracts_codex_assistant_keys() {
+        let cc_scope = scope_for_harness(
+            HarnessId::ClaudeCode,
+            &json!({"session_id": "cc-1", "agent_id": "af8a52806d25aaf77"}),
+            Some("cc-1"),
+        )
+        .unwrap_or_else(|| panic!("expected claude subagent scope"));
+        assert!(!cc_scope.is_openclaw);
+        assert_eq!(cc_scope.agent_id.as_deref(), Some("af8a52806d25aaf77"));
+
+        let oc_scope = scope_for_harness(
+            HarnessId::Openclaw,
+            &json!({"sessionId": "oc-1", "agentId": "main"}),
+            Some("oc-1"),
+        )
+        .unwrap_or_else(|| panic!("expected openclaw scope"));
+        assert!(oc_scope.is_openclaw);
+        assert_eq!(oc_scope.agent_id.as_deref(), Some("main"));
+
+        assert_eq!(
+            assistant_text_from_payload(&json!({"last-assistant-message": "Codex reply."}))
+                .as_deref(),
+            Some("Codex reply.")
+        );
+        assert_eq!(
+            assistant_text_from_payload(&json!({"lastAssistantMessage": "Camel reply."}))
+                .as_deref(),
+            Some("Camel reply.")
+        );
+        assert!(ASSISTANT_FALLBACK_EVENTS.contains(&"SubagentStop"));
+        assert!(ASSISTANT_FALLBACK_EVENTS.contains(&"subagentStop"));
     }
 }

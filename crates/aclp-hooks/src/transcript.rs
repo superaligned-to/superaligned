@@ -46,20 +46,37 @@ fn is_prompt_line(entry: &Map<String, Value>) -> bool {
     if entry.get("type").and_then(Value::as_str) != Some("user") {
         return false;
     }
-    if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
+    if entry.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || entry.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+    {
         return false;
     }
     let Some(message) = entry.get("message").and_then(Value::as_object) else {
         return false;
     };
     match message.get("content") {
-        Some(Value::String(_)) => true,
-        Some(Value::Array(items)) => items.iter().any(|item| {
-            item.as_object()
-                .and_then(|obj| obj.get("type"))
-                .and_then(Value::as_str)
-                == Some("text")
-        }),
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(items)) => {
+            let mut has_text = false;
+            for item in items {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                match obj.get("type").and_then(Value::as_str) {
+                    Some("tool_result") => return false,
+                    Some("text")
+                        if obj
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty()) =>
+                    {
+                        has_text = true;
+                    }
+                    _ => {}
+                }
+            }
+            has_text
+        }
         _ => false,
     }
 }
@@ -180,18 +197,41 @@ fn transcript_content_text(value: Option<&Value>) -> Option<String> {
     let items = value?.as_array()?;
     let parts: Vec<&str> = items
         .iter()
-        .filter_map(Value::as_object)
-        .filter(|part| {
-            matches!(
-                part.get("type").and_then(Value::as_str),
-                Some("text" | "output_text")
-            )
+        .filter_map(|item| match item {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(part) => {
+                let block_type = part.get("type").and_then(Value::as_str);
+                matches!(block_type, None | Some("text" | "output_text"))
+                    .then(|| {
+                        part.get("text")
+                            .or_else(|| part.get("content"))
+                            .and_then(Value::as_str)
+                    })
+                    .flatten()
+            }
+            _ => None,
         })
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
     (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn assistant_entry_text_and_id(entry: &Map<String, Value>) -> Option<(Option<String>, String)> {
+    if entry.get("type").and_then(Value::as_str) == Some("assistant") {
+        let message = entry.get("message").and_then(Value::as_object)?;
+        let text = transcript_content_text(message.get("content"))
+            .or_else(|| trimmed_str(message.get("text")))?;
+        let id = trimmed_str(message.get("id"));
+        return Some((id, text));
+    }
+    if entry.get("role").and_then(Value::as_str) == Some("assistant") {
+        let text = transcript_content_text(entry.get("content"))
+            .or_else(|| trimmed_str(entry.get("text")))?;
+        let id = trimmed_str(entry.get("id"));
+        return Some((id, text));
+    }
+    None
 }
 
 #[must_use]
@@ -204,21 +244,45 @@ pub fn claude_last_assistant_text(path: &Path) -> Option<String> {
         }
     }
 
+    let mut target_id: Option<String> = None;
+    let mut chunks_rev: Vec<String> = Vec::new();
     for entry in entries[start..].iter().rev() {
-        if entry.get("type").and_then(Value::as_str) != Some("assistant") {
-            continue;
-        }
-        let Some(message) = entry.get("message").and_then(Value::as_object) else {
+        let Some((id, text)) = assistant_entry_text_and_id(entry) else {
             continue;
         };
-        if let Some(text) = transcript_content_text(message.get("content"))
-            .or_else(|| trimmed_str(message.get("text")))
-        {
-            return Some(text);
+        match (&target_id, id) {
+            (None, Some(msg_id)) => {
+                target_id = Some(msg_id);
+                chunks_rev.push(text);
+            }
+            (None, None) => {
+                return Some(text);
+            }
+            (Some(wanted), Some(msg_id)) if wanted == &msg_id => {
+                chunks_rev.push(text);
+            }
+            (Some(_), _) => break,
         }
     }
 
-    None
+    if chunks_rev.is_empty() {
+        return None;
+    }
+    chunks_rev.reverse();
+    let mut combined: Vec<String> = Vec::new();
+    for chunk in chunks_rev {
+        if let Some(prev) = combined.last_mut() {
+            if *prev == chunk || prev.starts_with(&chunk) {
+                continue;
+            }
+            if chunk.starts_with(prev.as_str()) {
+                *prev = chunk;
+                continue;
+            }
+        }
+        combined.push(chunk);
+    }
+    (!combined.is_empty()).then(|| combined.join("\n"))
 }
 
 #[must_use]
@@ -343,4 +407,75 @@ pub fn usage_messages(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn write_temp_jsonl(tag: &str, body: &str) -> PathBuf {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "aclp-transcript-{tag}-{}-{id}.jsonl",
+            std::process::id()
+        ));
+        if let Err(err) = fs::write(&path, body) {
+            panic!("write transcript failed: {err}");
+        }
+        path
+    }
+
+    #[test]
+    fn claude_transcript_ignores_tool_result_with_trailing_reminder_text_and_merges_streamed_blocks()
+     {
+        let path = write_temp_jsonl(
+            "claude-streamed",
+            concat!(
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Fix routing\"}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Inspecting...\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"Investigated session.rs.\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Edit\",\"input\":{}}]}}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"ok\"},{\"type\":\"text\",\"text\":\"<system-reminder>hook note</system-reminder>\"}]}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_2\",\"content\":[{\"type\":\"text\",\"text\":\"Fixed workspace routing.\"}],\"usage\":{\"input_tokens\":12,\"output_tokens\":8}}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_2\",\"content\":[{\"type\":\"text\",\"text\":\"Fixed workspace routing.\"}],\"usage\":{\"input_tokens\":12,\"output_tokens\":8}}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_2\",\"content\":[{\"type\":\"text\",\"text\":\"All regression tests pass.\"}],\"usage\":{\"input_tokens\":12,\"output_tokens\":15}}}\n"
+            ),
+        );
+
+        let usage = claude_turn_usage(&path);
+        assert_eq!(usage.len(), 2);
+        assert_eq!(usage[0].id.as_deref(), Some("msg_1"));
+        assert_eq!(usage[1].id.as_deref(), Some("msg_2"));
+        assert_eq!(
+            claude_last_assistant_text(&path).as_deref(),
+            Some("Fixed workspace routing.\nAll regression tests pass.")
+        );
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn claude_transcript_deduplicates_cumulative_snapshots_and_handles_tool_result_after_text() {
+        let path = write_temp_jsonl(
+            "claude-snapshot",
+            concat!(
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Check logs\"}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_snap\",\"content\":[{\"type\":\"text\",\"text\":\"Found\"}]}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_snap\",\"content\":[{\"type\":\"text\",\"text\":\"Found two issues in capture.\"}]}}\n",
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_2\",\"content\":\"done\"},{\"type\":\"text\",\"text\":\"<system-reminder>post tool</system-reminder>\"}]}}\n"
+            ),
+        );
+
+        assert_eq!(
+            claude_last_assistant_text(&path).as_deref(),
+            Some("Found two issues in capture.")
+        );
+
+        let _ = fs::remove_file(&path);
+    }
 }

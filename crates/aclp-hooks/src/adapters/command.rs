@@ -227,14 +227,20 @@ pub fn extract_content_text(value: Option<&Value>) -> Option<String> {
     let items = value?.as_array()?;
     let parts: Vec<&str> = items
         .iter()
-        .filter_map(Value::as_object)
-        .filter(|part| {
-            matches!(
-                part.get("type").and_then(Value::as_str),
-                Some("text" | "output_text")
-            )
+        .filter_map(|item| match item {
+            Value::String(s) => Some(s.as_str()),
+            Value::Object(part) => {
+                let block_type = part.get("type").and_then(Value::as_str);
+                matches!(block_type, None | Some("text" | "output_text"))
+                    .then(|| {
+                        part.get("text")
+                            .or_else(|| part.get("content"))
+                            .and_then(Value::as_str)
+                    })
+                    .flatten()
+            }
+            _ => None,
         })
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
@@ -296,6 +302,8 @@ fn extract_last_assistant_message(messages: Option<&Value>) -> Option<String> {
 pub fn extract_assistant_text(payload: &Value) -> Option<String> {
     let obj = payload.as_object()?;
     extract_output_text(obj.get("last_assistant_message"))
+        .or_else(|| extract_output_text(obj.get("last-assistant-message")))
+        .or_else(|| extract_output_text(obj.get("lastAssistantMessage")))
         .or_else(|| extract_output_text(obj.get("prompt_response")))
         .or_else(|| extract_output_text(obj.get("assistant_message")))
         .or_else(|| extract_output_text(obj.get("assistantMessage")))
@@ -337,6 +345,7 @@ pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> O
 
     if let Some(o) = obj {
         cwd = trimmed_str(o.get("cwd"))
+            .or_else(|| trimmed_str(o.get("root")))
             .or_else(|| trimmed_str(o.get("workspaceDir")))
             .or_else(|| {
                 o.get("workspace_roots")
@@ -429,6 +438,16 @@ pub fn model_finished_text(
     agent_id: Option<String>,
     text: String,
 ) -> HookMessage {
+    model_finished_text_with(session_id, agent_id, text, None)
+}
+
+#[must_use]
+pub fn model_finished_text_with(
+    session_id: String,
+    agent_id: Option<String>,
+    text: String,
+    structured_content: Option<Value>,
+) -> HookMessage {
     HookMessage::new(
         AclpEvent::ModelFinished(ModelFinishedParams {
             session_id,
@@ -440,7 +459,7 @@ pub fn model_finished_text(
                 output: Some(ModelOutput {
                     content: vec![ContentBlock::Text { text }],
                     calls: None,
-                    structured_content: None,
+                    structured_content,
                 }),
             },
             usage: None,
@@ -467,8 +486,10 @@ pub fn claude_input(payload: &Value) -> HookInput {
             .or_else(|| non_empty_str(obj.get("reason"))),
         agent_id: non_empty_str(obj.get("agent_id")),
         agent_type: non_empty_str(obj.get("agent_type")),
-        transcript: non_empty_str(obj.get("transcript_path")),
-        agent_transcript: non_empty_str(obj.get("agent_transcript_path")),
+        transcript: non_empty_str(obj.get("transcript_path"))
+            .or_else(|| non_empty_str(obj.get("transcriptPath"))),
+        agent_transcript: non_empty_str(obj.get("agent_transcript_path"))
+            .or_else(|| non_empty_str(obj.get("agentTranscriptPath"))),
         assistant_message: extract_assistant_text(payload),
         structured_content: None,
     }
@@ -503,6 +524,21 @@ pub fn output_text(value: Option<&Value>) -> Option<Payload> {
         }],
         structured_content: None,
     })
+}
+
+#[must_use]
+pub fn output_payload(value: Option<&Value>, structured_content: Option<Value>) -> Option<Payload> {
+    match (output_text(value), structured_content) {
+        (Some(mut payload), sc) => {
+            payload.structured_content = sc;
+            Some(payload)
+        }
+        (None, Some(sc)) => Some(Payload {
+            content: Vec::new(),
+            structured_content: Some(sc),
+        }),
+        (None, None) => None,
+    }
 }
 
 #[must_use]
@@ -573,7 +609,7 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
             let Some(name) = h.tool else {
                 return Vec::new();
             };
-            let output = output_text(h.output.as_ref());
+            let output = output_payload(h.output.as_ref(), h.structured_content);
             let outcome = if event == Canonical::PostToolUseFailure {
                 ToolCompletion::Failed {
                     error: Some(Failure {
@@ -644,6 +680,22 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                 let records = usage_fn(Path::new(path));
                 out.extend(usage_messages(&session_id, records, h.agent_id.as_deref()));
             }
+            let assistant_text = h
+                .assistant_message
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| {
+                    h.agent_transcript
+                        .as_deref()
+                        .and_then(|path| transcript_last_assistant_text(Path::new(path)))
+                });
+            if let Some(text) = assistant_text {
+                out.push(model_finished_text_with(
+                    session_id,
+                    h.agent_id,
+                    text,
+                    h.structured_content,
+                ));
+            }
             out
         }
         Canonical::Stop => {
@@ -669,9 +721,202 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
                         .and_then(|path| transcript_last_assistant_text(Path::new(path)))
                 });
             if let Some(text) = assistant_text {
-                out.push(model_finished_text(session_id, h.agent_id, text));
+                out.push(model_finished_text_with(
+                    session_id,
+                    h.agent_id,
+                    text,
+                    h.structured_content,
+                ));
             }
             out
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use serde_json::json;
+
+    use crate::adapters::adapter_for;
+    use crate::types::HarnessId;
+
+    use super::*;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn claude_post_tool_use_and_stop_preserve_workspace_structured_content() {
+        let claude = adapter_for(HarnessId::ClaudeCode);
+        let tool_msgs = claude.map_event(
+            "PostToolUse",
+            &json!({
+                "session_id": "cc-1",
+                "cwd": "/Users/alice/repos/superaligned",
+                "tool_name": "Write",
+                "tool_input": {"file_path": "src/lib.rs"}
+            }),
+            None,
+        );
+        assert_eq!(tool_msgs.len(), 1);
+        match &tool_msgs[0].event {
+            AclpEvent::ToolFinished(p) => match &p.outcome {
+                ToolCompletion::Succeeded { output: Some(out) } => {
+                    assert_eq!(
+                        out.structured_content,
+                        Some(json!({
+                            "cwd": "/Users/alice/repos/superaligned",
+                            "repo": "superaligned"
+                        }))
+                    );
+                }
+                other => panic!("expected succeeded output with structured_content, got {other:?}"),
+            },
+            other => panic!("expected ToolFinished, got {other:?}"),
+        }
+
+        let stop_msgs = claude.map_event(
+            "Stop",
+            &json!({
+                "session_id": "cc-1",
+                "cwd": "/Users/alice/repos/superaligned",
+                "last_assistant_message": "Updated workspace routing."
+            }),
+            None,
+        );
+        let reply = stop_msgs.iter().find_map(|m| match &m.event {
+            AclpEvent::ModelFinished(p) => match &p.outcome {
+                ModelCompletion::Succeeded { output: Some(out) } => Some(out),
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some(out) = reply else {
+            panic!("expected ModelFinished with assistant text");
+        };
+        assert_eq!(
+            out.content,
+            vec![ContentBlock::Text {
+                text: "Updated workspace routing.".to_owned()
+            }]
+        );
+        assert_eq!(
+            out.structured_content,
+            Some(json!({
+                "cwd": "/Users/alice/repos/superaligned",
+                "repo": "superaligned"
+            }))
+        );
+    }
+
+    #[test]
+    fn claude_subagent_stop_extracts_assistant_prose_without_reading_parent_transcript() {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("aclp-cmd-subagent-{}-{id}", std::process::id()));
+        if let Err(err) = fs::create_dir_all(&dir) {
+            panic!("mkdir failed: {err}");
+        }
+        let parent_tx = dir.join("parent.jsonl");
+        let agent_tx = dir.join("agent.jsonl");
+        if let Err(err) = fs::write(
+            &parent_tx,
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m-parent\",\"content\":[{\"type\":\"text\",\"text\":\"Parent reply should not leak.\"}]}}\n",
+        ) {
+            panic!("write parent transcript failed: {err}");
+        }
+        if let Err(err) = fs::write(
+            &agent_tx,
+            concat!(
+                "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Inspect hooks\"}}\n",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m-sub\",\"content\":[{\"type\":\"text\",\"text\":\"Subagent found the routing bug.\"}]}}\n"
+            ),
+        ) {
+            panic!("write agent transcript failed: {err}");
+        }
+
+        let claude = adapter_for(HarnessId::ClaudeCode);
+        let with_agent_tx = claude.map_event(
+            "SubagentStop",
+            &json!({
+                "session_id": "cc-sub",
+                "agent_id": "af8a52806d25aaf77",
+                "agent_type": "Explore",
+                "cwd": "/Users/alice/repos/superaligned",
+                "transcript_path": parent_tx.to_string_lossy(),
+                "agent_transcript_path": agent_tx.to_string_lossy()
+            }),
+            None,
+        );
+        let extracted = with_agent_tx.iter().find_map(|m| match &m.event {
+            AclpEvent::ModelFinished(p) => match &p.outcome {
+                ModelCompletion::Succeeded { output: Some(out) } => {
+                    Some((p.agent_id.as_deref(), out))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some((agent_id, out)) = extracted else {
+            panic!("expected SubagentStop ModelFinished output");
+        };
+        assert_eq!(agent_id, Some("af8a52806d25aaf77"));
+        assert_eq!(
+            out.content,
+            vec![ContentBlock::Text {
+                text: "Subagent found the routing bug.".to_owned()
+            }]
+        );
+        assert_eq!(
+            out.structured_content,
+            Some(json!({
+                "cwd": "/Users/alice/repos/superaligned",
+                "repo": "superaligned"
+            }))
+        );
+
+        let without_agent_tx = claude.map_event(
+            "SubagentStop",
+            &json!({
+                "session_id": "cc-sub",
+                "agent_id": "af8a52806d25aaf77",
+                "agent_type": "Explore",
+                "transcript_path": parent_tx.to_string_lossy()
+            }),
+            None,
+        );
+        assert!(
+            without_agent_tx
+                .iter()
+                .all(|m| !matches!(m.event, AclpEvent::ModelFinished(_))),
+            "SubagentStop must not read parent transcript_path: {without_agent_tx:?}"
+        );
+
+        let codex_kebab = adapter_for(HarnessId::Codex).map_event(
+            "Stop",
+            &json!({
+                "session_id": "cx-1",
+                "cwd": "/Users/alice/repos/superaligned",
+                "last-assistant-message": "Codex kebab reply."
+            }),
+            None,
+        );
+        let codex_text = codex_kebab.iter().find_map(|m| match &m.event {
+            AclpEvent::ModelFinished(p) => match &p.outcome {
+                ModelCompletion::Succeeded { output: Some(out) } => out.content.first(),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(
+            codex_text,
+            Some(&ContentBlock::Text {
+                text: "Codex kebab reply.".to_owned()
+            })
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

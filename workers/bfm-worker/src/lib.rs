@@ -80,13 +80,20 @@ impl Worker {
     }
 
     pub async fn session(&self, graph: &str, key: &str, turns: &[Turn]) -> Result<(), String> {
+        let resolved_ws = session_workspace(turns);
         if self.passthrough() {
             let ops = turns.iter().map(|t| {
                 let mut w = BatchWrite::new(&t.content, "fact")
                     .session_key(key)
                     .observed_at(&t.at)
                     .condition(BatchWriteCondition::IfAbsentByHash);
-                if let Some(ws) = &t.workspace {
+                if let Some(ws) = t
+                    .workspace
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(resolved_ws)
+                {
                     w = w.workspace(ws);
                 }
                 BatchOp::write(w)
@@ -101,14 +108,8 @@ impl Worker {
         }
         let parts = transcript(turns, MAX_CHARS);
         let n = parts.len();
-        let ws_hint = session_group_workspace(turns).map_or_else(String::new, |ws| {
-            format!(" Pass workspace \"{ws}\" on every write operation in graph_apply.")
-        });
         for (i, part) in parts.iter().enumerate() {
-            let src = format!(
-                "Session {key}, transcript part {} of {n}. Pass session_key \"{key}\" to graph_apply.{ws_hint}",
-                i + 1
-            );
+            let src = session_prompt_source(key, i + 1, n, resolved_ws);
             self.agent.run(graph, &src, part).await?;
         }
         Ok(())
@@ -227,6 +228,26 @@ fn session_group_workspace(turns: &[Turn]) -> Option<&str> {
 
 fn normalize_log_field(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn session_workspace(turns: &[Turn]) -> Option<&str> {
+    session_group_workspace(turns).or_else(|| {
+        turns
+            .iter()
+            .rev()
+            .filter_map(|t| t.workspace.as_deref())
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+    })
+}
+
+fn session_prompt_source(key: &str, part: usize, total: usize, workspace: Option<&str>) -> String {
+    let ws_hint = workspace.map_or_else(String::new, |ws| {
+        format!(" Pass workspace \"{ws}\" on every write operation in graph_apply.")
+    });
+    format!(
+        "Session {key}, transcript part {part} of {total}. Pass session_key \"{key}\" to graph_apply.{ws_hint}"
+    )
 }
 
 fn format_session_error(session: &str, err: &str) -> String {
@@ -580,6 +601,82 @@ mod error_format_tests {
         assert_eq!(
             exit0,
             "bfm-worker: session s2 forged-line part: opencode failed: provider.no-route: Model unavailable"
+        );
+    }
+}
+
+#[cfg(test)]
+mod workspace_hint_tests {
+    use crate::buffer::Turn;
+
+    use super::{session_prompt_source, session_scope, session_workspace};
+
+    fn make_turn(
+        id: &str,
+        workspace: Option<&str>,
+        workspace_path: Option<&str>,
+        is_group: bool,
+    ) -> Turn {
+        Turn {
+            id: id.to_owned(),
+            role: "user".to_owned(),
+            content: "check status".to_owned(),
+            at: "2026-12-09T10:00:00Z".to_owned(),
+            workspace: workspace.map(str::to_owned),
+            workspace_path: workspace_path.map(str::to_owned),
+            agent_id: None,
+            is_group,
+        }
+    }
+
+    #[test]
+    fn session_workspace_and_prompt_source_tag_coding_and_group_sessions() {
+        let coding_turns = vec![
+            make_turn(
+                "t1",
+                Some("superaligned"),
+                Some("/Users/alice/repos/superaligned"),
+                false,
+            ),
+            make_turn("t2", None, None, false),
+        ];
+        assert_eq!(session_workspace(&coding_turns), Some("superaligned"));
+        assert_eq!(
+            session_prompt_source("s-code", 1, 2, session_workspace(&coding_turns)),
+            "Session s-code, transcript part 1 of 2. Pass session_key \"s-code\" to graph_apply. Pass workspace \"superaligned\" on every write operation in graph_apply."
+        );
+        assert_eq!(
+            session_scope(&coding_turns),
+            (
+                None,
+                Some("/Users/alice/repos/superaligned"),
+                Some("superaligned")
+            )
+        );
+
+        let group_turns = vec![
+            make_turn(
+                "t1",
+                Some("openclaw:group:whatsapp:120363@g.us"),
+                None,
+                true,
+            ),
+            make_turn("t2", Some("superaligned"), None, false),
+        ];
+        assert_eq!(
+            session_workspace(&group_turns),
+            Some("openclaw:group:whatsapp:120363@g.us")
+        );
+        assert_eq!(
+            session_prompt_source("s-grp", 1, 1, session_workspace(&group_turns)),
+            "Session s-grp, transcript part 1 of 1. Pass session_key \"s-grp\" to graph_apply. Pass workspace \"openclaw:group:whatsapp:120363@g.us\" on every write operation in graph_apply."
+        );
+
+        let bare_turns = vec![make_turn("t1", Some("   "), None, false)];
+        assert_eq!(session_workspace(&bare_turns), None);
+        assert_eq!(
+            session_prompt_source("s-bare", 1, 1, session_workspace(&bare_turns)),
+            "Session s-bare, transcript part 1 of 1. Pass session_key \"s-bare\" to graph_apply."
         );
     }
 }

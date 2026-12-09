@@ -11,7 +11,7 @@ use serde_json::{Map, Number, Value};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     extract_assistant_text, extract_content_text, extract_workspace_structured,
-    model_finished_text, non_empty_str, output_text, plugin_render, trimmed_str,
+    model_finished_text_with, non_empty_str, output_payload, plugin_render, trimmed_str,
 };
 use crate::adapters::plugins::pi_extension_file;
 use crate::paths::HookEnv;
@@ -32,7 +32,11 @@ const PI_EVENTS: &[&str] = &[
     "session_shutdown",
 ];
 
-fn pi_message_end(session_id: &str, message: Option<&Value>) -> Vec<HookMessage> {
+fn pi_message_end(
+    session_id: &str,
+    message: Option<&Value>,
+    structured_content: Option<Value>,
+) -> Vec<HookMessage> {
     let Some(msg) = message.and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -56,7 +60,7 @@ fn pi_message_end(session_id: &str, message: Option<&Value>) -> Vec<HookMessage>
     let output = text.map(|t| ModelOutput {
         content: vec![ContentBlock::Text { text: t }],
         calls: None,
-        structured_content: None,
+        structured_content,
     });
     vec![HookMessage::new(
         AclpEvent::ModelFinished(ModelFinishedParams {
@@ -159,7 +163,10 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
                     .join("\n");
                 Value::String(joined_text)
             });
-            let output = output_text(output_val.as_ref());
+            let output = output_payload(
+                output_val.as_ref(),
+                extract_workspace_structured(payload, env),
+            );
             let outcome = if obj.get("isError").and_then(Value::as_bool) == Some(true) {
                 ToolCompletion::Failed {
                     error: Some(Failure {
@@ -195,7 +202,11 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
             }),
             false,
         )],
-        "message_end" => pi_message_end(&session_id, obj.get("message")),
+        "message_end" => pi_message_end(
+            &session_id,
+            obj.get("message"),
+            extract_workspace_structured(payload, env),
+        ),
         "agent_end" => {
             let mut out = vec![HookMessage::new(
                 AclpEvent::RunFinished(RunFinishedParams {
@@ -207,7 +218,12 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
                 false,
             )];
             if let Some(text) = extract_assistant_text(payload) {
-                out.push(model_finished_text(session_id, None, text));
+                out.push(model_finished_text_with(
+                    session_id,
+                    None,
+                    text,
+                    extract_workspace_structured(payload, env),
+                ));
             }
             out
         }
