@@ -127,6 +127,13 @@ mod tests {
             state_dir,
             idle_flush: Duration::from_secs(1),
             max_concurrency: None,
+            inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
+            inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
+            mid_turn_injection: true,
+            session_dedup: true,
+            strict_workspace: true,
+            min_relevance: None,
+            curator: crate::config::CuratorConfig::default(),
         }
     }
 

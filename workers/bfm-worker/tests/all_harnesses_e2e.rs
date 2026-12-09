@@ -1224,6 +1224,13 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         state_dir: dir.clone(),
         idle_flush: Duration::from_millis(250),
         max_concurrency: None,
+        inject_max_items: bfm_worker::config::DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: bfm_worker::config::DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        strict_workspace: true,
+        min_relevance: None,
+        curator: bfm_worker::config::CuratorConfig::default(),
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

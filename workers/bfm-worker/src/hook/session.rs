@@ -1,9 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value;
 
 const SESSIONS: usize = 1024;
+const MAX_INJECTED_IDS: usize = 512;
+const MAX_RECENT_CONTEXT: usize = 6;
+const MAX_RECENT_CONTEXT_CHARS: usize = 400;
 
 const FILLER: [&str; 36] = [
     "again", "alright", "and", "anything", "carry", "continue", "doing", "done", "else", "going",
@@ -439,11 +442,26 @@ pub(super) fn low_info(prompt: &str) -> bool {
         < 2
 }
 
+fn truncate_context_chars(raw: &str, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw.to_owned();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let end = raw
+        .char_indices()
+        .nth(keep)
+        .map_or(raw.len(), |(idx, _)| idx);
+    format!("{}...", &raw[..end])
+}
+
 #[derive(Default)]
 struct Session {
     workspace: Option<Workspace>,
     scope: Option<SessionScope>,
     last_turn: Option<(String, String)>,
+    injected_ids: HashSet<String>,
+    injected_order: VecDeque<String>,
+    recent_context: VecDeque<(String, String)>,
 }
 
 #[derive(Default)]
@@ -552,6 +570,73 @@ impl Sessions {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id);
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn was_injected(&self, session: &str, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .is_some_and(|s| s.injected_ids.contains(id))
+    }
+
+    pub(super) fn injected_ids(&self, session: &str) -> HashSet<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .map_or_else(HashSet::new, |s| s.injected_ids.clone())
+    }
+
+    pub(super) fn mark_injected(&self, session: &str, ids: impl IntoIterator<Item = String>) {
+        self.with(session, |s| {
+            for raw in ids {
+                let id = raw.trim();
+                if id.is_empty() || s.injected_ids.contains(id) {
+                    continue;
+                }
+                while s.injected_order.len() >= MAX_INJECTED_IDS {
+                    if let Some(evicted) = s.injected_order.pop_front() {
+                        s.injected_ids.remove(&evicted);
+                    }
+                }
+                let owned = id.to_owned();
+                s.injected_ids.insert(owned.clone());
+                s.injected_order.push_back(owned);
+            }
+        });
+    }
+
+    pub(super) fn clear_injected(&self, session: &str) {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(s) = map.get_mut(session) {
+            s.injected_ids.clear();
+            s.injected_order.clear();
+        }
+    }
+
+    pub(super) fn push_context(&self, session: &str, kind: &str, text: &str) {
+        let scrubbed = crate::scrub::scrub_text(text);
+        let trimmed = scrubbed.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let bounded = truncate_context_chars(trimmed, MAX_RECENT_CONTEXT_CHARS);
+        self.with(session, |s| {
+            while s.recent_context.len() >= MAX_RECENT_CONTEXT {
+                s.recent_context.pop_front();
+            }
+            s.recent_context.push_back((kind.to_owned(), bounded));
+        });
+    }
+
+    pub(super) fn recent_context_snapshot(&self, session: &str) -> Vec<(String, String)> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .map_or_else(Vec::new, |s| s.recent_context.iter().cloned().collect())
     }
 
     pub(super) fn query(&self, id: &str, prompt: &str) -> String {
@@ -994,5 +1079,54 @@ mod tests {
         assert_eq!(ws.name, "unrelated");
         assert_eq!(ws.path, None);
         assert_eq!(ws.branch, None);
+    }
+
+    #[test]
+    fn injected_ids_are_bounded_per_session_and_clear_preserves_workspace() {
+        let sessions = Sessions::default();
+        sessions.set_workspace("s1", Workspace::from_ref("file:///w/atlas", None));
+        assert!(!sessions.was_injected("s1", "m0"));
+        assert!(sessions.injected_ids("s1").is_empty());
+
+        let batch: Vec<String> = (0..(MAX_INJECTED_IDS + 20))
+            .map(|i| format!("m{i}"))
+            .collect();
+        sessions.mark_injected("s1", batch);
+        let ids = sessions.injected_ids("s1");
+        assert_eq!(ids.len(), MAX_INJECTED_IDS);
+        assert!(!sessions.was_injected("s1", "m0"));
+        assert!(!sessions.was_injected("s1", "m19"));
+        assert!(sessions.was_injected("s1", "m20"));
+        assert!(sessions.was_injected("s1", &format!("m{}", MAX_INJECTED_IDS + 19)));
+
+        sessions.clear_injected("s1");
+        assert!(sessions.injected_ids("s1").is_empty());
+        assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
+    }
+
+    #[test]
+    fn recent_context_scrubs_truncates_and_keeps_last_six_entries() {
+        let sessions = Sessions::default();
+        for i in 0..8 {
+            sessions.push_context("s-ctx", "user", &format!("entry-{i} {}", "x".repeat(450)));
+        }
+        let snap = sessions.recent_context_snapshot("s-ctx");
+        assert_eq!(snap.len(), MAX_RECENT_CONTEXT);
+        assert!(snap[0].1.starts_with("entry-2 "));
+        assert!(snap[5].1.starts_with("entry-7 "));
+        assert!(
+            snap.iter()
+                .all(|(_, text)| text.chars().count() <= MAX_RECENT_CONTEXT_CHARS)
+        );
+        assert!(snap[0].1.ends_with("..."));
+
+        sessions.push_context(
+            "s-sec",
+            "tool_error",
+            "OPENAI_API_KEY=sk-proj-1234567890abcdefghijklmnopqrstuvwxyz failed",
+        );
+        let sec = sessions.recent_context_snapshot("s-sec");
+        assert_eq!(sec.len(), 1);
+        assert!(!sec[0].1.contains("sk-proj-1234567890"), "{sec:?}");
     }
 }

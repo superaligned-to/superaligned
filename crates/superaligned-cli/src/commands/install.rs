@@ -481,7 +481,15 @@ mod tests {
             srv.events
                 .contains(&"context.compaction.requested".to_owned())
         );
-        assert_eq!(srv.requests, vec!["input.submitted".to_owned()]);
+        assert_eq!(
+            srv.requests,
+            vec![
+                "session.started".to_owned(),
+                "input.submitted".to_owned(),
+                "tool.requested".to_owned(),
+                "tool.finished".to_owned(),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

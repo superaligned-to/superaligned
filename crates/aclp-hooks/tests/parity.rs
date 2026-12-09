@@ -827,3 +827,88 @@ fn antigravity_pre_tool_use_render_workspace_paths_and_transcript_match_spec() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn antigravity_session_start_and_invocation_num_render_strict_schema() {
+    let ag = adapter_for(HarnessId::Antigravity);
+    let context = Outcome {
+        context: vec!["Session boot hint.".to_owned()],
+        blocked: None,
+        ..Outcome::default()
+    };
+    let expected = format_context(&context);
+
+    let ss_out = ag.render("SessionStart", &context, None);
+    assert_eq!(ss_out.exit_code, 0);
+    let ss_json: Value = parse_json(&ss_out.stdout.unwrap_or_default());
+    assert_eq!(
+        ss_json,
+        json!({
+            "injectSteps": [{
+                "systemMessage": { "systemMessage": expected }
+            }]
+        })
+    );
+    assert!(ss_json.get("additionalContext").is_none());
+
+    let ss_empty = ag.render("SessionStart", &Outcome::default(), None);
+    assert_eq!(ss_empty.stdout.as_deref(), Some("{}\n"));
+
+    let post_out = ag.render("PostToolUse", &context, None);
+    assert_eq!(post_out.stdout.as_deref(), Some("{}\n"));
+
+    let with_ws = ag.map_event(
+        "PreInvocation",
+        &json!({
+            "conversationId": "ag-inv",
+            "invocationNum": 2,
+            "workspacePaths": ["/Users/alice/repos/orbit"],
+            "lastUserInput": "Fix tests"
+        }),
+        None,
+    );
+    assert_eq!(with_ws.len(), 1);
+    let val_ws = with_ws[0]
+        .event
+        .to_value()
+        .unwrap_or_else(|err| panic!("serialize failed: {err}"));
+    assert_eq!(
+        val_ws["structuredContent"],
+        json!({
+            "cwd": "/Users/alice/repos/orbit",
+            "repo": "orbit",
+            "invocationNum": 2
+        })
+    );
+
+    let without_ws = ag.map_event(
+        "PreInvocation",
+        &json!({
+            "conversationId": "ag-inv-2",
+            "invocationNum": 0,
+            "lastUserInput": "Hello"
+        }),
+        None,
+    );
+    assert_eq!(without_ws.len(), 1);
+    let val_no_ws = without_ws[0]
+        .event
+        .to_value()
+        .unwrap_or_else(|err| panic!("serialize failed: {err}"));
+    assert_eq!(
+        val_no_ws["structuredContent"],
+        json!({ "invocationNum": 0 })
+    );
+
+    let post_msgs = ag.map_event(
+        "PostToolUse",
+        &json!({
+            "conversationId": "ag-inv",
+            "toolName": "run_command",
+            "toolOutput": "done"
+        }),
+        None,
+    );
+    assert_eq!(post_msgs.len(), 1);
+    assert!(!post_msgs[0].guarded);
+}

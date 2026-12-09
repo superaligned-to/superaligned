@@ -40,6 +40,19 @@ fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         return HookInput::default();
     };
     let tc = obj.get("toolCall").and_then(Value::as_object);
+    let mut structured_content = extract_workspace_structured(payload, env);
+    if let Some(invocation_num) = obj.get("invocationNum").and_then(Value::as_u64) {
+        match structured_content.as_mut().and_then(Value::as_object_mut) {
+            Some(map) => {
+                map.insert("invocationNum".to_owned(), json!(invocation_num));
+            }
+            None => {
+                let mut map = Map::new();
+                map.insert("invocationNum".to_owned(), json!(invocation_num));
+                structured_content = Some(Value::Object(map));
+            }
+        }
+    }
     HookInput {
         session_id: non_empty_str(obj.get("conversationId")),
         prompt: non_empty_str(obj.get("lastUserInput")),
@@ -70,7 +83,7 @@ fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
             .or_else(|| non_empty_str(obj.get("transcript_path"))),
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
-        structured_content: extract_workspace_structured(payload, env),
+        structured_content,
     }
 }
 
@@ -152,7 +165,14 @@ impl Adapter for AntigravityAdapter {
                 } else {
                     Canonical::PostToolUse
                 };
-                to_messages(kind, input, opts)
+                to_messages(
+                    kind,
+                    input,
+                    MapOptions {
+                        guarded: false,
+                        usage: None,
+                    },
+                )
             }
             "Stop" => {
                 if input.reason.as_deref() == Some("USER_CANCELED") {
@@ -205,6 +225,16 @@ impl Adapter for AntigravityAdapter {
                 });
                 return HookOutput::stdout(format!("{body}\n"));
             }
+            let context = format_context(outcome);
+            if !context.is_empty() {
+                let body = json!({
+                    "injectSteps": [{ "systemMessage": { "systemMessage": context } }]
+                });
+                return HookOutput::stdout(format!("{body}\n"));
+            }
+            return HookOutput::stdout("{}\n");
+        }
+        if event == "SessionStart" {
             let context = format_context(outcome);
             if !context.is_empty() {
                 let body = json!({

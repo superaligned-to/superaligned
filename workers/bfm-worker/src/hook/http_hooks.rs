@@ -488,6 +488,35 @@ fn scope_for_harness(
     scope
 }
 
+fn harness_supports_session_context(harness_id: HarnessId) -> bool {
+    matches!(
+        harness_id,
+        HarnessId::ClaudeCode
+            | HarnessId::Codex
+            | HarnessId::GeminiCli
+            | HarnessId::DevinCli
+            | HarnessId::QwenCode
+            | HarnessId::Droid
+            | HarnessId::Openhands
+            | HarnessId::Continue
+            | HarnessId::Antigravity
+    )
+}
+
+fn harness_supports_tool_context(harness_id: HarnessId) -> bool {
+    matches!(
+        harness_id,
+        HarnessId::ClaudeCode
+            | HarnessId::Codex
+            | HarnessId::GeminiCli
+            | HarnessId::DevinCli
+            | HarnessId::QwenCode
+            | HarnessId::Droid
+            | HarnessId::Openhands
+            | HarnessId::Continue
+    )
+}
+
 async fn handle_native_hook(
     harness_name: &str,
     req: Request<Incoming>,
@@ -538,10 +567,21 @@ async fn handle_native_hook(
     let mut captured_model_output = false;
     let mut run_finished_session: Option<String> = None;
 
+    let allow_session_drain = !capture_only && harness_supports_session_context(harness_id);
+    let allow_tool_drain = !capture_only && harness_supports_tool_context(harness_id);
+
     for msg in &messages {
         match &msg.event {
             AclpEvent::SessionStarted(params) => {
-                hooks.on_session_started(params, workspace.clone(), scope.clone());
+                let reply = hooks.on_session_started(
+                    params,
+                    workspace.clone(),
+                    scope.clone(),
+                    allow_session_drain,
+                );
+                outcome
+                    .context
+                    .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::InputSubmitted(params) => {
                 match hooks
@@ -559,7 +599,15 @@ async fn handle_native_hook(
                 }
             }
             AclpEvent::ToolFinished(params) => {
-                hooks.on_tool_finished(params, workspace.clone(), scope.clone());
+                let reply = hooks.on_tool_finished(
+                    params,
+                    workspace.clone(),
+                    scope.clone(),
+                    allow_tool_drain,
+                );
+                outcome
+                    .context
+                    .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::ModelFinished(params) => {
                 if reply_text(params).is_some() {
@@ -578,7 +626,15 @@ async fn handle_native_hook(
                 run_finished_session = Some(params.session_id.clone());
             }
             AclpEvent::ToolRequested(params) => {
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+                let reply = hooks.on_tool_requested(
+                    params,
+                    workspace.clone(),
+                    scope.clone(),
+                    allow_tool_drain,
+                );
+                outcome
+                    .context
+                    .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::AgentStarted(params) => {
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
@@ -607,6 +663,7 @@ async fn handle_native_hook(
 
 fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
     let stats = hooks.buf.stats();
+    let curator = hooks.curator.metrics_snapshot();
     json_response(
         StatusCode::OK,
         &json!({
@@ -618,6 +675,16 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
             "spool_sessions": stats.spool_sessions,
             "spool_turns": stats.spool_turns,
             "failed_turns": stats.failed_turns,
+            "features": {
+                "curator": curator.mode,
+                "mid_turn_injection": hooks.meta.mid_turn_injection,
+                "session_dedup": hooks.meta.session_dedup,
+                "strict_workspace": hooks.meta.strict_workspace,
+                "min_relevance": hooks.meta.min_relevance,
+                "inject_max_items": hooks.meta.inject_max_items,
+                "inject_max_tokens": hooks.meta.inject_max_tokens,
+            },
+            "curator": curator,
         }),
     )
 }

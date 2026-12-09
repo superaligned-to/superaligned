@@ -11,6 +11,14 @@ pub const DEFAULT_STATE_DIR: &str = "~/.superaligned/worker";
 pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
+pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
+pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
+pub const DEFAULT_CURATOR_MAX_ITEMS: usize = 3;
+pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
+pub const DEFAULT_CURATOR_TTL_SECS: u64 = 300;
+pub const DEFAULT_CURATOR_MIN_INTERVAL_MS: u64 = 1_500;
+pub const DEFAULT_CURATOR_CANDIDATE_LIMIT: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessKind {
@@ -123,7 +131,64 @@ impl GraphRouter {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CuratorMode {
+    #[default]
+    Off,
+    Async,
+}
+
+impl CuratorMode {
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "false" | "0" => Some(Self::Off),
+            "async" | "on" | "true" | "1" => Some(Self::Async),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Async => "async",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CuratorConfig {
+    pub mode: CuratorMode,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+    pub timeout_ms: u64,
+    pub max_items: usize,
+    pub max_tokens: usize,
+    pub ttl_secs: u64,
+    pub min_interval_ms: u64,
+    pub candidate_limit: u32,
+}
+
+impl Default for CuratorConfig {
+    fn default() -> Self {
+        Self {
+            mode: CuratorMode::Off,
+            base_url: None,
+            model: None,
+            api_key: None,
+            timeout_ms: DEFAULT_CURATOR_TIMEOUT_MS,
+            max_items: DEFAULT_CURATOR_MAX_ITEMS,
+            max_tokens: DEFAULT_CURATOR_MAX_TOKENS,
+            ttl_secs: DEFAULT_CURATOR_TTL_SECS,
+            min_interval_ms: DEFAULT_CURATOR_MIN_INTERVAL_MS,
+            candidate_limit: DEFAULT_CURATOR_CANDIDATE_LIMIT,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct WorkerConfig {
     pub server_url: String,
     pub token: Option<String>,
@@ -140,6 +205,13 @@ pub struct WorkerConfig {
     pub state_dir: PathBuf,
     pub idle_flush: Duration,
     pub max_concurrency: Option<usize>,
+    pub inject_max_items: usize,
+    pub inject_max_tokens: usize,
+    pub mid_turn_injection: bool,
+    pub session_dedup: bool,
+    pub strict_workspace: bool,
+    pub min_relevance: Option<f64>,
+    pub curator: CuratorConfig,
 }
 
 impl WorkerConfig {
@@ -168,7 +240,7 @@ impl WorkerConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ParseOutcome {
     Run(Box<WorkerConfig>),
     Import {
@@ -193,6 +265,21 @@ pub enum ParseOutcome {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct CuratorFileConfig {
+    mode: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
+    api_key: Option<String>,
+    timeout_ms: Option<u64>,
+    max_items: Option<usize>,
+    max_tokens: Option<usize>,
+    ttl_secs: Option<u64>,
+    min_interval_ms: Option<u64>,
+    candidate_limit: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct WorkerFileConfig {
     server_url: Option<String>,
     token: Option<String>,
@@ -210,6 +297,13 @@ struct WorkerFileConfig {
     idle_flush_ms: Option<u64>,
     max_concurrency: Option<usize>,
     concurrency: Option<usize>,
+    inject_max_items: Option<usize>,
+    inject_max_tokens: Option<usize>,
+    mid_turn_injection: Option<bool>,
+    session_dedup: Option<bool>,
+    strict_workspace: Option<bool>,
+    min_relevance: Option<f64>,
+    curator: CuratorFileConfig,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
     agent_graphs: BTreeMap<String, String>,
@@ -354,6 +448,36 @@ fn positive<T: std::str::FromStr + PartialEq + Default>(
         .ok_or_else(|| format!("{flag} takes a positive integer, got {raw:?}"))
 }
 
+fn non_negative_u64(flag: &str, raw: &str) -> Result<u64, String> {
+    raw.trim()
+        .parse::<u64>()
+        .map_err(|_| format!("{flag} takes a non-negative integer, got {raw:?}"))
+}
+
+fn parse_bool_flag(flag: &str, raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err(format!("{flag} takes true or false, got {raw:?}")),
+    }
+}
+
+fn parse_min_relevance(flag: &str, raw: &str) -> Result<f64, String> {
+    let val = raw
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{flag} takes a number between 0.0 and 1.0, got {raw:?}"))?;
+    if !val.is_finite() || !(0.0..=1.0).contains(&val) {
+        return Err(format!("{flag} must be between 0.0 and 1.0, got {raw:?}"));
+    }
+    Ok(val)
+}
+
+fn parse_curator_mode(flag: &str, raw: &str) -> Result<CuratorMode, String> {
+    CuratorMode::parse(raw)
+        .ok_or_else(|| format!("{flag} takes off or async (or true/false), got {raw:?}"))
+}
+
 fn load_file_config(path: &Path) -> Result<WorkerFileConfig, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| format!("read worker config {}: {e}", path.display()))?;
@@ -454,6 +578,34 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if file_cfg.concurrency == Some(0) {
         return Err("concurrency must be a positive integer".to_owned());
     }
+    if file_cfg.inject_max_items == Some(0) {
+        return Err("inject_max_items must be a positive integer".to_owned());
+    }
+    if file_cfg.inject_max_tokens == Some(0) {
+        return Err("inject_max_tokens must be a positive integer".to_owned());
+    }
+    if let Some(val) = file_cfg.min_relevance
+        && (!val.is_finite() || !(0.0..=1.0).contains(&val))
+    {
+        return Err(format!(
+            "min_relevance must be between 0.0 and 1.0, got {val}"
+        ));
+    }
+    if file_cfg.curator.timeout_ms == Some(0) {
+        return Err("curator.timeout_ms must be a positive integer".to_owned());
+    }
+    if file_cfg.curator.max_items == Some(0) {
+        return Err("curator.max_items must be a positive integer".to_owned());
+    }
+    if file_cfg.curator.max_tokens == Some(0) {
+        return Err("curator.max_tokens must be a positive integer".to_owned());
+    }
+    if file_cfg.curator.ttl_secs == Some(0) {
+        return Err("curator.ttl_secs must be a positive integer".to_owned());
+    }
+    if file_cfg.curator.candidate_limit == Some(0) {
+        return Err("curator.candidate_limit must be a positive integer".to_owned());
+    }
 
     let mut server_url = env_first(env, &["SUPERALIGNED_URL", "BFM_SERVER_URL"])
         .or_else(|| non_empty(file_cfg.server_url))
@@ -502,6 +654,71 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     let mut llm_api_key = env_first(env, &["SUPERALIGNED_LLM_API_KEY", "BFM_LLM_API_KEY"])
         .or_else(|| non_empty(file_cfg.llm_api_key));
     let mut harness_bin = non_empty(file_cfg.harness_bin);
+    let mut inject_max_items = file_cfg
+        .inject_max_items
+        .unwrap_or(DEFAULT_INJECT_MAX_ITEMS);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MAX_ITEMS").cloned()) {
+        inject_max_items = positive("SUPERALIGNED_INJECT_MAX_ITEMS", &raw)?;
+    }
+    let mut inject_max_tokens = file_cfg
+        .inject_max_tokens
+        .unwrap_or(DEFAULT_INJECT_MAX_TOKENS);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MAX_TOKENS").cloned()) {
+        inject_max_tokens = positive("SUPERALIGNED_INJECT_MAX_TOKENS", &raw)?;
+    }
+    let mut mid_turn_injection = file_cfg.mid_turn_injection.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_MID_TURN_INJECTION").cloned()) {
+        mid_turn_injection = parse_bool_flag("SUPERALIGNED_MID_TURN_INJECTION", &raw)?;
+    }
+    let mut session_dedup = file_cfg.session_dedup.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP").cloned()) {
+        session_dedup = parse_bool_flag("SUPERALIGNED_SESSION_DEDUP", &raw)?;
+    }
+    let mut strict_workspace = file_cfg.strict_workspace.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_STRICT_WORKSPACE").cloned()) {
+        strict_workspace = parse_bool_flag("SUPERALIGNED_STRICT_WORKSPACE", &raw)?;
+    }
+    let mut min_relevance = file_cfg.min_relevance;
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_MIN_RELEVANCE").cloned()) {
+        min_relevance = Some(parse_min_relevance("SUPERALIGNED_MIN_RELEVANCE", &raw)?);
+    }
+    let mut curator_mode: Option<CuratorMode> = match non_empty(file_cfg.curator.mode) {
+        Some(raw) => Some(parse_curator_mode("curator.mode", &raw)?),
+        None => None,
+    };
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_CURATOR_MODE").cloned()) {
+        curator_mode = Some(parse_curator_mode("SUPERALIGNED_CURATOR_MODE", &raw)?);
+    }
+    let mut curator_base_url = env_first(env, &["SUPERALIGNED_CURATOR_BASE_URL"])
+        .or_else(|| non_empty(file_cfg.curator.base_url));
+    let mut curator_model = env_first(env, &["SUPERALIGNED_CURATOR_MODEL"])
+        .or_else(|| non_empty(file_cfg.curator.model));
+    let mut curator_api_key = env_first(env, &["SUPERALIGNED_CURATOR_API_KEY"])
+        .or_else(|| non_empty(file_cfg.curator.api_key));
+    let mut curator_timeout_ms = file_cfg
+        .curator
+        .timeout_ms
+        .unwrap_or(DEFAULT_CURATOR_TIMEOUT_MS);
+    let mut curator_max_items = file_cfg
+        .curator
+        .max_items
+        .unwrap_or(DEFAULT_CURATOR_MAX_ITEMS);
+    let mut curator_max_tokens = file_cfg
+        .curator
+        .max_tokens
+        .unwrap_or(DEFAULT_CURATOR_MAX_TOKENS);
+    let mut curator_ttl_secs = file_cfg
+        .curator
+        .ttl_secs
+        .unwrap_or(DEFAULT_CURATOR_TTL_SECS);
+    let mut curator_min_interval_ms = file_cfg
+        .curator
+        .min_interval_ms
+        .unwrap_or(DEFAULT_CURATOR_MIN_INTERVAL_MS);
+    let mut curator_candidate_limit = file_cfg
+        .curator
+        .candidate_limit
+        .unwrap_or(DEFAULT_CURATOR_CANDIDATE_LIMIT);
     let mut check = false;
     let mut dry = false;
 
@@ -620,6 +837,91 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--llm-api-key" => {
                 llm_api_key = non_empty(Some(next_val(&mut i, "--llm-api-key")?));
             }
+            "--inject-max-items" => {
+                inject_max_items = positive(
+                    "--inject-max-items",
+                    &next_val(&mut i, "--inject-max-items")?,
+                )?;
+            }
+            "--inject-max-tokens" => {
+                inject_max_tokens = positive(
+                    "--inject-max-tokens",
+                    &next_val(&mut i, "--inject-max-tokens")?,
+                )?;
+            }
+            "--mid-turn-injection" => {
+                mid_turn_injection = parse_bool_flag(
+                    "--mid-turn-injection",
+                    &next_val(&mut i, "--mid-turn-injection")?,
+                )?;
+            }
+            "--session-dedup" => {
+                session_dedup =
+                    parse_bool_flag("--session-dedup", &next_val(&mut i, "--session-dedup")?)?;
+            }
+            "--strict-workspace" => {
+                strict_workspace = parse_bool_flag(
+                    "--strict-workspace",
+                    &next_val(&mut i, "--strict-workspace")?,
+                )?;
+            }
+            "--min-relevance" => {
+                min_relevance = Some(parse_min_relevance(
+                    "--min-relevance",
+                    &next_val(&mut i, "--min-relevance")?,
+                )?);
+            }
+            "--curator-mode" => {
+                curator_mode = Some(parse_curator_mode(
+                    "--curator-mode",
+                    &next_val(&mut i, "--curator-mode")?,
+                )?);
+            }
+            "--curator-base-url" => {
+                curator_base_url = non_empty(Some(next_val(&mut i, "--curator-base-url")?));
+            }
+            "--curator-model" => {
+                curator_model = non_empty(Some(next_val(&mut i, "--curator-model")?));
+            }
+            "--curator-api-key" => {
+                curator_api_key = non_empty(Some(next_val(&mut i, "--curator-api-key")?));
+            }
+            "--curator-timeout-ms" => {
+                curator_timeout_ms = positive(
+                    "--curator-timeout-ms",
+                    &next_val(&mut i, "--curator-timeout-ms")?,
+                )?;
+            }
+            "--curator-max-items" => {
+                curator_max_items = positive(
+                    "--curator-max-items",
+                    &next_val(&mut i, "--curator-max-items")?,
+                )?;
+            }
+            "--curator-max-tokens" => {
+                curator_max_tokens = positive(
+                    "--curator-max-tokens",
+                    &next_val(&mut i, "--curator-max-tokens")?,
+                )?;
+            }
+            "--curator-ttl-secs" => {
+                curator_ttl_secs = positive(
+                    "--curator-ttl-secs",
+                    &next_val(&mut i, "--curator-ttl-secs")?,
+                )?;
+            }
+            "--curator-min-interval-ms" => {
+                curator_min_interval_ms = non_negative_u64(
+                    "--curator-min-interval-ms",
+                    &next_val(&mut i, "--curator-min-interval-ms")?,
+                )?;
+            }
+            "--curator-candidate-limit" => {
+                curator_candidate_limit = positive(
+                    "--curator-candidate-limit",
+                    &next_val(&mut i, "--curator-candidate-limit")?,
+                )?;
+            }
             "--graph-instructions" => {
                 let raw = next_val(&mut i, "--graph-instructions")?;
                 let (g, text) = parse_graph_instruction_pair(&raw)?;
@@ -658,6 +960,37 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         harness_bin,
     )?;
 
+    let (fallback_base, fallback_model, fallback_key) = match &provider {
+        InferenceProvider::OpenAi {
+            base_url,
+            model,
+            api_key,
+        } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
+        InferenceProvider::Passthrough | InferenceProvider::Harness { .. } => (None, None, None),
+    };
+    let resolved_curator_base = curator_base_url.or(fallback_base);
+    let resolved_curator_model = curator_model.or(fallback_model);
+    let resolved_curator_key = curator_api_key.or(fallback_key);
+    let resolved_curator_mode = curator_mode.unwrap_or_else(|| {
+        if resolved_curator_base.is_some() && resolved_curator_model.is_some() {
+            CuratorMode::Async
+        } else {
+            CuratorMode::Off
+        }
+    });
+    let curator = CuratorConfig {
+        mode: resolved_curator_mode,
+        base_url: resolved_curator_base,
+        model: resolved_curator_model,
+        api_key: resolved_curator_key,
+        timeout_ms: curator_timeout_ms,
+        max_items: curator_max_items,
+        max_tokens: curator_max_tokens,
+        ttl_secs: curator_ttl_secs,
+        min_interval_ms: curator_min_interval_ms,
+        candidate_limit: curator_candidate_limit,
+    };
+
     if !graph_name_is_valid(&default_graph) {
         return Err(format!("invalid default_graph: {default_graph}"));
     }
@@ -677,6 +1010,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         state_dir: expand(&state_dir, env),
         idle_flush: Duration::from_millis(idle_ms),
         max_concurrency,
+        inject_max_items,
+        inject_max_tokens,
+        mid_turn_injection,
+        session_dedup,
+        strict_workspace,
+        min_relevance,
+        curator,
     });
     if check {
         return Ok(ParseOutcome::Check(cfg));
@@ -771,6 +1111,22 @@ pub fn usage() -> &'static str {
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the openai or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
        --llm-api-key <KEY>              API key for the openai provider (env: SUPERALIGNED_LLM_API_KEY)\n  \
+       --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 4)\n  \
+       --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 600)\n  \
+       --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
+       --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
+       --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
+       --min-relevance <0..1>           Minimum relevance threshold for recall (env: SUPERALIGNED_MIN_RELEVANCE)\n  \
+       --curator-mode <MODE>            Async curator mode: off|async (env: SUPERALIGNED_CURATOR_MODE)\n  \
+       --curator-base-url <URL>         OpenAI-compatible base URL for curator (env: SUPERALIGNED_CURATOR_BASE_URL)\n  \
+       --curator-model <MODEL>          Model name for curator (env: SUPERALIGNED_CURATOR_MODEL)\n  \
+       --curator-api-key <KEY>          API key for curator (env: SUPERALIGNED_CURATOR_API_KEY)\n  \
+       --curator-timeout-ms <MS>        Per-request timeout for curator LLM call (default: 8000)\n  \
+       --curator-max-items <N>          Max items queued per curator run (default: 3)\n  \
+       --curator-max-tokens <N>         Max token budget drained from curator outbox (default: 450)\n  \
+       --curator-ttl-secs <SECS>        Outbox item TTL in seconds (default: 300)\n  \
+       --curator-min-interval-ms <MS>   Minimum interval between curator runs per session (default: 1500)\n  \
+       --curator-candidate-limit <N>    Recall candidate limit sent to curator (default: 16)\n  \
        --default-graph <NAME>           Default graph for recall and writes (env: SUPERALIGNED_GRAPH, default: default)\n  \
        --graph-instructions <G>=<TEXT>  Per-graph agent instructions (repeatable)\n  \
        --graph <NAME>                   import only: target graph (default: default_graph)\n  \
@@ -1495,5 +1851,198 @@ main = "personal_main"
             "0".to_owned(),
         )]);
         assert!(parse_args(&[], &bad_env).is_err());
+    }
+
+    #[test]
+    fn parses_injection_budget_feature_toggles_and_curator_config_from_toml_env_and_cli() {
+        let empty = BTreeMap::new();
+        let Ok(ParseOutcome::Run(defaults)) = parse_args(&[], &empty) else {
+            panic!("expected Run");
+        };
+        assert_eq!(defaults.inject_max_items, DEFAULT_INJECT_MAX_ITEMS);
+        assert_eq!(defaults.inject_max_tokens, DEFAULT_INJECT_MAX_TOKENS);
+        assert!(defaults.mid_turn_injection);
+        assert!(defaults.session_dedup);
+        assert!(defaults.strict_workspace);
+        assert_eq!(defaults.min_relevance, None);
+        assert_eq!(defaults.curator.mode, CuratorMode::Off);
+        assert_eq!(defaults.curator.timeout_ms, DEFAULT_CURATOR_TIMEOUT_MS);
+        assert_eq!(defaults.curator.max_items, DEFAULT_CURATOR_MAX_ITEMS);
+        assert_eq!(defaults.curator.max_tokens, DEFAULT_CURATOR_MAX_TOKENS);
+        assert_eq!(defaults.curator.ttl_secs, DEFAULT_CURATOR_TTL_SECS);
+        assert_eq!(
+            defaults.curator.min_interval_ms,
+            DEFAULT_CURATOR_MIN_INTERVAL_MS
+        );
+        assert_eq!(
+            defaults.curator.candidate_limit,
+            DEFAULT_CURATOR_CANDIDATE_LIMIT
+        );
+
+        let (dir_openai, args_openai) = write_cfg(
+            r#"provider = "openai"
+llm_base_url = "http://127.0.0.1:8080/v1"
+llm_model = "gpt-4.1-mini"
+llm_api_key = "sk-top"
+"#,
+        );
+        let Ok(ParseOutcome::Run(openai_cfg)) = parse_args(&args_openai, &empty) else {
+            panic!("expected Run");
+        };
+        assert_eq!(openai_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(
+            openai_cfg.curator.base_url.as_deref(),
+            Some("http://127.0.0.1:8080/v1")
+        );
+        assert_eq!(openai_cfg.curator.model.as_deref(), Some("gpt-4.1-mini"));
+        assert_eq!(openai_cfg.curator.api_key.as_deref(), Some("sk-top"));
+        let _ = std::fs::remove_dir_all(&dir_openai);
+
+        let (dir_full, args_full) = write_cfg(
+            r#"inject_max_items = 6
+inject_max_tokens = 900
+mid_turn_injection = false
+session_dedup = false
+strict_workspace = false
+min_relevance = 0.35
+
+[curator]
+mode = "on"
+base_url = "http://127.0.0.1:9999/v1"
+model = "curate-mini"
+api_key = "sk-cur"
+timeout_ms = 4000
+max_items = 2
+max_tokens = 300
+ttl_secs = 120
+min_interval_ms = 500
+candidate_limit = 12
+"#,
+        );
+        let Ok(ParseOutcome::Run(toml_cfg)) = parse_args(&args_full, &empty) else {
+            panic!("expected Run");
+        };
+        assert_eq!(toml_cfg.inject_max_items, 6);
+        assert_eq!(toml_cfg.inject_max_tokens, 900);
+        assert!(!toml_cfg.mid_turn_injection);
+        assert!(!toml_cfg.session_dedup);
+        assert!(!toml_cfg.strict_workspace);
+        assert_eq!(toml_cfg.min_relevance, Some(0.35));
+        assert_eq!(toml_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(
+            toml_cfg.curator.base_url.as_deref(),
+            Some("http://127.0.0.1:9999/v1")
+        );
+        assert_eq!(toml_cfg.curator.model.as_deref(), Some("curate-mini"));
+        assert_eq!(toml_cfg.curator.api_key.as_deref(), Some("sk-cur"));
+        assert_eq!(toml_cfg.curator.timeout_ms, 4000);
+        assert_eq!(toml_cfg.curator.max_items, 2);
+        assert_eq!(toml_cfg.curator.max_tokens, 300);
+        assert_eq!(toml_cfg.curator.ttl_secs, 120);
+        assert_eq!(toml_cfg.curator.min_interval_ms, 500);
+        assert_eq!(toml_cfg.curator.candidate_limit, 12);
+
+        let env = BTreeMap::from([
+            ("SUPERALIGNED_INJECT_MAX_ITEMS".to_owned(), "5".to_owned()),
+            (
+                "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
+                "750".to_owned(),
+            ),
+            (
+                "SUPERALIGNED_MID_TURN_INJECTION".to_owned(),
+                "true".to_owned(),
+            ),
+            ("SUPERALIGNED_SESSION_DEDUP".to_owned(), "1".to_owned()),
+            (
+                "SUPERALIGNED_STRICT_WORKSPACE".to_owned(),
+                "true".to_owned(),
+            ),
+            ("SUPERALIGNED_MIN_RELEVANCE".to_owned(), "0.42".to_owned()),
+            ("SUPERALIGNED_CURATOR_MODE".to_owned(), "0".to_owned()),
+            (
+                "SUPERALIGNED_CURATOR_BASE_URL".to_owned(),
+                "http://127.0.0.1:7777/v1".to_owned(),
+            ),
+            (
+                "SUPERALIGNED_CURATOR_MODEL".to_owned(),
+                "env-model".to_owned(),
+            ),
+            (
+                "SUPERALIGNED_CURATOR_API_KEY".to_owned(),
+                "sk-env".to_owned(),
+            ),
+        ]);
+        let Ok(ParseOutcome::Run(env_cfg)) = parse_args(&args_full, &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(env_cfg.inject_max_items, 5);
+        assert_eq!(env_cfg.inject_max_tokens, 750);
+        assert!(env_cfg.mid_turn_injection);
+        assert!(env_cfg.session_dedup);
+        assert!(env_cfg.strict_workspace);
+        assert_eq!(env_cfg.min_relevance, Some(0.42));
+        assert_eq!(env_cfg.curator.mode, CuratorMode::Off);
+        assert_eq!(
+            env_cfg.curator.base_url.as_deref(),
+            Some("http://127.0.0.1:7777/v1")
+        );
+        assert_eq!(env_cfg.curator.model.as_deref(), Some("env-model"));
+        assert_eq!(env_cfg.curator.api_key.as_deref(), Some("sk-env"));
+
+        let mut cli_args = args_full.clone();
+        cli_args.extend(
+            [
+                "--inject-max-items",
+                "3",
+                "--inject-max-tokens",
+                "400",
+                "--mid-turn-injection",
+                "false",
+                "--session-dedup",
+                "false",
+                "--strict-workspace",
+                "false",
+                "--min-relevance",
+                "0.0",
+                "--curator-mode",
+                "1",
+                "--curator-min-interval-ms",
+                "0",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        let Ok(ParseOutcome::Run(cli_cfg)) = parse_args(&cli_args, &env) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cli_cfg.inject_max_items, 3);
+        assert_eq!(cli_cfg.inject_max_tokens, 400);
+        assert!(!cli_cfg.mid_turn_injection);
+        assert!(!cli_cfg.session_dedup);
+        assert!(!cli_cfg.strict_workspace);
+        assert_eq!(cli_cfg.min_relevance, Some(0.0));
+        assert_eq!(cli_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(cli_cfg.curator.min_interval_ms, 0);
+        let _ = std::fs::remove_dir_all(&dir_full);
+
+        for raw in ["off", "false", "0"] {
+            assert_eq!(CuratorMode::parse(raw), Some(CuratorMode::Off));
+        }
+        for raw in ["async", "on", "true", "1"] {
+            assert_eq!(CuratorMode::parse(raw), Some(CuratorMode::Async));
+        }
+        assert_eq!(CuratorMode::parse("sync"), None);
+
+        assert!(parse_args(&["--min-relevance".to_owned(), "1.5".to_owned()], &empty).is_err());
+        assert!(parse_args(&["--min-relevance".to_owned(), "-0.1".to_owned()], &empty).is_err());
+        assert!(parse_args(&["--inject-max-items".to_owned(), "0".to_owned()], &empty).is_err());
+        assert!(
+            parse_args(
+                &["--mid-turn-injection".to_owned(), "maybe".to_owned()],
+                &empty
+            )
+            .is_err()
+        );
+        assert!(parse_args(&["--curator-mode".to_owned(), "sync".to_owned()], &empty).is_err());
     }
 }

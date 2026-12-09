@@ -146,6 +146,13 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         state_dir: dir.to_path_buf(),
         idle_flush: idle,
         max_concurrency: None,
+        inject_max_items: bfm_worker::config::DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: bfm_worker::config::DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        strict_workspace: true,
+        min_relevance: None,
+        curator: bfm_worker::config::CuratorConfig::default(),
     }
 }
 

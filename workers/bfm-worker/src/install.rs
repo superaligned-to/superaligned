@@ -7,16 +7,22 @@ use aclp_hooks::{
 
 pub const SERVER: &str = "bfm";
 
-pub const EVENTS: [&str; 6] = [
+pub const EVENTS: [&str; 7] = [
     "session.started",
     "session.ended",
     "input.submitted",
+    "tool.requested",
     "tool.finished",
     "model.finished",
     "context.compaction.requested",
 ];
 
-pub const REQUESTS: [&str; 1] = ["input.submitted"];
+pub const REQUESTS: [&str; 4] = [
+    "session.started",
+    "input.submitted",
+    "tool.requested",
+    "tool.finished",
+];
 
 #[must_use]
 pub fn url(port: u16) -> String {
@@ -188,7 +194,10 @@ mod tests {
         assert!(
             out.iter().any(|l| l.contains("http://127.0.0.1:8788/aclp")
                 && l.contains("context.compaction.requested")
-                && l.contains("requests: input.submitted")),
+                && l.contains("tool.requested")
+                && l.contains(
+                    "requests: session.started,input.submitted,tool.requested,tool.finished"
+                )),
             "{out:?}"
         );
         assert!(!dir.join(".claude").join("settings.json").exists());
@@ -235,7 +244,10 @@ mod tests {
             bfm.events,
             EVENTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
         );
-        assert_eq!(bfm.requests, vec!["input.submitted".to_owned()]);
+        assert_eq!(
+            bfm.requests,
+            REQUESTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
+        );
         assert!(!bfm.events.iter().any(|e| e == "workspace.changed"));
 
         let again =
@@ -292,7 +304,10 @@ mod tests {
                 .iter()
                 .any(|e| e == "context.compaction.requested")
         );
-        assert_eq!(reg.servers[0].requests, vec!["input.submitted".to_owned()]);
+        assert_eq!(
+            reg.servers[0].requests,
+            REQUESTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -18,16 +18,22 @@ use crate::sys::Sys;
 pub const DEFAULT_ACLP_SERVER_NAME: &str = "bfm";
 pub const DEFAULT_ACLP_PORT: u16 = 8788;
 
-pub const WORKER_ACLP_EVENTS: [&str; 6] = [
+pub const WORKER_ACLP_EVENTS: [&str; 7] = [
     "session.started",
     "session.ended",
     "input.submitted",
+    "tool.requested",
     "tool.finished",
     "model.finished",
     "context.compaction.requested",
 ];
 
-pub const WORKER_ACLP_REQUESTS: [&str; 1] = ["input.submitted"];
+pub const WORKER_ACLP_REQUESTS: [&str; 4] = [
+    "session.started",
+    "input.submitted",
+    "tool.requested",
+    "tool.finished",
+];
 
 #[must_use]
 pub fn is_supported_harness(raw: &str) -> bool {
@@ -494,6 +500,48 @@ mod tests {
             Some("env-worker-tok")
         );
 
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn register_worker_server_includes_mid_turn_events_and_requests() {
+        let sys = temp_sys("mid-turn-reg");
+        let env = hook_env_from_sys(&sys);
+        register_worker_server_with_token(
+            &env,
+            "bfm",
+            "http://127.0.0.1:8788/aclp",
+            HarnessId::ClaudeCode,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let srv = find_server(&env, "bfm")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected bfm server"));
+        assert_eq!(
+            srv.events,
+            WORKER_ACLP_EVENTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            srv.requests,
+            WORKER_ACLP_REQUESTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert!(srv.events.contains(&"tool.requested".to_owned()));
+        assert_eq!(
+            srv.requests,
+            vec![
+                "session.started".to_owned(),
+                "input.submitted".to_owned(),
+                "tool.requested".to_owned(),
+                "tool.finished".to_owned(),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

@@ -5,6 +5,7 @@ pub mod buffer;
 pub mod check;
 pub mod concurrency;
 pub mod config;
+pub mod curator;
 pub mod document;
 pub mod hook;
 pub mod install;
@@ -14,7 +15,7 @@ pub mod scrub;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io::Read as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bfm::Client;
@@ -31,17 +32,22 @@ use crate::mcp::Mcp;
 
 #[must_use]
 pub fn tls_config() -> rustls::ClientConfig {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut roots = rustls::RootCertStore::empty();
-    for cert in rustls_native_certs::load_native_certs().certs {
-        let _ = roots.add(cert);
-    }
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut cfg = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    cfg
+    static CONFIG: OnceLock<rustls::ClientConfig> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let mut roots = rustls::RootCertStore::empty();
+            for cert in rustls_native_certs::load_native_certs().certs {
+                let _ = roots.add(cert);
+            }
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let mut cfg = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+            cfg
+        })
+        .clone()
 }
 
 pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
@@ -398,6 +404,13 @@ fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
         aclp_token: cfg.aclp_token.clone(),
         allow_dm_in_groups: cfg.allow_dm_in_groups,
         capture_tools: cfg.capture_tools.clone(),
+        inject_max_items: cfg.inject_max_items,
+        inject_max_tokens: cfg.inject_max_tokens,
+        mid_turn_injection: cfg.mid_turn_injection,
+        session_dedup: cfg.session_dedup,
+        strict_workspace: cfg.strict_workspace,
+        min_relevance: cfg.min_relevance,
+        curator: cfg.curator.clone(),
     }
 }
 

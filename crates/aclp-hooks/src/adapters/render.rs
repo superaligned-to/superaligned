@@ -57,6 +57,20 @@ pub fn fail_open(outcome: &Outcome) -> HookOutput {
     }
 }
 
+fn hook_specific_context(hook_event_name: &str, outcome: &Outcome) -> HookOutput {
+    let context = format_context(outcome);
+    if context.is_empty() {
+        return HookOutput::ok();
+    }
+    let body = json!({
+        "hookSpecificOutput": {
+            "hookEventName": hook_event_name,
+            "additionalContext": context,
+        }
+    });
+    HookOutput::stdout(format!("{body}\n"))
+}
+
 #[must_use]
 pub fn context_hook(
     event: &str,
@@ -69,25 +83,21 @@ pub fn context_hook(
         if let Some(reason) = &outcome.blocked {
             return HookOutput::stderr(format!("ACLP blocked this tool: {reason}\n"), 2);
         }
-        return HookOutput::ok();
+        return hook_specific_context(event, outcome);
     }
-    if event != prompt_event {
-        return HookOutput::ok();
-    }
-    if let Some(reason) = &outcome.blocked {
-        return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 2);
-    }
-    let context = format_context(outcome);
-    if context.is_empty() {
-        return HookOutput::ok();
-    }
-    let body = json!({
-        "hookSpecificOutput": {
-            "hookEventName": hook_event_name,
-            "additionalContext": context,
+    if event == prompt_event {
+        if let Some(reason) = &outcome.blocked {
+            return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 2);
         }
-    });
-    HookOutput::stdout(format!("{body}\n"))
+        return hook_specific_context(hook_event_name, outcome);
+    }
+    if matches!(
+        event,
+        "SessionStart" | "PostToolUse" | "AfterTool" | "PostToolUseFailure"
+    ) {
+        return hook_specific_context(event, outcome);
+    }
+    HookOutput::ok()
 }
 
 #[must_use]
@@ -209,5 +219,102 @@ mod tests {
             plugin_render("prompt", "prompt", "tool.before", &whitespace),
             HookOutput::ok()
         );
+    }
+
+    #[test]
+    fn context_hook_renders_mid_turn_events_and_suppresses_teardown_events() {
+        let with_ctx = Outcome {
+            context: vec!["Curated hint: run migrations first.".to_owned()],
+            blocked: None,
+            failed: None,
+        };
+        let expected = format_context(&with_ctx);
+
+        for event in [
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+        ] {
+            let out = context_hook(
+                event,
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                Some("PreToolUse"),
+                &with_ctx,
+            );
+            assert_eq!(out.exit_code, 0, "{event}");
+            let parsed: serde_json::Value =
+                serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+                    .unwrap_or_else(|err| panic!("{event}: {err}"));
+            assert_eq!(
+                parsed,
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": event,
+                        "additionalContext": expected,
+                    }
+                }),
+                "{event}"
+            );
+        }
+
+        for event in ["SessionStart", "BeforeAgent", "BeforeTool", "AfterTool"] {
+            let out = context_hook(
+                event,
+                "BeforeAgent",
+                "BeforeAgent",
+                Some("BeforeTool"),
+                &with_ctx,
+            );
+            let parsed: serde_json::Value =
+                serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+                    .unwrap_or_else(|err| panic!("{event}: {err}"));
+            assert_eq!(
+                parsed["hookSpecificOutput"]["hookEventName"], event,
+                "{event}"
+            );
+            assert_eq!(
+                parsed["hookSpecificOutput"]["additionalContext"], expected,
+                "{event}"
+            );
+        }
+
+        let blocked_tool = Outcome {
+            context: vec!["Should not appear when blocked.".to_owned()],
+            blocked: Some("policy denied".to_owned()),
+            failed: None,
+        };
+        assert_eq!(
+            context_hook(
+                "PreToolUse",
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                Some("PreToolUse"),
+                &blocked_tool,
+            ),
+            HookOutput::stderr("ACLP blocked this tool: policy denied\n", 2)
+        );
+
+        for quiet in [
+            "Stop",
+            "SessionEnd",
+            "PreCompact",
+            "SubagentStart",
+            "SubagentStop",
+        ] {
+            assert_eq!(
+                context_hook(
+                    quiet,
+                    "UserPromptSubmit",
+                    "UserPromptSubmit",
+                    Some("PreToolUse"),
+                    &with_ctx,
+                ),
+                HookOutput::ok(),
+                "{quiet} must stay quiet"
+            );
+        }
     }
 }

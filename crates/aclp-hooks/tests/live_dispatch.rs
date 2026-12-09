@@ -974,3 +974,188 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
     let runs = captured_runs.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(runs, vec!["ag-live".to_owned()]);
 }
+
+#[tokio::test]
+async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_tool_use() {
+    let temp = TempEnv::new("mid-turn-context");
+    let ctx_schema = context_result_schema().unwrap_or_else(|e| panic!("{e}"));
+    let tool_schema = tool_guard_result_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let srv = RunningServer::start(
+        Callbacks::new()
+            .request(&ctx_schema, |_: aclp::events::SessionStartedParams| async {
+                Ok::<_, Infallible>(ContextReply {
+                    context: vec![ContextItem {
+                        content: "SessionStart curated note.".to_owned(),
+                    }],
+                })
+            })
+            .request(&tool_schema, |_: ToolRequestedParams| async {
+                Ok::<_, Infallible>(ToolGuardReply {
+                    decision: None,
+                    reason: None,
+                    context: vec![ContextItem {
+                        content: "PreToolUse curated guardrail.".to_owned(),
+                    }],
+                })
+            })
+            .request(&ctx_schema, |p: ToolFinishedParams| async move {
+                let text = match p.outcome {
+                    aclp::events::ToolCompletion::Failed { .. } => {
+                        "PostToolUseFailure curated hint."
+                    }
+                    _ => "PostToolUse curated hint.",
+                };
+                Ok::<_, Infallible>(ContextReply {
+                    context: vec![ContextItem {
+                        content: text.to_owned(),
+                    }],
+                })
+            }),
+        ServerOptions::new(),
+    )
+    .await;
+
+    add_server(
+        &temp.env,
+        ServerEntry {
+            name: "bfm".to_owned(),
+            endpoint: srv.endpoint.clone(),
+            harnesses: HarnessScope::All,
+            events: vec![
+                "session.started".to_owned(),
+                "input.submitted".to_owned(),
+                "tool.requested".to_owned(),
+                "tool.finished".to_owned(),
+            ],
+            requests: vec![
+                "session.started".to_owned(),
+                "input.submitted".to_owned(),
+                "tool.requested".to_owned(),
+                "tool.finished".to_owned(),
+            ],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add_server: {e}"));
+
+    let ss = run_hook(
+        "claude-code",
+        "SessionStart",
+        r#"{"session_id":"cc-mid","cwd":"/tmp/app"}"#,
+        RunOptions {
+            env: Some(temp.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(ss.exit_code, 0);
+    let ss_json: Value =
+        serde_json::from_str(ss.stdout.as_deref().unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(
+        ss_json["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    assert!(
+        ss_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("SessionStart curated note.")),
+        "{ss_json}"
+    );
+
+    let pre = run_hook(
+        "claude-code",
+        "PreToolUse",
+        r#"{"session_id":"cc-mid","tool_name":"Bash","tool_input":{"command":"cargo test"}}"#,
+        RunOptions {
+            env: Some(temp.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(pre.exit_code, 0);
+    let pre_json: Value =
+        serde_json::from_str(pre.stdout.as_deref().unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(
+        pre_json["hookSpecificOutput"]["hookEventName"],
+        "PreToolUse"
+    );
+    assert!(
+        pre_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("PreToolUse curated guardrail.")),
+        "{pre_json}"
+    );
+
+    let post = run_hook(
+        "claude-code",
+        "PostToolUse",
+        r#"{"session_id":"cc-mid","tool_name":"Write","tool_input":{"file_path":"a.rs"}}"#,
+        RunOptions {
+            env: Some(temp.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(post.exit_code, 0);
+    let post_json: Value =
+        serde_json::from_str(post.stdout.as_deref().unwrap_or_default()).unwrap_or(Value::Null);
+    assert_eq!(
+        post_json["hookSpecificOutput"]["hookEventName"],
+        "PostToolUse"
+    );
+    assert!(
+        post_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("PostToolUse curated hint.")),
+        "{post_json}"
+    );
+
+    let post_fail = run_hook(
+        "claude-code",
+        "PostToolUseFailure",
+        r#"{"session_id":"cc-mid","tool_name":"Bash","tool_input":{"command":"cargo test"},"error":"exit 1"}"#,
+        RunOptions {
+            env: Some(temp.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(post_fail.exit_code, 0);
+    let post_fail_json: Value =
+        serde_json::from_str(post_fail.stdout.as_deref().unwrap_or_default())
+            .unwrap_or(Value::Null);
+    assert_eq!(
+        post_fail_json["hookSpecificOutput"]["hookEventName"],
+        "PostToolUseFailure"
+    );
+    assert!(
+        post_fail_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("PostToolUseFailure curated hint.")),
+        "{post_fail_json}"
+    );
+
+    let ag_ss = run_hook(
+        "antigravity",
+        "SessionStart",
+        r#"{"conversationId":"ag-mid","cwd":"/tmp/app"}"#,
+        RunOptions {
+            env: Some(temp.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(ag_ss.exit_code, 0);
+    let ag_ss_json: Value =
+        serde_json::from_str(ag_ss.stdout.as_deref().unwrap_or_default()).unwrap_or(Value::Null);
+    assert!(
+        ag_ss_json["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .is_some_and(|s| s.contains("SessionStart curated note.")),
+        "{ag_ss_json}"
+    );
+
+    srv.shutdown().await;
+}

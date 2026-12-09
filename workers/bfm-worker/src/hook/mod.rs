@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
@@ -5,19 +6,21 @@ use std::sync::Arc;
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
     ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams, WorkspaceChange, WorkspaceChangedParams,
+    ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
 use bfm::aclp::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, build_context_items, context_result_schema, prompt_text,
 };
 use bfm::{Client, Recall};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
 
 use crate::buffer::{Buffer, Turn};
-use crate::config::GraphRouter;
+use crate::config::{CuratorConfig, GraphRouter};
+use crate::curator::{Curator, CuratorTrigger, CuratorTriggerKind, estimate_tokens};
 
 mod http_hooks;
 mod session;
@@ -177,10 +180,51 @@ pub struct ServeMeta {
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
     pub capture_tools: Vec<String>,
+    pub inject_max_items: usize,
+    pub inject_max_tokens: usize,
+    pub mid_turn_injection: bool,
+    pub session_dedup: bool,
+    pub strict_workspace: bool,
+    pub min_relevance: Option<f64>,
+    pub curator: CuratorConfig,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolGuardReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<ContextItem>,
 }
 
 pub fn context_schema() -> Result<ResultSchema<ContextReply>, String> {
     context_result_schema().map_err(|e| e.to_string())
+}
+
+pub fn tool_guard_schema() -> Result<ResultSchema<ToolGuardReply>, String> {
+    ResultSchema::new(json!({
+        "type": "object",
+        "properties": {
+            "decision": { "type": "string", "enum": ["allow", "deny"] },
+            "reason": { "type": "string" },
+            "context": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "minLength": 1 },
+                        "content": { "type": "string" }
+                    },
+                    "required": ["content"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "additionalProperties": false
+    }))
+    .map_err(|e| e.to_string())
 }
 
 #[must_use]
@@ -2320,6 +2364,41 @@ pub fn build_items(
 }
 
 #[must_use]
+pub fn pack_context_items(
+    memories: Vec<ContextItem>,
+    max_items: usize,
+    max_tokens: usize,
+    max_bytes: usize,
+) -> Vec<ContextItem> {
+    if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
+        return Vec::new();
+    }
+    let mut kept = Vec::new();
+    let mut used_tokens = 0usize;
+    let mut used_bytes = 2usize;
+    for item in memories {
+        if kept.len() >= max_items {
+            break;
+        }
+        if item.id.as_deref().is_none_or(str::is_empty) || item.content.trim().is_empty() {
+            continue;
+        }
+        let tokens = estimate_tokens(&item.content);
+        let encoded = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
+        let byte_cost = encoded.saturating_add(usize::from(!kept.is_empty()));
+        if used_tokens.saturating_add(tokens) > max_tokens
+            || used_bytes.saturating_add(byte_cost) > max_bytes
+        {
+            continue;
+        }
+        used_tokens = used_tokens.saturating_add(tokens);
+        used_bytes = used_bytes.saturating_add(byte_cost);
+        kept.push(item);
+    }
+    kept
+}
+
+#[must_use]
 pub fn format_recalled_memory(mem: &bfm::RecalledMemory) -> String {
     let category = mem
         .category
@@ -2380,17 +2459,68 @@ struct Hooks {
     routes: GraphRouter,
     buf: Arc<Buffer>,
     sessions: Sessions,
+    curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
 }
 
-fn is_openclaw_client(ctx: &CallContext) -> bool {
+fn client_has_any_token(ctx: &CallContext, names: &[&str]) -> bool {
     ctx.client.as_deref().is_some_and(|raw| {
         raw.split_whitespace().any(|tok| {
             let lower = tok.to_ascii_lowercase();
-            lower == "openclaw" || lower.starts_with("openclaw/")
+            let base = lower.split_once('/').map_or(lower.as_str(), |(n, _)| n);
+            names.contains(&base)
         })
     })
+}
+
+fn is_openclaw_client(ctx: &CallContext) -> bool {
+    client_has_any_token(ctx, &["openclaw"])
+}
+
+const NO_SESSION_CONTEXT_HARNESSES: &[&str] = &[
+    "cursor",
+    "windsurf",
+    "auggie",
+    "goose",
+    "crush",
+    "openclaw",
+    "hermes",
+    "pi",
+    "opencode",
+    "copilot-cli",
+    "copilot",
+    "kiro-cli",
+    "moltis",
+    "amp",
+    "cline",
+];
+
+const NO_TOOL_CONTEXT_HARNESSES: &[&str] = &[
+    "antigravity",
+    "cursor",
+    "windsurf",
+    "auggie",
+    "goose",
+    "crush",
+    "openclaw",
+    "hermes",
+    "pi",
+    "opencode",
+    "copilot-cli",
+    "copilot",
+    "kiro-cli",
+    "moltis",
+    "amp",
+    "cline",
+];
+
+fn aclp_client_supports_session_context(ctx: &CallContext) -> bool {
+    !client_has_any_token(ctx, NO_SESSION_CONTEXT_HARNESSES)
+}
+
+fn aclp_client_supports_tool_context(ctx: &CallContext) -> bool {
+    !client_has_any_token(ctx, NO_TOOL_CONTEXT_HARNESSES)
 }
 
 fn client_scope(ctx: &CallContext) -> Option<SessionScope> {
@@ -2546,51 +2676,129 @@ impl Hooks {
             .collect()
     }
 
-    async fn recall(&self, session: &str, query: &str) -> Result<Vec<ContextItem>, String> {
+    fn effective_injected_ids(&self, session: &str) -> HashSet<String> {
+        if self.meta.session_dedup {
+            self.sessions.injected_ids(session)
+        } else {
+            HashSet::new()
+        }
+    }
+
+    fn mark_delivered_ids(&self, session: &str, ids: impl IntoIterator<Item = String>) {
+        if self.meta.session_dedup {
+            self.sessions.mark_injected(session, ids);
+        }
+    }
+
+    fn drain_outbox_for(
+        &self,
+        session: &str,
+        max_items: usize,
+        max_tokens: usize,
+        max_bytes: usize,
+    ) -> (Vec<ContextItem>, Vec<String>) {
+        let already = self.effective_injected_ids(session);
+        let (items, sources) = self
+            .curator
+            .drain(session, max_items, max_tokens, max_bytes, &already);
+        self.mark_delivered_ids(session, sources.iter().cloned());
+        (items, sources)
+    }
+
+    fn resolve_recall_scope(&self, session: &str) -> (String, Option<String>, Option<String>) {
         let agent_id = self.sessions.agent_id(session);
         let workspace_name = self.sessions.effective_workspace(session);
         let workspace_path = self.sessions.workspace_path(session);
         let is_group = self.sessions.is_group(session);
-        let graph = self.routes.graph_for_scoped(
-            agent_id.as_deref(),
-            workspace_path.as_deref(),
-            workspace_name.as_deref(),
-        );
+        let graph = self
+            .routes
+            .graph_for_scoped(
+                agent_id.as_deref(),
+                workspace_path.as_deref(),
+                workspace_name.as_deref(),
+            )
+            .to_owned();
+        let isolated_group_ws = if is_group && !self.meta.allow_dm_in_groups {
+            Some(
+                workspace_name
+                    .clone()
+                    .unwrap_or_else(|| format!("openclaw:group:default:{session}")),
+            )
+        } else {
+            None
+        };
+        (graph, workspace_name, isolated_group_ws)
+    }
+
+    fn build_curator_trigger(
+        &self,
+        session: &str,
+        kind: CuratorTriggerKind,
+        query: String,
+    ) -> CuratorTrigger {
+        let (graph, workspace, isolated_group_ws) = self.resolve_recall_scope(session);
+        CuratorTrigger {
+            session_id: session.to_owned(),
+            kind,
+            graph,
+            workspace,
+            isolated_group_ws,
+            query,
+            recent_context: self.sessions.recent_context_snapshot(session),
+            already_injected: self.effective_injected_ids(session),
+        }
+    }
+
+    async fn recall_with_budget(
+        &self,
+        session: &str,
+        query: &str,
+        max_items: usize,
+        max_tokens: usize,
+        max_bytes: usize,
+        already_injected: &HashSet<String>,
+    ) -> Result<Vec<ContextItem>, String> {
+        if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
+            return Ok(Vec::new());
+        }
+        let (graph, workspace_name, isolated_group_ws) = self.resolve_recall_scope(session);
+        let fetch_limit =
+            u32::try_from(self.meta.inject_max_items.saturating_mul(2).max(8)).unwrap_or(u32::MAX);
+        let budget_tokens = u32::try_from(self.meta.inject_max_tokens).unwrap_or(u32::MAX);
         let mut req = Recall::new(query)
-            .limit(MAX_ITEMS as u32)
+            .limit(fetch_limit)
+            .budget_tokens(budget_tokens)
             .session_key(session)
             .include_source(false)
             .include_context(false)
             .with_memories(true);
-        let isolated_group_ws = if is_group && !self.meta.allow_dm_in_groups {
-            let group_ws =
-                workspace_name.unwrap_or_else(|| format!("openclaw:group:default:{session}"));
+        if let Some(group_ws) = &isolated_group_ws {
             req = req.workspace(group_ws.clone());
-            Some(group_ws)
-        } else {
-            if let Some(w) = workspace_name {
-                req = req.workspace(w);
-            }
-            None
-        };
+        } else if let Some(w) = workspace_name {
+            req = req.workspace(w);
+        }
         let res = self
             .client
             .graphs()
-            .recall(graph, &req)
+            .recall(&graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
         let mut memories = res.memories.unwrap_or_default();
         if let Some(group_ws) = isolated_group_ws.as_deref() {
-            memories = self.filter_group_memories(graph, group_ws, memories).await;
+            memories = self.filter_group_memories(&graph, group_ws, memories).await;
         }
         let items = memories
             .into_iter()
+            .filter(|m| {
+                let id = m.id.trim();
+                !id.is_empty() && !already_injected.contains(id)
+            })
             .map(|m| {
                 let content = format_recalled_memory(&m);
                 ContextItem::with_id(m.id, content)
             })
             .collect();
-        Ok(build_items(items, MAX_ITEMS, MAX_BYTES))
+        Ok(pack_context_items(items, max_items, max_tokens, max_bytes))
     }
 
     fn record_session_metadata(
@@ -2610,12 +2818,38 @@ impl Hooks {
         params: &SessionStartedParams,
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
-    ) {
+        allow_drain: bool,
+    ) -> ContextReply {
+        let id = params.session_id.as_str();
         self.record_session_metadata(
-            &params.session_id,
+            id,
             workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
+        let context = if allow_drain {
+            self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            )
+            .0
+        } else {
+            Vec::new()
+        };
+        let query = if let Some(ws) = self.sessions.effective_workspace(id) {
+            format!("workspace {ws} conventions architecture decisions preferences")
+        } else if let Some(agent) = self.sessions.agent_id(id) {
+            format!("agent {agent} conventions decisions preferences")
+        } else {
+            "session start conventions decisions preferences".to_owned()
+        };
+        self.curator.trigger(self.build_curator_trigger(
+            id,
+            CuratorTriggerKind::SessionStart,
+            query,
+        ));
+        ContextReply { context }
     }
 
     async fn on_input_submitted(
@@ -2625,7 +2859,6 @@ impl Hooks {
         scope: Option<SessionScope>,
         capture_only: bool,
     ) -> Result<ContextReply, String> {
-        let prompt = prompt(params);
         let id = params.session_id.as_str();
         let resolved_ws = merge_workspaces(
             workspace,
@@ -2644,22 +2877,113 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if skipped_capture(&prompt) {
-            return Ok(ContextReply::default());
-        }
-        let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
-        self.capture(id, "user", scrubbed_prompt.clone());
         let skip_recall = capture_only
             || params
                 .structured_content
                 .as_ref()
                 .is_some_and(is_capture_only_value);
-        if skip_recall || skipped_recall(&prompt) {
+        let invocation_num = params
+            .structured_content
+            .as_ref()
+            .and_then(|v| v.get("invocationNum"))
+            .and_then(Value::as_u64);
+        if invocation_num.is_some_and(|n| n > 0) {
+            if skip_recall || !self.meta.mid_turn_injection {
+                return Ok(ContextReply::default());
+            }
+            let (context, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            return Ok(ContextReply { context });
+        }
+
+        let prompt = prompt(params);
+        if skipped_capture(&prompt) {
+            if skip_recall || is_synthetic_harness_payload(&prompt) {
+                return Ok(ContextReply::default());
+            }
+            let (context, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            return Ok(ContextReply { context });
+        }
+        let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
+        self.capture(id, "user", scrubbed_prompt.clone());
+        self.sessions.push_context(id, "user", &scrubbed_prompt);
+        if skip_recall {
             return Ok(ContextReply::default());
         }
+        if skipped_recall(&prompt) {
+            let (context, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            return Ok(ContextReply { context });
+        }
+
+        let (mut context, _) = self.drain_outbox_for(
+            id,
+            self.meta.inject_max_items,
+            self.meta.inject_max_tokens,
+            MAX_BYTES,
+        );
+        let used_tokens: usize = context.iter().map(|c| estimate_tokens(&c.content)).sum();
+        let used_bytes: usize = serde_json::to_vec(&context).map_or(2, |b| b.len());
+        let rem_items = self.meta.inject_max_items.saturating_sub(context.len());
+        let rem_tokens = self.meta.inject_max_tokens.saturating_sub(used_tokens);
+        let rem_bytes = MAX_BYTES.saturating_sub(used_bytes.saturating_sub(2));
         let query = self.sessions.query(id, &scrubbed_prompt);
-        let context = self.recall(id, &query).await?;
+
+        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+            let already = self.effective_injected_ids(id);
+            let recalled = self
+                .recall_with_budget(id, &query, rem_items, rem_tokens, rem_bytes, &already)
+                .await?;
+            let recalled_ids: Vec<String> = recalled.iter().filter_map(|c| c.id.clone()).collect();
+            self.mark_delivered_ids(id, recalled_ids);
+            context.extend(recalled);
+        }
+
+        self.curator
+            .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
         Ok(ContextReply { context })
+    }
+
+    fn on_tool_requested(
+        &self,
+        params: &ToolRequestedParams,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+        allow_drain: bool,
+    ) -> ToolGuardReply {
+        let id = params.session_id.as_str();
+        self.record_session_metadata(
+            id,
+            workspace,
+            scope_with_agent(scope, params.agent_id.as_deref()),
+        );
+        if !allow_drain || !self.meta.mid_turn_injection {
+            return ToolGuardReply::default();
+        }
+        let (context, _) = self.drain_outbox_for(
+            id,
+            self.meta.inject_max_items,
+            self.meta.inject_max_tokens,
+            MAX_BYTES,
+        );
+        ToolGuardReply {
+            decision: None,
+            reason: None,
+            context,
+        }
     }
 
     fn on_tool_finished(
@@ -2667,7 +2991,8 @@ impl Hooks {
         params: &ToolFinishedParams,
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
-    ) {
+        allow_drain: bool,
+    ) -> ContextReply {
         let id = params.session_id.as_str();
         let structured = tool_outcome_structured(&params.outcome);
         let resolved_ws =
@@ -2679,9 +3004,54 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if let Some(t) = tool_text_with(params, &self.meta.capture_tools) {
-            self.capture(id, "assistant", t);
+        let captured_text = tool_text_with(params, &self.meta.capture_tools);
+        if let Some(t) = &captured_text {
+            self.capture(id, "assistant", t.clone());
         }
+        let failed_error = match &params.outcome {
+            ToolCompletion::Failed { error, .. } => {
+                Some(error.as_ref().map_or("tool failed", |e| e.message.as_str()))
+            }
+            _ => None,
+        };
+        let signal_text = match (&captured_text, failed_error) {
+            (Some(t), Some(err)) => Some(format!("{t}\nerror: {}", crate::scrub::scrub_text(err))),
+            (Some(t), None) => Some(t.clone()),
+            (None, Some(err)) => Some(format!(
+                "tool: {}\nstatus: failure\nerror: {}",
+                params.call.name,
+                crate::scrub::scrub_text(err)
+            )),
+            (None, None) => None,
+        };
+        if let Some(sig) = &signal_text {
+            let kind = if failed_error.is_some() {
+                "tool_error"
+            } else {
+                "tool"
+            };
+            self.sessions.push_context(id, kind, sig);
+        }
+        let context = if allow_drain && self.meta.mid_turn_injection {
+            self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            )
+            .0
+        } else {
+            Vec::new()
+        };
+        if let Some(sig) = signal_text {
+            let query = self.sessions.query(id, &sig);
+            self.curator.trigger(self.build_curator_trigger(
+                id,
+                CuratorTriggerKind::ToolSignal,
+                query,
+            ));
+        }
+        ContextReply { context }
     }
 
     fn on_model_finished(
@@ -2702,6 +3072,7 @@ impl Hooks {
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
         if let Some(t) = reply_text(params) {
+            self.sessions.push_context(id, "assistant", &t);
             self.capture(id, "assistant", t);
         }
     }
@@ -2732,12 +3103,16 @@ impl Hooks {
             workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
+        self.sessions.clear_injected(&params.session_id);
+        self.curator.clear_session(&params.session_id);
         self.buf.flush_now(&params.session_id);
         self.wake.notify_one();
     }
 
     fn on_session_ended(&self, params: &SessionEndedParams) {
+        self.sessions.clear_injected(&params.session_id);
         self.sessions.end(&params.session_id);
+        self.curator.clear_session(&params.session_id);
         self.buf.end(&params.session_id);
         self.wake.notify_one();
     }
@@ -2752,13 +3127,19 @@ impl Hooks {
         self.record_session_metadata(session, workspace, scope);
         let trimmed = text.trim();
         if !trimmed.is_empty() {
+            self.sessions.push_context(session, "assistant", trimmed);
             self.capture(session, "assistant", trimmed.to_owned());
         }
     }
 }
 
-fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbacks {
-    let (start, input, tool, reply, moved, compact, end) = (
+fn callbacks(
+    hooks: &Arc<Hooks>,
+    schema: &ResultSchema<ContextReply>,
+    tool_schema: &ResultSchema<ToolGuardReply>,
+) -> Callbacks {
+    let (start, input, tool_req, tool_done, reply, moved, compact, end) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -2770,22 +3151,41 @@ fn callbacks(hooks: &Arc<Hooks>, schema: &ResultSchema<ContextReply>) -> Callbac
     Callbacks::new()
         .request_with(
             schema,
+            move |params: SessionStartedParams, ctx: CallContext| {
+                let allow_drain = aclp_client_supports_session_context(&ctx);
+                let reply =
+                    start.on_session_started(&params, None, client_scope(&ctx), allow_drain);
+                async move { Ok::<_, Infallible>(reply) }
+            },
+        )
+        .request_with(
+            schema,
             move |params: InputSubmittedParams, ctx: CallContext| {
                 let hooks = Arc::clone(&input);
                 let scope = client_scope(&ctx);
                 async move { hooks.on_input_submitted(&params, None, scope, false).await }
             },
         )
-        .notification_with(move |params: ToolFinishedParams, ctx: CallContext| {
-            tool.on_tool_finished(&params, None, client_scope(&ctx));
-            async { Ok::<_, Infallible>(()) }
-        })
+        .request_with(
+            tool_schema,
+            move |params: ToolRequestedParams, ctx: CallContext| {
+                let allow_drain = aclp_client_supports_tool_context(&ctx);
+                let reply =
+                    tool_req.on_tool_requested(&params, None, client_scope(&ctx), allow_drain);
+                async move { Ok::<_, Infallible>(reply) }
+            },
+        )
+        .request_with(
+            schema,
+            move |params: ToolFinishedParams, ctx: CallContext| {
+                let allow_drain = aclp_client_supports_tool_context(&ctx);
+                let reply =
+                    tool_done.on_tool_finished(&params, None, client_scope(&ctx), allow_drain);
+                async move { Ok::<_, Infallible>(reply) }
+            },
+        )
         .notification_with(move |params: ModelFinishedParams, ctx: CallContext| {
             reply.on_model_finished(&params, None, client_scope(&ctx));
-            async { Ok::<_, Infallible>(()) }
-        })
-        .notification_with(move |params: SessionStartedParams, ctx: CallContext| {
-            start.on_session_started(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
         .notification(move |params: WorkspaceChangedParams| {
@@ -2828,15 +3228,19 @@ pub async fn serve(
         opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));
     }
     let schema = context_schema()?;
+    let tool_schema = tool_guard_schema()?;
+    let curator = Curator::new(meta.curator.clone(), client.clone())?;
     let hooks = Arc::new(Hooks {
         client,
         routes,
         buf,
         sessions: Sessions::default(),
+        curator,
         wake,
         meta,
     });
-    let server = Server::new(callbacks(&hooks, &schema), opts).map_err(|e| format!("aclp: {e}"))?;
+    let server = Server::new(callbacks(&hooks, &schema, &tool_schema), opts)
+        .map_err(|e| format!("aclp: {e}"))?;
     let (internal_stop, internal_rx) = oneshot::channel::<()>();
     let internal_task = tokio::spawn(async move {
         server
@@ -3363,36 +3767,41 @@ mod tests {
         ));
         let (hooks, buf) = make_test_hooks(&dir);
 
-        hooks.on_tool_finished(
+        let _ = hooks.on_tool_finished(
             &tool_with_args(
                 "Bash",
                 Some(json!({"command": "git status && rg foo src/ | head -n 20"})),
             ),
             None,
             None,
+            true,
         );
-        hooks.on_tool_finished(
+        let _ = hooks.on_tool_finished(
             &tool_with_args(
                 "run_command",
                 Some(json!({"CommandLine": "sed -n '1,50p' src/lib.rs"})),
             ),
             None,
             None,
+            true,
         );
-        hooks.on_tool_finished(
+        let _ = hooks.on_tool_finished(
             &tool_with_args("Bash", Some(json!({"command": "cargo test"}))),
             None,
             None,
+            true,
         );
-        hooks.on_tool_finished(
+        let _ = hooks.on_tool_finished(
             &tool_with_args("Bash", Some(json!({"command": "git push origin main"}))),
             None,
             None,
+            true,
         );
-        hooks.on_tool_finished(
+        let _ = hooks.on_tool_finished(
             &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
             None,
             None,
+            true,
         );
 
         assert_eq!(buf.pending(), 2);
@@ -3412,6 +3821,8 @@ mod tests {
         let client = Client::builder("http://127.0.0.1:1")
             .build()
             .unwrap_or_else(|e| panic!("{e}"));
+        let curator = Curator::new(CuratorConfig::default(), client.clone())
+            .unwrap_or_else(|e| panic!("{e}"));
         let hooks = Hooks {
             client,
             routes: GraphRouter {
@@ -3421,6 +3832,7 @@ mod tests {
             },
             buf: Arc::clone(&buf),
             sessions: Sessions::default(),
+            curator,
             wake: Arc::new(Notify::new()),
             meta: ServeMeta {
                 provider: "passthrough".to_owned(),
@@ -3429,6 +3841,13 @@ mod tests {
                 aclp_token: None,
                 allow_dm_in_groups: false,
                 capture_tools: Vec::new(),
+                inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
+                inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
+                mid_turn_injection: true,
+                session_dedup: true,
+                strict_workspace: true,
+                min_relevance: None,
+                curator: CuratorConfig::default(),
             },
         };
         (hooks, buf)
@@ -3454,7 +3873,7 @@ mod tests {
             }
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        hooks.on_tool_finished(&tool_with_cwd, None, None);
+        let _ = hooks.on_tool_finished(&tool_with_cwd, None, None, true);
 
         let model_name_only: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "cc-s1",
@@ -3476,7 +3895,7 @@ mod tests {
             "outcome": {"status": "succeeded"}
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        hooks.on_tool_finished(&subagent_tool, None, None);
+        let _ = hooks.on_tool_finished(&subagent_tool, None, None, true);
 
         let openclaw_model: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "oc-dm-1",
@@ -3584,7 +4003,7 @@ mod tests {
             for msg in claude.map_event(event, &payload, None) {
                 match &msg.event {
                     aclp_hooks::AclpEvent::ToolFinished(p) => {
-                        hooks.on_tool_finished(p, None, None);
+                        let _ = hooks.on_tool_finished(p, None, None, true);
                     }
                     aclp_hooks::AclpEvent::ModelFinished(p) => {
                         hooks.on_model_finished(p, None, None);
@@ -3817,7 +4236,7 @@ mod tests {
                 "command": format!("curl -X POST https://user:{url_val}@api.example.com/deploy")
             })),
         );
-        hooks.on_tool_finished(&bash_tool_params, None, None);
+        let _ = hooks.on_tool_finished(&bash_tool_params, None, None, true);
 
         let browser_tool_params = tool_with_args(
             "browser",
@@ -3826,7 +4245,7 @@ mod tests {
                 "description": "Verify Authorization: Bearer curl-secret-4411"
             })),
         );
-        hooks.on_tool_finished(&browser_tool_params, None, None);
+        let _ = hooks.on_tool_finished(&browser_tool_params, None, None, true);
 
         assert_eq!(buf.pending(), 4);
         let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL)).unwrap_or_default();
@@ -4048,5 +4467,32 @@ mod tests {
             tool_text(&multi_key_sensitive).is_none(),
             "sensitive second command key must drop the shell call"
         );
+    }
+
+    #[test]
+    fn pack_context_items_enforces_token_and_item_caps_atomically_and_tool_schema_validates() {
+        let items = vec![
+            item("m1", &"a".repeat(80)),
+            item("m2", &"b".repeat(800)),
+            item("m3", &"c".repeat(80)),
+            item("m4", &"d".repeat(80)),
+        ];
+        let packed = pack_context_items(items, 2, 50, MAX_BYTES);
+        assert_eq!(packed.len(), 2);
+        assert_eq!(packed[0].id.as_deref(), Some("m1"));
+        assert_eq!(packed[0].content.len(), 80);
+        assert_eq!(packed[1].id.as_deref(), Some("m3"));
+        assert_eq!(packed[1].content.len(), 80);
+
+        let schema = tool_guard_schema().unwrap_or_else(|e| panic!("{e}"));
+        let empty_val = serde_json::to_value(ToolGuardReply::default()).unwrap_or(Value::Null);
+        assert!(schema.is_valid(&empty_val));
+        let with_ctx = serde_json::to_value(ToolGuardReply {
+            decision: None,
+            reason: None,
+            context: vec![item("curated:m1", "[curated | from:m1] Use Postgres 18.")],
+        })
+        .unwrap_or(Value::Null);
+        assert!(schema.is_valid(&with_ctx));
     }
 }
