@@ -1493,6 +1493,102 @@ async fn apply_rejects_memory_category_node_ops_and_gc_repairs_legacy_malformed_
         "promoted memory must appear in HTTP recall: {recalled}"
     );
 
+    let (st, linked_write, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {
+                    "op": "write",
+                    "category": "fact",
+                    "content": "Canary rollout checks healthz before promoting traffic",
+                    "links": [{"kind": "supports", "targetId": promoted.id}]
+                }
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{linked_write}");
+    let peer_id = linked_write["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("peer memory id missing: {linked_write}"))
+        .to_owned();
+
+    let (st, lifecycle_ops, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {
+                    "op": "add_links",
+                    "target_id": promoted.id,
+                    "links": [{"kind": "elaborates", "targetId": peer_id}]
+                },
+                {
+                    "op": "update_attributes",
+                    "target_id": promoted.id,
+                    "patch": {"owner": "platform"}
+                },
+                {
+                    "op": "retract",
+                    "target_id": promoted.id,
+                    "cause": "direct",
+                    "reason": "replaced by v2 rollout policy"
+                }
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{lifecycle_ops}");
+    assert_eq!(lifecycle_ops["results"][0]["kind"], "links_added");
+    assert_eq!(lifecycle_ops["results"][0]["changed"], true);
+    assert_eq!(lifecycle_ops["results"][1]["kind"], "attributes_updated");
+    assert_eq!(lifecycle_ops["results"][1]["changed"], true);
+    assert_eq!(lifecycle_ops["results"][2]["kind"], "retracted");
+    assert_eq!(lifecycle_ops["results"][2]["replay"], false);
+
+    let (st, after_retract, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{}", promoted.id),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{after_retract}");
+    assert_eq!(
+        after_retract["properties"]["structuredAttributes"]["owner"],
+        "platform"
+    );
+    assert_eq!(
+        after_retract["properties"]["retractionReason"],
+        "replaced by v2 rollout policy"
+    );
+
+    let (st, recalled_after, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/recalls",
+        Some(&json!({"prompt": "Helium pipeline deploys via staged canary"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{recalled_after}");
+    let after_ids: Vec<&str> = recalled_after["includedMemories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .collect();
+    assert!(
+        !after_ids.contains(&promoted.id.as_str()),
+        "retracted UUID memory must drop from HTTP recall: {recalled_after}"
+    );
+
     let (st, noop, _) = req(
         port,
         "POST",

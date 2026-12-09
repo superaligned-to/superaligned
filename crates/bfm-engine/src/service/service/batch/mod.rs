@@ -1270,7 +1270,9 @@ fn validate_batch(
             }
             BatchOp::Retract(r) => {
                 if !memory_id_shape(&r.target_id) {
-                    return Err(Fault::bad_request("target_id must match mem-<hex>"));
+                    return Err(Fault::bad_request(
+                        "target_id must match mem-<hex> or canonical UUID",
+                    ));
                 }
                 if r.cause == SupersessionCause::Dependency {
                     return Err(Fault::bad_request("retraction cause cannot be dependency"));
@@ -1278,13 +1280,17 @@ fn validate_batch(
             }
             BatchOp::AddLinks(l) => {
                 if !memory_id_shape(&l.target_id) {
-                    return Err(Fault::bad_request("target_id must match mem-<hex>"));
+                    return Err(Fault::bad_request(
+                        "target_id must match mem-<hex> or canonical UUID",
+                    ));
                 }
                 let _ = parse_links(&l.links, vocab)?;
             }
             BatchOp::UpdateAttributes(a) => {
                 if !memory_id_shape(&a.target_id) {
-                    return Err(Fault::bad_request("target_id must match mem-<hex>"));
+                    return Err(Fault::bad_request(
+                        "target_id must match mem-<hex> or canonical UUID",
+                    ));
                 }
                 let _ = parse_attribute_patch(&a.patch)?;
             }

@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::core::content_hash::compute_hash;
 use crate::core::entity_type::normalize_entity_name_for_type;
-use crate::core::graph::build::graph_facts;
 use crate::core::graph::types::{Edge, GraphGcReport, Node};
 use crate::core::importance::score_importance_in;
 use crate::core::json::num;
@@ -51,7 +50,7 @@ struct GcPlan {
     report: GraphGcReport,
     nodes_to_promote: Vec<PromoteNode>,
     empty_memory_ids: Vec<String>,
-    empty_memory_records: Vec<Node>,
+    empty_memory_record_ids: Vec<String>,
     orphan_turn_ids: Vec<String>,
     co_occurs_edge_ids: Vec<String>,
     edges_to_close: Vec<String>,
@@ -97,16 +96,8 @@ fn importance_json(score: &ImportanceScore) -> Value {
 
 fn repair_promoted_node(node: &mut Node, content: String, graph: &str, vocab: &Vocabulary) {
     node.properties.remove("content");
-    let has_namespace = node
-        .properties
-        .get("namespace")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .is_some_and(|s| !s.is_empty());
-    if !has_namespace {
-        node.properties
-            .insert("namespace".to_owned(), Value::String(graph.to_owned()));
-    }
+    node.properties
+        .insert("namespace".to_owned(), Value::String(graph.to_owned()));
     if !node.properties.contains_key("status") {
         node.properties
             .insert("status".to_owned(), Value::String("active".to_owned()));
@@ -154,10 +145,10 @@ async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreErr
         .collect();
     let mut nodes_to_promote: Vec<PromoteNode> = Vec::new();
     let mut empty_memory_ids: Vec<String> = Vec::new();
-    let mut empty_memory_records: Vec<Node> = Vec::new();
+    let mut empty_memory_record_ids: Vec<String> = Vec::new();
     if !category_types.is_empty() {
         let malformed_sql = format!(
-            "select {NODE_COLUMNS} from nodes where revision_to is null and type = any($1) and (content is null or btrim(content) = '') order by id collate \"C\""
+            "select {NODE_COLUMNS} from nodes where revision_to is null and type = any($1) and (content is null or content !~ '\\S') order by id collate \"C\""
         );
         let malformed_rows = client
             .query(&malformed_sql, &[&category_types])
@@ -182,10 +173,10 @@ async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreErr
                     });
                 }
                 None => {
-                    empty_memory_ids.push(node.id.clone());
                     if was_record {
-                        empty_memory_records.push(node);
+                        empty_memory_record_ids.push(node.id.clone());
                     }
+                    empty_memory_ids.push(node.id);
                 }
             }
         }
@@ -378,7 +369,7 @@ async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreErr
         report,
         nodes_to_promote,
         empty_memory_ids,
-        empty_memory_records,
+        empty_memory_record_ids,
         orphan_turn_ids,
         co_occurs_edge_ids,
         edges_to_close,
@@ -419,27 +410,23 @@ impl PostgresStorage {
                             .execute(CLOSE_NODES_BATCH, &[&ids])
                             .await
                             .map_err(store_error)?;
-                        client
-                            .execute(DELETE_GRAPH_NODES_BATCH, &[&ids])
-                            .await
-                            .map_err(store_error)?;
                     }
-                    for id in &plan.empty_memory_ids {
-                        backend.mark_changed(id);
+                    if plan.empty_memory_record_ids.is_empty() {
+                        backend.mark_dirty(false);
+                    } else {
+                        for batch in plan.empty_memory_record_ids.chunks(EDGE_BATCH) {
+                            let ids: Vec<String> = batch.to_vec();
+                            client
+                                .execute(DELETE_GRAPH_NODES_BATCH, &[&ids])
+                                .await
+                                .map_err(store_error)?;
+                        }
+                        for id in &plan.empty_memory_record_ids {
+                            backend.mark_changed(id);
+                        }
+                        backend.mark_dirty(true);
                     }
                     backend.mark_versions();
-                    backend.mark_dirty(true);
-                    for node in plan.empty_memory_records {
-                        let id = node.id.clone();
-                        let before = file_of(backend.locator_for(&id), node, &Counters::default());
-                        backend
-                            .derive(Scope::Around {
-                                id: &id,
-                                before: graph_facts(&before).as_ref(),
-                                after: None,
-                            })
-                            .await?;
-                    }
                 }
                 if !plan.orphan_turn_ids.is_empty() {
                     for batch in plan.orphan_turn_ids.chunks(EDGE_BATCH) {
@@ -474,6 +461,8 @@ impl PostgresStorage {
                     backend.replace_node(&node).await?;
                     backend.mark_dirty(false);
                 }
+                let needs_derive =
+                    !plan.empty_memory_record_ids.is_empty() || !plan.nodes_to_promote.is_empty();
                 for PromoteNode {
                     mut node,
                     content,
@@ -493,13 +482,9 @@ impl PostgresStorage {
                     backend.graph_put(&after).await?;
                     backend.mark_changed(&node.id);
                     backend.mark_dirty(true);
-                    backend
-                        .derive(Scope::Around {
-                            id: &node.id,
-                            before: None,
-                            after: graph_facts(&after).as_ref(),
-                        })
-                        .await?;
+                }
+                if needs_derive {
+                    backend.derive(Scope::All).await?;
                 }
                 Ok(plan.report)
             })
@@ -1049,6 +1034,307 @@ mod tests {
         let second = ok(storage.graph_gc(&vocab, false).await);
         assert_eq!(second, GraphGcReport::default());
         assert_eq!(ok(storage.revision().await), rev_after);
+
+        finish(&url, &schema, store).await;
+    }
+
+    #[tokio::test]
+    async fn graph_gc_reconciles_empty_records_promoted_memories_and_duplicate_entities_without_duplicate_edges()
+     {
+        let Some((url, schema)) = target() else {
+            return;
+        };
+        let store = open(&url, &schema).await;
+        let storage = store.storage();
+        let vocab = test_vocab();
+        ok(storage.materialize(&vocab).await);
+
+        ok(storage
+            .write_memory(memory(
+                "mem-keep-apollo",
+                json!({ "created": AT, "entityRef": "project:apollo", "status": "active" }),
+                "Apollo runs on Postgres",
+            ))
+            .await);
+        ok(storage
+            .write_memory(memory(
+                "mem-blank-apollo",
+                json!({ "created": AT, "entityRef": "project:apollo", "status": "active" }),
+                "",
+            ))
+            .await);
+        let pref_apollo = ok(storage
+            .add_node(named_node("project", "project:apollo", false))
+            .await);
+        ok(storage
+            .add_edge(Edge {
+                kind: "about".to_owned(),
+                from: "mem-keep-apollo".to_owned(),
+                to: pref_apollo.id.clone(),
+                ..Edge::default()
+            })
+            .await);
+        let promoted_apollo = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                properties: json!({
+                    "content": "Apollo uses staged rollouts",
+                    "entityRef": "project:apollo"
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+
+        let rev_before = ok(storage.revision().await);
+        let preview = ok(storage.graph_gc(&vocab, true).await);
+        assert_eq!(preview.memories_promoted, 1);
+        assert_eq!(preview.empty_memories_closed, 1);
+        assert_eq!(preview.duplicate_nodes_merged, 1);
+        assert_eq!(ok(storage.revision().await), rev_before);
+
+        let applied = ok(storage.graph_gc(&vocab, false).await);
+        assert_eq!(applied, preview);
+        let rev_after = ok(storage.revision().await);
+        assert_eq!(rev_after, rev_before + 1);
+
+        let live_nodes = ok(storage.nodes_at(None).await);
+        assert!(live_nodes.iter().all(|n| n.id != "mem-blank-apollo"));
+        assert!(live_nodes.iter().any(|n| n.id == promoted_apollo.id));
+        let apollo_entities: Vec<&Node> = live_nodes
+            .iter()
+            .filter(|n| {
+                n.kind == "project"
+                    && n.properties
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("apollo"))
+            })
+            .collect();
+        assert_eq!(
+            apollo_entities.len(),
+            1,
+            "must leave exactly one canonical bare apollo entity: {apollo_entities:?}"
+        );
+        let apollo_id = &apollo_entities[0].id;
+
+        let live_edges = ok(storage.edges_at(None).await);
+        let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
+        for edge in &live_edges {
+            assert!(
+                seen_edges.insert((edge.kind.clone(), edge.from.clone(), edge.to.clone())),
+                "duplicate live edge found after gc: {edge:?}"
+            );
+        }
+        assert!(
+            live_edges
+                .iter()
+                .any(|e| e.kind == "about" && e.from == "mem-keep-apollo" && e.to == *apollo_id)
+        );
+        assert!(
+            live_edges
+                .iter()
+                .any(|e| e.kind == "about" && e.from == promoted_apollo.id && e.to == *apollo_id)
+        );
+
+        let row = ok(store.backend().work_client().await)
+            .client()
+            .query_one(
+                "select projection_revision::bigint, derived_revision from schema_version where singleton",
+                &[],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let proj_rev: i64 = row.get(0);
+        let derived_rev: Option<i64> = row.get(1);
+        assert_eq!(derived_rev, Some(proj_rev));
+
+        let second = ok(storage.graph_gc(&vocab, false).await);
+        assert_eq!(second, GraphGcReport::default());
+        assert_eq!(ok(storage.revision().await), rev_after);
+
+        finish(&url, &schema, store).await;
+    }
+
+    #[tokio::test]
+    async fn graph_gc_preserves_derived_revision_normalizes_namespace_and_closes_whitespace_only_content()
+     {
+        use std::sync::Arc;
+
+        use crate::core::access::{Access, Erase, GraphName, Read};
+        use crate::core::compat::Env;
+        use crate::memory::service::{RecallIn, recall};
+        use crate::service::config::parse_config;
+        use crate::service::service::{MemoryService, ServiceDeps};
+
+        let Some((url, schema)) = target() else {
+            return;
+        };
+        let store = open(&url, &schema).await;
+        let storage = store.storage();
+        let vocab = test_vocab();
+        ok(storage.materialize(&vocab).await);
+
+        let pure_null_empty = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                ..Node::default()
+            })
+            .await);
+
+        let marks_before = ok(store.backend().work_client().await)
+            .client()
+            .query_one(
+                "select revision, projection_revision::bigint, derived_revision from schema_version where singleton",
+                &[],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let rev_before: i64 = marks_before.get(0);
+        let proj_before: i64 = marks_before.get(1);
+        let derived_before: Option<i64> = marks_before.get(2);
+        assert_eq!(derived_before, Some(proj_before));
+
+        let null_gc = ok(storage.graph_gc(&vocab, false).await);
+        assert_eq!(null_gc.empty_memories_closed, 1);
+        assert!(ok(storage.node_by_id(&pure_null_empty.id, None).await).is_none());
+
+        let marks_after_null = ok(store.backend().work_client().await)
+            .client()
+            .query_one(
+                "select revision, projection_revision::bigint, derived_revision from schema_version where singleton",
+                &[],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let rev_after_null: i64 = marks_after_null.get(0);
+        let proj_after_null: i64 = marks_after_null.get(1);
+        let derived_after_null: Option<i64> = marks_after_null.get(2);
+        assert_eq!(rev_after_null, rev_before + 1);
+        assert_eq!(proj_after_null, proj_before);
+        assert_eq!(
+            derived_after_null,
+            Some(proj_after_null),
+            "closing content IS NULL empty memories must preserve derived_revision == projection_revision"
+        );
+
+        let padded_ns = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                properties: json!({
+                    "content": "Cobalt telemetry exports structured metrics",
+                    "namespace": "  default  "
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        let mismatched_ns = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                properties: json!({
+                    "content": "Cobalt alert routing uses pager escalation",
+                    "namespace": "other-graph"
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        ok(storage
+            .write_memory(memory(
+                "mem-ws-tabs",
+                json!({ "created": AT, "status": "active" }),
+                "placeholder",
+            ))
+            .await);
+        ok(store.backend().work_client().await)
+            .client()
+            .execute(
+                "update nodes set content = E'\\t\\n\\r' where id = $1 and revision_to is null",
+                &[&"mem-ws-tabs"],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let cfg = parse_config(&json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(storage.clone())))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("tester");
+        let graph = GraphName::default();
+        let read_permit = || -> crate::core::access::Permit<'_, Read> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let erase_permit = || -> crate::core::access::Permit<'_, Erase> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let (_, preview) = svc
+            .gc(erase_permit(), true)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(preview.memories_promoted, 2);
+        assert_eq!(preview.empty_memories_closed, 1);
+
+        let (_, applied) = svc
+            .gc(erase_permit(), false)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(applied, preview);
+
+        assert!(ok(storage.node_by_id("mem-ws-tabs", None).await).is_none());
+        let facts = ok(storage.graph_facts("default").await).unwrap_or_default();
+        assert!(facts.iter().all(|f| f.id != "mem-ws-tabs"));
+        assert!(facts.iter().any(|f| f.id == padded_ns.id));
+        assert!(facts.iter().any(|f| f.id == mismatched_ns.id));
+
+        for id in [&padded_ns.id, &mismatched_ns.id] {
+            let repaired = ok(storage.node_by_id(id, None).await)
+                .unwrap_or_else(|| panic!("promoted node {id} missing"));
+            assert_eq!(
+                repaired.properties.get("namespace").and_then(Value::as_str),
+                Some("default")
+            );
+        }
+
+        let recalled = recall(
+            &svc,
+            read_permit(),
+            &RecallIn::new("Cobalt telemetry alert"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let recalled_ids: Vec<&str> = recalled
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(
+            recalled_ids.contains(&padded_ns.id.as_str()),
+            "padded-namespace promoted node must be recallable: {recalled_ids:?}"
+        );
+        assert!(
+            recalled_ids.contains(&mismatched_ns.id.as_str()),
+            "mismatched-namespace promoted node must be recallable: {recalled_ids:?}"
+        );
+
+        let marks_final = ok(store.backend().work_client().await)
+            .client()
+            .query_one(
+                "select projection_revision::bigint, derived_revision from schema_version where singleton",
+                &[],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let proj_final: i64 = marks_final.get(0);
+        let derived_final: Option<i64> = marks_final.get(1);
+        assert_eq!(derived_final, Some(proj_final));
 
         finish(&url, &schema, store).await;
     }

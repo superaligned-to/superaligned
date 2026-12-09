@@ -64,7 +64,7 @@ pub(crate) fn gc_help() -> Vec<String> {
     }
     crate::help::render_dynamic_page(
         &["graph gc [graph] [options]".to_owned()],
-        "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, and merge or normalize type-prefixed entity nodes.",
+        "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, and repair malformed memory nodes.",
         &[
             (
                 "--graph <name>".to_owned(),

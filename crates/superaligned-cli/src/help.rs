@@ -583,7 +583,7 @@ pub fn page(topic: &str) -> Option<Page> {
                         ),
                         (
                             "gc [graph]",
-                            "Prune orphan turns, co_occurs edges, and duplicates",
+                            "Prune orphans, co_occurs, duplicates, and bad memories",
                         ),
                         ("use [name]", "Set or show the active graph"),
                         ("current", "Print the active graph name"),
@@ -663,7 +663,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "graph gc" => Page {
             usage: &["graph gc [graph] [options]"],
-            about: "Prune uncited orphan turn nodes, remove synthetic co_occurs edges, and merge duplicate prefixed entity nodes.",
+            about: "Prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge duplicate prefixed entity nodes, and repair malformed memory nodes.",
             sections: &[(
                 "Options",
                 &[

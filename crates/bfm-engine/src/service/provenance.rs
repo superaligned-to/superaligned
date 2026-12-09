@@ -157,7 +157,11 @@ pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryL
         };
         let target_id = match o.get("targetId") {
             Some(Value::String(id)) if memory_id_shape(id) => id.clone(),
-            _ => return bad(format!("{at}.targetId must match mem-<hex>")),
+            _ => {
+                return bad(format!(
+                    "{at}.targetId must match mem-<hex> or canonical UUID"
+                ));
+            }
         };
         let label = text(o, &at, "label", LABEL_MAX)?;
         if let Some(l) = &label
@@ -298,10 +302,11 @@ mod tests {
     fn a_link_parses_with_its_label_and_weight() {
         let raw = json!([
             {"kind": "supports", "targetId": "mem-aaaaaaaa"},
-            {"kind": "relation", "targetId": "mem-aaaaaaaa", "label": "rests_on", "weight": 0.4}
+            {"kind": "relation", "targetId": "550e8400-e29b-41d4-a716-446655440000", "label": "rests_on", "weight": 0.4}
         ]);
         let got = parse_links(&raw, &vocab()).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(got[0], MemoryLink::new("supports", "mem-aaaaaaaa"));
+        assert_eq!(got[1].target_id, "550e8400-e29b-41d4-a716-446655440000");
         assert_eq!(got[1].label.as_deref(), Some("rests_on"));
         assert_eq!(got[1].weight, Some(0.4));
     }
@@ -315,7 +320,7 @@ mod tests {
         );
         assert_eq!(
             no(json!([{"kind": "supports", "targetId": "../etc"}])),
-            "links[0].targetId must match mem-<hex>"
+            "links[0].targetId must match mem-<hex> or canonical UUID"
         );
         assert_eq!(
             no(json!([{"kind": "relation", "targetId": "mem-aaaaaaaa"}])),

@@ -341,6 +341,8 @@ describe('graphs API', () => {
     const applied = await Effect.runPromise(c.graphs.gc('team/a'))
     expect(applied.dry_run).toBe(false)
     expect(applied.revision).toBe(43)
+    expect(applied.memories_promoted).toBe(0)
+    expect(applied.empty_memories_closed).toBe(0)
 
     expect(m.calls[0]?.method).toBe('POST')
     expect(m.calls[0]?.url.pathname).toBe('/v1/graphs/team%2Fa/gc')
@@ -348,5 +350,25 @@ describe('graphs API', () => {
     expect(m.calls[1]?.method).toBe('POST')
     expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/team%2Fa/gc')
     expect(m.calls[1]?.body).toEqual({})
+  })
+
+  it('defaults omitted memory hygiene gc counters for backward compatibility', async () => {
+    const m = mockFetch(() =>
+      json({
+        graph: 'team/a',
+        dry_run: false,
+        revision: 44,
+        orphan_turns_pruned: 1,
+        co_occurs_edges_removed: 2,
+        duplicate_nodes_merged: 0,
+        prefixed_nodes_normalized: 0,
+        edges_rewired: 0,
+        edges_deduplicated: 0,
+      }),
+    )
+    const c = await clientOf(m.fetch)
+    const res = await Effect.runPromise(c.graphs.gc('team/a'))
+    expect(res.memories_promoted).toBe(0)
+    expect(res.empty_memories_closed).toBe(0)
   })
 })
