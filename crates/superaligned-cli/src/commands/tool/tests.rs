@@ -1160,8 +1160,57 @@ async fn recall_boolean_flags_support_equals_no_prefix_and_bare_values() {
     assert_eq!(bad_no.exit_code, 1);
     assert!(bad_no.err[0].contains("takes no value"));
 
+    let bad_ws = run(
+        &strs(&[
+            "recall",
+            "query",
+            "--strict-workspace=   ",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("bad ws"));
+    assert_eq!(bad_ws.exit_code, 1);
+    assert!(bad_ws.err[0].contains("takes a boolean"));
+
+    let r4 = run(
+        &strs(&[
+            "recall",
+            "query",
+            "--strict-workspace",
+            "false",
+            "--url",
+            &stub.url,
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("recall r4"));
+    assert_eq!(r4.exit_code, 0, "{:?}", r4.err);
+
+    let r5 = run(
+        &strs(&[
+            "recall",
+            "--url",
+            &stub.url,
+            "--strict-workspace=false",
+            "--",
+            "--literal",
+            "-h",
+        ]),
+        None,
+        &s,
+    )
+    .await
+    .unwrap_or_else(|| panic!("recall r5"));
+    assert_eq!(r5.exit_code, 0, "{:?}", r5.err);
+
     let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
-    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls.len(), 5, "{calls:?}");
     assert_eq!(
         calls[0],
         json!({
@@ -1192,6 +1241,22 @@ async fn recall_boolean_flags_support_equals_no_prefix_and_bare_values() {
             "includeContext": false,
             "includeSource": false,
             "withMemories": false
+        })
+    );
+    assert_eq!(
+        calls[3],
+        json!({
+            "prompt": "query",
+            "strictWorkspace": false,
+            "withMemories": true
+        })
+    );
+    assert_eq!(
+        calls[4],
+        json!({
+            "prompt": "--literal -h",
+            "strictWorkspace": false,
+            "withMemories": true
         })
     );
 }

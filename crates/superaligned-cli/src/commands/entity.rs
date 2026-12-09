@@ -6,8 +6,8 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 use super::memory::{
-    fetch_paginated_nodes, format_inline_value, parse_attr_pair, parse_typed_scalar, resolve_graph,
-    revision_suffix, run_link_edge, truncate_snippet,
+    fetch_paginated_nodes, format_inline_value, non_empty_flag, parse_attr_pair,
+    parse_typed_scalar, resolve_graph, revision_suffix, run_link_edge, truncate_snippet,
 };
 use super::tool::{ALL_FLAG, HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body};
 
@@ -53,6 +53,14 @@ async fn run_add(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
             }
         }
     }
+    let valid_at = match non_empty_flag(&flags, "--valid-at") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let invalid_at = match non_empty_flag(&flags, "--invalid-at") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
     let graph = match resolve_graph(&flags, sys) {
         Ok(g) => g,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -69,11 +77,11 @@ async fn run_add(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     op.insert("ref_id".to_owned(), json!("e1"));
     op.insert("type".to_owned(), json!(entity_type));
     op.insert("properties".to_owned(), Value::Object(properties));
-    if let Some(valid_at) = last_of(&flags, "--valid-at") {
-        op.insert("valid_at".to_owned(), json!(valid_at.trim()));
+    if let Some(v) = &valid_at {
+        op.insert("valid_at".to_owned(), json!(v));
     }
-    if let Some(invalid_at) = last_of(&flags, "--invalid-at") {
-        op.insert("invalid_at".to_owned(), json!(invalid_at.trim()));
+    if let Some(v) = &invalid_at {
+        op.insert("invalid_at".to_owned(), json!(v));
     }
 
     let mut args = Map::new();
@@ -262,26 +270,24 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let token = read_settings(&sys.env).token;
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
-    let entity_type = last_of(&flags, "--type")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let entity_type = match non_empty_flag(&flags, "--type") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
-    let tool_name = if let Some(ty) = entity_type {
+    if let Some(ty) = &entity_type {
         args.insert("type".to_owned(), json!(ty));
-        "graph_nodes_list"
-    } else {
-        args.insert("where".to_owned(), json!({ "name": { "$exists": true } }));
-        args.insert("order_by".to_owned(), json!("name"));
-        args.insert("order".to_owned(), json!("asc"));
-        "graph_query"
-    };
+    }
+    args.insert("where".to_owned(), json!({ "name": { "$exists": true } }));
+    args.insert("order_by".to_owned(), json!("name"));
+    args.insert("order".to_owned(), json!("asc"));
 
     let (doc, err) = match fetch_paginated_nodes(
         &base,
         token.as_deref(),
-        tool_name,
+        "graph_query",
         args,
         &flags,
         DEFAULT_ENTITY_LIMIT,
@@ -500,24 +506,29 @@ mod tests {
                     "properties": {"name": "postgres", "port": 5432, "managed": true},
                     "valid_at": "2026-12-01T00:00:00Z"
                 })),
-                "graph_query" => ok_rpc(json!({
-                    "graph": "default",
-                    "revision": 5,
-                    "nodes": [
-                        {"id": "ent-1", "type": "tool", "properties": {"name": "postgres", "port": 5432}},
-                        {"id": "ent-2", "type": "person", "properties": {"name": "Ada Lovelace"}}
-                    ],
-                    "has_more": false
-                })),
-                "graph_nodes_list" => ok_rpc(json!({
-                    "graph": "default",
-                    "revision": 5,
-                    "nodes": [
-                        {"id": "ent-1", "type": "tool", "properties": {"name": "postgres"}}
-                    ],
-                    "has_more": true,
-                    "next_offset": 1
-                })),
+                "graph_query" => {
+                    if args.get("type").and_then(Value::as_str) == Some("tool") {
+                        ok_rpc(json!({
+                            "graph": "default",
+                            "revision": 5,
+                            "nodes": [
+                                {"id": "ent-1", "type": "tool", "properties": {"name": "postgres"}}
+                            ],
+                            "has_more": true,
+                            "next_offset": 1
+                        }))
+                    } else {
+                        ok_rpc(json!({
+                            "graph": "default",
+                            "revision": 5,
+                            "nodes": [
+                                {"id": "ent-1", "type": "tool", "properties": {"name": "postgres", "port": 5432}},
+                                {"id": "ent-2", "type": "person", "properties": {"name": "Ada Lovelace"}}
+                            ],
+                            "has_more": false
+                        }))
+                    }
+                }
                 _ => ok_rpc(json!({})),
             }
         })
@@ -619,7 +630,26 @@ mod tests {
         assert_eq!(unknown.exit_code, 1);
         assert!(unknown.err[0].contains("unknown entity command: bogus"));
 
+        for bad in [
+            &["add", "tool", "pg", "--valid-at", "   "][..],
+            &["add", "tool", "pg", "--invalid-at", "   "],
+            &["list", "--type", "   "],
+        ] {
+            let res = run(&strs(bad), None, &s).await;
+            assert_eq!(res.exit_code, 1, "{bad:?}");
+            assert!(
+                res.err[0].contains("must not be empty"),
+                "{bad:?}: {:?}",
+                res.err
+            );
+        }
+
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        for (name, args) in &calls {
+            if name == "graph_apply" {
+                super::super::memory::assert_valid_graph_apply_args(args);
+            }
+        }
         assert_eq!(
             calls[0],
             (
@@ -657,10 +687,13 @@ mod tests {
         assert_eq!(
             calls[3],
             (
-                "graph_nodes_list".to_owned(),
+                "graph_query".to_owned(),
                 json!({
                     "graph": "default",
                     "type": "tool",
+                    "where": {"name": {"$exists": true}},
+                    "order_by": "name",
+                    "order": "asc",
                     "limit": 1
                 })
             )

@@ -850,7 +850,6 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--tag <tag>", "Attach a tag (repeatable)"),
                     ("--tags <a,b,c>", "Attach comma-separated tags"),
                     ("--valid-at <iso>", "ISO-8601 validity start timestamp"),
-                    ("--invalid-at <iso>", "ISO-8601 validity end timestamp"),
                     ("--observed-at <iso>", "ISO-8601 observation timestamp"),
                     ("--session <key>", "Conversation or session key"),
                     (
@@ -862,8 +861,8 @@ pub fn page(topic: &str) -> Option<Page> {
                         "Link to a memory, e.g. supports:mem-1 (repeatable)",
                     ),
                     (
-                        "--rel <type>:<entity>",
-                        "Entity relation, e.g. depends_on:tool:pg (repeatable)",
+                        "--rel <type>:<target_id>",
+                        "Add edge to existing node id (repeatable)",
                     ),
                     (
                         "--attr <k>=<v>",
@@ -941,7 +940,6 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--tag <tag>", "Attach a tag (repeatable)"),
                     ("--tags <a,b,c>", "Attach comma-separated tags"),
                     ("--valid-at <iso>", "ISO-8601 validity start timestamp"),
-                    ("--invalid-at <iso>", "ISO-8601 validity end timestamp"),
                     ("--observed-at <iso>", "ISO-8601 observation timestamp"),
                     ("--session <key>", "Conversation or session key"),
                     (
@@ -953,8 +951,8 @@ pub fn page(topic: &str) -> Option<Page> {
                         "Link to a memory, e.g. supports:mem-1 (repeatable)",
                     ),
                     (
-                        "--rel <type>:<entity>",
-                        "Entity relation, e.g. depends_on:tool:pg (repeatable)",
+                        "--rel <type>:<target_id>",
+                        "Add edge to existing node id (repeatable)",
                     ),
                     (
                         "--attr <k>=<v>",
@@ -1030,6 +1028,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     ("--limit <n>", "Maximum hits to return (default: 10)"),
                     ("--offset <n>", "Number of ranked hits to skip (default: 0)"),
+                    ("--all", "Return all matching hits without pagination"),
                     ("--graph <name>", "Target graph (default: active graph)"),
                     JSON_ROW,
                     URL_ROW,

@@ -878,18 +878,24 @@ async fn run_tool(
             valued.push(flag(key));
         }
     }
+    let (flag_part, tail_pos) = match flags.iter().position(|f| f == "--") {
+        Some(sep) => (&flags[..sep], &flags[sep + 1..]),
+        None => (flags, &[][..]),
+    };
+    let mut all_pos: Vec<String> = pos.to_vec();
+    all_pos.extend(tail_pos.iter().cloned());
     let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
     let bare: Vec<&str> = bare.iter().map(String::as_str).collect();
     let bools: Vec<&str> = bools.iter().map(String::as_str).collect();
     let hint = || format!("see superaligned {} --help", command(tool));
-    let parsed = match parse_long_with_bools(flags, &valued, &bare, &bools) {
+    let parsed = match parse_long_with_bools(flag_part, &valued, &bare, &bools) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if parsed.iter().any(|(k, _)| k == HELP) || pos.iter().any(|p| p == "-h") {
         return CommandResult::ok(help(tool));
     }
-    let args = match args_of(tool, pos, &parsed, sys) {
+    let args = match args_of(tool, &all_pos, &parsed, sys) {
         Ok(a) => a,
         Err(e) => return CommandResult::fail(vec![e]),
     };

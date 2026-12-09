@@ -10,14 +10,17 @@ pub fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-pub fn parse_bool_value(flag_name: &str, raw: &str) -> Result<bool, String> {
+fn parse_bool_literal(raw: &str) -> Option<bool> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "true" | "1" | "yes" => Ok(true),
-        "false" | "0" | "no" => Ok(false),
-        _ => Err(format!(
-            "{flag_name} takes a boolean (true/false, 1/0, yes/no)"
-        )),
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
+        _ => None,
     }
+}
+
+pub fn parse_bool_value(flag_name: &str, raw: &str) -> Result<bool, String> {
+    parse_bool_literal(raw)
+        .ok_or_else(|| format!("{flag_name} takes a boolean (true/false, 1/0, yes/no)"))
 }
 
 pub fn parse_long(
@@ -48,12 +51,18 @@ pub fn parse_long_with_bools(
             let val = match eq {
                 Some(e) => {
                     let raw = &tok[e + 1..];
-                    if raw.is_empty() {
+                    if raw.trim().is_empty() {
                         return Err(format!("{name} takes a boolean (true/false, 1/0, yes/no)"));
                     }
                     parse_bool_value(name, raw)?
                 }
-                None => true,
+                None => match argv.get(i).and_then(|next| parse_bool_literal(next)) {
+                    Some(b) => {
+                        i += 1;
+                        b
+                    }
+                    None => true,
+                },
             };
             out.push((
                 name.to_owned(),
@@ -170,6 +179,10 @@ pub fn strip_config(argv: &[String]) -> Result<(Option<String>, Vec<String>), St
     let mut i = 0;
     while i < argv.len() {
         let arg = argv[i].as_str();
+        if arg == "--" {
+            rest.extend(argv[i..].iter().cloned());
+            break;
+        }
         if arg == "--config" {
             match argv.get(i + 1) {
                 Some(v) if !v.is_empty() && !v.starts_with("--") => {
@@ -275,10 +288,30 @@ mod tests {
             strip_config(&v(&["--config", "--help"])),
             Err("--config requires a path".to_owned())
         );
+        assert_eq!(
+            strip_config(&v(&["remember", "--", "Use", "--config", "/etc/bfm.toml"])),
+            Ok((
+                None,
+                v(&["remember", "--", "Use", "--config", "/etc/bfm.toml"])
+            ))
+        );
+        assert_eq!(
+            strip_config(&v(&[
+                "--config",
+                "/a.toml",
+                "remember",
+                "--",
+                "--config=/b.toml"
+            ])),
+            Ok((
+                Some("/a.toml".to_owned()),
+                v(&["remember", "--", "--config=/b.toml"])
+            ))
+        );
     }
 
     #[test]
-    fn boolean_flags_accept_bare_equals_and_no_prefix_and_reject_invalid() {
+    fn boolean_flags_accept_bare_equals_space_and_no_prefix_and_reject_invalid() {
         let ok = parse_long_with_bools(
             &v(&[
                 "--strict-workspace=false",
@@ -288,6 +321,10 @@ mod tests {
                 "--trace=yes",
                 "--with-memories=no",
                 "--strict-workspace=1",
+                "--strict-workspace",
+                "false",
+                "--trace",
+                "TRUE",
                 "--limit",
                 "5",
             ]),
@@ -312,6 +349,8 @@ mod tests {
                 ("--trace".to_owned(), "true".to_owned()),
                 ("--with-memories".to_owned(), "false".to_owned()),
                 ("--strict-workspace".to_owned(), "true".to_owned()),
+                ("--strict-workspace".to_owned(), "false".to_owned()),
+                ("--trace".to_owned(), "true".to_owned()),
                 ("--limit".to_owned(), "5".to_owned()),
             ])
         );
@@ -335,6 +374,17 @@ mod tests {
         );
         assert_eq!(
             parse_long_with_bools(
+                &v(&["--strict-workspace=   "]),
+                &[],
+                &[],
+                &["--strict-workspace"]
+            ),
+            Err("--strict-workspace takes a boolean (true/false, 1/0, yes/no)".to_owned())
+        );
+        assert!(parse_bool_value("--strict-workspace", "").is_err());
+        assert!(parse_bool_value("--strict-workspace", "   ").is_err());
+        assert_eq!(
+            parse_long_with_bools(
                 &v(&["--no-strict-workspace=true"]),
                 &[],
                 &[],
@@ -345,6 +395,15 @@ mod tests {
         assert_eq!(
             parse_long_with_bools(&v(&["--no-bogus"]), &[], &[], &["--strict-workspace"]),
             Err("unknown flag: --no-bogus".to_owned())
+        );
+        assert_eq!(
+            parse_long_with_bools(
+                &v(&["--include-archived", "extra"]),
+                &[],
+                &[],
+                &["--include-archived"]
+            ),
+            Err("unexpected argument: extra".to_owned())
         );
     }
 

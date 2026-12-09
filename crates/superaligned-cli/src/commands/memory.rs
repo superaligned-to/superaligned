@@ -86,19 +86,16 @@ pub(crate) fn parse_link_spec(raw: &str) -> Result<Value, String> {
     }))
 }
 
-pub(crate) fn parse_relation_spec(raw: &str) -> Result<Value, String> {
+pub(crate) fn parse_relation_spec(raw: &str) -> Result<(String, String), String> {
     let Some((raw_type, raw_target)) = raw.split_once(':') else {
-        return Err("--rel requires <type>:<target_entity>".to_owned());
+        return Err("--rel requires <type>:<target_id>".to_owned());
     };
     let rel_type = raw_type.trim();
     let target = raw_target.trim();
     if rel_type.is_empty() || target.is_empty() {
-        return Err("--rel requires <type>:<target_entity>".to_owned());
+        return Err("--rel requires <type>:<target_id>".to_owned());
     }
-    Ok(json!({
-        "type": rel_type,
-        "target": target,
-    }))
+    Ok((rel_type.to_owned(), target.to_owned()))
 }
 
 pub(crate) fn parse_tags(flags: &[(String, String)]) -> Result<Vec<String>, String> {
@@ -207,13 +204,15 @@ pub(crate) fn format_inline_value(v: &Value) -> String {
     }
 }
 
-pub(crate) async fn fetch_paginated_nodes(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn fetch_paginated_array(
     base: &str,
     token: Option<&str>,
     tool_name: &str,
     mut args: Map<String, Value>,
     flags: &[(String, String)],
     default_limit: u64,
+    array_key: &str,
     label: &str,
 ) -> Result<(Value, Vec<String>), String> {
     let show_all = flags.iter().any(|(k, _)| k == ALL_FLAG);
@@ -241,7 +240,7 @@ pub(crate) async fn fetch_paginated_nodes(
                 return Err("unexpected non-object server response".to_owned());
             };
             let page_items = obj
-                .get("nodes")
+                .get(array_key)
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
@@ -257,7 +256,7 @@ pub(crate) async fn fetch_paginated_nodes(
             }
             current_offset = next_offset;
         };
-        out_obj.insert("nodes".to_owned(), Value::Array(merged));
+        out_obj.insert(array_key.to_owned(), Value::Array(merged));
         out_obj.insert("has_more".to_owned(), Value::Bool(false));
         out_obj.remove("next_offset");
         return Ok((Value::Object(out_obj), Vec::new()));
@@ -278,7 +277,7 @@ pub(crate) async fn fetch_paginated_nodes(
     let mut err = Vec::new();
     if doc.get("has_more").and_then(Value::as_bool) == Some(true) {
         let count = doc
-            .get("nodes")
+            .get(array_key)
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         let next_offset = doc
@@ -290,7 +289,32 @@ pub(crate) async fn fetch_paginated_nodes(
     Ok((doc, err))
 }
 
-fn non_empty_flag(flags: &[(String, String)], name: &str) -> Result<Option<String>, String> {
+pub(crate) async fn fetch_paginated_nodes(
+    base: &str,
+    token: Option<&str>,
+    tool_name: &str,
+    args: Map<String, Value>,
+    flags: &[(String, String)],
+    default_limit: u64,
+    label: &str,
+) -> Result<(Value, Vec<String>), String> {
+    fetch_paginated_array(
+        base,
+        token,
+        tool_name,
+        args,
+        flags,
+        default_limit,
+        "nodes",
+        label,
+    )
+    .await
+}
+
+pub(crate) fn non_empty_flag(
+    flags: &[(String, String)],
+    name: &str,
+) -> Result<Option<String>, String> {
     match last_of(flags, name) {
         None => Ok(None),
         Some(raw) => {
@@ -304,12 +328,25 @@ fn non_empty_flag(flags: &[(String, String)], name: &str) -> Result<Option<Strin
     }
 }
 
-fn last_of_any<'a>(flags: &'a [(String, String)], names: &[&str]) -> Option<&'a str> {
-    flags
+pub(crate) fn non_empty_flag_any(
+    flags: &[(String, String)],
+    names: &[&str],
+) -> Result<Option<String>, String> {
+    match flags
         .iter()
         .rev()
         .find(|(k, _)| names.contains(&k.as_str()))
-        .map(|(_, v)| v.as_str())
+    {
+        None => Ok(None),
+        Some((matched, raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Err(format!("{matched} must not be empty"))
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+    }
 }
 
 fn format_remember_result(
@@ -404,7 +441,6 @@ async fn run_remember_with_topic(
         "--tag",
         "--tags",
         "--valid-at",
-        "--invalid-at",
         "--observed-at",
         "--session",
         "--source",
@@ -428,35 +464,20 @@ async fn run_remember_with_topic(
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let category = match last_of_any(&flags, &["--type", "--category"]) {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return CommandResult::fail(vec!["--type must not be empty".to_owned(), hint()]);
-            }
-            trimmed.to_owned()
-        }
-        None => "fact".to_owned(),
+    let category = match non_empty_flag_any(&flags, &["--type", "--category"]) {
+        Ok(Some(v)) => v,
+        Ok(None) => "fact".to_owned(),
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let about = match last_of_any(&flags, &["--about", "--entity"]) {
-        None => None,
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return CommandResult::fail(vec!["--about must not be empty".to_owned(), hint()]);
-            }
-            Some(trimmed.to_owned())
-        }
+    let about = match non_empty_flag_any(&flags, &["--about", "--entity"]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let workspace = match non_empty_flag(&flags, "--workspace") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let valid_at = match non_empty_flag(&flags, "--valid-at") {
-        Ok(v) => v,
-        Err(e) => return CommandResult::fail(vec![e, hint()]),
-    };
-    let invalid_at = match non_empty_flag(&flags, "--invalid-at") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -477,7 +498,7 @@ async fn run_remember_with_topic(
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let mut links = Vec::new();
-    let mut relations = Vec::new();
+    let mut relations: Vec<(String, String)> = Vec::new();
     let mut sources = Vec::new();
     let mut attrs = Map::new();
     for (k, v) in &flags {
@@ -487,7 +508,7 @@ async fn run_remember_with_topic(
                 Err(e) => return CommandResult::fail(vec![e, hint()]),
             },
             "--rel" => match parse_relation_spec(v) {
-                Ok(item) => relations.push(item),
+                Ok(pair) => relations.push(pair),
                 Err(e) => return CommandResult::fail(vec![e, hint()]),
             },
             "--source" => match parse_source_spec(v) {
@@ -531,6 +552,9 @@ async fn run_remember_with_topic(
 
     let mut op = Map::new();
     op.insert("op".to_owned(), json!("write"));
+    if !relations.is_empty() {
+        op.insert("ref_id".to_owned(), json!("m1"));
+    }
     op.insert("content".to_owned(), json!(content));
     op.insert("category".to_owned(), json!(category));
     if let Some(entity) = &about {
@@ -545,9 +569,6 @@ async fn run_remember_with_topic(
     if let Some(v) = &valid_at {
         op.insert("valid_at".to_owned(), json!(v));
     }
-    if let Some(v) = &invalid_at {
-        op.insert("invalid_at".to_owned(), json!(v));
-    }
     if let Some(v) = &observed_at {
         op.insert("observed_at".to_owned(), json!(v));
     }
@@ -560,9 +581,6 @@ async fn run_remember_with_topic(
     if !links.is_empty() {
         op.insert("links".to_owned(), Value::Array(links));
     }
-    if !relations.is_empty() {
-        op.insert("relations".to_owned(), Value::Array(relations));
-    }
     if !attrs.is_empty() {
         op.insert("structured_attributes".to_owned(), Value::Object(attrs));
     }
@@ -572,12 +590,20 @@ async fn run_remember_with_topic(
         op.insert("condition".to_owned(), json!("if_absent_by_hash"));
     }
 
+    let mut ops = Vec::with_capacity(1 + relations.len());
+    ops.push(Value::Object(op));
+    for (rel_type, target_id) in relations {
+        ops.push(json!({
+            "op": "add_edge",
+            "type": rel_type,
+            "from": "m1",
+            "to": target_id,
+        }));
+    }
+
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
-    args.insert(
-        "operations".to_owned(),
-        Value::Array(vec![Value::Object(op)]),
-    );
+    args.insert("operations".to_owned(), Value::Array(ops));
     if let Some(idem) = &idempotency_key {
         args.insert("idempotency_key".to_owned(), json!(idem));
     }
@@ -623,11 +649,36 @@ pub(crate) fn format_memory_card(body: &str) -> Vec<String> {
     if let Some(ws) = prop_str("workspace") {
         lines.push(format!("workspace:  {ws}"));
     }
+    let valid_at = node
+        .get("valid_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| prop_str("valid_at"))
+        .or_else(|| prop_str("validAt"));
+    let invalid_at = node
+        .get("invalid_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| prop_str("invalid_at"))
+        .or_else(|| prop_str("invalidAt"));
     if let Some(status) = prop_str("status") {
-        let mut status_text = status.to_owned();
-        if let Some(reason) = prop_str("retractionReason") {
+        let superseded_by = prop_str("supersededBy");
+        let cause = prop_str("supersessionCause");
+        let reason = prop_str("retractionReason");
+        let is_retracted = status == "active"
+            && invalid_at.is_some()
+            && superseded_by.is_none()
+            && cause != Some("dependency");
+        let mut status_text = if is_retracted {
+            "retracted".to_owned()
+        } else {
+            status.to_owned()
+        };
+        if let Some(reason) = reason {
             status_text.push_str(&format!(" ({reason})"));
-        } else if let Some(by) = prop_str("supersededBy") {
+        } else if let Some(by) = superseded_by {
             status_text.push_str(&format!(" (superseded by {by})"));
         }
         lines.push(format!("status:     {status_text}"));
@@ -646,19 +697,9 @@ pub(crate) fn format_memory_card(body: &str) -> Vec<String> {
             lines.push(format!("importance: {s:.2}"));
         }
     }
-    let valid_at = node
-        .get("valid_at")
-        .and_then(Value::as_str)
-        .or_else(|| prop_str("valid_at"))
-        .or_else(|| prop_str("validAt"));
     if let Some(v) = valid_at {
         lines.push(format!("valid_at:   {v}"));
     }
-    let invalid_at = node
-        .get("invalid_at")
-        .and_then(Value::as_str)
-        .or_else(|| prop_str("invalid_at"))
-        .or_else(|| prop_str("invalidAt"));
     if let Some(v) = invalid_at {
         lines.push(format!("invalid_at: {v}"));
     }
@@ -861,50 +902,41 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let token = read_settings(&sys.env).token;
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
-    let category = last_of_any(&flags, &["--type", "--category"])
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let about = last_of_any(&flags, &["--about", "--entity"])
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let workspace = last_of(&flags, "--workspace")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let category = match non_empty_flag_any(&flags, &["--type", "--category"]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let about = match non_empty_flag_any(&flags, &["--about", "--entity"]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let workspace = match non_empty_flag(&flags, "--workspace") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+
+    let mut cond = Map::new();
+    cond.insert("contentHash".to_owned(), json!({ "$exists": true }));
+    if let Some(entity) = &about {
+        cond.insert("entityRef".to_owned(), json!(normalize_entity(entity)));
+    }
+    if let Some(ws) = &workspace {
+        cond.insert("workspace".to_owned(), json!(ws));
+    }
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
-    let tool_name = if about.is_some() || workspace.is_some() {
-        let mut cond = Map::new();
-        if let Some(entity) = about {
-            cond.insert("entityRef".to_owned(), json!(normalize_entity(entity)));
-        }
-        if let Some(ws) = workspace {
-            cond.insert("workspace".to_owned(), json!(ws));
-        }
-        if let Some(cat) = category {
-            args.insert("type".to_owned(), json!(cat));
-        }
-        args.insert("where".to_owned(), Value::Object(cond));
-        args.insert("order_by".to_owned(), json!("created"));
-        args.insert("order".to_owned(), json!("desc"));
-        "graph_query"
-    } else if let Some(cat) = category {
+    if let Some(cat) = &category {
         args.insert("type".to_owned(), json!(cat));
-        "graph_nodes_list"
-    } else {
-        args.insert(
-            "where".to_owned(),
-            json!({ "contentHash": { "$exists": true } }),
-        );
-        args.insert("order_by".to_owned(), json!("created"));
-        args.insert("order".to_owned(), json!("desc"));
-        "graph_query"
-    };
+    }
+    args.insert("where".to_owned(), Value::Object(cond));
+    args.insert("order_by".to_owned(), json!("created"));
+    args.insert("order".to_owned(), json!("desc"));
 
     let (doc, err) = match fetch_paginated_nodes(
         &base,
         token.as_deref(),
-        tool_name,
+        "graph_query",
         args,
         &flags,
         DEFAULT_LIST_LIMIT,
@@ -985,7 +1017,7 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let (pos, flags) = match parse_mixed(
         rest,
         &["--graph", "--limit", "--offset", "--url"],
-        &[JSON_OUT, HELP],
+        &[ALL_FLAG, JSON_OUT, HELP],
     ) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
@@ -1000,20 +1032,6 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
             hint(),
         ]);
     }
-    let limit = match last_of(&flags, "--limit") {
-        Some(raw) => match parse_limit_flag(raw) {
-            Ok(n) => n,
-            Err(e) => return CommandResult::fail(vec![e, hint()]),
-        },
-        None => DEFAULT_SEARCH_LIMIT,
-    };
-    let offset = match last_of(&flags, "--offset") {
-        Some(raw) => match parse_offset_flag(raw) {
-            Ok(n) => n,
-            Err(e) => return CommandResult::fail(vec![e, hint()]),
-        },
-        None => 0,
-    };
     let graph = match resolve_graph(&flags, sys) {
         Ok(g) => g,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -1028,34 +1046,27 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
     args.insert("text".to_owned(), json!(query));
-    args.insert("limit".to_owned(), Value::from(limit));
-    if offset > 0 {
-        args.insert("offset".to_owned(), Value::from(offset));
-    }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_search_lexical", args).await {
-        Ok(b) => b,
-        Err(e) => return CommandResult::fail(vec![e.into_message()]),
+    let (doc, err) = match fetch_paginated_array(
+        &base,
+        token.as_deref(),
+        "graph_search_lexical",
+        args,
+        &flags,
+        DEFAULT_SEARCH_LIMIT,
+        "hits",
+        "hits",
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
     };
-    let Ok(doc) = serde_json::from_str::<Value>(&body) else {
-        return CommandResult::ok(vec![body]);
-    };
-    let mut err = Vec::new();
-    if doc.get("has_more").and_then(Value::as_bool) == Some(true) {
-        let count = doc
-            .get("hits")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let next_offset = doc
-            .get("next_offset")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| offset.saturating_add(count as u64));
-        err.push(pagination_hint(count, "hits", offset, next_offset));
-    }
     if want_json {
+        let rendered = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
         return CommandResult {
             exit_code: 0,
-            out: vec![pretty_body(&body)],
+            out: vec![rendered],
             err,
         };
     }
@@ -1214,26 +1225,24 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let category = match last_of_any(&flags, &["--type", "--category"]) {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return CommandResult::fail(vec!["--type must not be empty".to_owned(), hint()]);
-            }
-            trimmed.to_owned()
-        }
-        None => "correction".to_owned(),
+    let category = match non_empty_flag_any(&flags, &["--type", "--category"]) {
+        Ok(Some(v)) => v,
+        Ok(None) => "correction".to_owned(),
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let about = last_of_any(&flags, &["--about", "--entity"])
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let workspace = last_of(&flags, "--workspace")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let reason = last_of(&flags, "--reason")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_CORRECTION_REASON);
+    let about = match non_empty_flag_any(&flags, &["--about", "--entity"]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let workspace = match non_empty_flag(&flags, "--workspace") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let reason = match non_empty_flag(&flags, "--reason") {
+        Ok(Some(v)) => v,
+        Ok(None) => DEFAULT_CORRECTION_REASON.to_owned(),
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
     let keep_old = flags.iter().any(|(k, _)| k == "--keep-old");
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
@@ -1327,6 +1336,10 @@ async fn run_retract(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
             hint(),
         ]);
     };
+    let reason = match non_empty_flag(&flags, "--reason") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
     let graph = match resolve_graph(&flags, sys) {
         Ok(g) => g,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -1341,10 +1354,7 @@ async fn run_retract(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
     let mut op = Map::new();
     op.insert("op".to_owned(), json!("retract"));
     op.insert("target_id".to_owned(), json!(id));
-    if let Some(reason) = last_of(&flags, "--reason")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(reason) = reason {
         op.insert("reason".to_owned(), json!(reason));
     }
 
@@ -1671,6 +1681,126 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
 }
 
 #[cfg(test)]
+pub(crate) fn assert_valid_graph_apply_args(args: &Value) {
+    let tool = bfm_engine::server::mcp::tools::find_tool("graph_apply")
+        .unwrap_or_else(|| panic!("missing graph_apply schema in tools.json"));
+    let root_schema = tool
+        .get("inputSchema")
+        .unwrap_or_else(|| panic!("missing inputSchema"));
+    let root_props = root_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .unwrap_or_else(|| panic!("missing root properties"));
+    let root_req: Vec<&str> = root_schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let obj = args
+        .as_object()
+        .unwrap_or_else(|| panic!("graph_apply args must be object: {args}"));
+    for req in root_req {
+        assert!(
+            obj.contains_key(req),
+            "graph_apply missing required key `{req}`: {args}"
+        );
+    }
+    for key in obj.keys() {
+        assert!(
+            root_props.contains_key(key),
+            "graph_apply has unknown top-level key `{key}`: {args}"
+        );
+    }
+    let ops = obj
+        .get("operations")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("operations must be array: {args}"));
+    assert!(!ops.is_empty(), "operations must not be empty");
+    let variants = root_props
+        .get("operations")
+        .and_then(|o| o.pointer("/items/oneOf"))
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("missing operations oneOf schema"));
+    for (idx, op_val) in ops.iter().enumerate() {
+        let op_obj = op_val
+            .as_object()
+            .unwrap_or_else(|| panic!("operations[{idx}] must be object"));
+        let op_name = op_obj
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("operations[{idx}] missing op"));
+        let schema = variants
+            .iter()
+            .find(|v| v.pointer("/properties/op/const").and_then(Value::as_str) == Some(op_name))
+            .unwrap_or_else(|| panic!("unknown op `{op_name}` in tools.json"));
+        let allowed = schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("missing properties for op `{op_name}`"));
+        for req in schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            assert!(
+                op_obj.contains_key(req),
+                "operations[{idx}] ({op_name}) missing required key `{req}`: {op_val}"
+            );
+        }
+        for (k, v) in op_obj {
+            let prop_schema = allowed.get(k).unwrap_or_else(|| {
+                panic!("operations[{idx}] ({op_name}) has disallowed key `{k}`: {op_val}")
+            });
+            match prop_schema.get("type").and_then(Value::as_str) {
+                Some("string") => assert!(
+                    v.is_string(),
+                    "operations[{idx}] ({op_name}).{k} must be string: {v}"
+                ),
+                Some("array") => assert!(
+                    v.is_array(),
+                    "operations[{idx}] ({op_name}).{k} must be array: {v}"
+                ),
+                Some("number") => assert!(
+                    v.is_number(),
+                    "operations[{idx}] ({op_name}).{k} must be number: {v}"
+                ),
+                Some("object") => {
+                    let map = v.as_object().unwrap_or_else(|| {
+                        panic!("operations[{idx}] ({op_name}).{k} must be object: {v}")
+                    });
+                    if prop_schema
+                        .pointer("/additionalProperties/type")
+                        .and_then(Value::as_str)
+                        == Some("string")
+                    {
+                        for (ak, av) in map {
+                            assert!(
+                                av.is_string(),
+                                "operations[{idx}] ({op_name}).{k}.{ak} must be string: {av}"
+                            );
+                        }
+                    }
+                    if op_name == "update_attributes" && k == "patch" {
+                        assert!(!map.is_empty(), "update_attributes.patch must not be empty");
+                        for (pk, pv) in map {
+                            assert!(
+                                pv.is_string() || pv.is_null(),
+                                "update_attributes.patch.{pk} must be string or null: {pv}"
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
@@ -1739,11 +1869,11 @@ mod tests {
         assert!(parse_link_spec("bare").is_err());
 
         assert_eq!(
-            parse_relation_spec("depends_on:tool:postgres"),
-            Ok(json!({"type": "depends_on", "target": "tool:postgres"}))
+            parse_relation_spec("depends_on:ent-42"),
+            Ok(("depends_on".to_owned(), "ent-42".to_owned()))
         );
         assert!(parse_relation_spec("depends_on:").is_err());
-        assert!(parse_relation_spec(":tool:postgres").is_err());
+        assert!(parse_relation_spec(":ent-42").is_err());
 
         assert_eq!(
             parse_source_spec("https://example.test/doc"),
@@ -1848,8 +1978,6 @@ mod tests {
                 "infra,prod",
                 "--valid-at",
                 "2026-12-01T00:00:00Z",
-                "--invalid-at",
-                "2027-01-01T00:00:00Z",
                 "--observed-at",
                 "2026-12-09T10:00:00Z",
                 "--session",
@@ -1859,7 +1987,7 @@ mod tests {
                 "--link",
                 "supports:mem-000",
                 "--rel",
-                "depends_on:tool:docker",
+                "depends_on:ent-docker",
                 "--attr",
                 "port=5432",
                 "--attr",
@@ -1933,31 +2061,58 @@ mod tests {
         assert_eq!(bad_sup.exit_code, 1);
         assert!(bad_sup.err[0].contains("requires --about"));
 
+        let bad_invalid_at = run_remember(
+            &strs(&[
+                "x",
+                "--invalid-at",
+                "2027-01-01T00:00:00Z",
+                "--url",
+                &stub.url,
+            ]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(bad_invalid_at.exit_code, 1);
+        assert!(bad_invalid_at.err[0].contains("unknown flag: --invalid-at"));
+
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
         assert_eq!(calls.len(), 3);
+        for (name, args) in &calls {
+            if name == "graph_apply" {
+                assert_valid_graph_apply_args(args);
+            }
+        }
         assert_eq!(calls[0].0, "graph_apply");
         assert_eq!(
             calls[0].1,
             json!({
                 "graph": "ops",
                 "idempotency_key": "idem-1",
-                "operations": [{
-                    "op": "write",
-                    "content": "Postgres runs on 5432",
-                    "category": "decision",
-                    "entity_ref": "tool:postgres",
-                    "workspace": "superaligned",
-                    "tags": ["db", "infra", "prod"],
-                    "valid_at": "2026-12-01T00:00:00Z",
-                    "invalid_at": "2027-01-01T00:00:00Z",
-                    "observed_at": "2026-12-09T10:00:00Z",
-                    "session_key": "sess-1",
-                    "sources": [{"url": "https://docs.example.test/pg"}],
-                    "links": [{"kind": "supports", "targetId": "mem-000"}],
-                    "relations": [{"type": "depends_on", "target": "tool:docker"}],
-                    "structured_attributes": {"port": "5432", "primary": "true"},
-                    "condition": "supersede_by_key"
-                }]
+                "operations": [
+                    {
+                        "op": "write",
+                        "ref_id": "m1",
+                        "content": "Postgres runs on 5432",
+                        "category": "decision",
+                        "entity_ref": "tool:postgres",
+                        "workspace": "superaligned",
+                        "tags": ["db", "infra", "prod"],
+                        "valid_at": "2026-12-01T00:00:00Z",
+                        "observed_at": "2026-12-09T10:00:00Z",
+                        "session_key": "sess-1",
+                        "sources": [{"url": "https://docs.example.test/pg"}],
+                        "links": [{"kind": "supports", "targetId": "mem-000"}],
+                        "structured_attributes": {"port": "5432", "primary": "true"},
+                        "condition": "supersede_by_key"
+                    },
+                    {
+                        "op": "add_edge",
+                        "type": "depends_on",
+                        "from": "m1",
+                        "to": "ent-docker"
+                    }
+                ]
             })
         );
         assert_eq!(calls[1].1["operations"][0]["category"], "fact");
@@ -2006,56 +2161,82 @@ mod tests {
                         "relations": [{"type": "depends_on", "target": "tool:coolify"}]
                     }
                 })),
-                "graph_query" => ok_rpc(json!({
-                    "graph": "default",
-                    "revision": 5,
-                    "nodes": [{
-                        "id": "mem-100",
-                        "type": "decision",
-                        "content": "Orbit deploys via Coolify.",
-                        "properties": {
-                            "entityRef": "project:orbit",
-                            "workspace": "superaligned"
+                "graph_query" => {
+                    if args.get("type").and_then(Value::as_str) == Some("fact") {
+                        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                        if offset == 0 {
+                            ok_rpc(json!({
+                                "graph": "default",
+                                "revision": 5,
+                                "nodes": [{"id": "mem-1", "type": "fact", "content": "First"}],
+                                "has_more": true,
+                                "next_offset": 1
+                            }))
+                        } else {
+                            ok_rpc(json!({
+                                "graph": "default",
+                                "revision": 5,
+                                "nodes": [{"id": "mem-2", "type": "fact", "content": "Second"}],
+                                "has_more": false
+                            }))
                         }
-                    }],
-                    "has_more": true,
-                    "next_offset": 1
-                })),
-                "graph_nodes_list" => {
-                    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
-                    if offset == 0 {
+                    } else {
                         ok_rpc(json!({
                             "graph": "default",
                             "revision": 5,
-                            "nodes": [{"id": "mem-1", "type": "fact", "content": "First"}],
+                            "nodes": [{
+                                "id": "mem-100",
+                                "type": "decision",
+                                "content": "Orbit deploys via Coolify.",
+                                "properties": {
+                                    "entityRef": "project:orbit",
+                                    "workspace": "superaligned"
+                                }
+                            }],
                             "has_more": true,
                             "next_offset": 1
+                        }))
+                    }
+                }
+                "graph_search_lexical" => {
+                    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10);
+                    if limit == ALL_PAGE_SIZE && offset > 0 {
+                        ok_rpc(json!({
+                            "graph": "default",
+                            "revision": 5,
+                            "hits": [{
+                                "id": "mem-101",
+                                "type": "fact",
+                                "score": 3.10,
+                                "node": {
+                                    "id": "mem-101",
+                                    "type": "fact",
+                                    "content": "Coolify webhook deploys on main."
+                                }
+                            }],
+                            "has_more": false
                         }))
                     } else {
                         ok_rpc(json!({
                             "graph": "default",
                             "revision": 5,
-                            "nodes": [{"id": "mem-2", "type": "fact", "content": "Second"}],
-                            "has_more": false
+                            "hits": [{
+                                "id": "mem-100",
+                                "type": "decision",
+                                "score": 4.25,
+                                "node": {
+                                    "id": "mem-100",
+                                    "type": "decision",
+                                    "content": "Orbit deploys via Coolify.",
+                                    "properties": {"entityRef": "project:orbit"}
+                                }
+                            }],
+                            "has_more": true,
+                            "next_offset": 1
                         }))
                     }
                 }
-                "graph_search_lexical" => ok_rpc(json!({
-                    "graph": "default",
-                    "revision": 5,
-                    "hits": [{
-                        "id": "mem-100",
-                        "type": "decision",
-                        "score": 4.25,
-                        "node": {
-                            "id": "mem-100",
-                            "type": "decision",
-                            "content": "Orbit deploys via Coolify.",
-                            "properties": {"entityRef": "project:orbit"}
-                        }
-                    }],
-                    "has_more": false
-                })),
                 "graph_apply" => {
                     let first_op = args
                         .pointer("/operations/0/op")
@@ -2162,6 +2343,33 @@ mod tests {
         assert_eq!(
             searched.out,
             ["1. (4.25) [decision | id:mem-100 | about project:orbit] Orbit deploys via Coolify."]
+        );
+        assert_eq!(searched.err.len(), 1);
+        assert!(searched.err[0].contains("showing 1 hits"));
+
+        let searched_all = run(
+            &strs(&["search", "orbit", "coolify", "--all", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(searched_all.exit_code, 0, "{:?}", searched_all.err);
+        assert!(searched_all.err.is_empty());
+        assert_eq!(searched_all.out.len(), 2);
+        assert!(searched_all.out[1].contains("mem-101"));
+
+        let search_conflict = run(
+            &strs(&[
+                "search", "orbit", "--all", "--limit", "5", "--url", &stub.url,
+            ]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(search_conflict.exit_code, 1);
+        assert_eq!(
+            search_conflict.err,
+            ["--all cannot be combined with --limit"]
         );
 
         let no_update = run(&strs(&["update", "mem-100", "--url", &stub.url]), None, &s).await;
@@ -2286,16 +2494,40 @@ mod tests {
         );
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        for (name, args) in &calls {
+            if name == "graph_apply" {
+                assert_valid_graph_apply_args(args);
+            }
+        }
         assert_eq!(
             calls[1],
             (
                 "graph_query".to_owned(),
                 json!({
                     "graph": "default",
-                    "where": {"entityRef": "project:orbit", "workspace": "superaligned"},
+                    "where": {
+                        "contentHash": {"$exists": true},
+                        "entityRef": "project:orbit",
+                        "workspace": "superaligned"
+                    },
                     "order_by": "created",
                     "order": "desc",
                     "limit": 20
+                })
+            )
+        );
+        assert_eq!(
+            calls[2],
+            (
+                "graph_query".to_owned(),
+                json!({
+                    "graph": "default",
+                    "type": "fact",
+                    "where": {"contentHash": {"$exists": true}},
+                    "order_by": "created",
+                    "order": "desc",
+                    "limit": 1000,
+                    "offset": 0
                 })
             )
         );
@@ -2308,6 +2540,20 @@ mod tests {
         );
         assert_eq!(
             calls[5],
+            (
+                "graph_search_lexical".to_owned(),
+                json!({"graph": "default", "text": "orbit coolify", "limit": 1000, "offset": 0})
+            )
+        );
+        assert_eq!(
+            calls[6],
+            (
+                "graph_search_lexical".to_owned(),
+                json!({"graph": "default", "text": "orbit coolify", "limit": 1000, "offset": 1})
+            )
+        );
+        assert_eq!(
+            calls[7],
             (
                 "graph_apply".to_owned(),
                 json!({
@@ -2328,7 +2574,7 @@ mod tests {
             )
         );
         assert_eq!(
-            calls[6],
+            calls[8],
             (
                 "graph_apply".to_owned(),
                 json!({
@@ -2358,9 +2604,9 @@ mod tests {
                 })
             )
         );
-        assert_eq!(calls[7].1["operations"].as_array().map(Vec::len), Some(2));
+        assert_eq!(calls[9].1["operations"].as_array().map(Vec::len), Some(2));
         assert_eq!(
-            calls[8],
+            calls[10],
             (
                 "graph_apply".to_owned(),
                 json!({
@@ -2374,14 +2620,14 @@ mod tests {
             )
         );
         assert_eq!(
-            calls[9],
+            calls[11],
             (
                 "graph_node_erase".to_owned(),
                 json!({"graph": "default", "id": "mem-100"})
             )
         );
         assert_eq!(
-            calls[10],
+            calls[12],
             (
                 "graph_apply".to_owned(),
                 json!({
@@ -2396,7 +2642,7 @@ mod tests {
             )
         );
         assert_eq!(
-            calls[11],
+            calls[13],
             (
                 "graph_traverse".to_owned(),
                 json!({
@@ -2559,6 +2805,100 @@ mod tests {
         );
         assert_eq!(calls[2].1["direction"], json!("outgoing"));
 
+        for bad in [
+            &["list", "--type", "   "][..],
+            &["list", "--about", "   "],
+            &["list", "--workspace", "   "],
+            &["retract", "mem-1", "--reason", "   "],
+            &["correct", "mem-1", "fixed", "--reason", "   "],
+            &["correct", "mem-1", "fixed", "--workspace", "   "],
+        ] {
+            let res = run(&strs(bad), None, &s).await;
+            assert_eq!(res.exit_code, 1, "{bad:?}");
+            assert!(
+                res.err[0].contains("must not be empty"),
+                "{bad:?}: {:?}",
+                res.err
+            );
+        }
+
         let _ = std::fs::remove_dir_all(&s.home);
+    }
+
+    #[test]
+    fn memory_card_renders_retracted_status_when_closed_without_successor() {
+        let retracted_with_reason = format_memory_card(
+            &json!({
+                "id": "mem-r1",
+                "type": "fact",
+                "content": "Old claim.",
+                "invalid_at": "2026-12-09T10:00:00Z",
+                "properties": {
+                    "status": "active",
+                    "supersessionCause": "direct",
+                    "retractionReason": "outdated"
+                }
+            })
+            .to_string(),
+        )
+        .join("\n");
+        assert!(
+            retracted_with_reason.contains("status:     retracted (outdated)"),
+            "{retracted_with_reason}"
+        );
+
+        let retracted_plain = format_memory_card(
+            &json!({
+                "id": "mem-r2",
+                "type": "fact",
+                "content": "Old claim.",
+                "invalid_at": "2026-12-09T10:00:00Z",
+                "properties": {
+                    "status": "active",
+                    "supersessionCause": "correction"
+                }
+            })
+            .to_string(),
+        )
+        .join("\n");
+        assert!(
+            retracted_plain.contains("status:     retracted\n"),
+            "{retracted_plain}"
+        );
+
+        let dep_closed = format_memory_card(
+            &json!({
+                "id": "mem-r3",
+                "type": "fact",
+                "content": "Imported claim.",
+                "invalid_at": "2026-12-09T10:00:00Z",
+                "properties": {
+                    "status": "active",
+                    "supersessionCause": "dependency"
+                }
+            })
+            .to_string(),
+        )
+        .join("\n");
+        assert!(dep_closed.contains("status:     active\n"), "{dep_closed}");
+
+        let superseded = format_memory_card(
+            &json!({
+                "id": "mem-r4",
+                "type": "fact",
+                "content": "Older claim.",
+                "invalid_at": "2026-12-09T10:00:00Z",
+                "properties": {
+                    "status": "active",
+                    "supersededBy": "mem-r5"
+                }
+            })
+            .to_string(),
+        )
+        .join("\n");
+        assert!(
+            superseded.contains("status:     active (superseded by mem-r5)"),
+            "{superseded}"
+        );
     }
 }

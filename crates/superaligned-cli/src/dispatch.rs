@@ -417,12 +417,27 @@ mod tests {
         .await;
         assert_eq!(r3.exit_code, 0, "{:?}", r3.err);
 
+        let r4 = main_fn(
+            &strs(&[
+                "remember",
+                "--url",
+                &stub.url,
+                "--",
+                "Use",
+                "--config",
+                "/etc/bfm.toml",
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(r4.exit_code, 0, "{:?}", r4.err);
+
         let help_mem = main_fn(&strs(&["help", "memory", "correct"]), &sys).await;
         assert_eq!(help_mem.exit_code, 0);
         assert!(help_mem.out.join("\n").contains("memory correct <old_id>"));
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 4);
         assert_eq!(calls[0].0, "graph_apply");
         assert_eq!(calls[1].0, "graph_apply");
         assert_eq!(calls[1].1["operations"][0]["content"], "batch ok");
@@ -430,6 +445,11 @@ mod tests {
         assert_eq!(
             calls[2].1["operations"][0]["properties"]["name"],
             "Ada Lovelace"
+        );
+        assert_eq!(calls[3].0, "graph_apply");
+        assert_eq!(
+            calls[3].1["operations"][0]["content"],
+            "Use --config /etc/bfm.toml"
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);
