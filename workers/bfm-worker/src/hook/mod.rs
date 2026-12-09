@@ -1219,6 +1219,25 @@ fn is_read_only_git(args: &[ShellWord]) -> bool {
     }
 }
 
+fn is_read_only_fd(args: &[ShellWord]) -> bool {
+    for arg in args {
+        let s = arg.text.as_str();
+        if s == "--" {
+            break;
+        }
+        if matches!(s, "-x" | "--exec" | "-X" | "--exec-batch")
+            || s.starts_with("--exec=")
+            || s.starts_with("--exec-batch=")
+            || (s.starts_with('-')
+                && !s.starts_with("--")
+                && s[1..].chars().any(|c| matches!(c, 'x' | 'X')))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn is_read_only_segment(words: &[ShellWord]) -> bool {
     let Some((cmd, args, via_rtk)) = unwrap_segment_with_rtk(words) else {
         return false;
@@ -1248,9 +1267,10 @@ fn is_read_only_segment(words: &[ShellWord]) -> bool {
         "sed" => is_read_only_sed(args),
         "cat" | "ls" | "ll" | "la" | "head" | "tail" | "pwd" | "wc" | "cd" | "stat" | "file"
         | "which" | "whereis" | "realpath" | "readlink" | "dirname" | "basename" | "du" | "df"
-        | "tree" | "bat" | "fd" | "ag" | "ack" | "uniq" | "cut" | "tr" | "nl" | "tac" | "rev"
-        | "jq" | "ps" | "pgrep" | "lsof" | "whoami" | "id" | "hostname" | "date" | "uptime"
-        | "echo" | "printf" | "true" | "false" | "test" | "[" | "printenv" => true,
+        | "tree" | "bat" | "ag" | "ack" | "uniq" | "cut" | "tr" | "nl" | "tac" | "rev" | "jq"
+        | "ps" | "pgrep" | "lsof" | "whoami" | "id" | "hostname" | "date" | "uptime" | "echo"
+        | "printf" | "true" | "false" | "test" | "[" | "printenv" => true,
+        "fd" => is_read_only_fd(args),
         "sort" => is_read_only_sort(args),
         "find" => is_read_only_find(args),
         "git" => is_read_only_git(args),
@@ -1451,6 +1471,9 @@ fn is_noisy_python(args: &[ShellWord]) -> bool {
     if args.is_empty() {
         return false;
     }
+    if args.len() == 1 && matches!(args[0].text.as_str(), "-V" | "--version") {
+        return true;
+    }
     let mut idx = 0;
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
@@ -1461,9 +1484,6 @@ fn is_noisy_python(args: &[ShellWord]) -> bool {
                     "pytest" | "unittest" | "mypy" | "ruff" | "flake8" | "py_compile" | "json.tool"
                 )
             });
-        }
-        if matches!(s, "-V" | "--version") {
-            return true;
         }
         if s.starts_with('-') {
             if matches!(s, "-c" | "-W" | "-X") {
@@ -1477,14 +1497,19 @@ fn is_noisy_python(args: &[ShellWord]) -> bool {
     false
 }
 
-fn is_noisy_script_runner(args: &[ShellWord]) -> bool {
+fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
+    if args.len() == 1 {
+        let single = args[0].text.as_str();
+        if single == "--version"
+            || (matches!(cmd, "node" | "perl") && matches!(single, "-v" | "-V"))
+        {
+            return true;
+        }
+    }
     let mut idx = 0;
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
-        if matches!(s, "-v" | "-V" | "--version") {
-            return true;
-        }
-        if s == "--test" {
+        if cmd == "node" && s == "--test" {
             return true;
         }
         if s.starts_with('-') {
@@ -1518,26 +1543,82 @@ fn all_positional_args_are_temp(args: &[ShellWord]) -> bool {
     saw_positional
 }
 
+fn extract_file_positionals(args: &[ShellWord], reject_target_dir: bool) -> Option<Vec<&str>> {
+    let mut out = Vec::new();
+    let mut after_sep = false;
+    for arg in args {
+        let s = arg.text.as_str();
+        if !after_sep && s == "--" {
+            after_sep = true;
+            continue;
+        }
+        if !after_sep && s.starts_with('-') {
+            if reject_target_dir
+                && (s == "--target-directory"
+                    || s.starts_with("--target-directory=")
+                    || (!s.starts_with("--") && s[1..].contains('t')))
+            {
+                return None;
+            }
+            continue;
+        }
+        out.push(s);
+    }
+    Some(out)
+}
+
+fn is_chmod_option(s: &str) -> bool {
+    matches!(
+        s,
+        "-R" | "--recursive"
+            | "-v"
+            | "--verbose"
+            | "-c"
+            | "--changes"
+            | "-f"
+            | "--silent"
+            | "--quiet"
+            | "-H"
+            | "-L"
+            | "-P"
+            | "-h"
+            | "--no-preserve-root"
+            | "--preserve-root"
+    )
+}
+
+fn is_noisy_chmod(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--" {
+            idx += 1;
+            break;
+        }
+        if s == "--reference" || s.starts_with("--reference=") {
+            return false;
+        }
+        if is_chmod_option(s) {
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    let rest = args.get(idx..).unwrap_or_default();
+    rest.len() >= 2 && rest[1..].iter().all(|a| is_temp_path(&a.text))
+}
+
 fn is_noisy_temp_file_op(cmd: &str, args: &[ShellWord]) -> bool {
     match cmd {
         "mktemp" => true,
         "tee" | "rm" | "mkdir" | "touch" => all_positional_args_are_temp(args),
-        "chmod" => {
-            let positionals: Vec<&str> = args
-                .iter()
-                .filter(|a| !a.text.starts_with('-'))
-                .map(|a| a.text.as_str())
-                .collect();
-            positionals.len() >= 2 && positionals[1..].iter().all(|p| is_temp_path(p))
-        }
-        "cp" | "mv" => {
-            let positionals: Vec<&str> = args
-                .iter()
-                .filter(|a| !a.text.starts_with('-'))
-                .map(|a| a.text.as_str())
-                .collect();
+        "chmod" => is_noisy_chmod(args),
+        "cp" => extract_file_positionals(args, true).is_some_and(|positionals| {
             positionals.len() >= 2 && positionals.last().is_some_and(|p| is_temp_path(p))
-        }
+        }),
+        "mv" => extract_file_positionals(args, true).is_some_and(|positionals| {
+            positionals.len() >= 2 && positionals.iter().all(|p| is_temp_path(p))
+        }),
         _ => false,
     }
 }
@@ -1576,7 +1657,7 @@ fn is_noisy_segment(words: &[ShellWord]) -> bool {
                     .is_some_and(|rest| !rest.is_empty() && is_noisy_segment(rest))
         }
         "python" | "python3" => is_noisy_python(args),
-        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => is_noisy_script_runner(args),
+        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => is_noisy_script_runner(cmd, args),
         "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
             is_noisy_temp_file_op(cmd, args)
         }
@@ -1666,10 +1747,82 @@ fn is_sensitive_env_or_secret_cmd(words: &[&str]) -> bool {
         };
         let cmd = canonical_command_name(raw_cmd).unwrap_or(raw_cmd);
         match cmd {
-            "command" | "time" | "sudo" => {
+            "command" | "time" => {
                 idx += 1;
-                while words.get(idx).is_some_and(|w| w.starts_with('-')) {
-                    idx += 1;
+                while let Some(&arg) = words.get(idx) {
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "sudo" => {
+                idx += 1;
+                while let Some(&arg) = words.get(idx) {
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(
+                        arg,
+                        "-u" | "-g"
+                            | "-C"
+                            | "-h"
+                            | "-p"
+                            | "-r"
+                            | "-t"
+                            | "-T"
+                            | "-U"
+                            | "--user"
+                            | "--group"
+                            | "--close-from"
+                            | "--host"
+                            | "--prompt"
+                            | "--role"
+                            | "--type"
+                            | "--command-timeout"
+                            | "--other-user"
+                    ) {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            "env" => {
+                idx += 1;
+                let mut saw_wrapped = false;
+                while let Some(&arg) = words.get(idx) {
+                    if matches!(
+                        arg,
+                        "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string"
+                    ) {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg == "--" {
+                        idx += 1;
+                        saw_wrapped = words.get(idx).is_some();
+                        break;
+                    }
+                    if arg.starts_with('-') || arg.contains('=') {
+                        idx += 1;
+                        continue;
+                    }
+                    saw_wrapped = true;
+                    break;
+                }
+                if !saw_wrapped {
+                    return true;
                 }
             }
             "rtk" => {
@@ -1682,21 +1835,6 @@ fn is_sensitive_env_or_secret_cmd(words: &[&str]) -> bool {
                 let rest = words.get(idx + 1..).unwrap_or_default();
                 return match cmd {
                     "printenv" => true,
-                    "env" => {
-                        let mut r = 0;
-                        while let Some(&arg) = rest.get(r) {
-                            if arg == "-u" {
-                                r += 2;
-                                continue;
-                            }
-                            if arg.starts_with('-') || arg.contains('=') {
-                                r += 1;
-                                continue;
-                            }
-                            return false;
-                        }
-                        true
-                    }
                     "export" => rest.is_empty() || rest.iter().all(|a| *a == "-p"),
                     "op" => rest.first().is_some_and(|s| {
                         matches!(
@@ -1727,17 +1865,295 @@ fn is_sensitive_env_or_secret_cmd(words: &[&str]) -> bool {
     }
 }
 
-fn is_git_commit_or_tag_command(command: &str) -> bool {
-    let Some(segments) = tokenize_shell_segments(command) else {
-        return false;
-    };
-    segments.len() == 1
-        && segments[0].first().is_some_and(|_| {
-            unwrap_segment_with_rtk(&segments[0]).is_some_and(|(cmd, args, _)| {
-                cmd == "git"
-                    && git_subcommand(args).is_some_and(|(sub, _)| matches!(sub, "commit" | "tag"))
-            })
-        })
+fn extract_command_substitutions_depth(command: &str, depth: usize, out: &mut Vec<String>) {
+    if depth >= 4 {
+        return;
+    }
+    let chars: Vec<char> = command.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+
+    while let Some(&c) = chars.get(i) {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' {
+            i += 2;
+            continue;
+        }
+        if c == '\'' {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if c == '$' && chars.get(i + 1) == Some(&'(') {
+            i += 2;
+            let mut paren_depth = 1usize;
+            let mut sub_single = false;
+            let mut sub_double = false;
+            let mut sub = String::new();
+            while let Some(&sc) = chars.get(i) {
+                if !sub_single && sc == '\\' {
+                    sub.push(sc);
+                    i += 1;
+                    if let Some(&nc) = chars.get(i) {
+                        sub.push(nc);
+                        i += 1;
+                    }
+                    continue;
+                }
+                if !sub_double && sc == '\'' {
+                    sub_single = !sub_single;
+                    sub.push(sc);
+                    i += 1;
+                    continue;
+                }
+                if !sub_single && sc == '"' {
+                    sub_double = !sub_double;
+                    sub.push(sc);
+                    i += 1;
+                    continue;
+                }
+                if !sub_single && !sub_double {
+                    if sc == '(' {
+                        paren_depth += 1;
+                    } else if sc == ')' {
+                        paren_depth -= 1;
+                        if paren_depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                }
+                sub.push(sc);
+                i += 1;
+            }
+            if !sub.trim().is_empty() {
+                extract_command_substitutions_depth(&sub, depth + 1, out);
+                out.push(sub);
+            }
+            continue;
+        }
+        if c == '`' {
+            i += 1;
+            let mut sub = String::new();
+            while let Some(&sc) = chars.get(i) {
+                if sc == '\\' {
+                    i += 1;
+                    if let Some(&nc) = chars.get(i) {
+                        sub.push(nc);
+                        i += 1;
+                    }
+                    continue;
+                }
+                if sc == '`' {
+                    i += 1;
+                    break;
+                }
+                sub.push(sc);
+                i += 1;
+            }
+            if !sub.trim().is_empty() {
+                extract_command_substitutions_depth(&sub, depth + 1, out);
+                out.push(sub);
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn has_sensitive_env_or_secret_cmd(text: &str) -> bool {
+    for raw_seg in text.split(['\n', ';', '|']) {
+        for sub_seg in raw_seg.split("&&") {
+            let words: Vec<&str> = sub_seg.split_whitespace().collect();
+            if !words.is_empty() && is_sensitive_env_or_secret_cmd(&words) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn split_top_level_segments(command: &str) -> Vec<String> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut paren_depth = 0usize;
+    let mut cur = String::new();
+    let mut segments = Vec::new();
+
+    while let Some(&c) = chars.get(i) {
+        if !in_single && c == '\\' {
+            cur.push(c);
+            i += 1;
+            if let Some(&nc) = chars.get(i) {
+                cur.push(nc);
+                i += 1;
+            }
+            continue;
+        }
+        if !in_double && c == '\'' {
+            in_single = !in_single;
+            cur.push(c);
+            i += 1;
+            continue;
+        }
+        if !in_single && c == '"' {
+            in_double = !in_double;
+            cur.push(c);
+            i += 1;
+            continue;
+        }
+        if !in_single {
+            if c == '$' && chars.get(i + 1) == Some(&'(') {
+                paren_depth += 1;
+                cur.push(c);
+                cur.push('(');
+                i += 2;
+                continue;
+            }
+            if paren_depth > 0 {
+                if c == '(' {
+                    paren_depth += 1;
+                } else if c == ')' {
+                    paren_depth -= 1;
+                }
+                cur.push(c);
+                i += 1;
+                continue;
+            }
+        }
+        if !in_single && !in_double && paren_depth == 0 {
+            if matches!(c, '\n' | ';') {
+                if !cur.trim().is_empty() {
+                    segments.push(std::mem::take(&mut cur));
+                }
+                i += 1;
+                continue;
+            }
+            if (c == '&' && chars.get(i + 1) == Some(&'&'))
+                || (c == '|' && chars.get(i + 1) == Some(&'|'))
+            {
+                if !cur.trim().is_empty() {
+                    segments.push(std::mem::take(&mut cur));
+                }
+                i += 2;
+                continue;
+            }
+            if c == '|' {
+                if !cur.trim().is_empty() {
+                    segments.push(std::mem::take(&mut cur));
+                }
+                i += 1;
+                continue;
+            }
+        }
+        cur.push(c);
+        i += 1;
+    }
+    if !cur.trim().is_empty() {
+        segments.push(cur);
+    }
+    segments
+}
+
+fn is_vcs_workflow_segment(segment: &str) -> bool {
+    let words: Vec<&str> = segment.split_whitespace().collect();
+    let mut idx = 0;
+    loop {
+        while let Some(&w) = words.get(idx) {
+            if w.contains('=') && !w.starts_with('-') {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        let Some(&raw_cmd) = words.get(idx) else {
+            return false;
+        };
+        let cmd = canonical_command_name(raw_cmd).unwrap_or(raw_cmd);
+        match cmd {
+            "command" | "time" => {
+                idx += 1;
+                while words.get(idx).is_some_and(|w| w.starts_with('-')) {
+                    idx += 1;
+                }
+            }
+            "rtk" => {
+                idx += 1;
+                if words.get(idx) == Some(&"bypass") {
+                    idx += 1;
+                }
+            }
+            "cd" => return true,
+            "git" => {
+                let mut g = idx + 1;
+                while let Some(&arg) = words.get(g) {
+                    if matches!(
+                        arg,
+                        "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+                    ) {
+                        g += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        g += 1;
+                        continue;
+                    }
+                    return matches!(
+                        arg,
+                        "add"
+                            | "commit"
+                            | "tag"
+                            | "push"
+                            | "pull"
+                            | "checkout"
+                            | "switch"
+                            | "merge"
+                            | "rebase"
+                            | "branch"
+                            | "cherry-pick"
+                            | "revert"
+                            | "reset"
+                            | "rm"
+                            | "mv"
+                            | "stash"
+                            | "status"
+                            | "diff"
+                            | "log"
+                            | "show"
+                            | "fetch"
+                    );
+                }
+                return false;
+            }
+            "gh" => {
+                return words.get(idx + 1).is_some_and(|sub| {
+                    matches!(*sub, "pr" | "issue" | "release" | "run" | "workflow")
+                });
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn is_vcs_workflow_command(command: &str) -> bool {
+    let cleaned = strip_heredoc_bodies(command);
+    let segments = split_top_level_segments(&cleaned);
+    !segments.is_empty() && segments.iter().all(|seg| is_vcs_workflow_segment(seg))
+}
+
+fn has_sensitive_file_tokens(text: &str) -> bool {
+    text.split(|c: char| {
+        c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')' | ',')
+    })
+    .any(is_sensitive_file_token)
 }
 
 fn has_sensitive_var_or_assignment(command: &str) -> bool {
@@ -1782,28 +2198,25 @@ fn has_sensitive_var_or_assignment(command: &str) -> bool {
 
 #[must_use]
 pub fn is_sensitive_shell_command(command: &str) -> bool {
-    for raw_seg in command.split(['\n', ';', '|']) {
-        for sub_seg in raw_seg.split("&&") {
-            let words: Vec<&str> = sub_seg.split_whitespace().collect();
-            if !words.is_empty() && is_sensitive_env_or_secret_cmd(&words) {
-                return true;
-            }
-        }
+    if has_sensitive_env_or_secret_cmd(command)
+        || has_sensitive_file_tokens(command)
+        || has_sensitive_var_or_assignment(command)
+    {
+        return true;
     }
 
-    for tok in command.split(|c: char| {
-        c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')' | ',')
-    }) {
-        if is_sensitive_file_token(tok) {
+    let mut subs = Vec::new();
+    extract_command_substitutions_depth(command, 0, &mut subs);
+    for sub in &subs {
+        if has_sensitive_env_or_secret_cmd(sub)
+            || has_sensitive_file_tokens(sub)
+            || has_sensitive_var_or_assignment(sub)
+        {
             return true;
         }
     }
 
-    if has_sensitive_var_or_assignment(command) {
-        return true;
-    }
-
-    if is_git_commit_or_tag_command(command) {
+    if is_vcs_workflow_command(command) {
         return false;
     }
 
@@ -1842,6 +2255,7 @@ fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
         return false;
     }
     let mut found = false;
+    let mut all_noisy = true;
     for &key in COMMAND_KEYS {
         if let Some(cmd) = arg(args, key) {
             found = true;
@@ -1849,11 +2263,11 @@ fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
                 return true;
             }
             if !is_noisy_shell_command(cmd) {
-                return false;
+                all_noisy = false;
             }
         }
     }
-    found
+    found && all_noisy
 }
 
 #[must_use]
@@ -3582,6 +3996,79 @@ mod tests {
         assert!(
             !boundary_captured.contains("boundarysecret"),
             "secret must be scrubbed before truncation: {boundary_captured}"
+        );
+    }
+
+    #[test]
+    fn shell_filters_handle_temp_ops_fd_exec_wrappers_substitutions_vcs_and_multi_keys() {
+        for kept in [
+            "mv src/important.rs /tmp/backup.rs",
+            "cp -t /etc/nginx /tmp/nginx.conf",
+            "cp --target-directory=/etc/nginx /tmp/nginx.conf",
+            "chmod -x deploy.sh /tmp/foo",
+            "bash -v deploy.sh",
+            "sh -v deploy.sh",
+            "ruby -v script.rb",
+            "fd -e rs -x rm {}",
+            "fd --exec rm {}",
+            "fd -X rm",
+            "fd --exec-batch=rm",
+            "git commit -m \"$(cat <<'EOF'\nfix token expiry\nEOF\n)\"",
+            "git add . && git commit -m \"fix token leak\"",
+            "git push origin feat/jwt",
+            "git checkout -b fix/token-refresh",
+            "gh pr create --title \"Fix token rotation\"",
+        ] {
+            assert!(
+                !is_noisy_shell_command(kept),
+                "expected legitimate command to remain captured: {kept:?}"
+            );
+            assert!(
+                tool_text(&tool_with_args("Bash", Some(json!({"command": kept})))).is_some(),
+                "expected tool_text=Some for {kept:?}"
+            );
+        }
+
+        assert!(is_read_only_shell_command("fd '*.rs' src/"));
+        assert!(!is_read_only_shell_command("fd -x rm {}"));
+        assert!(is_noisy_shell_command("mv /tmp/a.txt /tmp/b.txt"));
+        assert!(is_noisy_shell_command("cp src/a.rs /tmp/a.rs"));
+        assert!(is_noisy_shell_command("chmod +x /tmp/script.sh"));
+        assert!(is_noisy_shell_command("chmod -x /tmp/script.sh"));
+        assert!(is_noisy_shell_command("bash --version"));
+        assert!(is_noisy_shell_command("node -v"));
+
+        for sensitive in [
+            "env FOO=1 printenv",
+            "env OP_ACCOUNT=my op read op://vault/item/field",
+            "env AWS_PROFILE=prod aws secretsmanager get-secret-value --secret-id prod",
+            "sudo -u root printenv",
+            "sudo -u postgres env",
+            "curl -H \"X-Custom: $(op read op://vault/item/field)\" https://api.example.com",
+            "curl -H \"X-Custom: `printenv MY_VAL`\" https://api.example.com",
+            "git commit -m \"$(op read op://vault/item/field)\"",
+            "git add .env && git commit -m \"oops\"",
+        ] {
+            assert!(
+                is_sensitive_shell_command(sensitive),
+                "expected sensitive shell command to be dropped: {sensitive:?}"
+            );
+            assert!(
+                tool_text(&tool_with_args("Bash", Some(json!({"command": sensitive})))).is_none(),
+                "expected tool_text=None for sensitive command: {sensitive:?}"
+            );
+        }
+
+        let multi_key_sensitive = tool_with_args(
+            "Bash",
+            Some(json!({
+                "command": "git push origin main",
+                "cmd": "cat .env"
+            })),
+        );
+        assert!(
+            tool_text(&multi_key_sensitive).is_none(),
+            "sensitive second command key must drop the shell call"
         );
     }
 }

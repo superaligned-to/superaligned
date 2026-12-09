@@ -101,11 +101,59 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
     Ok(out)
 }
 
+fn scrub_failed_file(path: &Path) -> Result<(), String> {
+    let Ok(f) = File::open(path) else {
+        return Ok(());
+    };
+    let mut lines = Vec::new();
+    let mut changed = false;
+    for raw in BufReader::new(f).lines() {
+        let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
+        if let Ok(mut line) = serde_json::from_str::<Line>(&raw) {
+            let scrubbed = crate::scrub::scrub_text(&line.turn.content);
+            if scrubbed != line.turn.content {
+                line.turn.content = scrubbed;
+                lines.push(encode(&line.session, &line.turn)?);
+                changed = true;
+            } else {
+                lines.push(raw);
+            }
+        } else {
+            let scrubbed = crate::scrub::scrub_text(&raw);
+            if scrubbed != raw {
+                changed = true;
+            }
+            lines.push(scrubbed);
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    let tmp = path.with_extension("jsonl.tmp");
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let mut out = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    out.write_all(body.as_bytes())
+        .and_then(|()| out.sync_all())
+        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    drop(out);
+    if let Err(err) =
+        std::fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
 impl Buffer {
     pub fn open(dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let path = dir.join(SPOOL);
         let sessions = replay(&path)?;
+        scrub_failed_file(&dir.join(FAILED))?;
         let buf = Self {
             state: Mutex::new(State {
                 file: None,
@@ -495,11 +543,45 @@ mod tests {
         })
         .to_string();
         std::fs::write(d.join(SPOOL), format!("{legacy_line}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let legacy_failed = serde_json::json!({
+            "session": "s-legacy-failed",
+            "id": "leg-fail-1",
+            "role": "assistant",
+            "content": format!("failed with VARCO_MASTER_KEY=mk_old_secret_123 and {gh_tok}"),
+            "at": "2026-12-09T10:00:01Z"
+        })
+        .to_string();
+        let clean_failed = serde_json::json!({
+            "session": "s-legacy-clean",
+            "id": "leg-fail-2",
+            "role": "user",
+            "content": "clean failed turn stays intact",
+            "at": "2026-12-09T10:00:02Z"
+        })
+        .to_string();
+        std::fs::write(d.join(FAILED), format!("{legacy_failed}\n{clean_failed}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
         let replayed = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
         let rewritten = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
         assert!(!rewritten.contains(&gh_tok), "{rewritten}");
         assert!(rewritten.contains("[REDACTED]"), "{rewritten}");
         assert_eq!(replayed.pending(), 1);
+
+        let rewritten_failed = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert!(
+            !rewritten_failed.contains("mk_old_secret_123"),
+            "{rewritten_failed}"
+        );
+        assert!(!rewritten_failed.contains(&gh_tok), "{rewritten_failed}");
+        assert!(
+            rewritten_failed.contains("VARCO_MASTER_KEY=[REDACTED]"),
+            "{rewritten_failed}"
+        );
+        assert!(
+            rewritten_failed.contains("clean failed turn stays intact"),
+            "{rewritten_failed}"
+        );
+        assert_eq!(replayed.stats().failed_turns, 2);
 
         let _ = std::fs::remove_dir_all(&d);
     }
