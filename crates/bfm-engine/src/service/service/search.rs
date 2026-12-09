@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::core::graph::types::Node;
-use crate::core::search::bm25::Bm25Index;
+use crate::core::search::bm25::{Bm25Index, ScoredHit};
 use crate::core::search::nodes::{is_visible, next_visibility_change_ms, text_of};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
 use crate::core::source::{MapSource, MemorySource};
@@ -219,7 +219,7 @@ struct Lexical {
     key: String,
     text: String,
     limit: i64,
-    hits: Vec<(String, f64)>,
+    hits: Vec<ScoredHit>,
 }
 
 impl<'a> ArmedSearch<'a> {
@@ -233,13 +233,7 @@ impl<'a> ArmedSearch<'a> {
     }
 
     #[must_use]
-    pub fn with_lexical(
-        mut self,
-        key: &str,
-        text: &str,
-        limit: i64,
-        hits: Vec<(String, f64)>,
-    ) -> Self {
+    pub fn with_lexical(mut self, key: &str, text: &str, limit: i64, hits: Vec<ScoredHit>) -> Self {
         self.lexical = Some(Lexical {
             key: key.to_owned(),
             text: text.to_owned(),
@@ -301,12 +295,12 @@ impl SearchBackend for ArmedSearch<'_> {
             let lexical = l
                 .hits
                 .into_iter()
-                .map(|(id, score)| SearchHit::new(id, score))
+                .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
                 .collect();
             return SearchOutcome::Ok(SearchOk { lexical });
         }
         let lexical = index
-            .search_scored_where(&query.text, query.limit, allow)
+            .search_scored_with_options(&query.text, query.limit, allow, query.raw_terms)
             .into_iter()
             .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
             .collect();
@@ -340,11 +334,21 @@ mod tests {
         }
     }
 
+    fn precomputed(id: &str, score: f64) -> ScoredHit {
+        ScoredHit {
+            id: id.to_owned(),
+            score,
+            bm25: score,
+            coverage: 1.0,
+            relevance: 1.0,
+        }
+    }
+
     #[test]
     fn precomputed_lexical_hits_answer_the_matching_query() {
         let source = MapSource::new();
         let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 5, vec![("pre".to_owned(), 1.0)]);
+        let mut search = search.with_lexical(&key, "amber", 5, vec![precomputed("pre", 1.0)]);
         assert_eq!(lexical_ids(&mut search, "amber", 5), ["pre"]);
     }
 
@@ -352,10 +356,10 @@ mod tests {
     fn a_different_query_searches_the_index_instead() {
         let source = MapSource::new();
         let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 5, vec![("pre".to_owned(), 1.0)]);
+        let mut search = search.with_lexical(&key, "amber", 5, vec![precomputed("pre", 1.0)]);
         assert_eq!(lexical_ids(&mut search, "renderer", 5), ["m1"]);
         let (search, key) = armed(&source);
-        let mut search = search.with_lexical(&key, "amber", 3, vec![("pre".to_owned(), 1.0)]);
+        let mut search = search.with_lexical(&key, "amber", 3, vec![precomputed("pre", 1.0)]);
         assert_eq!(lexical_ids(&mut search, "amber", 5), ["m1"]);
     }
 

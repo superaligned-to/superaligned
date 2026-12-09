@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::core::content_hash::compute_hash;
+use crate::core::entity_alias::normalize_entity;
 use crate::core::supersession::claim_key;
 use crate::core::temporal::is_current;
 use crate::core::types::{MemoryFile, MemoryFrontmatter};
@@ -103,13 +104,18 @@ impl<'a> Corpus<'a> {
         if claim_key(fm, None).is_none() {
             return Ok(());
         }
-        let Some(e) = fm.get("entityRef").and_then(Value::as_str).map(str::trim) else {
+        let Some(e) = fm
+            .get("entityRef")
+            .and_then(Value::as_str)
+            .map(normalize_entity)
+            .filter(|e| !e.is_empty())
+        else {
             return Ok(());
         };
-        if !self.refs.insert(e.to_owned()) {
+        if !self.refs.insert(e.clone()) {
             return Ok(());
         }
-        self.fetch(st, "entityRef", e).await
+        self.fetch(st, "entityRef", &e).await
     }
 
     pub(super) fn kept(&self, h: &str) -> Option<&String> {

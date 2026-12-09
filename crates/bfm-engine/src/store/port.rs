@@ -117,11 +117,24 @@ pub trait StorageLike: Send + Sync {
         val: &str,
     ) -> impl Future<Output = Result<Vec<MemoryFile>, StoreError>> + Send {
         async move {
+            let needle = if field == "entityRef" {
+                Some(crate::core::entity_alias::normalize_entity(val))
+            } else {
+                None
+            };
             Ok(self
                 .read_all_memories(Some(namespace))
                 .await?
                 .into_iter()
-                .filter(|m| m.frontmatter.get(field).and_then(Value::as_str) == Some(val))
+                .filter(|m| {
+                    let Some(raw) = m.frontmatter.get(field).and_then(Value::as_str) else {
+                        return false;
+                    };
+                    match &needle {
+                        Some(norm) => crate::core::entity_alias::normalize_entity(raw) == *norm,
+                        None => raw == val,
+                    }
+                })
                 .collect())
         }
     }

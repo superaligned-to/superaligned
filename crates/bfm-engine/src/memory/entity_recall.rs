@@ -1023,4 +1023,112 @@ mod tests {
         assert!(!scanned.contains("mnemesh billing keys"), "{scanned}");
         assert!(!scanned.contains("deprecated cron job"), "{scanned}");
     }
+
+    #[test]
+    fn entity_cards_scan_and_index_agree_on_archived_status_and_retired_memories() {
+        let mut archived_flag = mem(
+            "flagged-archived",
+            "alice archived flag note",
+            "team",
+            &[("entityRef", "person:alice")],
+        );
+        archived_flag
+            .frontmatter
+            .set("archived", serde_json::Value::Bool(true));
+
+        let corpus = vec![
+            mem(
+                "seed",
+                "alice leads release engineering",
+                "team",
+                &[("entityRef", "person:alice")],
+            ),
+            mem(
+                "live",
+                "alice reviews every migration",
+                "team",
+                &[("entityRef", "person:alice")],
+            ),
+            mem(
+                "admin-archived",
+                "alice administratively archived secret",
+                "team",
+                &[("entityRef", "person:alice"), ("status", "archived")],
+            ),
+            mem(
+                "forgotten",
+                "alice forgotten secret",
+                "team",
+                &[("entityRef", "person:alice"), ("status", "forgotten")],
+            ),
+            mem(
+                "retired",
+                "alice ran retired legacy pipeline",
+                "team",
+                &[("entityRef", "person:alice"), ("status", "retired")],
+            ),
+            archived_flag,
+        ];
+        let seeds = vec![corpus[0].clone()];
+        let refs: Vec<&MemoryFile> = corpus.iter().collect();
+        let mut source = crate::core::source::MapSource::new();
+        for file in &corpus {
+            source.push(file.clone());
+        }
+        let index = EntityIndex::build(corpus.iter(), &default_resolve);
+        let scope = crate::core::rank::ScopeIndex::from_corpus(&source, "team", None, None);
+
+        for include_archived in [false, true] {
+            let admit = |file: &MemoryFile| {
+                crate::core::rank::rejection_with_scope(
+                    file,
+                    "team",
+                    JUL,
+                    false,
+                    None,
+                    true,
+                    include_archived,
+                    Some(&scope),
+                    None,
+                )
+                .is_none()
+            };
+            let scanned = build_entity_section_where(
+                &FIXTURE,
+                &refs,
+                &seeds,
+                JUL,
+                None,
+                &BTreeSet::new(),
+                Some(&admit),
+            );
+            let indexed = build_entity_section_indexed_where(
+                &FIXTURE,
+                &index,
+                &source,
+                &seeds,
+                JUL,
+                None,
+                &BTreeSet::new(),
+                Some(&admit),
+            );
+            assert_eq!(scanned, indexed, "include_archived={include_archived}");
+            assert!(
+                scanned.contains("alice reviews every migration"),
+                "{scanned}"
+            );
+            assert!(!scanned.contains("administratively archived"), "{scanned}");
+            assert!(!scanned.contains("forgotten secret"), "{scanned}");
+            assert_eq!(
+                scanned.contains("retired legacy pipeline"),
+                include_archived,
+                "{scanned}"
+            );
+            assert_eq!(
+                scanned.contains("archived flag note"),
+                include_archived,
+                "{scanned}"
+            );
+        }
+    }
 }

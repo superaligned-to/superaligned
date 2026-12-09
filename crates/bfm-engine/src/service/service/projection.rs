@@ -904,12 +904,14 @@ mod tests {
             v
         };
         assert_eq!(by_id(p.facts.clone()), by_id(stored));
+        let want_scope = ScopeIndex::from_corpus(&full, ns, Some(&derived), Some(&aliases));
         let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), ns, &vocab());
         assert_eq!(p.bm25.size(), bm25.size());
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
         }
         assert_eq!(p.graph(), &derived);
+        assert_eq!(p.scope_index(), &want_scope);
     }
 
     #[tokio::test]

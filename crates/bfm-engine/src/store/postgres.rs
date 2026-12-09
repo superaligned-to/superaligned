@@ -882,9 +882,13 @@ impl StorageLike for PostgresStorage {
         field: &'static str,
         val: &str,
     ) -> Result<Vec<MemoryFile>, StoreError> {
-        let filter = format!(
-            " and properties->>'namespace' = $1 and properties->>'{field}' = $2 order by id collate \"C\""
-        );
+        let filter = if field == "entityRef" {
+            " and properties->>'namespace' = $1 and lower(btrim(properties->>'entityRef')) = lower(btrim($2)) order by id collate \"C\"".to_owned()
+        } else {
+            format!(
+                " and properties->>'namespace' = $1 and properties->>'{field}' = $2 order by id collate \"C\""
+            )
+        };
         self.backend.records(&filter, &[&namespace, &val]).await
     }
 

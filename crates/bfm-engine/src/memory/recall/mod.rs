@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_index::EntityIndex;
 use crate::core::graph::traverse::{GraphView, TraversalHit, TraversalOptions};
-use crate::core::graph::types::{ENTITY_PREFIX, NodeInterval, RELATION, entity_node_id};
+use crate::core::graph::types::{ENTITY_PREFIX, NodeInterval, NodeKind, RELATION, entity_node_id};
 use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::rank::{
     DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, ScopeIndex,
-    Weights, rank, rejection_with_scope,
+    Weights, entity_admitted_in_scope, rank, rejection_with_scope,
 };
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
@@ -451,24 +451,64 @@ fn make_relation(edge_name: &str, target: &str) -> RecalledRelation {
     }
 }
 
-fn relations_for_memory(
-    file: &MemoryFile,
-    graph: Option<&GraphView>,
-    walked_pairs: &HashSet<(&str, &str)>,
-    resolve: Option<&dyn Fn(&str) -> String>,
-    vocab: &Vocabulary,
+struct RelationContext<'a> {
+    source: &'a dyn MemorySource,
+    graph: Option<&'a GraphView>,
+    walked_pairs: &'a HashSet<(&'a str, &'a str)>,
+    admitted_ids: &'a HashSet<&'a str>,
+    resolve: Option<&'a dyn Fn(&str) -> String>,
+    scope_index: &'a ScopeIndex,
+    aliases: Option<&'a AliasTable>,
+    admit: &'a dyn Fn(&MemoryFile) -> bool,
+    workspace: Option<&'a str>,
+    strict_workspace: bool,
+    include_archived: bool,
+    vocab: &'a Vocabulary,
     as_of_ms: f64,
-) -> Vec<RecalledRelation> {
-    let Some(view) = graph else {
+}
+
+fn relations_for_memory(file: &MemoryFile, ctx: &RelationContext<'_>) -> Vec<RecalledRelation> {
+    let Some(view) = ctx.graph else {
         return Vec::new();
     };
     let Some(id) = file.frontmatter.id().filter(|s| !s.is_empty()) else {
         return Vec::new();
     };
+    let memory_admitted = |mem_id: &str| {
+        ctx.admitted_ids.contains(mem_id)
+            || ctx
+                .source
+                .get_memory_by_id(mem_id)
+                .is_some_and(|file| (ctx.admit)(&file))
+    };
+    let target_admitted = |other: &str| match view.nodes.get(other).map(|n| n.kind) {
+        Some(NodeKind::Memory) => memory_admitted(other),
+        Some(NodeKind::Entity) => entity_admitted_in_scope(
+            view,
+            other,
+            ctx.scope_index,
+            ctx.aliases,
+            ctx.workspace,
+            ctx.strict_workspace,
+            ctx.include_archived,
+            ctx.as_of_ms,
+        ),
+        None if other.starts_with(ENTITY_PREFIX) => entity_admitted_in_scope(
+            view,
+            other,
+            ctx.scope_index,
+            ctx.aliases,
+            ctx.workspace,
+            ctx.strict_workspace,
+            ctx.include_archived,
+            ctx.as_of_ms,
+        ),
+        None => true,
+    };
     let mut candidates: Vec<(u8, bool, f64, RecalledRelation)> = Vec::new();
 
     for edge in view.adjacency.get(id).map_or(&[][..], Vec::as_slice) {
-        if is_noisy_edge(vocab, &edge.kind, edge.label.as_deref()) {
+        if is_noisy_edge(ctx.vocab, &edge.kind, edge.label.as_deref()) {
             continue;
         }
         if edge.from != id && !edge.bidirectional {
@@ -478,8 +518,15 @@ fn relations_for_memory(
             edge,
             &interval_of(view, &edge.from),
             &interval_of(view, &edge.to),
-            as_of_ms,
+            ctx.as_of_ms,
         ) {
+            continue;
+        }
+        if edge
+            .origin
+            .as_deref()
+            .is_some_and(|origin| origin != id && !memory_admitted(origin))
+        {
             continue;
         }
         let other = if edge.from == id {
@@ -487,11 +534,11 @@ fn relations_for_memory(
         } else {
             edge.from.as_str()
         };
-        if other == id {
+        if other == id || !target_admitted(other) {
             continue;
         }
         let edge_name = edge.label.as_deref().unwrap_or(edge.kind.as_str());
-        let walked = walked_pairs.contains(&(id, other));
+        let walked = ctx.walked_pairs.contains(&(id, other));
         let score = edge.weight_of() * edge.confidence;
         candidates.push((
             edge_priority(edge_name, false, walked),
@@ -502,7 +549,7 @@ fn relations_for_memory(
     }
 
     if let Some(entity_ref) = entity_ref_of(file) {
-        let entity_id = entity_node_id(entity_ref, resolve);
+        let entity_id = entity_node_id(entity_ref, ctx.resolve);
         for edge in view
             .adjacency
             .get(&entity_id)
@@ -511,7 +558,7 @@ fn relations_for_memory(
             let Some(label) = edge.label.as_deref() else {
                 continue;
             };
-            if is_noisy_edge(vocab, &edge.kind, Some(label)) {
+            if is_noisy_edge(ctx.vocab, &edge.kind, Some(label)) {
                 continue;
             }
             if edge.from != entity_id {
@@ -521,16 +568,23 @@ fn relations_for_memory(
                 edge,
                 &interval_of(view, &edge.from),
                 &interval_of(view, &edge.to),
-                as_of_ms,
+                ctx.as_of_ms,
             ) {
                 continue;
             }
+            if edge
+                .origin
+                .as_deref()
+                .is_some_and(|origin| origin != id && !memory_admitted(origin))
+            {
+                continue;
+            }
             let other = edge.to.as_str();
-            if other == entity_id {
+            if other == entity_id || !target_admitted(other) {
                 continue;
             }
             let origin_match = edge.origin.as_deref() == Some(id);
-            let walked = walked_pairs.contains(&(entity_id.as_str(), other));
+            let walked = ctx.walked_pairs.contains(&(entity_id.as_str(), other));
             let score = edge.weight_of() * edge.confidence;
             candidates.push((
                 edge_priority(label, origin_match, walked),
@@ -858,9 +912,48 @@ pub fn pack(
     }
 
     let walked_pairs = walked_pairs_of(&walk);
+    let admit = |file: &MemoryFile| {
+        rejection_with_scope(
+            file,
+            &request.namespace,
+            as_of_ms,
+            request.include_derived,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            Some(&scope_index),
+            deps.aliases,
+        )
+        .is_none()
+    };
+    let scored_ids: HashSet<&str> = scored
+        .iter()
+        .filter_map(|entry| entry.file.frontmatter.id())
+        .collect();
 
     let chunks_for =
         |picked: &[Ranked]| -> (Vec<SectionChunk>, BTreeMap<String, Vec<RecalledRelation>>) {
+            let mut admitted_ids = scored_ids.clone();
+            for entry in picked {
+                if let Some(id) = entry.file.frontmatter.id() {
+                    admitted_ids.insert(id);
+                }
+            }
+            let rel_ctx = RelationContext {
+                source: deps.source,
+                graph: deps.graph,
+                walked_pairs: &walked_pairs,
+                admitted_ids: &admitted_ids,
+                resolve,
+                scope_index: &scope_index,
+                aliases: deps.aliases,
+                admit: &admit,
+                workspace: request.workspace.as_deref(),
+                strict_workspace: request.strict_workspace,
+                include_archived: request.include_archived,
+                vocab: deps.vocab,
+                as_of_ms,
+            };
             let mut relations: BTreeMap<String, Vec<RecalledRelation>> = BTreeMap::new();
             let chunks = picked
                 .iter()
@@ -880,14 +973,7 @@ pub fn pack(
                     } else {
                         ""
                     };
-                    let rels = relations_for_memory(
-                        &entry.file,
-                        deps.graph,
-                        &walked_pairs,
-                        resolve,
-                        deps.vocab,
-                        as_of_ms,
-                    );
+                    let rels = relations_for_memory(&entry.file, &rel_ctx);
                     let mut text =
                         format!("- {meta}{said}{ended}{concluded}{}", entry.file.content);
                     for rel in &rels {
@@ -926,20 +1012,6 @@ pub fn pack(
         (next, rels)
     };
 
-    let admit = |file: &MemoryFile| {
-        rejection_with_scope(
-            file,
-            &request.namespace,
-            as_of_ms,
-            request.include_derived,
-            request.workspace.as_deref(),
-            request.strict_workspace,
-            request.include_archived,
-            Some(&scope_index),
-            deps.aliases,
-        )
-        .is_none()
-    };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
     let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
     let budget = Budget {
@@ -1090,6 +1162,30 @@ pub fn pack_without_context(
         .map(|table| move |reference: &str| table.resolve(reference));
     let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
     let walked_pairs = walked_pairs_of(&walk);
+    let mut admitted_ids: HashSet<&str> = scored
+        .iter()
+        .filter_map(|entry| entry.file.frontmatter.id())
+        .collect();
+    for entry in &entries {
+        if let Some(id) = entry.file.frontmatter.id() {
+            admitted_ids.insert(id);
+        }
+    }
+    let rel_ctx = RelationContext {
+        source: deps.source,
+        graph: deps.graph,
+        walked_pairs: &walked_pairs,
+        admitted_ids: &admitted_ids,
+        resolve,
+        scope_index: &scope_index,
+        aliases: deps.aliases,
+        admit: &admit,
+        workspace: request.workspace.as_deref(),
+        strict_workspace: request.strict_workspace,
+        include_archived: request.include_archived,
+        vocab: deps.vocab,
+        as_of_ms,
+    };
     let mut included_memories = Vec::with_capacity(chosen_idx.len());
     let mut relations: BTreeMap<String, Vec<RecalledRelation>> = BTreeMap::new();
     let mut tokens_injected = 0usize;
@@ -1104,14 +1200,7 @@ pub fn pack_without_context(
             locator: entry.file.locator.clone(),
         });
         if !id.is_empty() {
-            let rels = relations_for_memory(
-                &entry.file,
-                deps.graph,
-                &walked_pairs,
-                resolve,
-                deps.vocab,
-                as_of_ms,
-            );
+            let rels = relations_for_memory(&entry.file, &rel_ctx);
             if !rels.is_empty() {
                 relations.insert(id.to_owned(), rels);
             }

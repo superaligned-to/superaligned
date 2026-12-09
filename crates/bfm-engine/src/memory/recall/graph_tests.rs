@@ -858,3 +858,324 @@ fn entity_seed_fallback_allows_explicit_entity_lookup_but_blocks_generic_hub_byp
         "mega-hub entity (degree > 200) must not bypass threshold"
     );
 }
+
+#[test]
+fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() {
+    let files = vec![
+        mem(
+            "m-sa",
+            "rhighs owns superaligned staging orchestration",
+            "team",
+            &[
+                ("entityRef", "person:rhighs".into()),
+                ("workspace", "superaligned".into()),
+                (
+                    "relations",
+                    serde_json::json!([
+                        {"type": "owns", "target": "project:superaligned"}
+                    ]),
+                ),
+                (
+                    "links",
+                    serde_json::json!([
+                        {"kind": "supports", "targetId": "m-mnemesh-link"},
+                        {"kind": "supports", "targetId": "m-retired-link"}
+                    ]),
+                ),
+            ],
+        ),
+        mem(
+            "m-mnemesh-rel",
+            "rhighs builds mnemesh billing tooling",
+            "team",
+            &[
+                ("entityRef", "person:rhighs".into()),
+                ("workspace", "mnemesh".into()),
+                (
+                    "relations",
+                    serde_json::json!([
+                        {"type": "owns", "target": "project:mnemesh"},
+                        {"type": "uses", "target": "tool:mnemesh-cli"}
+                    ]),
+                ),
+            ],
+        ),
+        mem(
+            "m-retired-rel",
+            "rhighs operated legacy cron tool",
+            "team",
+            &[
+                ("entityRef", "person:rhighs".into()),
+                ("workspace", "superaligned".into()),
+                ("status", "retired".into()),
+                (
+                    "relations",
+                    serde_json::json!([
+                        {"type": "uses", "target": "tool:legacy-cli"}
+                    ]),
+                ),
+            ],
+        ),
+        mem(
+            "m-global-other-proj",
+            "rhighs sketched designkit tokens",
+            "team",
+            &[
+                ("entityRef", "person:rhighs".into()),
+                (
+                    "relations",
+                    serde_json::json!([
+                        {"type": "maintains", "target": "project:designkit"}
+                    ]),
+                ),
+            ],
+        ),
+        mem(
+            "m-mnemesh-link",
+            "mnemesh secret cluster",
+            "team",
+            &[("workspace", "mnemesh".into())],
+        ),
+        mem(
+            "m-retired-link",
+            "retired superaligned cluster",
+            "team",
+            &[
+                ("workspace", "superaligned".into()),
+                ("status", "retired".into()),
+            ],
+        ),
+        mem(
+            "m-dead-tool-marker",
+            "dead tool retired",
+            "team",
+            &[
+                ("entityRef", "tool:dead-tool".into()),
+                (
+                    "structuredAttributes",
+                    serde_json::json!({"status": "retired"}),
+                ),
+            ],
+        ),
+        mem(
+            "m-sa-legacy-usage",
+            "rhighs previously used an internal utility",
+            "team",
+            &[
+                ("entityRef", "person:rhighs".into()),
+                ("workspace", "superaligned".into()),
+                (
+                    "relations",
+                    serde_json::json!([
+                        {"type": "uses", "target": "tool:dead-tool"}
+                    ]),
+                ),
+            ],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+    let ask = RecallRequest::new("superaligned staging orchestration", "team")
+        .with_limit(5)
+        .with_budget(6000, 1500)
+        .with_workspace("superaligned")
+        .with_strict_workspace(true);
+
+    let res = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ids(&res).contains(&"m-sa".to_owned()), "{:?}", ids(&res));
+    let rels = res
+        .relations
+        .get("m-sa")
+        .unwrap_or_else(|| panic!("expected relations for m-sa: {:?}", res.relations));
+    assert_eq!(rels.len(), 1, "{rels:?}");
+    assert_eq!(rels[0].edge, "owns");
+    assert_eq!(rels[0].target, "entity:project:superaligned");
+    let all_targets: Vec<&str> = res
+        .relations
+        .values()
+        .flatten()
+        .map(|r| r.target.as_str())
+        .collect();
+    for forbidden_target in [
+        "entity:project:mnemesh",
+        "entity:tool:mnemesh-cli",
+        "entity:tool:legacy-cli",
+        "entity:project:designkit",
+        "m-mnemesh-link",
+        "m-retired-link",
+        "entity:tool:dead-tool",
+    ] {
+        assert!(
+            !all_targets.contains(&forbidden_target),
+            "forbidden relation target {forbidden_target} leaked into relations: {:?}",
+            res.relations
+        );
+    }
+    for forbidden_line in [
+        "mnemesh",
+        "mnemesh-cli",
+        "legacy-cli",
+        "-> maintains project:designkit",
+        "-> uses tool:dead-tool",
+        "m-mnemesh-link",
+        "m-retired-link",
+        "dead-tool",
+    ] {
+        assert!(
+            !res.context.contains(forbidden_line),
+            "forbidden content {forbidden_line} leaked into context:\n{}",
+            res.context
+        );
+    }
+
+    let relaxed = run_full(
+        &source,
+        &ask.with_strict_workspace(false).with_include_archived(true),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let relaxed_rels = relaxed
+        .relations
+        .get("m-sa")
+        .unwrap_or_else(|| panic!("expected relaxed relations for m-sa"));
+    assert!(
+        relaxed_rels
+            .iter()
+            .any(|r| r.target == "m-mnemesh-link" || r.target == "m-retired-link"),
+        "expected links to appear when strict_workspace=false & include_archived=true: {relaxed_rels:?}"
+    );
+}
+
+#[test]
+fn entity_seed_fallback_surfaces_memories_for_medium_degree_entity() {
+    let files: Vec<MemoryFile> = (0..30)
+        .map(|i| {
+            mem(
+                &format!("cool-{i:02}"),
+                &format!("deployment cluster note number {i} on port {}", 8000 + i),
+                "team",
+                &[("entityRef", "tool:coolify".into())],
+            )
+        })
+        .collect();
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+    let prod_graph = GraphRecallOptions {
+        max_hops: 2,
+        beam_width: 16,
+        min_score: 0.08,
+        max_nodes: 200,
+        hop_decay: 0.75,
+        as_of_ms: JUL_MS,
+    };
+    let ask = RecallRequest::new("Tell me about Coolify", "team")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_limit(5)
+        .with_budget(6000, 1500);
+    let res = run_full(&source, &ask, Some(&view), Some(&prod_graph), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !res.included_memories.is_empty(),
+        "degree-30 entity lookup must still surface memories under production min_score=0.08"
+    );
+}
+
+#[test]
+fn stopword_named_entity_still_recalls_via_exact_entity_match() {
+    let files = vec![
+        mem(
+            "will-fact",
+            "leads the infrastructure platform engineering team",
+            "team",
+            &[("entityRef", "person:will".into())],
+        ),
+        mem(
+            "other",
+            "billing webhooks use exponential backoff",
+            "team",
+            &[("entityRef", "service:billing".into())],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+    let ask = RecallRequest::new("Who is Will?", "team")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_limit(5)
+        .with_budget(6000, 1500);
+    let res = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&res), ["will-fact"]);
+}
+
+#[test]
+fn graph_rescued_memory_is_not_reported_as_dropped_or_counted_in_threshold_telemetry() {
+    let files = vec![
+        mem(
+            "m-strong",
+            "postgres connection pooler pgbouncer transaction mode port 6432",
+            "team",
+            &[(
+                "links",
+                serde_json::json!([{"kind": "supports", "targetId": "m-rescued"}]),
+            )],
+        ),
+        mem(
+            "m-rescued",
+            "mentions pooler once among unrelated paragraphs about snacks travel hotels flights budgets schedules",
+            "team",
+            &[],
+        ),
+        mem(
+            "off-1",
+            "kubernetes ingress controller tls certificate rotation",
+            "team",
+            &[],
+        ),
+        mem(
+            "off-2",
+            "frontend design tokens typography color scale",
+            "team",
+            &[],
+        ),
+        mem(
+            "off-3",
+            "billing invoice webhook retry backoff policy",
+            "team",
+            &[],
+        ),
+        mem(
+            "off-4",
+            "redis session cache eviction metrics dashboard",
+            "team",
+            &[],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+    let mut ask = RecallRequest::new(
+        "postgres connection pooler pgbouncer transaction mode",
+        "team",
+    )
+    .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+    .with_limit(5)
+    .with_budget(6000, 1500);
+    ask.trace = true;
+
+    let res = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let included = ids(&res);
+    assert!(included.contains(&"m-strong".to_owned()), "{included:?}");
+    assert!(included.contains(&"m-rescued".to_owned()), "{included:?}");
+    let trace = res.trace.unwrap_or_else(|| panic!("expected trace"));
+    for id in &included {
+        assert!(
+            !trace.dropped.iter().any(|d| d.id == *id),
+            "included memory {id} also appeared in trace.dropped: {:?}",
+            trace.dropped
+        );
+    }
+    assert_eq!(res.telemetry.filtered_by_threshold, 0);
+}

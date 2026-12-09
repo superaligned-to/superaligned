@@ -1,3 +1,4 @@
+use crate::core::entity_alias::normalize_entity;
 use crate::core::temporal::effective_valid_at;
 use crate::core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use serde_json::Value;
@@ -9,11 +10,11 @@ pub fn claim_key(fm: &MemoryFrontmatter, resolve: Resolve<'_>) -> Option<String>
     let entity = fm
         .get("entityRef")
         .and_then(Value::as_str)
-        .map(str::trim)
+        .map(normalize_entity)
         .filter(|entity| !entity.is_empty())?;
     let identity = match resolve {
-        Some(resolve) => resolve(entity),
-        None => entity.to_owned(),
+        Some(resolve) => normalize_entity(&resolve(&entity)),
+        None => entity,
     };
     let entries = fm.get("structuredAttributes").and_then(Value::as_object)?;
     if entries.is_empty() {
@@ -579,5 +580,36 @@ mod tests {
             lc.map(|e| e.kind),
             Some(crate::core::temporal::LifecycleKind::Retracted)
         );
+    }
+
+    #[test]
+    fn mixed_case_entity_refs_share_claim_key_and_supersede_predecessors() {
+        let older = file(frontmatter(
+            "mem-mixed",
+            &[
+                ("created", "2026-03-01T00:00:00.000Z".into()),
+                ("entityRef", "Project:Orbit".into()),
+                ("structuredAttributes", attrs("{\"port\":\"3000\"}")),
+            ],
+        ));
+        let candidate = frontmatter(
+            "mem-lower",
+            &[
+                ("created", "2026-06-01T00:00:00.000Z".into()),
+                ("entityRef", "  project:orbit  ".into()),
+                ("structuredAttributes", attrs("{\"port\":\"3000\"}")),
+            ],
+        );
+        assert_eq!(
+            claim_key(&older.frontmatter, None),
+            claim_key(&candidate, None)
+        );
+        assert_eq!(
+            supersession_key(&older.frontmatter, None),
+            supersession_key(&candidate, None)
+        );
+        let plans = plan_supersession(&candidate, &[older]);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].predecessor.frontmatter.id(), Some("mem-mixed"));
     }
 }

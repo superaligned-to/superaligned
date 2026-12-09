@@ -168,32 +168,106 @@ fn is_stopword(token: &str) -> bool {
             | "right"
             | "please"
             | "pls"
-            | "go"
             | "ahead"
             | "keep"
             | "going"
             | "continue"
             | "proceed"
-            | "next"
             | "now"
             | "done"
-            | "ack"
             | "lgtm"
-            | "roger"
-            | "copy"
             | "use"
             | "using"
             | "used"
-            | "make"
-            | "get"
-            | "set"
             | "need"
             | "want"
             | "like"
             | "explain"
             | "difference"
-            | "write"
     )
+}
+
+fn is_standalone_ack(token: &str) -> bool {
+    matches!(
+        token,
+        "ok" | "okay"
+            | "thanks"
+            | "thank"
+            | "thx"
+            | "ty"
+            | "tysm"
+            | "yes"
+            | "yeah"
+            | "yea"
+            | "ya"
+            | "yep"
+            | "yup"
+            | "sure"
+            | "alright"
+            | "good"
+            | "great"
+            | "nice"
+            | "perfect"
+            | "cool"
+            | "fine"
+            | "lgtm"
+            | "ack"
+            | "done"
+            | "proceed"
+            | "continue"
+            | "please"
+            | "pls"
+    )
+}
+
+fn is_ack_companion(token: &str) -> bool {
+    matches!(
+        token,
+        "it" | "that"
+            | "this"
+            | "you"
+            | "all"
+            | "so"
+            | "very"
+            | "much"
+            | "looks"
+            | "sounds"
+            | "got"
+            | "right"
+            | "go"
+            | "ahead"
+            | "keep"
+            | "going"
+            | "next"
+            | "now"
+            | "roger"
+            | "copy"
+            | "do"
+            | "will"
+            | "on"
+            | "up"
+            | "and"
+            | "just"
+            | "awesome"
+            | "wonderful"
+            | "neat"
+    )
+}
+
+#[must_use]
+pub fn is_acknowledgement_prompt(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    let toks = words(&lowered);
+    if toks.is_empty() || toks.len() > 8 {
+        return false;
+    }
+    if !toks
+        .iter()
+        .all(|t| is_standalone_ack(t) || is_ack_companion(t))
+    {
+        return false;
+    }
+    toks.iter().any(|t| is_standalone_ack(t)) || toks.len() >= 2
 }
 
 #[must_use]
@@ -202,6 +276,17 @@ pub fn query_terms(text: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for token in tokenize(text) {
         if !is_stopword(&token) && seen.insert(token.clone()) {
+            terms.push(token);
+        }
+    }
+    terms
+}
+
+fn raw_query_terms(text: &str) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut terms: Vec<String> = Vec::new();
+    for token in tokenize(text) {
+        if seen.insert(token.clone()) {
             terms.push(token);
         }
     }
@@ -404,10 +489,28 @@ impl Bm25Index {
         limit: i64,
         allow: Option<&dyn Fn(&str) -> bool>,
     ) -> Vec<ScoredHit> {
+        self.search_scored_with_options(text, limit, allow, false)
+    }
+
+    #[must_use]
+    pub fn search_scored_with_options(
+        &self,
+        text: &str,
+        limit: i64,
+        allow: Option<&dyn Fn(&str) -> bool>,
+        raw_terms: bool,
+    ) -> Vec<ScoredHit> {
         if limit <= 0 || self.alive == 0 {
             return Vec::new();
         }
-        let terms = query_terms(text);
+        if !raw_terms && is_acknowledgement_prompt(text) {
+            return Vec::new();
+        }
+        let terms = if raw_terms {
+            raw_query_terms(text)
+        } else {
+            query_terms(text)
+        };
         if terms.is_empty() {
             return Vec::new();
         }
@@ -623,6 +726,34 @@ mod tests {
             query_terms("Explain the difference between Rust ownership and borrowing ownership"),
             ["rust", "ownership", "borrowing"]
         );
+        assert_eq!(query_terms("Who is Roger?"), ["roger"]);
+        assert_eq!(query_terms("Explain Go"), ["go"]);
+        assert_eq!(query_terms("What is Next?"), ["next"]);
+        assert_eq!(query_terms("How to use Make?"), ["make"]);
+        assert!(!is_acknowledgement_prompt("Who is Roger?"));
+        assert!(!is_acknowledgement_prompt("Explain Go"));
+        assert!(!is_acknowledgement_prompt("What is Next?"));
+        assert!(!is_acknowledgement_prompt("How to use Make?"));
+        assert!(!is_acknowledgement_prompt("Roger"));
+        assert!(!is_acknowledgement_prompt("Go"));
+        assert!(!is_acknowledgement_prompt("Next"));
+        for ack in [
+            "ok thanks",
+            "yep",
+            "looks good",
+            "keep going",
+            "sounds good, proceed",
+            "alright next",
+            "nice, continue",
+            "sure, go ahead",
+            "got it, thanks!",
+            "perfect",
+            "roger that",
+            "copy that",
+            "lgtm",
+        ] {
+            assert!(is_acknowledgement_prompt(ack), "expected ack for {ack:?}");
+        }
     }
 
     #[test]

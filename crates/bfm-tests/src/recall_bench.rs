@@ -81,8 +81,11 @@ impl Bench {
             budget_chars: (settings.budget_tokens * 4.0) as i64,
             budget_tokens: settings.budget_tokens as i64,
             trace: req.overrides.trace,
-            include_derived: false,
-            workspace: None,
+            include_derived: req.overrides.include_derived,
+            include_archived: req.overrides.include_archived,
+            workspace: req.workspace.clone(),
+            strict_workspace: settings.strict_workspace,
+            min_relevance: settings.min_relevance,
         };
         let snap = snapshot(&*self.storage, &self.write_namespace)
             .await

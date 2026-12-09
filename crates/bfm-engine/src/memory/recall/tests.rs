@@ -783,6 +783,12 @@ fn archived_retired_and_forgotten_records_respect_include_archived_flag() {
             &[("entityRef", Value::String("project:legacy".into()))],
         ),
         mem(
+            "admin-archived",
+            "staging port is 4005",
+            "team",
+            &[("status", Value::String("archived".into()))],
+        ),
+        mem(
             "forgotten",
             "staging port is 4004",
             "team",
@@ -814,6 +820,7 @@ fn archived_retired_and_forgotten_records_respect_include_archived_flag() {
     assert!(got.contains(&"retired-status".to_owned()), "{got:?}");
     assert!(got.contains(&"archived-flag".to_owned()), "{got:?}");
     assert!(got.contains(&"entity-retired-fact".to_owned()), "{got:?}");
+    assert!(!got.contains(&"admin-archived".to_owned()), "{got:?}");
     assert!(!got.contains(&"forgotten".to_owned()), "{got:?}");
     assert_eq!(included.telemetry.filtered_by_archived, 0);
 }
@@ -889,4 +896,130 @@ fn conversational_acknowledgements_and_off_topic_prompts_return_empty_under_min_
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(budget_test.truncated);
     assert!(budget_test.telemetry.filtered_by_budget >= 1);
+}
+
+#[test]
+fn proper_names_and_technical_nouns_recall_while_acknowledgements_and_zero_threshold_work() {
+    let source = source_of(&[
+        mem(
+            "roger",
+            "Roger leads the payments team in Berlin",
+            "team",
+            &[],
+        ),
+        mem(
+            "go-lang",
+            "Go services compile to single static binaries",
+            "team",
+            &[],
+        ),
+        mem(
+            "next-js",
+            "Next app router renders React server components",
+            "team",
+            &[],
+        ),
+        mem(
+            "make-tool",
+            "Make targets automate workspace builds and releases",
+            "team",
+            &[],
+        ),
+        mem(
+            "ack-text",
+            "ok thanks confirmed release checklist",
+            "team",
+            &[],
+        ),
+    ]);
+
+    for (prompt, expected) in [
+        ("Who is Roger?", "roger"),
+        ("Explain Go", "go-lang"),
+        ("What is Next?", "next-js"),
+        ("How to use Make?", "make-tool"),
+    ] {
+        let res = run(
+            &source,
+            &RecallRequest::new(prompt, "team")
+                .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ids(&res), [expected], "prompt={prompt}");
+    }
+
+    for ack in [
+        "ok thanks",
+        "sounds good, proceed",
+        "alright next",
+        "keep going",
+        "sure, go ahead",
+        "roger that",
+        "copy that",
+        "lgtm",
+        "got it, thanks!",
+        "nice, continue",
+    ] {
+        let res = run(
+            &source,
+            &RecallRequest::new(ack, "team")
+                .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(res.included_memories.is_empty(), "prompt={ack}");
+    }
+
+    let raw = run(
+        &source,
+        &RecallRequest::new("ok thanks", "team").with_min_relevance(0.0),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&raw), ["ack-text"]);
+}
+
+#[test]
+fn entity_archival_honors_retraction_and_historical_as_of_instants() {
+    let base_fact = mem(
+        "legacy-fact",
+        "staging port is 4000 for legacy",
+        "team",
+        &[
+            ("entityRef", Value::String("project:legacy".into())),
+            ("valid_at", Value::String(MAR.into())),
+        ],
+    );
+    let retire_marker = mem(
+        "legacy-retire",
+        "legacy service retired in June",
+        "team",
+        &[
+            ("entityRef", Value::String("project:legacy".into())),
+            ("valid_at", Value::String(JUN.into())),
+            (
+                "structuredAttributes",
+                serde_json::json!({"status": "retired"}),
+            ),
+        ],
+    );
+    let active_source = source_of(&[base_fact.clone(), retire_marker.clone()]);
+
+    let mut before_req = request("team");
+    before_req.as_of_ms = Some(APR_MS);
+    let before = run(&active_source, &before_req).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&before), ["legacy-fact"]);
+
+    let mut after_req = request("team");
+    after_req.as_of_ms = Some(JUL_MS);
+    let after = run(&active_source, &after_req).unwrap_or_else(|e| panic!("{e}"));
+    assert!(after.included_memories.is_empty(), "{:?}", ids(&after));
+    assert_eq!(after.telemetry.filtered_by_archived, 1);
+
+    let mut retracted_marker = retire_marker;
+    retracted_marker
+        .frontmatter
+        .set("invalid_at", Value::String(JUN.into()));
+    let retracted_source = source_of(&[base_fact, retracted_marker]);
+    let after_retract = run(&retracted_source, &after_req).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&after_retract), ["legacy-fact"]);
+    assert_eq!(after_retract.telemetry.filtered_by_archived, 0);
 }

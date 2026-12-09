@@ -5,6 +5,7 @@ pub struct SearchQuery {
     pub text: String,
     pub namespace: String,
     pub limit: i64,
+    pub raw_terms: bool,
 }
 
 impl SearchQuery {
@@ -14,6 +15,7 @@ impl SearchQuery {
             text: text.into(),
             namespace: namespace.into(),
             limit,
+            raw_terms: false,
         }
     }
 }

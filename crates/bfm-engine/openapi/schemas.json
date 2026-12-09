@@ -118,7 +118,7 @@
       },
       "includeArchived": {
         "type": "boolean",
-        "description": "Include archived or retired memories and entities in recall (defaults to false)."
+        "description": "Include retired memories, memories with archived: true flags, and memories about retired or archived entities in recall (defaults to false). Administratively removed status: archived and status: forgotten records remain excluded."
       },
       "includeSource": {
         "type": "boolean",

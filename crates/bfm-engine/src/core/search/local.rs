@@ -73,7 +73,7 @@ impl SearchBackend for LocalSearchBackend<'_> {
             };
         };
         let lexical: Vec<SearchHit> = index
-            .search_scored_where(&query.text, query.limit, allow)
+            .search_scored_with_options(&query.text, query.limit, allow, query.raw_terms)
             .into_iter()
             .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
             .collect();
