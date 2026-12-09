@@ -1,14 +1,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::core::content_hash::compute_hash;
 use crate::core::entity_type::normalize_entity_name_for_type;
+use crate::core::graph::build::graph_facts;
 use crate::core::graph::types::{Edge, GraphGcReport, Node};
+use crate::core::importance::score_importance_in;
+use crate::core::json::num;
+use crate::core::types::ImportanceScore;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 use serde_json::Value;
 use tokio_postgres::Client;
 
-use super::derive::DERIVED;
+use super::derive::{DERIVED, Scope};
 use super::edges::{EDGE_COLUMNS, edge_of};
-use super::record::{NODE_COLUMNS, node_of};
+use super::record::{Counters, NODE_COLUMNS, file_of, node_of};
 use super::{PostgresStorage, store_error};
 use crate::store::port::StoreError;
 
@@ -16,7 +21,7 @@ const EDGE_BATCH: usize = 1000;
 
 const SELECT_ORPHAN_TURNS: &str = "select n.id from nodes n \
 where n.revision_to is null and n.type = 'turn' \
-and not exists (select 1 from edges e where e.revision_to is null and e.type = 'source' and e.dst = n.id) \
+and not exists (select 1 from edges e where e.revision_to is null and e.type = 'source' and e.dst = n.id and not (e.src = any($1))) \
 order by n.id collate \"C\"";
 
 const CLOSE_EDGES_FOR_NODES: &str = "with gone as (delete from edges where (src = any($1) or dst = any($1)) and revision_to is null and revision_from < 0) \
@@ -24,6 +29,8 @@ update edges set revision_to = -1 where (src = any($1) or dst = any($1)) and rev
 
 const CLOSE_NODES_BATCH: &str = "with gone as (delete from nodes where id = any($1) and revision_to is null and revision_from < 0) \
 update nodes set revision_to = -1 where id = any($1) and revision_to is null and revision_from >= 0";
+
+const DELETE_GRAPH_NODES_BATCH: &str = "delete from graph_nodes where id = any($1)";
 
 const SELECT_CO_OCCURS_EDGES: &str = "select id, src, dst from edges where revision_to is null and type = any($1) order by id collate \"C\"";
 
@@ -34,8 +41,17 @@ struct Candidate {
     is_derived: bool,
 }
 
+struct PromoteNode {
+    node: Node,
+    content: String,
+    was_record: bool,
+}
+
 struct GcPlan {
     report: GraphGcReport,
+    nodes_to_promote: Vec<PromoteNode>,
+    empty_memory_ids: Vec<String>,
+    empty_memory_records: Vec<Node>,
     orphan_turn_ids: Vec<String>,
     co_occurs_edge_ids: Vec<String>,
     edges_to_close: Vec<String>,
@@ -55,16 +71,140 @@ fn gc_edge_key(edge: &Edge, from: &str, to: &str) -> GcEdgeKey {
     (edge.kind.clone(), from.to_owned(), to.to_owned(), label)
 }
 
+fn importance_json(score: &ImportanceScore) -> Value {
+    Value::Object(
+        vec![
+            ("score".to_owned(), num(score.score)),
+            (
+                "level".to_owned(),
+                Value::String(score.level.as_str().to_owned()),
+            ),
+            (
+                "reasons".to_owned(),
+                Value::Array(
+                    score
+                        .reasons
+                        .iter()
+                        .map(|reason| Value::String(reason.clone()))
+                        .collect(),
+                ),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
+fn repair_promoted_node(node: &mut Node, content: String, graph: &str, vocab: &Vocabulary) {
+    node.properties.remove("content");
+    let has_namespace = node
+        .properties
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !has_namespace {
+        node.properties
+            .insert("namespace".to_owned(), Value::String(graph.to_owned()));
+    }
+    if !node.properties.contains_key("status") {
+        node.properties
+            .insert("status".to_owned(), Value::String("active".to_owned()));
+    }
+    node.properties.insert(
+        "contentHash".to_owned(),
+        Value::String(compute_hash(&content)),
+    );
+    let has_scored_importance = node
+        .properties
+        .get("importance")
+        .and_then(|v| v.get("score"))
+        .and_then(Value::as_f64)
+        .is_some();
+    if !has_scored_importance {
+        let tags: Vec<String> = node
+            .properties
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scored = score_importance_in(&content, &node.kind, vocab, &tags);
+        node.properties
+            .insert("importance".to_owned(), importance_json(&scored));
+    }
+    if !node.provenance.contains_key("source") {
+        node.provenance
+            .insert("source".to_owned(), Value::String("gc".to_owned()));
+    }
+    node.content = Some(content);
+}
+
 async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreError> {
     let mut report = GraphGcReport::default();
 
+    let category_types: Vec<&str> = vocab
+        .categories()
+        .iter()
+        .map(|def| def.name.as_str())
+        .collect();
+    let mut nodes_to_promote: Vec<PromoteNode> = Vec::new();
+    let mut empty_memory_ids: Vec<String> = Vec::new();
+    let mut empty_memory_records: Vec<Node> = Vec::new();
+    if !category_types.is_empty() {
+        let malformed_sql = format!(
+            "select {NODE_COLUMNS} from nodes where revision_to is null and type = any($1) and (content is null or btrim(content) = '') order by id collate \"C\""
+        );
+        let malformed_rows = client
+            .query(&malformed_sql, &[&category_types])
+            .await
+            .map_err(store_error)?;
+        for row in &malformed_rows {
+            let node = node_of(row)?;
+            let was_record = node.content.is_some();
+            let promoted = node
+                .properties
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            match promoted {
+                Some(content) => {
+                    nodes_to_promote.push(PromoteNode {
+                        node,
+                        content,
+                        was_record,
+                    });
+                }
+                None => {
+                    empty_memory_ids.push(node.id.clone());
+                    if was_record {
+                        empty_memory_records.push(node);
+                    }
+                }
+            }
+        }
+    }
+    report.memories_promoted = nodes_to_promote.len() as u64;
+    report.empty_memories_closed = empty_memory_ids.len() as u64;
+
     let turn_rows = client
-        .query(SELECT_ORPHAN_TURNS, &[])
+        .query(SELECT_ORPHAN_TURNS, &[&empty_memory_ids])
         .await
         .map_err(store_error)?;
     let orphan_turn_ids: Vec<String> = turn_rows.iter().map(|r| r.get::<_, String>(0)).collect();
     report.orphan_turns_pruned = orphan_turn_ids.len() as u64;
-    let closed_node_ids: HashSet<String> = orphan_turn_ids.iter().cloned().collect();
+    let mut closed_node_ids: HashSet<String> = empty_memory_ids.iter().cloned().collect();
+    closed_node_ids.extend(orphan_turn_ids.iter().cloned());
+    let promoted_node_ids: HashSet<&str> = nodes_to_promote
+        .iter()
+        .map(|item| item.node.id.as_str())
+        .collect();
 
     let mut thread_kinds: Vec<&str> = vec!["co_occurs"];
     if let Some(def) = vocab.edge_for(EdgeRole::Thread)
@@ -111,7 +251,7 @@ async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreErr
         let mut groups: BTreeMap<(String, String), Vec<Candidate>> = BTreeMap::new();
         for row in &entity_rows {
             let node = node_of(row)?;
-            if closed_node_ids.contains(&node.id) {
+            if closed_node_ids.contains(&node.id) || promoted_node_ids.contains(node.id.as_str()) {
                 continue;
             }
             let Some(raw_name) = node.properties.get("name").and_then(Value::as_str) else {
@@ -236,6 +376,9 @@ async fn plan_gc(client: &Client, vocab: &Vocabulary) -> Result<GcPlan, StoreErr
 
     Ok(GcPlan {
         report,
+        nodes_to_promote,
+        empty_memory_ids,
+        empty_memory_records,
         orphan_turn_ids,
         co_occurs_edge_ids,
         edges_to_close,
@@ -265,15 +408,51 @@ impl PostgresStorage {
                 if !plan.report.has_changes() {
                     return Ok(plan.report);
                 }
+                if !plan.empty_memory_ids.is_empty() {
+                    for batch in plan.empty_memory_ids.chunks(EDGE_BATCH) {
+                        let ids: Vec<String> = batch.to_vec();
+                        client
+                            .execute(CLOSE_EDGES_FOR_NODES, &[&ids])
+                            .await
+                            .map_err(store_error)?;
+                        client
+                            .execute(CLOSE_NODES_BATCH, &[&ids])
+                            .await
+                            .map_err(store_error)?;
+                        client
+                            .execute(DELETE_GRAPH_NODES_BATCH, &[&ids])
+                            .await
+                            .map_err(store_error)?;
+                    }
+                    for id in &plan.empty_memory_ids {
+                        backend.mark_changed(id);
+                    }
+                    backend.mark_versions();
+                    backend.mark_dirty(true);
+                    for node in plan.empty_memory_records {
+                        let id = node.id.clone();
+                        let before = file_of(backend.locator_for(&id), node, &Counters::default());
+                        backend
+                            .derive(Scope::Around {
+                                id: &id,
+                                before: graph_facts(&before).as_ref(),
+                                after: None,
+                            })
+                            .await?;
+                    }
+                }
                 if !plan.orphan_turn_ids.is_empty() {
-                    client
-                        .execute(CLOSE_EDGES_FOR_NODES, &[&plan.orphan_turn_ids])
-                        .await
-                        .map_err(store_error)?;
-                    client
-                        .execute(CLOSE_NODES_BATCH, &[&plan.orphan_turn_ids])
-                        .await
-                        .map_err(store_error)?;
+                    for batch in plan.orphan_turn_ids.chunks(EDGE_BATCH) {
+                        let ids: Vec<String> = batch.to_vec();
+                        client
+                            .execute(CLOSE_EDGES_FOR_NODES, &[&ids])
+                            .await
+                            .map_err(store_error)?;
+                        client
+                            .execute(CLOSE_NODES_BATCH, &[&ids])
+                            .await
+                            .map_err(store_error)?;
+                    }
                     backend.mark_versions();
                     backend.mark_dirty(false);
                 }
@@ -294,6 +473,33 @@ impl PostgresStorage {
                         .insert("name".to_owned(), Value::String(bare_name));
                     backend.replace_node(&node).await?;
                     backend.mark_dirty(false);
+                }
+                for PromoteNode {
+                    mut node,
+                    content,
+                    was_record,
+                } in plan.nodes_to_promote
+                {
+                    repair_promoted_node(&mut node, content, &backend.graph, vocab);
+                    backend.replace_node(&node).await?;
+                    let after = file_of(
+                        backend.locator_for(&node.id),
+                        node.clone(),
+                        &Counters::default(),
+                    );
+                    if !was_record {
+                        backend.sync_links(None, &after).await?;
+                    }
+                    backend.graph_put(&after).await?;
+                    backend.mark_changed(&node.id);
+                    backend.mark_dirty(true);
+                    backend
+                        .derive(Scope::Around {
+                            id: &node.id,
+                            before: None,
+                            after: graph_facts(&after).as_ref(),
+                        })
+                        .await?;
                 }
                 Ok(plan.report)
             })
@@ -473,6 +679,8 @@ mod tests {
                 prefixed_nodes_normalized: 1,
                 edges_rewired: 1,
                 edges_deduplicated: 2,
+                memories_promoted: 0,
+                empty_memories_closed: 0,
             }
         );
         assert_eq!(
@@ -525,6 +733,323 @@ mod tests {
             rev_after,
             "no-op gc must not bump revision"
         );
+        finish(&url, &schema, store).await;
+    }
+
+    #[tokio::test]
+    async fn graph_gc_promotes_property_content_closes_empty_memories_and_indexes_repaired_records()
+    {
+        use std::sync::Arc;
+
+        use crate::core::access::{Access, Erase, GraphName, Read};
+        use crate::core::compat::Env;
+        use crate::core::types::{MemoryFrontmatter, MemoryWrite};
+        use crate::memory::service::{RecallIn, recall};
+        use crate::service::config::parse_config;
+        use crate::service::service::{MemoryService, NodeView, ServiceDeps};
+
+        let Some((url, schema)) = target() else {
+            return;
+        };
+        let store = open(&url, &schema).await;
+        let storage = store.storage();
+        let vocab = Vocabulary::new(
+            vec![
+                CategoryDef {
+                    name: "fact".to_owned(),
+                    base_importance: 0.4,
+                },
+                CategoryDef {
+                    name: "decision".to_owned(),
+                    base_importance: 0.75,
+                },
+            ],
+            "fact",
+            vec![EntityDef {
+                prefix: "project".to_owned(),
+                actor: false,
+                dashed: true,
+            }],
+            vec![EdgeDef {
+                name: "about".to_owned(),
+                weight: 0.7,
+                timeless: true,
+                role: EdgeRole::Mention,
+            }],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        ok(storage.materialize(&vocab).await);
+
+        let promotable = ok(storage
+            .add_node(Node {
+                kind: "decision".to_owned(),
+                properties: json!({
+                    "content": "  Quartz cache invalidates deterministically on every revision bump.  ",
+                    "tags": ["cache"],
+                    "entityRef": "project:quartz"
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+
+        let empty_blank_props = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                ..Node::default()
+            })
+            .await);
+        let empty_whitespace_prop = ok(storage
+            .add_node(Node {
+                kind: "fact".to_owned(),
+                properties: json!({"content": "   \t\n  "})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        let empty_non_string_prop = ok(storage
+            .add_node(Node {
+                kind: "decision".to_owned(),
+                properties: json!({"content": 42})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        let mut blank_record_fm =
+            MemoryFrontmatter::new("mem-blank-record", "fact", AT, AT, "test", "default");
+        blank_record_fm.set("status", "active");
+        ok(storage
+            .write_memory(MemoryWrite {
+                frontmatter: blank_record_fm,
+                content: String::new(),
+            })
+            .await);
+
+        let kept_turn = ok(storage
+            .add_node(Node {
+                kind: "turn".to_owned(),
+                properties: json!({"session": "s1", "content": "turn citing promoted memory"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        let orphaned_by_empty_turn = ok(storage
+            .add_node(Node {
+                kind: "turn".to_owned(),
+                properties: json!({"session": "s2", "content": "turn citing empty memory only"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+        let lone_orphan_turn = ok(storage
+            .add_node(Node {
+                kind: "turn".to_owned(),
+                properties: json!({"session": "s3", "content": "standalone orphan turn"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+
+        ok(storage
+            .add_edge(Edge {
+                kind: "source".to_owned(),
+                from: promotable.id.clone(),
+                to: kept_turn.id.clone(),
+                ..Edge::default()
+            })
+            .await);
+        ok(storage
+            .add_edge(Edge {
+                kind: "source".to_owned(),
+                from: empty_blank_props.id.clone(),
+                to: orphaned_by_empty_turn.id.clone(),
+                ..Edge::default()
+            })
+            .await);
+
+        let entity_with_content_prop = ok(storage
+            .add_node(Node {
+                kind: "project".to_owned(),
+                properties: json!({"name": "quartz", "content": "entity description stays"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+
+        let facts_before = ok(storage.graph_facts("default").await).unwrap_or_default();
+        assert!(
+            facts_before.iter().all(|f| f.id != promotable.id),
+            "malformed memory must not be in graph_nodes before gc"
+        );
+        assert!(
+            facts_before.iter().any(|f| f.id == "mem-blank-record"),
+            "blank record starts in graph_nodes"
+        );
+
+        let rev_before = ok(storage.revision().await);
+        let preview = ok(storage.graph_gc(&vocab, true).await);
+        assert_eq!(
+            preview,
+            GraphGcReport {
+                orphan_turns_pruned: 2,
+                co_occurs_edges_removed: 0,
+                duplicate_nodes_merged: 0,
+                prefixed_nodes_normalized: 0,
+                edges_rewired: 0,
+                edges_deduplicated: 0,
+                memories_promoted: 1,
+                empty_memories_closed: 4,
+            }
+        );
+        assert_eq!(ok(storage.revision().await), rev_before);
+
+        let cfg = parse_config(&json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(storage.clone())))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("tester");
+        let graph = GraphName::default();
+        let read_permit = || -> crate::core::access::Permit<'_, Read> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let erase_permit = || -> crate::core::access::Permit<'_, Erase> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let (_, applied) = svc
+            .gc(erase_permit(), false)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(applied, preview);
+        let rev_after = ok(storage.revision().await);
+        assert_eq!(rev_after, rev_before + 1);
+
+        let repaired = ok(storage.node_by_id(&promotable.id, None).await)
+            .unwrap_or_else(|| panic!("promoted node must stay live"));
+        assert_eq!(
+            repaired.content.as_deref(),
+            Some("Quartz cache invalidates deterministically on every revision bump.")
+        );
+        assert!(repaired.properties.get("content").is_none());
+        assert_eq!(
+            repaired.properties.get("namespace").and_then(Value::as_str),
+            Some("default")
+        );
+        assert_eq!(
+            repaired.properties.get("status").and_then(Value::as_str),
+            Some("active")
+        );
+        assert_eq!(
+            repaired
+                .properties
+                .get("contentHash")
+                .and_then(Value::as_str),
+            Some(
+                compute_hash("Quartz cache invalidates deterministically on every revision bump.")
+                    .as_str()
+            )
+        );
+        assert!(
+            repaired
+                .properties
+                .get("importance")
+                .and_then(|v| v.get("score"))
+                .and_then(Value::as_f64)
+                .is_some()
+        );
+
+        let prior = ok(storage.node_by_id(&promotable.id, Some(rev_before)).await)
+            .unwrap_or_else(|| panic!("bitemporal history must remain intact"));
+        assert_eq!(prior.content, None);
+        assert!(prior.properties.get("content").is_some());
+
+        for closed_id in [
+            empty_blank_props.id.as_str(),
+            empty_whitespace_prop.id.as_str(),
+            empty_non_string_prop.id.as_str(),
+            "mem-blank-record",
+            orphaned_by_empty_turn.id.as_str(),
+            lone_orphan_turn.id.as_str(),
+        ] {
+            assert!(
+                ok(storage.node_by_id(closed_id, None).await).is_none(),
+                "{closed_id} must be closed"
+            );
+            assert!(
+                ok(storage.node_by_id(closed_id, Some(rev_before)).await).is_some(),
+                "{closed_id} history must stay queryable at prior revision"
+            );
+        }
+        assert!(ok(storage.node_by_id(&kept_turn.id, None).await).is_some());
+
+        let untouched_entity = ok(storage.node_by_id(&entity_with_content_prop.id, None).await)
+            .unwrap_or_else(|| panic!("entity node must remain untouched"));
+        assert_eq!(untouched_entity.content, None);
+        assert_eq!(
+            untouched_entity
+                .properties
+                .get("content")
+                .and_then(Value::as_str),
+            Some("entity description stays")
+        );
+
+        let memories = ok(storage.read_all_memories(Some("default")).await);
+        assert_eq!(memories.len(), 1);
+        assert_eq!(memories[0].frontmatter.id(), Some(promotable.id.as_str()));
+
+        let facts_after = ok(storage.graph_facts("default").await).unwrap_or_default();
+        assert_eq!(facts_after.len(), 1);
+        assert_eq!(facts_after[0].id, promotable.id);
+        assert!(facts_after[0].indexable);
+
+        let lexical = svc
+            .search_lexical(
+                read_permit(),
+                NodeView::default(),
+                "Quartz cache invalidates",
+                10,
+                None,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            lexical.hits.iter().any(|h| h.node.id == promotable.id),
+            "promoted memory must be searchable via lexical search"
+        );
+
+        let recalled = recall(
+            &svc,
+            read_permit(),
+            &RecallIn::new("Quartz cache invalidates deterministically"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            recalled
+                .result
+                .included_memories
+                .iter()
+                .any(|m| m.id == promotable.id),
+            "promoted memory must be recallable via memory recall"
+        );
+
+        let second = ok(storage.graph_gc(&vocab, false).await);
+        assert_eq!(second, GraphGcReport::default());
+        assert_eq!(ok(storage.revision().await), rev_after);
+
         finish(&url, &schema, store).await;
     }
 }

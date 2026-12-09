@@ -131,7 +131,7 @@
   {
     "name": "graph_gc",
     "scope": "erase",
-    "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, and merge or normalize type-prefixed entity nodes.",
+    "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, promote malformed memory properties.content, and close empty memory nodes.",
     "inputSchema": {
       "type": "object",
       "required": ["graph"],

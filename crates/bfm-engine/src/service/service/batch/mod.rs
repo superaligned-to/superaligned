@@ -1117,6 +1117,43 @@ fn normalize_entity_properties(
     out
 }
 
+fn is_memory_category(
+    vocab: &crate::core::vocab::Vocabulary,
+    schema: &OntologySchema,
+    kind: &str,
+) -> bool {
+    let kind = kind.trim();
+    vocab.knows(kind)
+        || schema
+            .node_types()
+            .get(kind)
+            .is_some_and(|nt| nt.kind.as_deref() == Some("category"))
+}
+
+fn reject_memory_category_node_op(
+    op: &str,
+    kind: &str,
+    properties: &Map<String, Value>,
+    vocab: &crate::core::vocab::Vocabulary,
+    schema: &OntologySchema,
+) -> Result<(), Fault> {
+    if !is_memory_category(vocab, schema, kind) {
+        return Ok(());
+    }
+    let has_prop_content = properties
+        .get("content")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if has_prop_content {
+        return Err(Fault::bad_request(format!(
+            "{op} cannot target memory category {kind:?} with properties.content; use op \"write\" with category {kind:?} and top-level \"content\""
+        )));
+    }
+    Err(Fault::bad_request(format!(
+        "{op} cannot target memory category {kind:?}; memories require top-level \"content\" via op \"write\" with category {kind:?}"
+    )))
+}
+
 fn validate_entity_ref_typed(
     vocab: &crate::core::vocab::Vocabulary,
     label: &str,
@@ -1252,6 +1289,7 @@ fn validate_batch(
                 let _ = parse_attribute_patch(&a.patch)?;
             }
             BatchOp::AddNode(n) => {
+                reject_memory_category_node_op("add_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
                     .validate_node(&n.kind, &properties)
@@ -1261,6 +1299,7 @@ fn validate_batch(
                 if n.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
+                reject_memory_category_node_op("set_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
                     .validate_node(&n.kind, &properties)

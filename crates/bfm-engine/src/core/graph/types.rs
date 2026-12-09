@@ -149,6 +149,8 @@ pub struct GraphGcReport {
     pub prefixed_nodes_normalized: u64,
     pub edges_rewired: u64,
     pub edges_deduplicated: u64,
+    pub memories_promoted: u64,
+    pub empty_memories_closed: u64,
 }
 
 impl GraphGcReport {
@@ -158,6 +160,8 @@ impl GraphGcReport {
             || self.co_occurs_edges_removed > 0
             || self.duplicate_nodes_merged > 0
             || self.prefixed_nodes_normalized > 0
+            || self.memories_promoted > 0
+            || self.empty_memories_closed > 0
     }
 }
 

@@ -191,4 +191,6 @@ fn response_examples_decode_into_the_result_types() {
     assert_eq!(gc.prefixed_nodes_normalized, 1);
     assert_eq!(gc.edges_rewired, 7);
     assert_eq!(gc.edges_deduplicated, 2);
+    assert_eq!(gc.memories_promoted, 4);
+    assert_eq!(gc.empty_memories_closed, 9);
 }

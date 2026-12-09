@@ -357,8 +357,8 @@
         "tags": [
           "graphs"
         ],
-        "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, and prefixed duplicate entity nodes",
-        "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, and merges or normalizes type-prefixed entity nodes. Set dry_run to preview counts without modifying the graph.",
+        "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, prefixed duplicate entity nodes, and malformed memory nodes",
+        "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, merges or normalizes type-prefixed entity nodes, promotes properties.content on malformed memory-category nodes, and closes empty memory-category nodes. Set dry_run to preview counts without modifying the graph.",
         "parameters": [
           {
             "name": "graph",
@@ -399,7 +399,9 @@
                   "duplicate_nodes_merged": 3,
                   "prefixed_nodes_normalized": 1,
                   "edges_rewired": 7,
-                  "edges_deduplicated": 2
+                  "edges_deduplicated": 2,
+                  "memories_promoted": 4,
+                  "empty_memories_closed": 9
                 }
               }
             }
@@ -1974,7 +1976,9 @@
           "duplicate_nodes_merged",
           "prefixed_nodes_normalized",
           "edges_rewired",
-          "edges_deduplicated"
+          "edges_deduplicated",
+          "memories_promoted",
+          "empty_memories_closed"
         ],
         "properties": {
           "graph": {
@@ -2008,6 +2012,14 @@
             "minimum": 0
           },
           "edges_deduplicated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "memories_promoted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "empty_memories_closed": {
             "type": "integer",
             "minimum": 0
           }

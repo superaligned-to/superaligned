@@ -540,7 +540,9 @@ async fn graph_gc_posts_to_named_graph_and_decodes_counts() {
                 "duplicate_nodes_merged": 3,
                 "prefixed_nodes_normalized": 1,
                 "edges_rewired": 7,
-                "edges_deduplicated": 2
+                "edges_deduplicated": 2,
+                "memories_promoted": 4,
+                "empty_memories_closed": 9
             }),
         ),
         Reply::json(
@@ -554,7 +556,9 @@ async fn graph_gc_posts_to_named_graph_and_decodes_counts() {
                 "duplicate_nodes_merged": 0,
                 "prefixed_nodes_normalized": 0,
                 "edges_rewired": 0,
-                "edges_deduplicated": 0
+                "edges_deduplicated": 0,
+                "memories_promoted": 0,
+                "empty_memories_closed": 0
             }),
         ),
     ])
@@ -575,6 +579,8 @@ async fn graph_gc_posts_to_named_graph_and_decodes_counts() {
     assert_eq!(preview.prefixed_nodes_normalized, 1);
     assert_eq!(preview.edges_rewired, 7);
     assert_eq!(preview.edges_deduplicated, 2);
+    assert_eq!(preview.memories_promoted, 4);
+    assert_eq!(preview.empty_memories_closed, 9);
 
     let applied = c.graphs().gc("team/a", &GraphGc::new()).await.unwrap();
     assert!(!applied.dry_run);

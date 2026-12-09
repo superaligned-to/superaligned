@@ -107,6 +107,8 @@ pub(crate) fn format_gc(body: &str, fallback_graph: &str) -> Vec<String> {
     let normalized = count("prefixed_nodes_normalized");
     let rewired = count("edges_rewired");
     let deduped = count("edges_deduplicated");
+    let promoted = count("memories_promoted");
+    let closed_empty = count("empty_memories_closed");
 
     let mode = if dry_run { "dry-run" } else { "applied" };
     let mut out = vec![
@@ -117,8 +119,10 @@ pub(crate) fn format_gc(body: &str, fallback_graph: &str) -> Vec<String> {
         format!("  prefixed nodes normalized:  {normalized}"),
         format!("  edges rewired:              {rewired}"),
         format!("  edges deduplicated:         {deduped}"),
+        format!("  memories promoted:          {promoted}"),
+        format!("  empty memories closed:      {closed_empty}"),
     ];
-    if orphan_turns + co_occurs + merged + normalized == 0 {
+    if orphan_turns + co_occurs + merged + normalized + promoted + closed_empty == 0 {
         out.push("graph is already clean".to_owned());
     }
     out
@@ -219,7 +223,9 @@ mod tests {
             "duplicate_nodes_merged": 2,
             "prefixed_nodes_normalized": 1,
             "edges_rewired": 4,
-            "edges_deduplicated": 1
+            "edges_deduplicated": 1,
+            "memories_promoted": 3,
+            "empty_memories_closed": 6
         })
         .to_string();
         let lines = format_gc(&dry, "default");
@@ -230,7 +236,9 @@ mod tests {
         assert!(lines[4].contains("1"));
         assert!(lines[5].contains("4"));
         assert!(lines[6].contains("1"));
-        assert_eq!(lines.len(), 7);
+        assert!(lines[7].contains("3"));
+        assert!(lines[8].contains("6"));
+        assert_eq!(lines.len(), 9);
 
         let clean = json!({
             "graph": "ops",

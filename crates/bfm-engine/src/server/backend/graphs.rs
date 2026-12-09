@@ -580,6 +580,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     "prefixed_nodes_normalized": report.prefixed_nodes_normalized,
                     "edges_rewired": report.edges_rewired,
                     "edges_deduplicated": report.edges_deduplicated,
+                    "memories_promoted": report.memories_promoted,
+                    "empty_memories_closed": report.empty_memories_closed,
                 })))
             }
             .await

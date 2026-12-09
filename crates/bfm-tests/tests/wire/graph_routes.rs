@@ -1322,6 +1322,188 @@ async fn pinned_default_graph_derives_typed_bare_entities_and_gc_cleans_legacy_n
     assert_eq!(noop["revision"], rev_after);
     assert_eq!(noop["orphan_turns_pruned"], 0);
     assert_eq!(noop["co_occurs_edges_removed"], 0);
+    assert_eq!(noop["memories_promoted"], 0);
+    assert_eq!(noop["empty_memories_closed"], 0);
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_rejects_memory_category_node_ops_and_gc_repairs_legacy_malformed_memories() {
+    use bfm_engine::core::graph::types::Node;
+
+    let (live, dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, bad_add_prop, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "type": "fact", "properties": {"content": "misplaced memory text"}}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{bad_add_prop}");
+    assert_eq!(bad_add_prop["error"]["code"], "invalid_request");
+    assert!(
+        bad_add_prop["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("write")),
+        "{bad_add_prop}"
+    );
+
+    let (st, bad_add_empty, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "type": "decision", "properties": {}}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{bad_add_empty}");
+    assert_eq!(bad_add_empty["error"]["code"], "invalid_request");
+
+    let (st, added_person, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "add_node", "type": "person", "properties": {"name": "Grace"}}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{added_person}");
+    let person_id = added_person["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("person id missing: {added_person}"))
+        .to_owned();
+
+    let (st, bad_set, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                {"op": "set_node", "id": person_id, "type": "fact", "properties": {"content": "still misplaced"}}
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{bad_set}");
+    assert_eq!(bad_set["error"]["code"], "invalid_request");
+
+    let storage = dir.storage();
+    let promoted = storage
+        .add_node(Node {
+            kind: "fact".to_owned(),
+            properties: json!({"content": "Helium pipeline deploys via staged canary"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ..Node::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let empty_node = storage
+        .add_node(Node {
+            kind: "decision".to_owned(),
+            ..Node::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let (st, dry, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({"dry_run": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{dry}");
+    assert_eq!(dry["memories_promoted"], 1, "{dry}");
+    assert_eq!(dry["empty_memories_closed"], 1, "{dry}");
+
+    let (st, ran, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({"dry_run": false})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{ran}");
+    assert_eq!(ran["memories_promoted"], 1, "{ran}");
+    assert_eq!(ran["empty_memories_closed"], 1, "{ran}");
+
+    let (st, repaired_node, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{}", promoted.id),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{repaired_node}");
+    assert_eq!(
+        repaired_node["content"],
+        "Helium pipeline deploys via staged canary"
+    );
+    assert!(repaired_node["properties"].get("content").is_none());
+
+    let (st, _, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{}", empty_node.id),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 404);
+
+    let (st, recalled, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/recalls",
+        Some(&json!({"prompt": "Helium pipeline deploys via staged canary"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{recalled}");
+    let ids: Vec<&str> = recalled["includedMemories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .collect();
+    assert!(
+        ids.contains(&promoted.id.as_str()),
+        "promoted memory must appear in HTTP recall: {recalled}"
+    );
+
+    let (st, noop, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/gc",
+        Some(&json!({})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{noop}");
+    assert_eq!(noop["memories_promoted"], 0, "{noop}");
+    assert_eq!(noop["empty_memories_closed"], 0, "{noop}");
 
     live.stop().await;
 }

@@ -408,6 +408,8 @@ def test_graphs_gc(kind):
                 "prefixed_nodes_normalized": 1,
                 "edges_rewired": 7,
                 "edges_deduplicated": 2,
+                "memories_promoted": 4,
+                "empty_memories_closed": 9,
             }
         ),
         lambda c: c.graphs.gc("my graph/1", dry_run=True),
@@ -424,6 +426,8 @@ def test_graphs_gc(kind):
     assert preview.prefixed_nodes_normalized == 1
     assert preview.edges_rewired == 7
     assert preview.edges_deduplicated == 2
+    assert preview.memories_promoted == 4
+    assert preview.empty_memories_closed == 9
 
     applied, seen_applied = run(
         kind,
@@ -438,6 +442,8 @@ def test_graphs_gc(kind):
                 "prefixed_nodes_normalized": 0,
                 "edges_rewired": 0,
                 "edges_deduplicated": 0,
+                "memories_promoted": 0,
+                "empty_memories_closed": 0,
             }
         ),
         lambda c: c.graphs.gc("my graph/1"),

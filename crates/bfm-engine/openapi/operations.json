@@ -147,8 +147,8 @@
     "operationId": "graphs.gc",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, and prefixed duplicate entity nodes",
-    "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, and merges or normalizes type-prefixed entity nodes. Set dry_run to preview counts without modifying the graph.",
+    "summary": "Deterministically clean up orphan turns, synthetic co_occurs edges, prefixed duplicate entity nodes, and malformed memory nodes",
+    "description": "Prunes uncited orphan turn nodes, removes synthetic co_occurs proximity edges, merges or normalizes type-prefixed entity nodes, promotes properties.content on malformed memory-category nodes, and closes empty memory-category nodes. Set dry_run to preview counts without modifying the graph.",
     "body": {
       "ref": "GraphGcRequest",
       "required": false,
@@ -168,7 +168,9 @@
           "duplicate_nodes_merged": 3,
           "prefixed_nodes_normalized": 1,
           "edges_rewired": 7,
-          "edges_deduplicated": 2
+          "edges_deduplicated": 2,
+          "memories_promoted": 4,
+          "empty_memories_closed": 9
         }
       }
     },

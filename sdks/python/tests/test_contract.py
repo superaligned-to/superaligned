@@ -167,6 +167,8 @@ REPLIES = {
         "prefixed_nodes_normalized": 0,
         "edges_rewired": 1,
         "edges_deduplicated": 0,
+        "memories_promoted": 0,
+        "empty_memories_closed": 0,
     },
     "graphs.list_nodes": {"graph": "team", "revision": 1, "nodes": [NODE_REC]},
     "graphs.get_node": NODE_REC,

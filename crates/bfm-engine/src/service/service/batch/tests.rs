@@ -948,3 +948,219 @@ async fn strict_pinned_ontology_without_fallback_entity_rejects_untyped_entity_r
         .unwrap_or_else(|e| panic!("typed write must succeed: {e}"));
     assert_eq!(ok.results.len(), 1);
 }
+
+#[tokio::test]
+async fn add_node_and_set_node_reject_memory_categories_while_entities_and_writes_succeed() {
+    use crate::core::ontology::{CompiledOntology, GraphOntology, OntologyDocument, OntologyRef};
+    use crate::service::ontology::compile_document;
+
+    let dir = temp_dir("bfm-batch-memory-guard-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut prop_content = Map::new();
+    prop_content.insert(
+        "content".to_owned(),
+        Value::String("postgres listens on 5432".to_owned()),
+    );
+    let err_prop = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "fact".to_owned(),
+                    properties: prop_content.clone(),
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("add_node on memory category with properties.content must fail"));
+    assert_eq!(fault_code(&err_prop), Some(ServiceCode::BadRequest));
+    assert!(err_prop.message().contains("write"), "{err_prop}");
+    assert!(err_prop.message().contains("content"), "{err_prop}");
+
+    let err_empty = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "decision".to_owned(),
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("add_node on memory category with empty properties must fail"));
+    assert_eq!(fault_code(&err_empty), Some(ServiceCode::BadRequest));
+    assert!(err_empty.message().contains("write"), "{err_empty}");
+
+    let mut person_props = Map::new();
+    person_props.insert("name".to_owned(), Value::String("Ada".to_owned()));
+    let mut turn_props = Map::new();
+    turn_props.insert("session".to_owned(), Value::String("s1".to_owned()));
+    turn_props.insert(
+        "content".to_owned(),
+        Value::String("quoted user turn".to_owned()),
+    );
+    let mut alias_props = Map::new();
+    alias_props.insert("namespace".to_owned(), Value::String("default".to_owned()));
+    alias_props.insert("from".to_owned(), Value::String("ada".to_owned()));
+    alias_props.insert("to".to_owned(), Value::String("ada lovelace".to_owned()));
+    let mut write_op = BatchWriteOp::new("Ada maintains the engine", "fact");
+    write_op.ref_id = Some("m1".to_owned());
+
+    let ok_batch = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("p1".to_owned()),
+                        kind: "person".to_owned(),
+                        properties: person_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("t1".to_owned()),
+                        kind: "turn".to_owned(),
+                        properties: turn_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        kind: "alias".to_owned(),
+                        properties: alias_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::Write(write_op),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "source".to_owned(),
+                        from: "m1".to_owned(),
+                        to: "t1".to_owned(),
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("valid entities and write must succeed: {e}"));
+    let person_id = match &ok_batch.results[0] {
+        BatchOpResult::NodeAdded { id, .. } => id.clone(),
+        other => panic!("expected NodeAdded, got {other:?}"),
+    };
+
+    let err_set = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::SetNode(BatchSetNodeOp {
+                    id: person_id.clone(),
+                    kind: "principle".to_owned(),
+                    properties: prop_content.clone(),
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("set_node targeting memory category must fail"));
+    assert_eq!(fault_code(&err_set), Some(ServiceCode::BadRequest));
+    assert!(err_set.message().contains("write"), "{err_set}");
+
+    let mut renamed = Map::new();
+    renamed.insert("name".to_owned(), Value::String("Ada Lovelace".to_owned()));
+    let ok_set = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::SetNode(BatchSetNodeOp {
+                    id: person_id,
+                    kind: "person".to_owned(),
+                    properties: renamed,
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("set_node on entity must succeed: {e}"));
+    assert!(matches!(
+        ok_set.results[0],
+        BatchOpResult::NodeUpdated { changed: true, .. }
+    ));
+
+    let custom_dir = temp_dir("bfm-batch-custom-cat-guard-");
+    let cfg = parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+    let doc: OntologyDocument = serde_json::from_value(serde_json::json!({
+        "name": "coding",
+        "node_types": [
+            {"name": "fact", "kind": "category", "fallback": true},
+            {"name": "incident", "kind": "category", "base_importance": 0.8},
+            {"name": "service", "kind": "entity"}
+        ]
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let compiled = compile_document(&doc).unwrap_or_else(|e| panic!("{e}"));
+    let mut deps = ServiceDeps::new(cfg.clone(), Arc::new(custom_dir.storage()));
+    deps.ontology = Some((
+        Arc::new(compiled),
+        GraphOntology::Pinned(OntologyRef {
+            graph: "onto_coding".to_owned(),
+            revision: 1,
+        }),
+    ));
+    let custom_svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let err_custom = custom_svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "incident".to_owned(),
+                    properties: prop_content.clone(),
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("custom ontology category must be rejected on add_node"));
+    assert_eq!(fault_code(&err_custom), Some(ServiceCode::BadRequest));
+
+    let free_dir = temp_dir("bfm-batch-schemaless-node-");
+    let mut free_deps = ServiceDeps::new(cfg, Arc::new(free_dir.storage()));
+    free_deps.ontology = Some((
+        Arc::new(CompiledOntology::schemaless()),
+        GraphOntology::None,
+    ));
+    let free_svc = MemoryService::open(free_deps).unwrap_or_else(|e| panic!("{e}"));
+    let free_ok = free_svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    kind: "note".to_owned(),
+                    properties: prop_content,
+                    ..Default::default()
+                })],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("schemaless add_node must succeed: {e}"));
+    assert_eq!(free_ok.results.len(), 1);
+}

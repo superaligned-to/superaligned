@@ -78,6 +78,8 @@ class GraphGcResponse(GraphModel):
     prefixed_nodes_normalized: int = Field(ge=0)
     edges_rewired: int = Field(ge=0)
     edges_deduplicated: int = Field(ge=0)
+    memories_promoted: int = Field(default=0, ge=0)
+    empty_memories_closed: int = Field(default=0, ge=0)
 
 
 class GraphNodeRecord(GraphModel):

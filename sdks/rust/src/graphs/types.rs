@@ -195,6 +195,10 @@ pub struct GraphGcResponse {
     pub prefixed_nodes_normalized: u64,
     pub edges_rewired: u64,
     pub edges_deduplicated: u64,
+    #[serde(default)]
+    pub memories_promoted: u64,
+    #[serde(default)]
+    pub empty_memories_closed: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

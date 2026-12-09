@@ -98,6 +98,8 @@ export const GraphGcResponse = Schema.Struct({
   prefixed_nodes_normalized: nonNegative,
   edges_rewired: nonNegative,
   edges_deduplicated: nonNegative,
+  memories_promoted: nonNegative,
+  empty_memories_closed: nonNegative,
 })
 export type GraphGcResponse = typeof GraphGcResponse.Type
 

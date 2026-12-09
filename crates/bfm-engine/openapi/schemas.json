@@ -481,7 +481,9 @@
       "duplicate_nodes_merged",
       "prefixed_nodes_normalized",
       "edges_rewired",
-      "edges_deduplicated"
+      "edges_deduplicated",
+      "memories_promoted",
+      "empty_memories_closed"
     ],
     "properties": {
       "graph": {
@@ -515,6 +517,14 @@
         "minimum": 0
       },
       "edges_deduplicated": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "memories_promoted": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "empty_memories_closed": {
         "type": "integer",
         "minimum": 0
       }

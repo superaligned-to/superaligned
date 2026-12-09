@@ -305,6 +305,8 @@ describe('graphs API', () => {
         prefixed_nodes_normalized: 1,
         edges_rewired: 7,
         edges_deduplicated: 2,
+        memories_promoted: 4,
+        empty_memories_closed: 9,
       },
       {
         graph: 'team/a',
@@ -316,6 +318,8 @@ describe('graphs API', () => {
         prefixed_nodes_normalized: 0,
         edges_rewired: 0,
         edges_deduplicated: 0,
+        memories_promoted: 0,
+        empty_memories_closed: 0,
       },
     ]
     const m = mockFetch(() => json(replies[idx++] ?? replies[0]))
@@ -331,6 +335,8 @@ describe('graphs API', () => {
     expect(preview.prefixed_nodes_normalized).toBe(1)
     expect(preview.edges_rewired).toBe(7)
     expect(preview.edges_deduplicated).toBe(2)
+    expect(preview.memories_promoted).toBe(4)
+    expect(preview.empty_memories_closed).toBe(9)
 
     const applied = await Effect.runPromise(c.graphs.gc('team/a'))
     expect(applied.dry_run).toBe(false)
