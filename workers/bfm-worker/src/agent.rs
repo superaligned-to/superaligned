@@ -31,6 +31,9 @@ pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
+const MAX_ERROR_CHARS: usize = 500;
+const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
+const MAX_ERROR_JSON_DEPTH: usize = 4;
 
 const STRIPPED: &[&str] = &[
     "SUPERALIGNED_TOKEN",
@@ -600,6 +603,509 @@ async fn harness(
     res
 }
 
+fn normalize_whitespace(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn head_snippet(raw: &str, max_chars: usize) -> String {
+    let clean = normalize_whitespace(raw);
+    let count = clean.chars().count();
+    if count <= max_chars {
+        return clean;
+    }
+    let keep = max_chars.saturating_sub(3);
+    let end = clean
+        .char_indices()
+        .nth(keep)
+        .map_or(clean.len(), |(idx, _)| idx);
+    format!("{}...", &clean[..end])
+}
+
+fn tail_snippet(raw: &str, max_chars: usize) -> String {
+    let clean = normalize_whitespace(raw);
+    let count = clean.chars().count();
+    if count <= max_chars {
+        return clean;
+    }
+    let keep = max_chars.saturating_sub(3);
+    let skip = count.saturating_sub(keep);
+    let start = clean
+        .char_indices()
+        .nth(skip)
+        .map_or(clean.len(), |(idx, _)| idx);
+    format!("...{}", &clean[start..])
+}
+
+fn parse_json_stream_objects(stdout: &str) -> Vec<serde_json::Map<String, Value>> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut events = Vec::new();
+    for line in stdout.lines() {
+        let candidate = line.trim();
+        if !candidate.starts_with('{') {
+            continue;
+        }
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(candidate) {
+            events.push(map);
+        }
+    }
+    if !events.is_empty() {
+        return events;
+    }
+    if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+        && let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
+    {
+        match parsed {
+            Value::Object(map) => return vec![map],
+            Value::Array(items) => {
+                return items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Value::Object(map) => Some(map),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+fn non_empty_str(val: &Value) -> Option<String> {
+    let s = val.as_str()?;
+    let clean = normalize_whitespace(s);
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn non_empty_str_or_num(val: &Value) -> Option<String> {
+    match val {
+        Value::String(_) => non_empty_str(val),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn is_truthy_error_value(val: &Value) -> bool {
+    match val {
+        Value::Null | Value::Bool(false) => false,
+        Value::Bool(true) | Value::Number(_) => true,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(items) => items.iter().any(is_truthy_error_value),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+fn extract_direct_message(map: &serde_json::Map<String, Value>) -> Option<String> {
+    for key in [
+        "message",
+        "msg",
+        "detail",
+        "reason",
+        "errorMessage",
+        "error_message",
+        "description",
+    ] {
+        if let Some(text) = map.get(key).and_then(non_empty_str) {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn extract_error_kind(map: &serde_json::Map<String, Value>) -> Option<String> {
+    for key in ["type", "name", "errorType", "error_type"] {
+        if let Some(kind) = map.get(key).and_then(non_empty_str)
+            && !kind.eq_ignore_ascii_case("error")
+        {
+            return Some(kind);
+        }
+    }
+    if let Some(code) = map.get("code").and_then(non_empty_str_or_num) {
+        if let Some(status) = map.get("status").and_then(non_empty_str)
+            && !status.eq_ignore_ascii_case("error")
+            && !status.eq_ignore_ascii_case(&code)
+        {
+            return Some(format!("{code} {status}"));
+        }
+        return Some(code);
+    }
+    map.get("status")
+        .and_then(non_empty_str)
+        .filter(|s| !s.eq_ignore_ascii_case("error"))
+}
+
+fn combine_error_parts(kind: Option<String>, message: Option<String>) -> Option<String> {
+    match (kind, message) {
+        (Some(k), Some(m)) => {
+            if m.eq_ignore_ascii_case(&k) || m.starts_with(&format!("{k}:")) {
+                Some(m)
+            } else {
+                Some(format!("{k}: {m}"))
+            }
+        }
+        (None, Some(m)) => Some(m),
+        (Some(k), None) => Some(k),
+        (None, None) => None,
+    }
+}
+
+fn format_error_value_depth(val: &Value, depth: usize) -> Option<String> {
+    if depth > MAX_ERROR_JSON_DEPTH {
+        return None;
+    }
+    match val {
+        Value::Null | Value::Bool(_) => None,
+        Value::String(_) => non_empty_str(val),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Array(items) => {
+            let parts: Vec<String> = items
+                .iter()
+                .filter_map(|item| format_error_value_depth(item, depth + 1))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("; "))
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                return None;
+            }
+            let kind = extract_error_kind(map);
+            let message = extract_direct_message(map)
+                .or_else(|| {
+                    map.get("data")
+                        .and_then(|v| format_error_value_depth(v, depth + 1))
+                })
+                .or_else(|| {
+                    map.get("error")
+                        .and_then(|v| format_error_value_depth(v, depth + 1))
+                })
+                .or_else(|| {
+                    map.get("errors")
+                        .and_then(|v| format_error_value_depth(v, depth + 1))
+                });
+            if let Some(combined) = combine_error_parts(kind, message) {
+                return Some(combined);
+            }
+            serde_json::to_string(val)
+                .ok()
+                .map(|s| normalize_whitespace(&s))
+                .filter(|s| !s.is_empty())
+        }
+    }
+}
+
+fn format_error_value(val: &Value) -> Option<String> {
+    format_error_value_depth(val, 0)
+}
+
+fn is_tool_or_content_event(event_type: &str) -> bool {
+    let lower = event_type.to_ascii_lowercase();
+    lower.contains("tool")
+        || lower.starts_with("item.")
+        || matches!(
+            lower.as_str(),
+            "user" | "text" | "content_block_start" | "content_block_delta" | "content_block_stop"
+        )
+}
+
+fn is_explicit_error_event(event_type: &str) -> bool {
+    matches!(
+        event_type.to_ascii_lowercase().as_str(),
+        "error"
+            | "fatal"
+            | "turn.failed"
+            | "session.error"
+            | "session.failed"
+            | "run.failed"
+            | "agent.error"
+            | "response.failed"
+            | "stream.error"
+    )
+}
+
+fn is_warning_severity(map: &serde_json::Map<String, Value>) -> bool {
+    map.get("severity")
+        .or_else(|| map.get("level"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "warn" | "warning" | "info" | "debug"
+            )
+        })
+}
+
+fn extract_pi_message_error(msg: &Value) -> Option<String> {
+    let obj = msg.as_object()?;
+    let stop_is_error = obj
+        .get("stopReason")
+        .or_else(|| obj.get("stop_reason"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("error"));
+    let err_msg = obj
+        .get("errorMessage")
+        .or_else(|| obj.get("error_message"))
+        .and_then(non_empty_str)
+        .or_else(|| obj.get("error").and_then(format_error_value));
+    if stop_is_error {
+        return Some(err_msg.unwrap_or_else(|| "assistant stopped with error".to_owned()));
+    }
+    err_msg
+}
+
+fn extract_object_error_detail(map: &serde_json::Map<String, Value>, fallback: &str) -> String {
+    let primary = map.get("error").and_then(format_error_value);
+    let direct = extract_direct_message(map);
+    if let Some(err) = primary {
+        if let Some(msg) = direct
+            && !err.contains(&msg)
+        {
+            return format!("{err}: {msg}");
+        }
+        return err;
+    }
+    if let Some(errors) = map.get("errors").and_then(format_error_value) {
+        return errors;
+    }
+    if let Some(data) = map.get("data").and_then(format_error_value) {
+        return data;
+    }
+    if let Some(msg) = direct {
+        return msg;
+    }
+    if let Some(result_text) = map.get("result").and_then(non_empty_str) {
+        return result_text;
+    }
+    if let Some(subtype) = map.get("subtype").and_then(non_empty_str) {
+        return subtype;
+    }
+    fallback.to_owned()
+}
+
+enum StreamEventKind {
+    Error(String),
+    Success,
+    Neutral,
+}
+
+fn classify_stream_event(map: &serde_json::Map<String, Value>) -> StreamEventKind {
+    let event_type = map.get("type").and_then(Value::as_str).map(str::trim);
+
+    if let Some(ty) = event_type {
+        if is_explicit_error_event(ty) {
+            if is_warning_severity(map) {
+                return StreamEventKind::Neutral;
+            }
+            return StreamEventKind::Error(extract_object_error_detail(map, ty));
+        }
+
+        if is_tool_or_content_event(ty) {
+            return StreamEventKind::Neutral;
+        }
+
+        match ty.to_ascii_lowercase().as_str() {
+            "result" => {
+                let is_err = map.get("is_error").and_then(Value::as_bool) == Some(true)
+                    || map.get("isError").and_then(Value::as_bool) == Some(true)
+                    || map.get("status").and_then(Value::as_str).is_some_and(|s| {
+                        s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                    })
+                    || map
+                        .get("subtype")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.to_ascii_lowercase().starts_with("error"))
+                    || map
+                        .get("exitCode")
+                        .or_else(|| map.get("exit_code"))
+                        .and_then(Value::as_i64)
+                        .is_some_and(|c| c != 0)
+                    || map.get("error").is_some_and(is_truthy_error_value);
+                if is_err {
+                    return StreamEventKind::Error(extract_object_error_detail(
+                        map,
+                        "result error",
+                    ));
+                }
+                return StreamEventKind::Success;
+            }
+            "turn.completed" | "session.completed" | "session.finished" | "session.idle"
+            | "complete" => {
+                if map.get("error").is_some_and(is_truthy_error_value)
+                    || map.get("is_error").and_then(Value::as_bool) == Some(true)
+                {
+                    return StreamEventKind::Error(extract_object_error_detail(map, ty));
+                }
+                return StreamEventKind::Success;
+            }
+            "step_finish" => {
+                if map.get("error").is_some_and(is_truthy_error_value) {
+                    return StreamEventKind::Error(extract_object_error_detail(map, ty));
+                }
+                let reason = map
+                    .get("part")
+                    .and_then(|p| p.get("reason"))
+                    .or_else(|| map.get("reason"))
+                    .and_then(Value::as_str)
+                    .map(str::trim);
+                if reason.is_some_and(|r| {
+                    r.eq_ignore_ascii_case("stop") || r.eq_ignore_ascii_case("end_turn")
+                }) {
+                    return StreamEventKind::Success;
+                }
+                return StreamEventKind::Neutral;
+            }
+            "message_end" => {
+                if let Some(msg) = map.get("message") {
+                    if let Some(err) = extract_pi_message_error(msg) {
+                        return StreamEventKind::Error(err);
+                    }
+                    let is_assistant_stop = msg
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| r.eq_ignore_ascii_case("assistant"))
+                        && msg
+                            .get("stopReason")
+                            .or_else(|| msg.get("stop_reason"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|r| {
+                                r.eq_ignore_ascii_case("stop") || r.eq_ignore_ascii_case("end_turn")
+                            });
+                    if is_assistant_stop {
+                        return StreamEventKind::Success;
+                    }
+                }
+                return StreamEventKind::Neutral;
+            }
+            "agent_end" => {
+                if map.get("error").is_some_and(is_truthy_error_value) {
+                    return StreamEventKind::Error(extract_object_error_detail(map, ty));
+                }
+                if let Some(messages) = map.get("messages").and_then(Value::as_array)
+                    && let Some(last_assistant) = messages.iter().rev().find(|m| {
+                        m.get("role")
+                            .and_then(Value::as_str)
+                            .is_some_and(|r| r.eq_ignore_ascii_case("assistant"))
+                    })
+                {
+                    if let Some(err) = extract_pi_message_error(last_assistant) {
+                        return StreamEventKind::Error(err);
+                    }
+                    return StreamEventKind::Success;
+                }
+                return StreamEventKind::Neutral;
+            }
+            _ => {}
+        }
+    }
+
+    if map.get("is_error").and_then(Value::as_bool) == Some(true)
+        || map.get("error").is_some_and(is_truthy_error_value)
+    {
+        let fallback = event_type.unwrap_or("error");
+        return StreamEventKind::Error(extract_object_error_detail(map, fallback));
+    }
+
+    StreamEventKind::Neutral
+}
+
+struct StreamDiagnostics {
+    last_error: Option<String>,
+    unrecovered_error: Option<String>,
+    has_json_events: bool,
+}
+
+fn inspect_harness_stdout(stdout: &str) -> StreamDiagnostics {
+    let events = parse_json_stream_objects(stdout);
+    let mut diag = StreamDiagnostics {
+        last_error: None,
+        unrecovered_error: None,
+        has_json_events: !events.is_empty(),
+    };
+    for map in &events {
+        match classify_stream_event(map) {
+            StreamEventKind::Error(msg) => {
+                let bounded = head_snippet(&msg, MAX_ERROR_CHARS);
+                diag.last_error = Some(bounded.clone());
+                diag.unrecovered_error = Some(bounded);
+            }
+            StreamEventKind::Success => {
+                diag.unrecovered_error = None;
+            }
+            StreamEventKind::Neutral => {}
+        }
+    }
+    diag
+}
+
+#[must_use]
+pub fn extract_harness_error(stdout: &str) -> Option<String> {
+    inspect_harness_stdout(stdout).last_error
+}
+
+#[must_use]
+pub fn extract_harness_output_hint(stdout: &str) -> Option<String> {
+    let diag = inspect_harness_stdout(stdout);
+    if let Some(err) = diag.last_error {
+        return Some(err);
+    }
+    if diag.has_json_events {
+        return None;
+    }
+    let snippet = tail_snippet(stdout, MAX_STDOUT_SNIPPET_CHARS);
+    (!snippet.is_empty()).then_some(snippet)
+}
+
+fn format_non_zero_exit(
+    name: &str,
+    status: std::process::ExitStatus,
+    stdout: &str,
+    stderr: &str,
+    diag: &StreamDiagnostics,
+) -> String {
+    let stderr_clean = head_snippet(stderr, MAX_ERROR_CHARS);
+    let detail = match (stderr_clean.is_empty(), diag.last_error.as_deref()) {
+        (true, Some(err)) => err.to_owned(),
+        (true, None) => {
+            let snippet = tail_snippet(stdout, MAX_STDOUT_SNIPPET_CHARS);
+            if snippet.is_empty() {
+                "no output".to_owned()
+            } else {
+                snippet
+            }
+        }
+        (false, Some(err)) => {
+            if stderr_clean.contains(err) {
+                stderr_clean
+            } else {
+                format!("{stderr_clean}; {err}")
+            }
+        }
+        (false, None) => stderr_clean,
+    };
+    format!("{name} exited with {status}: {detail}")
+}
+
+fn evaluate_harness_output(
+    name: &str,
+    status: std::process::ExitStatus,
+    stdout_bytes: &[u8],
+    stderr_bytes: &[u8],
+) -> Result<String, String> {
+    let stdout = String::from_utf8_lossy(stdout_bytes).into_owned();
+    let diag = inspect_harness_stdout(&stdout);
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(stderr_bytes);
+        return Err(format_non_zero_exit(name, status, &stdout, &stderr, &diag));
+    }
+    if let Some(err) = diag.unrecovered_error {
+        return Err(format!("{name} failed: {err}"));
+    }
+    Ok(stdout)
+}
+
 async fn spawn(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -626,11 +1132,7 @@ async fn spawn(
         .await
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("{name} exited with {}: {}", out.status, err.trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    evaluate_harness_output(name, out.status, &out.stdout, &out.stderr)
 }
 
 pub async fn chat(
@@ -1216,5 +1718,402 @@ mod tests {
         assert!(!PROMPT.contains("\"type\":\"uses\""));
         assert!(!PROMPT.contains('\u{2014}'), "PROMPT must not use em dash");
         assert!(!PROMPT.contains('\u{2013}'), "PROMPT must not use en dash");
+    }
+
+    #[cfg(unix)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code << 8)
+    }
+
+    #[cfg(windows)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(u32::try_from(code).unwrap_or(1))
+    }
+
+    #[test]
+    fn non_zero_exit_extracts_opencode_and_harness_json_errors_when_stderr_is_empty() {
+        let opencode_stdout = concat!(
+            r#"{"type":"error","timestamp":1775645000,"sessionID":"ses_123","#,
+            r#""error":{"type":"provider.no-route","message":"Model unavailable: varco/deepseek-v4.1-flash"}}"#,
+            "\n"
+        );
+        let err =
+            evaluate_harness_output("opencode", exit_status(1), opencode_stdout.as_bytes(), b"")
+                .err()
+                .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.starts_with("opencode exited with "), "{err}");
+        assert!(
+            err.contains("provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"),
+            "{err}"
+        );
+        assert!(!err.ends_with(':'), "{err}");
+
+        let opencode_named = r#"{"type":"error","error":{"name":"APIError","data":{"message":"429 Too Many Requests","statusCode":429}}}"#;
+        let err =
+            evaluate_harness_output("opencode", exit_status(1), opencode_named.as_bytes(), b"")
+                .err()
+                .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.contains("APIError: 429 Too Many Requests"), "{err}");
+
+        let claude_err = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Invalid API key"}"#;
+        let err =
+            evaluate_harness_output("claude-code", exit_status(1), claude_err.as_bytes(), b"")
+                .err()
+                .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.contains("Invalid API key"), "{err}");
+
+        let codex_err = r#"{"type":"turn.failed","error":{"message":"exceeded retry limit, last status: 503 Service Unavailable"}}"#;
+        let err = evaluate_harness_output("codex", exit_status(1), codex_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(
+            err.contains("exceeded retry limit, last status: 503 Service Unavailable"),
+            "{err}"
+        );
+
+        let gemini_err = r#"{"type":"result","status":"error","error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}"#;
+        let err = evaluate_harness_output("gemini", exit_status(1), gemini_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(
+            err.contains("429 RESOURCE_EXHAUSTED: Quota exceeded"),
+            "{err}"
+        );
+
+        let copilot_err = r#"{"type":"session.error","data":{"errorType":"authentication","message":"Not logged in"}}"#;
+        let err = evaluate_harness_output("copilot", exit_status(1), copilot_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.contains("authentication: Not logged in"), "{err}");
+
+        let pretty_json = "{\n  \"error\": {\n    \"type\": \"invalid_request\",\n    \"message\": \"Unknown model\"\n  }\n}\n";
+        let err = evaluate_harness_output("opencode", exit_status(1), pretty_json.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.contains("invalid_request: Unknown model"), "{err}");
+    }
+
+    #[test]
+    fn non_zero_exit_handles_plain_stderr_combined_stdout_and_bounded_stdout_tail_fallback() {
+        let err = evaluate_harness_output("opencode", exit_status(1), b"", b"permission denied\n")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(err.ends_with(": permission denied"), "{err}");
+
+        let opencode_stdout = r#"{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable: m1"}}"#;
+        let combined = evaluate_harness_output(
+            "opencode",
+            exit_status(1),
+            opencode_stdout.as_bytes(),
+            b"WARN: fallback route disabled\n",
+        )
+        .err()
+        .unwrap_or_else(|| panic!("expected error"));
+        assert!(
+            combined.contains("WARN: fallback route disabled"),
+            "{combined}"
+        );
+        assert!(
+            combined.contains("provider.no-route: Model unavailable: m1"),
+            "{combined}"
+        );
+
+        let deduped = evaluate_harness_output(
+            "opencode",
+            exit_status(1),
+            opencode_stdout.as_bytes(),
+            b"provider.no-route: Model unavailable: m1\n",
+        )
+        .err()
+        .unwrap_or_else(|| panic!("expected error"));
+        assert_eq!(
+            deduped
+                .matches("provider.no-route: Model unavailable: m1")
+                .count(),
+            1,
+            "{deduped}"
+        );
+
+        let long_prefix = "é".repeat(MAX_STDOUT_SNIPPET_CHARS + 120);
+        let long_stdout = format!("{long_prefix}\nfatal: upstream proxy refused connection\n");
+        let fallback =
+            evaluate_harness_output("opencode", exit_status(1), long_stdout.as_bytes(), b"")
+                .err()
+                .unwrap_or_else(|| panic!("expected error"));
+        let detail = fallback
+            .split_once(": ")
+            .and_then(|(_, rest)| rest.split_once(": "))
+            .map_or(fallback.as_str(), |(_, tail)| tail);
+        assert!(detail.starts_with("..."), "{fallback}");
+        assert!(
+            detail.ends_with("fatal: upstream proxy refused connection"),
+            "{fallback}"
+        );
+        assert!(
+            detail.chars().count() <= MAX_STDOUT_SNIPPET_CHARS,
+            "{fallback}"
+        );
+
+        let empty = evaluate_harness_output("opencode", exit_status(1), b"   \n", b"  \t ")
+            .err()
+            .unwrap_or_else(|| panic!("expected error"));
+        assert!(empty.ends_with(": no output"), "{empty}");
+    }
+
+    #[test]
+    fn zero_exit_fails_on_unrecovered_fatal_json_error_events() {
+        let opencode_err = concat!(
+            r#"{"type":"step_start","sessionID":"ses_1","part":{}}"#,
+            "\n",
+            r#"{"type":"error","timestamp":1775645000,"sessionID":"ses_1","error":{"type":"provider.no-route","message":"Model unavailable: varco/deepseek-v4.1-flash"}}"#,
+            "\n"
+        );
+        let err = evaluate_harness_output("opencode", exit_status(0), opencode_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected fatal stream error on exit 0"));
+        assert_eq!(
+            err,
+            "opencode failed: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+        );
+
+        let opencode_late_err = concat!(
+            r#"{"type":"step_finish","part":{"reason":"stop"}}"#,
+            "\n",
+            r#"{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable"}}"#,
+            "\n"
+        );
+        let err = evaluate_harness_output(
+            "opencode",
+            exit_status(0),
+            opencode_late_err.as_bytes(),
+            b"",
+        )
+        .err()
+        .unwrap_or_else(|| panic!("expected late error to fail"));
+        assert!(
+            err.contains("provider.no-route: Model unavailable"),
+            "{err}"
+        );
+
+        let claude_err = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached max turns"]}"#;
+        let err =
+            evaluate_harness_output("claude-code", exit_status(0), claude_err.as_bytes(), b"")
+                .err()
+                .unwrap_or_else(|| panic!("expected claude result error to fail"));
+        assert_eq!(err, "claude-code failed: Reached max turns");
+
+        let codex_err = r#"{"type":"turn.failed","error":{"message":"stream disconnected"}}"#;
+        let err = evaluate_harness_output("codex", exit_status(0), codex_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected codex turn.failed to fail"));
+        assert_eq!(err, "codex failed: stream disconnected");
+
+        let gemini_err = r#"{"type":"error","severity":"error","message":"API key invalid"}"#;
+        let err = evaluate_harness_output("gemini", exit_status(0), gemini_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected gemini error to fail"));
+        assert_eq!(err, "gemini failed: API key invalid");
+
+        let pi_err = concat!(
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401 Unauthorized"}}"#,
+            "\n",
+            r#"{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"401 Unauthorized"}]}"#,
+            "\n"
+        );
+        let err = evaluate_harness_output("pi", exit_status(0), pi_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected pi error to fail"));
+        assert_eq!(err, "pi failed: 401 Unauthorized");
+
+        let standalone_err = r#"{"error":"upstream gateway unreachable"}"#;
+        let err = evaluate_harness_output("amp", exit_status(0), standalone_err.as_bytes(), b"")
+            .err()
+            .unwrap_or_else(|| panic!("expected top-level error object to fail"));
+        assert_eq!(err, "amp failed: upstream gateway unreachable");
+    }
+
+    #[test]
+    fn zero_exit_allows_normal_streams_recoverable_tool_errors_and_benign_error_text() {
+        let opencode_ok = concat!(
+            r#"{"type":"step_start","sessionID":"ses_1","part":{}}"#,
+            "\n",
+            r#"{"type":"tool_use","part":{"tool":"bfm_graph_apply","state":{"status":"error","error":"missing session_key"}}}"#,
+            "\n",
+            r#"{"type":"tool_use","part":{"tool":"bfm_graph_ontology_get","state":{"status":"completed"}}}"#,
+            "\n",
+            r#"{"type":"text","part":{"type":"text","text":"Recorded {\"type\":\"error\",\"message\":\"example\"} from the user log."}}"#,
+            "\n",
+            r#"{"type":"step_finish","part":{"reason":"stop"}}"#,
+            "\n"
+        );
+        let out = evaluate_harness_output("opencode", exit_status(0), opencode_ok.as_bytes(), b"")
+            .unwrap_or_else(|e| panic!("unexpected opencode error: {e}"));
+        assert_eq!(out, opencode_ok);
+
+        let claude_ok = concat!(
+            r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__bfm__graph_ontology_get","input":{"graph":"default"}}]}}"#,
+            "\n",
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"transient tool error"}]}}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Documented the error recovery flow."}]}}"#,
+            "\n",
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Stored 1 fact about error handling.","errors":[]}"#,
+            "\n"
+        );
+        assert!(
+            evaluate_harness_output("claude-code", exit_status(0), claude_ok.as_bytes(), b"")
+                .is_ok()
+        );
+
+        let codex_recovered = concat!(
+            r#"{"type":"thread.started","thread_id":"th_1"}"#,
+            "\n",
+            r#"{"type":"error","message":"Reconnecting... 1/5"}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"bfm","tool":"graph_ontology_get","status":"failed","error":{"message":"retry"}}}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Finished after error."}}"#,
+            "\n",
+            r#"{"type":"turn.completed","usage":{"input_tokens":50,"output_tokens":10}}"#,
+            "\n"
+        );
+        assert!(
+            evaluate_harness_output("codex", exit_status(0), codex_recovered.as_bytes(), b"")
+                .is_ok()
+        );
+
+        let gemini_ok = concat!(
+            r#"{"type":"error","severity":"warning","message":"Deprecated setting"}"#,
+            "\n",
+            r#"{"type":"tool_result","tool_id":"t1","status":"error","error":"missing param"}"#,
+            "\n",
+            r#"{"type":"message","role":"assistant","content":"Done checking error docs."}"#,
+            "\n",
+            r#"{"type":"result","status":"success","error":null}"#,
+            "\n"
+        );
+        assert!(
+            evaluate_harness_output("gemini", exit_status(0), gemini_ok.as_bytes(), b"").is_ok()
+        );
+
+        let pi_ok = concat!(
+            r#"{"type":"tool_execution_end","toolName":"graph_apply","isError":true,"error":"retry"}"#,
+            "\n",
+            r#"{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}"#,
+            "\n",
+            r#"{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}]}"#,
+            "\n"
+        );
+        assert!(evaluate_harness_output("pi", exit_status(0), pi_ok.as_bytes(), b"").is_ok());
+
+        let plain_ok = "Handled error case in transcript.\n";
+        assert_eq!(
+            evaluate_harness_output("opencode", exit_status(0), plain_ok.as_bytes(), b"")
+                .unwrap_or_else(|e| panic!("unexpected error: {e}")),
+            plain_ok
+        );
+        assert_eq!(extract_harness_error(opencode_ok), None);
+        assert_eq!(extract_harness_output_hint(opencode_ok), None);
+        assert_eq!(
+            extract_harness_error(
+                r#"{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable"}}"#
+            )
+            .as_deref(),
+            Some("provider.no-route: Model unavailable")
+        );
+        assert_eq!(
+            extract_harness_output_hint(plain_ok).as_deref(),
+            Some("Handled error case in transcript.")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_surfaces_stdout_json_errors_on_both_exit_one_and_exit_zero() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-agent-spawn-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+
+        let write_script = |name: &str, body: &str| -> String {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+            p.to_string_lossy().into_owned()
+        };
+
+        let fail_exit1 = write_script(
+            "fake-opencode-exit1.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 1\n",
+        );
+        let err1 = spawn(
+            HarnessKind::OpenCode,
+            Some(&fail_exit1),
+            Some("varco/deepseek-v4.1-flash"),
+            &mcp(None),
+            "hello",
+            &dir,
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected exit 1 error"));
+        assert!(
+            err1.contains("provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"),
+            "{err1}"
+        );
+
+        let fail_exit0 = write_script(
+            "fake-opencode-exit0.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 0\n",
+        );
+        let err0 = spawn(
+            HarnessKind::OpenCode,
+            Some(&fail_exit0),
+            Some("varco/deepseek-v4.1-flash"),
+            &mcp(None),
+            "hello",
+            &dir,
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected exit 0 fatal error"));
+        assert_eq!(
+            err0,
+            "opencode failed: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+        );
+
+        let ok_script = write_script(
+            "fake-opencode-ok.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"bfm_graph_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
+        );
+        let ok_out = spawn(
+            HarnessKind::OpenCode,
+            Some(&ok_script),
+            Some("m1"),
+            &mcp(None),
+            "hello",
+            &dir,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("expected ok: {e}"));
+        assert!(called(
+            &InferenceProvider::Harness {
+                kind: HarnessKind::OpenCode,
+                model: Some("m1".to_owned()),
+                bin: Some(ok_script),
+            },
+            &ok_out,
+            "graph_ontology_get"
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

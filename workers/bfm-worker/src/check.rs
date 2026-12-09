@@ -1,5 +1,5 @@
 use crate::Worker;
-use crate::agent::{CHECK, called};
+use crate::agent::{CHECK, called, extract_harness_output_hint};
 use crate::config::{InferenceProvider, WorkerConfig};
 use crate::mcp::TOOLS;
 
@@ -48,10 +48,140 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .run(graph, "This is a connectivity check.", CHECK)
         .await?;
     if !called(&w.agent.provider, &out, "graph_ontology_get") {
+        if matches!(w.agent.provider, InferenceProvider::Harness { .. })
+            && let Some(detail) = extract_harness_output_hint(&out)
+        {
+            return Err(format!(
+                "the agent finished without calling graph_ontology_get: {detail}"
+            ));
+        }
         return Err("the agent finished without calling graph_ontology_get".to_owned());
     }
     Ok(format!(
         "the agent called graph_ontology_get at {}",
         w.agent.mcp.url
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use serde_json::{Value, json};
+    use tokio::net::TcpListener;
+
+    use super::*;
+    use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind};
+
+    async fn mock_mcp_server() -> String {
+        let router = Router::new().route(
+            "/mcp",
+            post(|Json(req): Json<Value>| async move {
+                let id = req["id"].clone();
+                let tools: Vec<Value> = TOOLS
+                    .iter()
+                    .map(
+                        |n| json!({"name": n, "description": n, "inputSchema": {"type": "object"}}),
+                    )
+                    .collect();
+                Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("addr: {e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://{addr}")
+    }
+
+    fn harness_cfg(server_url: &str, bin: String, state_dir: std::path::PathBuf) -> WorkerConfig {
+        WorkerConfig {
+            server_url: server_url.to_owned(),
+            token: None,
+            provider: InferenceProvider::Harness {
+                kind: HarnessKind::OpenCode,
+                model: Some("varco/deepseek-v4.1-flash".to_owned()),
+                bin: Some(bin),
+            },
+            default_graph: DEFAULT_GRAPH.to_owned(),
+            workspace_graphs: BTreeMap::new(),
+            agent_graphs: BTreeMap::new(),
+            graph_instructions: BTreeMap::new(),
+            aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+            aclp_port: 0,
+            aclp_token: None,
+            allow_dm_in_groups: false,
+            capture_tools: Vec::new(),
+            state_dir,
+            idle_flush: Duration::from_secs(1),
+            max_concurrency: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_surfaces_harness_stdout_json_and_plain_text_failures() {
+        let url = mock_mcp_server().await;
+        let dir =
+            std::env::temp_dir().join(format!("bfm-check-ut-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+
+        let write_script = |name: &str, body: &str| -> String {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+            p.to_string_lossy().into_owned()
+        };
+
+        let exit1 = write_script(
+            "opencode-exit1.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 1\n",
+        );
+        let err1 = probe(&harness_cfg(&url, exit1, dir.clone()))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected exit1 probe error"));
+        assert!(
+            err1.contains("provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"),
+            "{err1}"
+        );
+
+        let exit0 = write_script(
+            "opencode-exit0.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 0\n",
+        );
+        let err0 = probe(&harness_cfg(&url, exit0, dir.clone()))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected exit0 probe error"));
+        assert_eq!(
+            err0,
+            "opencode failed: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+        );
+
+        let plain = write_script(
+            "opencode-plain.sh",
+            "#!/bin/sh\nprintf '%s\\n' 'provider authentication required'\nexit 0\n",
+        );
+        let err_plain = probe(&harness_cfg(&url, plain, dir.clone()))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected plain probe error"));
+        assert!(
+            err_plain
+                .contains("without calling graph_ontology_get: provider authentication required"),
+            "{err_plain}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

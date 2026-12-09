@@ -1008,6 +1008,27 @@ async fn check_provider_directly(
     }
 }
 
+fn format_worker_check_failure(
+    status: std::process::ExitStatus,
+    stderr: &[u8],
+    stdout: &[u8],
+) -> String {
+    let raw_err = String::from_utf8_lossy(stderr);
+    let trimmed_err = raw_err.trim();
+    let detail = trimmed_err
+        .strip_prefix("failed:")
+        .map_or(trimmed_err, str::trim);
+    if !detail.is_empty() {
+        return format!("bfm-worker check failed: {detail}");
+    }
+    let raw_out = String::from_utf8_lossy(stdout);
+    let fallback = raw_out.trim();
+    if !fallback.is_empty() {
+        return format!("bfm-worker check failed: {fallback}");
+    }
+    format!("bfm-worker check failed: exited with {status}")
+}
+
 async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_check_usage());
@@ -1119,10 +1140,11 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
                 }
             }
             Ok(output) => {
-                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                let fallback = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                let msg = if detail.is_empty() { fallback } else { detail };
-                err.push(format!("bfm-worker check failed: {msg}"));
+                err.push(format_worker_check_failure(
+                    output.status,
+                    &output.stderr,
+                    &output.stdout,
+                ));
             }
             Err(e) => err.push(format!("failed to run {bin}: {e}")),
         }
@@ -1337,3 +1359,41 @@ fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod check_failure_tests {
+    use super::format_worker_check_failure;
+
+    #[cfg(unix)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code << 8)
+    }
+
+    #[cfg(windows)]
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(u32::try_from(code).unwrap_or(1))
+    }
+
+    #[test]
+    fn worker_check_failure_strips_duplicate_prefix_and_falls_back_cleanly() {
+        assert_eq!(
+            format_worker_check_failure(
+                exit_status(1),
+                b"failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash\n",
+                b"provider: opencode CLI, model varco/deepseek-v4.1-flash\n",
+            ),
+            "bfm-worker check failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+        );
+        assert_eq!(
+            format_worker_check_failure(exit_status(1), b"", b"provider failed on stdout\n"),
+            "bfm-worker check failed: provider failed on stdout"
+        );
+        let blank = format_worker_check_failure(exit_status(1), b"   \n", b"");
+        assert!(
+            blank.starts_with("bfm-worker check failed: exited with "),
+            "{blank}"
+        );
+    }
+}

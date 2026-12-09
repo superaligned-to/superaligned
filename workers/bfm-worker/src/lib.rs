@@ -225,11 +225,21 @@ fn session_group_workspace(turns: &[Turn]) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn format_session_error(session: &str, err: &str) -> String {
+    let clean: String = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = clean.to_ascii_lowercase();
+    if lower.contains("failed") || lower.contains("error:") {
+        format!("bfm-worker: session {session}: {clean}")
+    } else {
+        format!("bfm-worker: session {session}: error: {clean}")
+    }
+}
+
 fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), String>) {
     let Err(e) = res.and_then(|()| buf.done(session, turn_count)) else {
         return;
     };
-    eprintln!("bfm-worker: session {session}: {e}");
+    eprintln!("{}", format_session_error(session, &e));
     match buf.failed(session, turn_count) {
         Ok(true) => eprintln!(
             "bfm-worker: session {session}: gave up after {} attempts; turns kept in {}",
@@ -237,7 +247,7 @@ fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: R
             buffer::FAILED
         ),
         Ok(false) => {}
-        Err(e) => eprintln!("bfm-worker: session {session}: {e}"),
+        Err(e) => eprintln!("{}", format_session_error(session, &e)),
     }
 }
 
@@ -535,4 +545,33 @@ pub async fn import_with(
         .enumerate()
         .map(|(idx, line)| line.ok_or_else(|| format!("missing import output for index {idx}")))
         .collect()
+}
+
+#[cfg(test)]
+mod error_format_tests {
+    use super::format_session_error;
+
+    #[test]
+    fn session_error_lines_are_single_line_and_always_surface_an_error_marker() {
+        let exit1 = format_session_error(
+            "s1",
+            "opencode exited with exit status: 1:\nprovider.no-route: Model unavailable",
+        );
+        assert!(!exit1.contains('\n'), "{exit1}");
+        assert!(
+            exit1.contains(
+                "error: opencode exited with exit status: 1: provider.no-route: Model unavailable"
+            ),
+            "{exit1}"
+        );
+
+        let exit0 = format_session_error(
+            "s2",
+            "opencode failed: provider.no-route: Model unavailable",
+        );
+        assert_eq!(
+            exit0,
+            "bfm-worker: session s2: opencode failed: provider.no-route: Model unavailable"
+        );
+    }
 }
