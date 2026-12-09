@@ -569,7 +569,9 @@ impl Bm25Index {
                 let relevance = if terms.len() <= 2 || coverage >= 0.95 {
                     coverage
                 } else {
-                    (score_units / (score_units + 1.8)).clamp(0.0, 1.0)
+                    let sat = score_units / (score_units + 1.8);
+                    let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
+                    ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0)
                 };
                 Some(ScoredHit {
                     id: self.docs[i].id.clone(),
@@ -831,6 +833,17 @@ mod tests {
                 .find(|h| h.id == "other")
                 .is_none_or(|h| h.relevance < 0.42),
             "{hits:?}"
+        );
+
+        let shared_index = index_of(&[
+            ("a", "Cobalt telemetry exports structured metrics"),
+            ("b", "Cobalt alert routing uses pager escalation"),
+        ]);
+        let shared_hits = shared_index.search_scored_where("Cobalt telemetry alert", 5, None);
+        assert_eq!(shared_hits.len(), 2);
+        assert!(
+            shared_hits.iter().all(|h| h.relevance >= 0.42),
+            "{shared_hits:?}"
         );
     }
 }
