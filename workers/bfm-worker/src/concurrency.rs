@@ -45,32 +45,12 @@ impl AdaptiveConcurrency {
     }
 
     #[must_use]
-    pub fn for_queue(queue_len: usize, max_concurrency: usize) -> Self {
-        Self::new(effective_concurrency(queue_len, max_concurrency))
-    }
-
-    #[must_use]
     pub const fn current_limit(&self) -> usize {
         self.current_limit
     }
 
-    #[must_use]
-    pub const fn max_limit(&self) -> usize {
-        self.max_limit
-    }
-
-    #[must_use]
-    pub const fn consecutive_ok(&self) -> usize {
-        self.consecutive_ok
-    }
-
-    #[must_use]
-    pub fn is_throttle_error(err: &str) -> bool {
-        is_throttle_error(err)
-    }
-
     pub fn on_error(&mut self, err: &str) {
-        if Self::is_throttle_error(err) {
+        if is_throttle_error(err) {
             self.current_limit = (self.current_limit / 2).max(1);
             self.consecutive_ok = 0;
         }
@@ -127,7 +107,7 @@ mod tests {
             "apply: HTTP 503 Service Unavailable",
         ] {
             assert!(
-                AdaptiveConcurrency::is_throttle_error(msg),
+                is_throttle_error(msg),
                 "expected throttle match for {msg:?}"
             );
         }
@@ -139,7 +119,7 @@ mod tests {
             "No such file or directory",
         ] {
             assert!(
-                !AdaptiveConcurrency::is_throttle_error(msg),
+                !is_throttle_error(msg),
                 "did not expect throttle match for {msg:?}"
             );
         }
@@ -147,25 +127,24 @@ mod tests {
 
     #[test]
     fn adaptive_concurrency_backs_off_on_throttle_and_recovers_after_successes() {
-        let mut ctrl = AdaptiveConcurrency::for_queue(16, DEFAULT_API_MAX_CONCURRENCY);
+        let mut ctrl =
+            AdaptiveConcurrency::new(effective_concurrency(16, DEFAULT_API_MAX_CONCURRENCY));
         assert_eq!(ctrl.current_limit(), 8);
-        assert_eq!(ctrl.max_limit(), 8);
-        assert_eq!(ctrl.consecutive_ok(), 0);
 
         ctrl.on_error("llm returned HTTP 401 Unauthorized");
         assert_eq!(ctrl.current_limit(), 8);
 
         ctrl.on_error("llm returned HTTP 429 Too Many Requests");
         assert_eq!(ctrl.current_limit(), 4);
-        assert_eq!(ctrl.consecutive_ok(), 0);
 
         ctrl.on_success();
         assert_eq!(ctrl.current_limit(), 4);
-        assert_eq!(ctrl.consecutive_ok(), 1);
 
         ctrl.on_error("codex timed out");
         assert_eq!(ctrl.current_limit(), 2);
-        assert_eq!(ctrl.consecutive_ok(), 0);
+
+        ctrl.on_success();
+        assert_eq!(ctrl.current_limit(), 2);
 
         ctrl.on_error("HTTP 503 Service Unavailable");
         assert_eq!(ctrl.current_limit(), 1);
@@ -176,7 +155,6 @@ mod tests {
         assert_eq!(ctrl.current_limit(), 1);
         ctrl.on_success();
         assert_eq!(ctrl.current_limit(), 2);
-        assert_eq!(ctrl.consecutive_ok(), 0);
 
         for _ in 0..12 {
             ctrl.on_success();

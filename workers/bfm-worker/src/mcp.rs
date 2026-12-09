@@ -66,10 +66,6 @@ impl Mcp {
             .collect())
     }
 
-    pub async fn tools(&self) -> Result<Vec<Value>, String> {
-        self.tools_for(crate::config::DEFAULT_GRAPH).await
-    }
-
     pub async fn call(&self, name: &str, args: Value) -> Result<String, String> {
         if !TOOLS.contains(&name) {
             return Ok(format!("error: {name} is not available"));

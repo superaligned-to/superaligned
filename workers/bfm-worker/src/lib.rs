@@ -111,10 +111,6 @@ impl Worker {
         Ok(())
     }
 
-    pub async fn document(&self, graph: &str, name: &str, text: &str) -> Result<usize, String> {
-        self.document_with(graph, name, text, None, None).await
-    }
-
     pub async fn document_with(
         &self,
         graph: &str,

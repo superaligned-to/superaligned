@@ -26,7 +26,6 @@ use session::{SessionScope, Sessions, Workspace};
 
 pub use bfm::aclp::{ContextItem, ContextReply};
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
-pub use session::SessionScope as HookSessionScope;
 
 pub const MAX_ITEMS: usize = DEFAULT_MAX_ITEMS;
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
@@ -2658,7 +2657,7 @@ impl Hooks {
         if skip_recall || skipped_recall(&prompt) {
             return Ok(ContextReply::default());
         }
-        let query = self.sessions.query(id, &scrubbed_prompt, None);
+        let query = self.sessions.query(id, &scrubbed_prompt);
         let context = self.recall(id, &query).await?;
         Ok(ContextReply { context })
     }
@@ -3362,29 +3361,7 @@ mod tests {
             "bfm-worker-hook-filter-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        let buf = Arc::new(Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}")));
-        let client = Client::builder("http://127.0.0.1:1")
-            .build()
-            .unwrap_or_else(|e| panic!("{e}"));
-        let hooks = Hooks {
-            client,
-            routes: GraphRouter {
-                default_graph: "default".to_owned(),
-                workspace_graphs: std::collections::BTreeMap::new(),
-                agent_graphs: std::collections::BTreeMap::new(),
-            },
-            buf: Arc::clone(&buf),
-            sessions: Sessions::default(),
-            wake: Arc::new(Notify::new()),
-            meta: ServeMeta {
-                provider: "passthrough".to_owned(),
-                model: None,
-                default_graph: "default".to_owned(),
-                aclp_token: None,
-                allow_dm_in_groups: false,
-                capture_tools: Vec::new(),
-            },
-        };
+        let (hooks, buf) = make_test_hooks(&dir);
 
         hooks.on_tool_finished(
             &tool_with_args(

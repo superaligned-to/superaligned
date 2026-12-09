@@ -554,15 +554,8 @@ impl Sessions {
             .remove(id);
     }
 
-    pub(super) fn query(&self, id: &str, prompt: &str, workspace: Option<Workspace>) -> String {
+    pub(super) fn query(&self, id: &str, prompt: &str) -> String {
         self.with(id, |s| {
-            if let Some(incoming) = workspace {
-                match &mut s.workspace {
-                    Some(existing) => existing.merge(incoming),
-                    None => s.workspace = Some(incoming),
-                }
-            }
-
             let mut query = prompt.to_owned();
             let is_group = s.scope.as_ref().is_some_and(SessionScope::is_group_chat);
 
@@ -717,13 +710,13 @@ mod tests {
         let sessions = Sessions::default();
         sessions.set_workspace("s", Workspace::from_ref("file:///w/atlas", None));
         assert_eq!(
-            sessions.query("s", "fix the flaky stem test", None),
+            sessions.query("s", "fix the flaky stem test"),
             "fix the flaky stem test\natlas"
         );
         assert_eq!(sessions.workspace_path("s").as_deref(), Some("/w/atlas"));
         sessions.end("s");
         assert_eq!(
-            sessions.query("s", "fix the flaky stem test", None),
+            sessions.query("s", "fix the flaky stem test"),
             "fix the flaky stem test"
         );
     }
@@ -804,7 +797,7 @@ mod tests {
             Some("openclaw:group:whatsapp:99@g.us")
         );
         assert_eq!(
-            sessions.query("agent:main:whatsapp:group:99@g.us", "dinner plans?", None),
+            sessions.query("agent:main:whatsapp:group:99@g.us", "dinner plans?"),
             "dinner plans?"
         );
     }
@@ -867,7 +860,7 @@ mod tests {
         );
         assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
         assert_eq!(
-            sessions.query("s1", "check deploy", None),
+            sessions.query("s1", "check deploy"),
             "check deploy\natlas main"
         );
 
@@ -881,7 +874,7 @@ mod tests {
         );
         assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
         assert_eq!(
-            sessions.query("s1", "check deploy", None),
+            sessions.query("s1", "check deploy"),
             "check deploy\natlas main"
         );
 
@@ -898,10 +891,7 @@ mod tests {
             sessions.workspace_path("s1").as_deref(),
             Some("/Users/alice/work/orbit")
         );
-        assert_eq!(
-            sessions.query("s1", "check deploy", None),
-            "check deploy\norbit"
-        );
+        assert_eq!(sessions.query("s1", "check deploy"), "check deploy\norbit");
 
         let with_repo_and_dir = json!({
             "repo": "orbit",

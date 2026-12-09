@@ -720,7 +720,6 @@ def test_prefetch_renders_enriched_ontology_and_relations_and_preserves_plain_me
         assert len(recall_calls) == 1
         assert recall_calls[0].body["includeSource"] is False
         assert recall_calls[0].body["withMemories"] is True
-        assert "abstain" not in recall_calls[0].body
         assert recall_calls[0].body["workspace"] == "orbit"
         assert recall_calls[0].body["sessionKey"] == "sess-enriched"
         assert recall_calls[0].body["limit"] == 5

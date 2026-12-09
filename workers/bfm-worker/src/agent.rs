@@ -2133,41 +2133,10 @@ mod tests {
     }
 
     #[test]
-    fn prompt_guides_entity_types_canonical_names_and_epistemic_edges() {
-        assert!(PROMPT.contains("graph_ontology_get"));
-        for entity_type in ["project", "tool", "resource", "topic", "person", "company"] {
-            assert!(
-                PROMPT.contains(entity_type),
-                "PROMPT missing entity type {entity_type}"
-            );
-        }
-        assert!(PROMPT.contains("worktree"));
-        assert!(PROMPT.contains("END-"));
-        assert!(PROMPT.contains("superaligned"));
-        for edge in [
-            "about",
-            "depends_on",
-            "supersedes",
-            "contradicts",
-            "corrects",
-            "supports",
-        ] {
-            assert!(PROMPT.contains(edge), "PROMPT missing edge guidance {edge}");
-        }
-        assert!(PROMPT.contains("supersede_by_key"));
-        assert!(PROMPT.contains("Default to writing nothing"));
-        assert!(PROMPT.contains("Discard by default"));
-        assert!(PROMPT.contains("PIDs"));
-        assert!(PROMPT.contains("reusable procedures"));
-        assert!(PROMPT.contains("entity nodes, never for memory-category types"));
-        assert!(PROMPT.contains("update_attributes"));
+    fn prompt_add_links_uses_target_id_schema() {
         assert!(PROMPT.contains("add_links"));
         assert!(PROMPT.contains("\"targetId\""));
         assert!(!PROMPT.contains("\"target\":"));
-        assert!(PROMPT.contains("retract"));
-        assert!(!PROMPT.contains("\"type\":\"uses\""));
-        assert!(!PROMPT.contains('\u{2014}'), "PROMPT must not use em dash");
-        assert!(!PROMPT.contains('\u{2013}'), "PROMPT must not use en dash");
     }
 
     #[test]

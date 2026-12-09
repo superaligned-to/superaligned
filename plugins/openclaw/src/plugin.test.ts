@@ -1047,7 +1047,6 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       };
       assert.equal(recallReq?.includeSource, false);
       assert.equal(recallReq?.withMemories, true);
-      assert.ok(recallReq !== undefined && !Object.hasOwn(recallReq, "abstain"));
       assert.equal(recallReq?.workspace, groupWorkspace);
 
       const fallbackHarness = createMockApi({

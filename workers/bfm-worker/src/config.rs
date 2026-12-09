@@ -28,20 +28,6 @@ pub enum HarnessKind {
 }
 
 impl HarnessKind {
-    pub const ALL: [Self; 11] = [
-        Self::ClaudeCode,
-        Self::Codex,
-        Self::OpenCode,
-        Self::Antigravity,
-        Self::Pi,
-        Self::Plasma,
-        Self::Gemini,
-        Self::Cursor,
-        Self::Amp,
-        Self::Goose,
-        Self::Copilot,
-    ];
-
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -157,23 +143,6 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
-    #[must_use]
-    pub fn graph_for_scoped(
-        &self,
-        agent_id: Option<&str>,
-        path: Option<&str>,
-        name: Option<&str>,
-    ) -> &str {
-        resolve_graph_scoped(
-            &self.default_graph,
-            &self.agent_graphs,
-            &self.workspace_graphs,
-            agent_id,
-            path,
-            name,
-        )
-    }
-
     #[must_use]
     pub fn graph_router(&self) -> GraphRouter {
         GraphRouter {
@@ -689,9 +658,6 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         harness_bin,
     )?;
 
-    if idle_ms == 0 {
-        return Err("idle_flush_ms must be positive".to_owned());
-    }
     if !graph_name_is_valid(&default_graph) {
         return Err(format!("invalid default_graph: {default_graph}"));
     }
@@ -1077,7 +1043,8 @@ instructions = "Extract incidents and affected services."
             panic!("expected Run");
         };
         assert_eq!(cfg.default_graph, "personal");
-        let route = |ws| cfg.graph_for_scoped(None, ws, None);
+        let router = cfg.graph_router();
+        let route = |ws| router.graph_for_scoped(None, ws, None);
         assert_eq!(route(None), "personal");
         assert_eq!(route(Some("")), "personal");
         assert_eq!(route(Some("/Users/alice/other")), "personal");
@@ -1409,7 +1376,8 @@ main = "personal_main"
         };
         assert_eq!(cfg.state_dir, Path::new(r"C:\Users\alice").join("spool"));
         assert_eq!(
-            cfg.graph_for_scoped(None, Some(r"C:\Users\alice\sandbox\repo"), None),
+            cfg.graph_router()
+                .graph_for_scoped(None, Some(r"C:\Users\alice\sandbox\repo"), None),
             "sandbox"
         );
         let _ = std::fs::remove_dir_all(&dir);
