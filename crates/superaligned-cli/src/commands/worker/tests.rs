@@ -651,3 +651,36 @@ async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_un
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[cfg(unix)]
+fn test_exit_status(code: i32) -> std::process::ExitStatus {
+    use std::os::unix::process::ExitStatusExt;
+    std::process::ExitStatus::from_raw(code << 8)
+}
+
+#[cfg(windows)]
+fn test_exit_status(code: i32) -> std::process::ExitStatus {
+    use std::os::windows::process::ExitStatusExt;
+    std::process::ExitStatus::from_raw(u32::try_from(code).unwrap_or(1))
+}
+
+#[test]
+fn worker_check_failure_strips_duplicate_prefix_and_falls_back_cleanly() {
+    assert_eq!(
+        format_worker_check_failure(
+            test_exit_status(1),
+            b"failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash\n",
+            b"provider: opencode CLI, model varco/deepseek-v4.1-flash\n",
+        ),
+        "bfm-worker check failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+    );
+    assert_eq!(
+        format_worker_check_failure(test_exit_status(1), b"", b"provider failed on stdout\n"),
+        "bfm-worker check failed: provider failed on stdout"
+    );
+    let blank = format_worker_check_failure(test_exit_status(1), b"   \n", b"");
+    assert!(
+        blank.starts_with("bfm-worker check failed: exited with "),
+        "{blank}"
+    );
+}

@@ -1,5 +1,5 @@
 use crate::Worker;
-use crate::agent::{CHECK, called, extract_harness_output_hint};
+use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::config::{InferenceProvider, WorkerConfig};
 use crate::mcp::TOOLS;
 
@@ -21,12 +21,15 @@ pub fn describe(provider: &InferenceProvider) -> String {
 
 pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
     let res = verify(cfg).await;
-    match &cfg.provider {
-        InferenceProvider::OpenAi {
+    res.map_err(|mut err| {
+        if let InferenceProvider::OpenAi {
             api_key: Some(key), ..
-        } if !key.is_empty() => res.map_err(|e| e.replace(key.as_str(), "***")),
-        _ => res,
-    }
+        } = &cfg.provider
+        {
+            err = redact_secrets(&err, Some(key.as_str()));
+        }
+        redact_secrets(&err, cfg.token.as_deref())
+    })
 }
 
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
@@ -49,7 +52,7 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .await?;
     if !called(&w.agent.provider, &out, "graph_ontology_get") {
         if matches!(w.agent.provider, InferenceProvider::Harness { .. })
-            && let Some(detail) = extract_harness_output_hint(&out)
+            && let Some(detail) = extract_harness_output_hint(&out, w.agent.mcp.token.as_deref())
         {
             return Err(format!(
                 "the agent finished without calling graph_ontology_get: {detail}"
@@ -170,15 +173,23 @@ mod tests {
 
         let plain = write_script(
             "opencode-plain.sh",
-            "#!/bin/sh\nprintf '%s\\n' 'provider authentication required'\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' 'provider authentication required for cfg-secret-4242 (Authorization: Bearer live-tok-88)'\nexit 0\n",
         );
-        let err_plain = probe(&harness_cfg(&url, plain, dir.clone()))
+        let mut plain_cfg = harness_cfg(&url, plain, dir.clone());
+        plain_cfg.token = Some("cfg-secret-4242".to_owned());
+        let err_plain = probe(&plain_cfg)
             .await
             .err()
             .unwrap_or_else(|| panic!("expected plain probe error"));
         assert!(
             err_plain
                 .contains("without calling graph_ontology_get: provider authentication required"),
+            "{err_plain}"
+        );
+        assert!(!err_plain.contains("cfg-secret-4242"), "{err_plain}");
+        assert!(!err_plain.contains("live-tok-88"), "{err_plain}");
+        assert!(
+            err_plain.contains("Authorization: Bearer ***"),
             "{err_plain}"
         );
 

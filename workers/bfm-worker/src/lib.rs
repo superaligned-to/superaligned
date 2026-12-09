@@ -225,13 +225,18 @@ fn session_group_workspace(turns: &[Turn]) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn normalize_log_field(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn format_session_error(session: &str, err: &str) -> String {
-    let clean: String = err.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = clean.to_ascii_lowercase();
+    let clean_session = normalize_log_field(session);
+    let clean_err = normalize_log_field(err);
+    let lower = clean_err.to_ascii_lowercase();
     if lower.contains("failed") || lower.contains("error:") {
-        format!("bfm-worker: session {session}: {clean}")
+        format!("bfm-worker: session {clean_session}: {clean_err}")
     } else {
-        format!("bfm-worker: session {session}: error: {clean}")
+        format!("bfm-worker: session {clean_session}: error: {clean_err}")
     }
 }
 
@@ -242,7 +247,8 @@ fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: R
     eprintln!("{}", format_session_error(session, &e));
     match buf.failed(session, turn_count) {
         Ok(true) => eprintln!(
-            "bfm-worker: session {session}: gave up after {} attempts; turns kept in {}",
+            "bfm-worker: session {}: gave up after {} attempts; turns kept in {}",
+            normalize_log_field(session),
             buffer::MAX_TRIES,
             buffer::FAILED
         ),
@@ -566,12 +572,14 @@ mod error_format_tests {
         );
 
         let exit0 = format_session_error(
-            "s2",
+            "s2\nforged-line\r\tpart",
             "opencode failed: provider.no-route: Model unavailable",
         );
+        assert!(!exit0.contains('\n'), "{exit0}");
+        assert!(!exit0.contains('\r'), "{exit0}");
         assert_eq!(
             exit0,
-            "bfm-worker: session s2: opencode failed: provider.no-route: Model unavailable"
+            "bfm-worker: session s2 forged-line part: opencode failed: provider.no-route: Model unavailable"
         );
     }
 }
