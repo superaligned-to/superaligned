@@ -39,6 +39,7 @@ class AsyncRecalls:
         trace: bool | None = None,
         include_derived: bool | None = None,
         include_source: bool | None = None,
+        include_context: bool | None = None,
         with_memories: bool | None = None,
         workspace: str | None = None,
         timeout: float | None = None,
@@ -60,6 +61,7 @@ class AsyncRecalls:
             trace=trace,
             include_derived=include_derived,
             include_source=include_source,
+            include_context=include_context,
             with_memories=with_memories,
             workspace=workspace,
         )

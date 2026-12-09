@@ -48,6 +48,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     include_source: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    include_context: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
@@ -70,6 +72,7 @@ impl Recall {
             trace: None,
             include_derived: None,
             include_source: None,
+            include_context: None,
             with_memories: None,
             workspace: None,
         }
@@ -150,6 +153,12 @@ impl Recall {
     #[must_use]
     pub fn include_source(mut self, on: bool) -> Self {
         self.include_source = Some(on);
+        self
+    }
+
+    #[must_use]
+    pub fn include_context(mut self, on: bool) -> Self {
+        self.include_context = Some(on);
         self
     }
 

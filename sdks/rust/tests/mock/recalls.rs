@@ -69,6 +69,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .trace(false)
                 .include_derived(true)
                 .include_source(true)
+                .include_context(false)
                 .with_memories(false),
         )
         .await
@@ -79,7 +80,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
             "prompt": "p", "sessionKey": "s1", "asOf": "2026-11-01T00:00:00.000Z", "limit": 5,
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
             "hopDecay": 0.5, "mmrLambda": 0.6, "trace": false,
-            "includeDerived": true, "includeSource": true, "withMemories": false
+            "includeDerived": true, "includeSource": true, "includeContext": false, "withMemories": false
         })
     );
 }
