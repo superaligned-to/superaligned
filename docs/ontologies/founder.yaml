@@ -3,53 +3,53 @@ node_types:
   - name: fact
     description: A durable product, engineering, or company fact
     kind: category
-    base_importance: 0.4
+    base_importance: 0.35
     extract: true
     fallback: true
   - name: decision
     description: A product, architecture, hiring, or strategy choice
     kind: category
-    base_importance: 0.8
+    base_importance: 0.55
     extract: true
   - name: principle
     description: A company rule, design constraint, or operating boundary
     kind: category
-    base_importance: 0.75
+    base_importance: 0.65
     extract: true
   - name: commitment
     description: A deliverable, promise, or agreed follow-up
     kind: category
-    base_importance: 0.75
+    base_importance: 0.5
     extract: true
   - name: risk
     description: A technical, delivery, security, or business risk
     kind: category
-    base_importance: 0.85
+    base_importance: 0.65
     extract: true
   - name: hypothesis
     description: A product bet, experiment, or assumption being tested
     kind: category
-    base_importance: 0.7
+    base_importance: 0.45
     extract: true
   - name: bug
     description: A defect, regression, or root cause
     kind: category
-    base_importance: 0.7
+    base_importance: 0.5
     extract: true
   - name: procedure
     description: A repeatable release, ops, or verification workflow
     kind: category
-    base_importance: 0.6
+    base_importance: 0.45
     extract: true
   - name: preference
     description: A taste, copy, UX, or working preference
     kind: category
-    base_importance: 0.6
+    base_importance: 0.5
     extract: true
   - name: correction
     description: A stored correction record
     kind: category
-    base_importance: 0.6
+    base_importance: 0.75
     extract: false
   - name: person
     description: A founder, teammate, user, advisor, or investor

@@ -113,18 +113,7 @@ fn repair_promoted_node(node: &mut Node, content: String, graph: &str, vocab: &V
         .and_then(Value::as_f64)
         .is_some();
     if !has_scored_importance {
-        let tags: Vec<String> = node
-            .properties
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let scored = score_importance_in(&content, &node.kind, vocab, &tags);
+        let scored = score_importance_in(&content, &node.kind, vocab, &[]);
         node.properties
             .insert("importance".to_owned(), importance_json(&scored));
     }

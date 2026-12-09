@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 use crate::core::graph::types::{Edge, Node, RELATION, SUPERSEDES};
 use crate::core::temporal::parse_instant;
 use crate::core::vocab::{
-    CategoryDef, EdgeDef, EdgeRole, EntityDef, NAME_MAX, Vocabulary, valid_name,
+    CategoryDef, DEFAULT_BASE_IMPORTANCE, EdgeDef, EdgeRole, EntityDef, NAME_MAX, Vocabulary,
+    valid_name,
 };
 
 pub const METAMODEL_GRAPH: &str = "__metamodel__";
@@ -1195,7 +1196,7 @@ fn build_vocabulary(
                     }
                     categories.push(CategoryDef {
                         name: nt.name.clone(),
-                        base_importance: nt.base_importance.unwrap_or(0.4),
+                        base_importance: nt.base_importance.unwrap_or(DEFAULT_BASE_IMPORTANCE),
                     });
                 }
             }

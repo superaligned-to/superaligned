@@ -600,4 +600,89 @@ mod tests {
         );
         assert_eq!((high_or_critical, critical), (9, 2));
     }
+
+    #[test]
+    fn positive_boost_cap_applies_before_damp_rules() {
+        let speculative = score_importance(
+            "Maybe we will always require a security review during the production migration before the deadline.",
+            "decision",
+            &[],
+        );
+        assert_eq!(
+            speculative.score, 0.55,
+            "0.55 + min(0.31, 0.20) - 0.20 (not 0.55 + (0.31 - 0.20) = 0.66)"
+        );
+        assert_eq!(speculative.level, ImportanceLevel::Medium);
+        assert!(speculative.reasons.contains(&"speculative".to_owned()));
+        assert!(
+            speculative
+                .reasons
+                .contains(&"security-relevant".to_owned())
+        );
+
+        let temporary = score_importance(
+            "Maybe for now we always require a security review during the production migration before the deadline.",
+            "decision",
+            &[],
+        );
+        assert_eq!(
+            temporary.score, 0.43,
+            "0.55 + min(0.31, 0.20) - 0.20 - 0.12"
+        );
+        assert_eq!(temporary.level, ImportanceLevel::Medium);
+        assert!(
+            temporary
+                .reasons
+                .contains(&"explicitly temporary".to_owned())
+        );
+    }
+
+    #[test]
+    fn level_boundaries_match_exact_thresholds() {
+        for (base, expected) in [
+            (0.3499, ImportanceLevel::Low),
+            (0.35, ImportanceLevel::Medium),
+            (0.5999, ImportanceLevel::Medium),
+            (0.60, ImportanceLevel::High),
+            (0.7999, ImportanceLevel::High),
+            (0.80, ImportanceLevel::Critical),
+        ] {
+            let vocab = vocab_with("probe", base);
+            let scored = score_importance_in(LONG, "probe", &vocab, &[]);
+            assert_eq!(scored.score, base);
+            assert_eq!(scored.level, expected, "threshold at {base}");
+        }
+
+        let decision_below_high = score_importance(
+            "We planned the storage schema migration for the upcoming sprint.",
+            "decision",
+            &[],
+        );
+        assert_eq!(decision_below_high.score, 0.59);
+        assert_eq!(decision_below_high.level, ImportanceLevel::Medium);
+
+        let decision_at_high = score_importance(
+            "We chose to cut the release branch by friday afternoon.",
+            "decision",
+            &[],
+        );
+        assert_eq!(decision_at_high.score, 0.6);
+        assert_eq!(decision_at_high.level, ImportanceLevel::High);
+
+        let correction_below_critical = score_importance(
+            "The schema migration tool runs from the workspace root directory.",
+            "correction",
+            &[],
+        );
+        assert_eq!(correction_below_critical.score, 0.79);
+        assert_eq!(correction_below_critical.level, ImportanceLevel::High);
+
+        let correction_at_critical = score_importance(
+            "The release verification checklist is due by friday morning.",
+            "correction",
+            &[],
+        );
+        assert_eq!(correction_at_critical.score, 0.8);
+        assert_eq!(correction_at_critical.level, ImportanceLevel::Critical);
+    }
 }

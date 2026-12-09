@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::core::graph::types::{RELATION, SUPERSEDES};
 
 pub const NAME_MAX: usize = 64;
+pub const DEFAULT_BASE_IMPORTANCE: f64 = 0.35;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CategoryDef {
@@ -193,7 +194,7 @@ impl Vocabulary {
         let known = |n: &str| self.categories.iter().find(|def| def.name == n);
         known(name)
             .or_else(|| known(&self.fallback))
-            .map_or(0.4, |def| def.base_importance)
+            .map_or(DEFAULT_BASE_IMPORTANCE, |def| def.base_importance)
     }
 
     #[must_use]
@@ -386,7 +387,7 @@ mod tests {
         assert!(open.accepts_category(&longest));
         assert!(open.is_link(&longest));
         assert!(!open.knows(&longest));
-        assert_eq!(open.base_importance(&longest), 0.4);
+        assert_eq!(open.base_importance(&longest), DEFAULT_BASE_IMPORTANCE);
         assert!(open.link_names().is_empty());
         assert!(!open.is_link(SUPERSEDES));
         for bad in ["", "Bad", "bad-name", &"a".repeat(NAME_MAX + 1)] {

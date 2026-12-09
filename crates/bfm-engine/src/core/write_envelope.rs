@@ -397,7 +397,7 @@ mod tests {
             ]))
         );
         let score = score_importance_in(&write.content, &write.category, &vocab, &[]);
-        assert_eq!(score.score, 0.4);
+        assert_eq!(score.score, crate::core::vocab::DEFAULT_BASE_IMPORTANCE);
         assert_eq!(score.reasons, ["category local_note"]);
 
         write.category = "not-a-category".to_owned();

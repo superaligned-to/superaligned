@@ -3,53 +3,53 @@ node_types:
   - name: fact
     description: A durable technical fact about the codebase
     kind: category
-    base_importance: 0.4
+    base_importance: 0.35
     extract: true
     fallback: true
   - name: decision
     description: An architecture or implementation choice
     kind: category
-    base_importance: 0.8
+    base_importance: 0.55
     extract: true
   - name: incident
     description: A production outage, failure, or postmortem finding
     kind: category
-    base_importance: 0.85
+    base_importance: 0.65
     extract: true
   - name: bug
     description: A defect, root cause, or regression
     kind: category
-    base_importance: 0.7
+    base_importance: 0.5
     extract: true
   - name: pattern
     description: A recurring engineering convention or design pattern
     kind: category
-    base_importance: 0.75
+    base_importance: 0.5
     extract: true
   - name: principle
     description: A rule, invariant, or boundary that guides engineering work
     kind: category
-    base_importance: 0.75
+    base_importance: 0.65
     extract: true
   - name: commitment
     description: A follow-up, deliverable, or agreed engineering action
     kind: category
-    base_importance: 0.7
+    base_importance: 0.5
     extract: true
   - name: procedure
     description: Steps for building, testing, deploying, or debugging
     kind: category
-    base_importance: 0.65
+    base_importance: 0.45
     extract: true
   - name: preference
     description: A coding style, tooling, or workflow preference
     kind: category
-    base_importance: 0.55
+    base_importance: 0.5
     extract: true
   - name: correction
     description: A stored correction record
     kind: category
-    base_importance: 0.6
+    base_importance: 0.75
     extract: false
   - name: person
     description: An engineer or collaborator

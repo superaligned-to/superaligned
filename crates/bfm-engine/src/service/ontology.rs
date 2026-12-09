@@ -552,6 +552,7 @@ mod tests {
             ),
         ];
 
+        let default_vocab = &default_ontology().vocab;
         for (expected_name, raw, req_nodes, req_edges) in profiles {
             let doc: OntologyDocument = serde_yaml_ng::from_str(raw)
                 .unwrap_or_else(|e| panic!("{expected_name}.yaml parse failed: {e}"));
@@ -564,6 +565,26 @@ mod tests {
             let compiled = compile_document(&doc)
                 .unwrap_or_else(|e| panic!("{expected_name}.yaml compile failed: {e}"));
             assert_eq!(compiled.vocab.fallback(), "fact", "{expected_name}");
+            for cat in compiled.vocab.categories() {
+                if default_vocab.knows(&cat.name) {
+                    assert_eq!(
+                        cat.base_importance,
+                        default_vocab.base_importance(&cat.name),
+                        "{expected_name}.{} must match default ontology",
+                        cat.name
+                    );
+                }
+                assert!(
+                    cat.base_importance <= default_vocab.base_importance("correction"),
+                    "{expected_name}.{} exceeds correction weight",
+                    cat.name
+                );
+            }
+            assert!(
+                compiled.vocab.base_importance("correction")
+                    >= compiled.vocab.base_importance("decision"),
+                "{expected_name} correction must be >= decision"
+            );
             for nt in req_nodes {
                 assert!(
                     compiled.schema.node_types().contains_key(*nt),
@@ -587,5 +608,30 @@ mod tests {
         let round_tripped: OntologyDocument = serde_yaml_ng::from_str(&rendered)
             .unwrap_or_else(|e| panic!("default-ontology.yaml round-trip failed: {e}"));
         assert_eq!(round_tripped, doc);
+    }
+
+    #[test]
+    fn omitted_category_base_importance_uses_default_constant() {
+        let doc = OntologyDocument {
+            name: Some("minimal".to_owned()),
+            node_types: vec![NodeTypeSpec {
+                name: "fact".to_owned(),
+                description: None,
+                extends: Vec::new(),
+                properties: Vec::new(),
+                kind: Some("category".to_owned()),
+                base_importance: None,
+                actor: None,
+                dashed: None,
+                extract: Some(true),
+                fallback: true,
+            }],
+            edge_types: Vec::new(),
+        };
+        let compiled = compile_document(&doc).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            compiled.vocab.base_importance("fact"),
+            crate::core::vocab::DEFAULT_BASE_IMPORTANCE
+        );
     }
 }

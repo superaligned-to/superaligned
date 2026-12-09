@@ -7,7 +7,7 @@ use crate::core::graph::types::{
     resolved_entity_ref,
 };
 use crate::core::types::MemoryFile;
-use crate::core::vocab::{EdgeRole, Vocabulary};
+use crate::core::vocab::{DEFAULT_BASE_IMPORTANCE, EdgeRole, Vocabulary};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltGraph {
@@ -63,7 +63,7 @@ pub fn importance_of(file: &MemoryFile) -> f64 {
         .get("importance")
         .and_then(|importance| importance.get("score"))
         .and_then(serde_json::Value::as_f64)
-        .unwrap_or(0.4)
+        .unwrap_or(DEFAULT_BASE_IMPORTANCE)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -599,7 +599,10 @@ mod tests {
             &FIXTURE,
         );
         assert_eq!(g.nodes.get("m1").map(|node| node.importance), Some(0.9));
-        assert_eq!(g.nodes.get("m2").map(|node| node.importance), Some(0.4));
+        assert_eq!(
+            g.nodes.get("m2").map(|node| node.importance),
+            Some(DEFAULT_BASE_IMPORTANCE)
+        );
     }
 
     #[test]

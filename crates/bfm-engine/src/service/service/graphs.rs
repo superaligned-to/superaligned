@@ -22,7 +22,8 @@ use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::{
-    DEFAULT_ONTOLOGY_GRAPH, compile_document, default_document, document_to_batch_ops,
+    DEFAULT_ONTOLOGY_GRAPH, compile_document, default_document, default_ontology,
+    document_to_batch_ops,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,8 +363,27 @@ impl GraphServices {
 
     pub async fn ensure_default_ontology(&self) -> Result<GraphOntology, Fault> {
         let target = DEFAULT_ONTOLOGY_GRAPH;
-        if self.graphs.get(target).await?.is_none() {
-            self.create_ontology_graph(target).await?;
+        let needs_import = match self.graphs.get(target).await? {
+            None => {
+                self.create_ontology_graph(target).await?;
+                true
+            }
+            Some(meta) => {
+                if !meta.ontology_ref.is_metamodel() {
+                    return Err(Fault::bad_request(format!(
+                        "graph {target} is not an ontology graph"
+                    )));
+                }
+                let store = self.graphs.open_graph(target).await?.ok_or_else(|| {
+                    Fault::not_found(format!("ontology graph {target} does not exist"))
+                })?;
+                let rev = store.storage().revision().await?;
+                let current = self.compiled_ontology(target, rev).await?;
+                default_ontology_needs_sync(&current, default_ontology())
+            }
+        };
+
+        if needs_import {
             let graph_name = GraphName::parse(target)
                 .ok_or_else(|| Fault::bad_request(format!("invalid ontology graph {target}")))?;
             let access = Access {
@@ -451,6 +471,10 @@ impl GraphServices {
             .get(name)
             .map(Arc::clone)
     }
+}
+
+fn default_ontology_needs_sync(current: &CompiledOntology, expected: &CompiledOntology) -> bool {
+    current.schema != expected.schema || current.vocab != expected.vocab
 }
 
 fn validate_graph_against_ontology(
@@ -653,5 +677,110 @@ mod tests {
             default.storage().nodes_at(None).await.is_ok(),
             "default graph stays reachable"
         );
+    }
+
+    #[test]
+    fn default_ontology_sync_detects_drift_and_stays_idempotent() {
+        let expected = default_ontology();
+
+        let mut matching = compile_document(&default_document()).unwrap_or_else(|e| panic!("{e}"));
+        matching.ontology_graph = Some(DEFAULT_ONTOLOGY_GRAPH.to_owned());
+        matching.ontology_revision = Some(1);
+        assert!(!default_ontology_needs_sync(&matching, expected));
+
+        let mut stale_doc = default_document();
+        for nt in &mut stale_doc.node_types {
+            match nt.name.as_str() {
+                "fact" => nt.base_importance = Some(0.4),
+                "decision" => nt.base_importance = Some(0.75),
+                "correction" => nt.base_importance = Some(0.6),
+                _ => {}
+            }
+        }
+        let stale = compile_document(&stale_doc).unwrap_or_else(|e| panic!("{e}"));
+        assert!(default_ontology_needs_sync(&stale, expected));
+
+        let empty = compile_ontology(&[], &[], Some(DEFAULT_ONTOLOGY_GRAPH), Some(0))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(default_ontology_needs_sync(&empty, expected));
+    }
+
+    #[tokio::test]
+    async fn ensure_default_ontology_upgrades_stale_revision_idempotently() {
+        let dir = temp_dir("memory-default-ontology-upgrade-");
+        let graphs = Arc::new(Graphs::new(dir.store().clone()));
+        let cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+        let services = GraphServices::new(Arc::clone(&graphs), deps);
+
+        services
+            .create_ontology_graph(DEFAULT_ONTOLOGY_GRAPH)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut stale_doc = default_document();
+        for nt in &mut stale_doc.node_types {
+            match nt.name.as_str() {
+                "fact" => nt.base_importance = Some(0.4),
+                "decision" => nt.base_importance = Some(0.75),
+                "correction" => nt.base_importance = Some(0.6),
+                _ => {}
+            }
+        }
+        let graph_name = GraphName::parse(DEFAULT_ONTOLOGY_GRAPH)
+            .unwrap_or_else(|| panic!("invalid default ontology graph"));
+        let access = Access {
+            actor: Actor {
+                principal: LOCAL.to_owned(),
+                token: "test".to_owned(),
+                on_behalf_of: None,
+            },
+            grants: Grants::new(Scopes::default(), vec![(graph_name.clone(), Scopes::ALL)]),
+            catalog: CatalogScopes::default(),
+            delegate: false,
+        };
+        let permit = access
+            .permit::<Write>(&graph_name)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let seeded = services
+            .import_ontology(DEFAULT_ONTOLOGY_GRAPH, &stale_doc, permit)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let upgraded = services
+            .ensure_default_ontology()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let GraphOntology::Pinned(upgraded_ref) = &upgraded else {
+            panic!("expected pinned default ontology, got {upgraded:?}");
+        };
+        assert_eq!(upgraded_ref.graph, DEFAULT_ONTOLOGY_GRAPH);
+        assert!(upgraded_ref.revision > seeded.revision);
+
+        let compiled_new = services
+            .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, upgraded_ref.revision)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(compiled_new.vocab.base_importance("fact"), 0.35);
+        assert_eq!(compiled_new.vocab.base_importance("decision"), 0.55);
+        assert_eq!(compiled_new.vocab.base_importance("correction"), 0.75);
+
+        let compiled_old = services
+            .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, seeded.revision)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(compiled_old.vocab.base_importance("decision"), 0.75);
+
+        let second = services
+            .ensure_default_ontology()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(second, upgraded);
+
+        drop(services);
+        graphs
+            .drop_graph(DEFAULT_ONTOLOGY_GRAPH)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
