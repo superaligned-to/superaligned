@@ -1558,6 +1558,10 @@
             "type": "boolean",
             "description": "Also pack the nodes the matching memories cite over source edges, with their same-session neighbours, inside the same budget."
           },
+          "includeContext": {
+            "type": "boolean",
+            "description": "Assemble the Markdown context string (defaults to true). Set false with withMemories to skip context packing and return structured memories only."
+          },
           "withMemories": {
             "type": "boolean",
             "description": "Also return each packed memory's id and content, in packed order."

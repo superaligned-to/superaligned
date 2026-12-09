@@ -86,7 +86,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
             laps.lap("seed");
-            rank_seeded(&deps, &rreq, seeded)
+            let ranking = rank_seeded(&deps, &rreq, seeded);
+            laps.lap("rank");
+            ranking
         };
         Ok(RankOut {
             ranking,

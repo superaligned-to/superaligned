@@ -1,10 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use crate::core::entity_index::EntityIndex;
+use crate::core::entity_index::{EntityIndex, supporting_sort_key};
 use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::source::MemorySource;
-use crate::core::temporal::{is_current, is_derived, parse_instant};
+use crate::core::temporal::{is_current, is_derived};
 use crate::core::types::MemoryFile;
 use crate::core::vocab::Vocabulary;
 
@@ -23,32 +23,15 @@ pub fn default_resolve(entity_ref: &str) -> String {
 }
 
 fn supporting_rank(file: &MemoryFile) -> (f64, f64, &str) {
-    let importance = file
-        .frontmatter
-        .get("importance")
-        .and_then(|value| value.get("score"))
-        .and_then(serde_json::Value::as_f64)
-        .filter(|value| value.is_finite())
-        .unwrap_or(0.4);
-    let time_ms = file
-        .frontmatter
-        .get("observedAt")
-        .and_then(serde_json::Value::as_str)
-        .and_then(parse_instant)
-        .or_else(|| file.frontmatter.created().and_then(parse_instant))
-        .filter(|value| value.is_finite())
-        .unwrap_or(f64::NEG_INFINITY);
+    let (importance, time_ms) = supporting_sort_key(file);
     let id = file.frontmatter.id().unwrap_or_default();
     (importance, time_ms, id)
 }
 
-fn cmp_supporting(a: &MemoryFile, b: &MemoryFile) -> Ordering {
-    let (a_imp, a_time, a_id) = supporting_rank(a);
-    let (b_imp, b_time, b_id) = supporting_rank(b);
-    b_imp
-        .total_cmp(&a_imp)
-        .then_with(|| b_time.total_cmp(&a_time))
-        .then_with(|| a_id.cmp(b_id))
+fn cmp_rank_key(a: &(f64, f64, &str), b: &(f64, f64, &str)) -> Ordering {
+    b.0.total_cmp(&a.0)
+        .then_with(|| b.1.total_cmp(&a.1))
+        .then_with(|| a.2.cmp(b.2))
 }
 
 fn collect_entity_cards_with_roles(
@@ -101,23 +84,34 @@ fn collect_entity_cards_with_roles(
     refs.into_iter()
         .zip(about)
         .map(|((identity, actor), live)| {
-            let mut supporting: Vec<&MemoryFile> = live
-                .into_iter()
-                .filter(|memory| {
-                    memory
-                        .frontmatter
-                        .id()
-                        .is_some_and(|id| !seed_ids.contains(id))
-                })
-                .collect();
-            supporting.sort_by(|a, b| cmp_supporting(a, b));
+            let mut top: Vec<((f64, f64, &str), &MemoryFile)> =
+                Vec::with_capacity(MAX_SUPPORTING + 1);
+            for memory in live {
+                if !memory
+                    .frontmatter
+                    .id()
+                    .is_some_and(|id| !seed_ids.contains(id))
+                {
+                    continue;
+                }
+                let key = supporting_rank(memory);
+                let pos = top
+                    .iter()
+                    .position(|(held, _)| cmp_rank_key(&key, held) == Ordering::Less)
+                    .unwrap_or(top.len());
+                if pos < MAX_SUPPORTING {
+                    top.insert(pos, (key, memory));
+                    if top.len() > MAX_SUPPORTING {
+                        top.pop();
+                    }
+                }
+            }
             (
                 EntityCard {
                     entity_ref: identity,
-                    supporting: supporting
+                    supporting: top
                         .into_iter()
-                        .take(MAX_SUPPORTING)
-                        .map(|memory| memory.content.clone())
+                        .map(|(_, memory)| memory.content.clone())
                         .collect(),
                 },
                 actor,
@@ -201,6 +195,9 @@ pub fn build_entity_section_indexed(
         None => default_resolve(entity_ref),
     };
     let refs = seed_identities(vocab, seeds, &resolve_ref);
+    if refs.is_empty() {
+        return String::new();
+    }
     let seed_ids: BTreeSet<&str> = seeds
         .iter()
         .filter_map(|seed| seed.frontmatter.id())
@@ -208,21 +205,21 @@ pub fn build_entity_section_indexed(
     let cards: Vec<(EntityCard, bool)> = refs
         .into_iter()
         .map(|(identity, actor)| {
-            let mut live: Vec<MemoryFile> = index
-                .of(&identity)
-                .iter()
-                .filter(|id| !seed_ids.contains(id.as_str()) && !excluded.contains(*id))
-                .filter_map(|id| source.get_memory_by_id(id))
-                .filter(|memory| {
-                    is_current(&memory.frontmatter, as_of_ms) && !is_derived(&memory.frontmatter)
-                })
-                .collect();
-            live.sort_by(cmp_supporting);
-            let supporting: Vec<String> = live
-                .into_iter()
-                .take(MAX_SUPPORTING)
-                .map(|memory| memory.content)
-                .collect();
+            let mut supporting: Vec<String> = Vec::with_capacity(MAX_SUPPORTING);
+            for id in index.supporting_ids(&identity, as_of_ms) {
+                if seed_ids.contains(id) || excluded.contains(id) {
+                    continue;
+                }
+                let Some(memory) = source.get_memory_by_id(id) else {
+                    continue;
+                };
+                if is_current(&memory.frontmatter, as_of_ms) && !is_derived(&memory.frontmatter) {
+                    supporting.push(memory.content);
+                    if supporting.len() == MAX_SUPPORTING {
+                        break;
+                    }
+                }
+            }
             (
                 EntityCard {
                     entity_ref: identity,
@@ -794,6 +791,120 @@ mod tests {
             );
             assert_eq!(got, want);
             assert!(got.contains("### acme"), "{got}");
+        }
+    }
+
+    #[test]
+    fn hub_entity_indexed_recall_matches_scan_and_clones_only_winners() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Instant;
+
+        struct CountingSource {
+            inner: crate::core::source::MapSource,
+            lookups: AtomicUsize,
+        }
+
+        impl MemorySource for CountingSource {
+            fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile> {
+                self.lookups.fetch_add(1, Ordering::Relaxed);
+                self.inner.get_memory_by_id(id)
+            }
+
+            fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile> {
+                self.inner.read_all_memories(namespace)
+            }
+
+            fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+                self.inner.memories(namespace)
+            }
+        }
+
+        let total = 2_500usize;
+        let mut corpus = Vec::with_capacity(total + 5);
+        corpus.push(mem(
+            "seed",
+            "superaligned hub seed",
+            "team",
+            &[("entityRef", "superaligned")],
+        ));
+        for i in 0..total {
+            let mut file = mem(
+                &format!("m-{i:04}"),
+                &format!("hub fact number {i} about superaligned"),
+                "team",
+                &[("entityRef", "superaligned")],
+            );
+            let score = ((i % 7) as f64) * 0.1 + 0.1;
+            file.frontmatter
+                .set("importance", serde_json::json!({"score": score}));
+            let day = (i % 28) + 1;
+            let month = (i % 5) + 1;
+            file.frontmatter.set(
+                "observedAt",
+                format!("2026-{month:02}-{day:02}T12:00:00.000Z"),
+            );
+            if i % 11 == 0 {
+                file.frontmatter.set("status", "superseded");
+                file.frontmatter
+                    .set("invalid_at", "2026-06-01T00:00:00.000Z");
+            } else if i % 13 == 0 {
+                file.frontmatter.set("status", "archived");
+            } else if i % 17 == 0 {
+                file.frontmatter
+                    .set("derivedFrom", serde_json::json!(["seed"]));
+            }
+            corpus.push(file);
+        }
+        let mut top_expired = mem(
+            "aaa-expired-top",
+            "top importance but expired before july",
+            "team",
+            &[("entityRef", "superaligned")],
+        );
+        top_expired
+            .frontmatter
+            .set("importance", serde_json::json!({"score": 1.0}));
+        top_expired
+            .frontmatter
+            .set("valid_at", "2026-03-01T00:00:00.000Z");
+        top_expired
+            .frontmatter
+            .set("invalid_at", "2026-06-01T00:00:00.000Z");
+        top_expired.frontmatter.set("status", "superseded");
+        corpus.push(top_expired);
+
+        let seeds = vec![corpus[0].clone()];
+        let refs: Vec<&MemoryFile> = corpus.iter().collect();
+        let mut inner = crate::core::source::MapSource::new();
+        for file in &corpus {
+            inner.push(file.clone());
+        }
+        let source = CountingSource {
+            inner,
+            lookups: AtomicUsize::new(0),
+        };
+        let index = EntityIndex::build(corpus.iter(), &default_resolve);
+
+        let apr = 1_775_001_600_000.0;
+        let excluded: BTreeSet<String> = ["m-2498".to_owned()].into_iter().collect();
+        for as_of in [JUL, apr, f64::NAN] {
+            source.lookups.store(0, Ordering::Relaxed);
+            let started = Instant::now();
+            let got = build_entity_section_indexed(
+                &FIXTURE, &index, &source, &seeds, as_of, None, &excluded,
+            );
+            let elapsed = started.elapsed();
+            let lookups = source.lookups.load(Ordering::Relaxed);
+            let want = build_entity_section(&FIXTURE, &refs, &seeds, as_of, None, &excluded);
+            assert_eq!(got, want, "parity mismatch at as_of={as_of}");
+            assert!(
+                lookups <= MAX_SUPPORTING,
+                "expected at most {MAX_SUPPORTING} memory clones on 2500-item hub, got {lookups}"
+            );
+            assert!(
+                elapsed.as_millis() < 200,
+                "hub entity indexed recall took {elapsed:?}"
+            );
         }
     }
 }

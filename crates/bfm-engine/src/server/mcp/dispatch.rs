@@ -128,6 +128,7 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
             "withMemories",
             "workspace",
             "includeSource",
+            "includeContext",
             "trace",
         ],
     ),
@@ -695,6 +696,11 @@ mod tests {
             obj(vec![("prompt", text("hello"))]),
             obj(vec![("prompt", text("hello")), ("graph", Value::Null)]),
             obj(vec![("prompt", text("hello")), ("graph", text("alpha"))]),
+            obj(vec![
+                ("prompt", text("hello")),
+                ("withMemories", Value::Bool(true)),
+                ("includeContext", Value::Bool(false)),
+            ]),
         ] {
             let res = call_tool(&backend, &ctx, "recall_run", &args).await;
             assert!(res.is_ok(), "{res:?}");
@@ -720,6 +726,7 @@ mod tests {
                     "POST /v1/graphs/{graph}/recalls".to_owned(),
                     Some("alpha".to_owned())
                 ),
+                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
             ]
         );
     }

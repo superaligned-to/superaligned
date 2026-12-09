@@ -40,6 +40,10 @@
           "type": "boolean",
           "description": "also pack the nodes the matching memories cite over source edges, with their same-session neighbours, inside the same token budget"
         },
+        "includeContext": {
+          "type": "boolean",
+          "description": "assemble the packed Markdown context string (defaults to true); set false with withMemories to return structured memories without packing context"
+        },
         "trace": {
           "type": "boolean",
           "description": "also return how the recall moved through the graph: lexical seeds, the walk (each node with its score, hops, and the node and edge kind it was reached from), what was dropped and why, the ranking, the selection, and stage timings"

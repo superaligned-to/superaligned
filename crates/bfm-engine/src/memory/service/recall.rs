@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::memory::recall::{
     PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of, mmr_depth,
-    pack, seed_width, weights,
+    pack, pack_without_context, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -171,7 +171,8 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
-    let sources = if req.overrides.include_source.unwrap_or(true) {
+    let include_context = req.overrides.include_context.unwrap_or(true);
+    let sources = if include_context && req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
             .ranked
             .iter()
@@ -182,18 +183,18 @@ pub async fn recall<S: StorageLike + 'static>(
         None
     };
     laps.lap("sources");
-    let result = pack(
-        &PackDeps {
-            source: &proj.snap,
-            graph: Some(proj.graph()),
-            aliases: Some(&proj.aliases),
-            entities: Some(proj.entity_index()),
-            vocab: svc.vocab(),
-        },
-        &rreq,
-        ranking,
-        sources.as_deref(),
-    );
+    let pack_deps = PackDeps {
+        source: &proj.snap,
+        graph: Some(proj.graph()),
+        aliases: Some(&proj.aliases),
+        entities: include_context.then(|| proj.entity_index()),
+        vocab: svc.vocab(),
+    };
+    let result = if include_context {
+        pack(&pack_deps, &rreq, ranking, sources.as_deref())
+    } else {
+        pack_without_context(&pack_deps, &rreq, ranking)
+    };
     laps.lap("assembly");
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
     svc.record_recall(
@@ -242,4 +243,244 @@ pub async fn recall<S: StorageLike + 'static>(
         stages: laps.stages,
         memories,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use super::*;
+    use crate::core::access::{Access, GraphName};
+    use crate::core::compat::Env;
+    use crate::core::entity_alias::AliasEntry;
+    use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite, SourceNode};
+    use crate::service::config::parse_config;
+    use crate::service::service::ServiceDeps;
+    use crate::store::port::{LockedWork, MemoryPatch, StoreError};
+
+    struct MockRecallStorage {
+        memories: Vec<MemoryFile>,
+        source_calls: AtomicUsize,
+        accessed: Mutex<Vec<String>>,
+    }
+
+    impl MockRecallStorage {
+        fn new(memories: Vec<MemoryFile>) -> Self {
+            Self {
+                memories,
+                source_calls: AtomicUsize::new(0),
+                accessed: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl StorageLike for MockRecallStorage {
+        async fn ensure_directories(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn aliases(&self, _namespace: &str) -> Result<Vec<AliasEntry>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        async fn idem_get(&self, _fp: &str) -> Result<Option<String>, StoreError> {
+            Ok(None)
+        }
+
+        async fn idem_put(&self, _fp: &str, _body: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn with_lock<'a, T: Send + 'a>(
+            &'a self,
+            _key: &'a str,
+            work: LockedWork<'a, T>,
+        ) -> LockedWork<'a, T> {
+            work
+        }
+
+        async fn write_memory(&self, _write: MemoryWrite) -> Result<PathBuf, StoreError> {
+            Ok(PathBuf::new())
+        }
+
+        async fn get_memory_by_id(
+            &self,
+            id: &str,
+            _namespace: Option<&str>,
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            Ok(self
+                .memories
+                .iter()
+                .find(|m| m.frontmatter.id() == Some(id))
+                .cloned())
+        }
+
+        async fn read_all_memories(
+            &self,
+            namespace: Option<&str>,
+        ) -> Result<Vec<MemoryFile>, StoreError> {
+            Ok(self
+                .memories
+                .iter()
+                .filter(|m| {
+                    namespace.is_none_or(|ns| {
+                        m.frontmatter.get("namespace").and_then(Value::as_str) == Some(ns)
+                    })
+                })
+                .cloned()
+                .collect())
+        }
+
+        async fn update_memory(
+            &self,
+            _id: &str,
+            _patch: &MemoryPatch,
+            _clear: &[&str],
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            Ok(None)
+        }
+
+        async fn record_access(&self, id: &str, _at_iso: &str) -> Result<(), StoreError> {
+            self.accessed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id.to_owned());
+            Ok(())
+        }
+
+        async fn record_recurrence(&self, _id: &str, _at_iso: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn source_nodes(
+            &self,
+            _ids: &[String],
+            _radius: i64,
+        ) -> Result<Vec<SourceNode>, StoreError> {
+            self.source_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+
+    fn make_mem(id: &str, content: &str, extra: &[(&str, Value)]) -> MemoryFile {
+        let mut fm = MemoryFrontmatter::new(
+            id,
+            "fact",
+            "2026-03-01T00:00:00.000Z",
+            "2026-03-01T00:00:00.000Z",
+            "test",
+            "default",
+        );
+        for (k, v) in extra {
+            fm.set(*k, v.clone());
+        }
+        MemoryFile {
+            locator: format!("default/memories/2026-03-01/{id}.md"),
+            frontmatter: fm,
+            content: content.to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn include_context_false_returns_empty_context_with_memories_relations_and_rank_stage() {
+        let links = serde_json::json!([{"kind": "supports", "targetId": "m2"}]);
+        let storage = Arc::new(MockRecallStorage::new(vec![
+            make_mem(
+                "m1",
+                "staging cluster runs on port 3000",
+                &[
+                    ("entityRef", Value::String("svc-staging".to_owned())),
+                    ("links", links),
+                ],
+            ),
+            make_mem(
+                "m2",
+                "staging cluster uses postgres 16",
+                &[("entityRef", Value::String("svc-staging".to_owned()))],
+            ),
+            make_mem(
+                "m3",
+                "owned by platform reliability engineering",
+                &[("entityRef", Value::String("svc-staging".to_owned()))],
+            ),
+        ]));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+
+        let mut req = RecallIn::new("staging cluster port");
+        req.with_memories = true;
+        req.overrides.include_context = Some(false);
+        req.overrides.trace = true;
+
+        let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+        let out = recall(&svc, permit, &req)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(out.result.context, "");
+        assert_eq!(storage.source_calls.load(Ordering::SeqCst), 0);
+        let memories = out
+            .memories
+            .as_ref()
+            .unwrap_or_else(|| panic!("expected memories"));
+        assert!(!memories.is_empty());
+        let m1 = memories
+            .iter()
+            .find(|m| m.id == "m1")
+            .unwrap_or_else(|| panic!("expected m1 in memories"));
+        assert_eq!(m1.content, "staging cluster runs on port 3000");
+        assert!(
+            m1.relations
+                .iter()
+                .any(|r| r.edge == "supports" && r.target == "m2"),
+            "{:?}",
+            m1.relations
+        );
+
+        let stage_names: Vec<&str> = out.stages.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            stage_names,
+            [
+                "context",
+                "projection",
+                "seed",
+                "rank",
+                "sources",
+                "assembly",
+                "queue"
+            ]
+        );
+        let json = out.to_json();
+        assert_eq!(json["context"], Value::String(String::new()));
+        assert!(json["stagesMs"].get("rank").is_some(), "{json}");
+
+        assert!(svc.drain_records(Duration::from_secs(5)).await);
+        let accessed = storage
+            .accessed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(accessed.contains(&"m1".to_owned()), "{accessed:?}");
+
+        let mut with_ctx_req = RecallIn::new("staging cluster port");
+        with_ctx_req.with_memories = true;
+        with_ctx_req.overrides.limit = Some(1.0);
+        with_ctx_req.overrides.trace = true;
+        let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+        let with_ctx = recall(&svc, permit, &with_ctx_req)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(with_ctx.result.context.contains("## Active ontology"));
+        assert!(with_ctx.result.context.contains("## Relevant memories"));
+        assert!(with_ctx.result.context.contains("### svc-staging"));
+        assert_eq!(storage.source_calls.load(Ordering::SeqCst), 1);
+        assert!(with_ctx.to_json()["stagesMs"].get("rank").is_some());
+    }
 }

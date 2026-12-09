@@ -59,6 +59,7 @@ pub struct RecallOverrides {
     pub trace: bool,
     pub include_derived: bool,
     pub include_source: Option<bool>,
+    pub include_context: Option<bool>,
 }
 
 fn range_of(key: &str) -> (f64, f64) {

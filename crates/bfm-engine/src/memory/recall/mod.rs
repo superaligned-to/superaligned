@@ -611,6 +611,73 @@ pub fn recall(
     Ok(pack(&deps, request, ranking, sources))
 }
 
+fn walked_pairs_of(walk: &[TraversalHit]) -> HashSet<(&str, &str)> {
+    let mut pairs: HashSet<(&str, &str)> = HashSet::new();
+    for hit in walk {
+        if let Some(from) = hit.from.as_deref() {
+            pairs.insert((from, hit.id.as_str()));
+            pairs.insert((hit.id.as_str(), from));
+        }
+    }
+    pairs
+}
+
+fn build_trace(
+    enabled: bool,
+    lexical: Vec<SearchHit>,
+    merged: Vec<SearchHit>,
+    walk: Vec<TraversalHit>,
+    dropped: Vec<DroppedCandidate>,
+    scored: &[Ranked],
+    selected: &[Ranked],
+) -> Option<RecallTrace> {
+    if !enabled {
+        return None;
+    }
+    Some(RecallTrace {
+        lexical,
+        merged,
+        walk,
+        dropped,
+        ranked: scored
+            .iter()
+            .map(|entry| Scored {
+                id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
+                score: entry.score,
+            })
+            .collect(),
+        selected: selected
+            .iter()
+            .map(|entry| Scored {
+                id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
+                score: entry.score,
+            })
+            .collect(),
+    })
+}
+
+fn select_within_budget(entries: &[Ranked], budget: Budget) -> (Vec<usize>, bool) {
+    if budget.chars == 0 || budget.tokens == 0 {
+        return (Vec::new(), true);
+    }
+    let mut chosen = Vec::new();
+    let mut used_chars = 0;
+    let mut used_tokens = 0;
+    let mut truncated = false;
+    for (idx, entry) in entries.iter().enumerate() {
+        let chars = entry.file.content.chars().count();
+        let tokens = crate::memory::ctxpack::estimate_tokens(&entry.file.content);
+        if used_chars + chars > budget.chars || used_tokens + tokens > budget.tokens {
+            truncated = true;
+            continue;
+        }
+        used_chars += chars;
+        used_tokens += tokens;
+        chosen.push(idx);
+    }
+    (chosen, truncated)
+}
+
 #[must_use]
 pub fn pack(
     deps: &PackDeps<'_>,
@@ -686,13 +753,7 @@ pub fn pack(
         ));
     }
 
-    let mut walked_pairs: HashSet<(&str, &str)> = HashSet::new();
-    for hit in &walk {
-        if let Some(from) = hit.from.as_deref() {
-            walked_pairs.insert((from, hit.id.as_str()));
-            walked_pairs.insert((hit.id.as_str(), from));
-        }
-    }
+    let walked_pairs = walked_pairs_of(&walk);
 
     let chunks_for =
         |picked: &[Ranked]| -> (Vec<SectionChunk>, BTreeMap<String, Vec<RecalledRelation>>) {
@@ -810,36 +871,123 @@ pub fn pack(
     relations.retain(|id, _| final_ids.contains(id.as_str()));
 
     let seed_count = merged.len();
-    let trace = if request.trace {
-        Some(RecallTrace {
-            lexical,
-            merged,
-            walk,
-            dropped,
-            ranked: scored
-                .iter()
-                .map(|entry| Scored {
-                    id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
-                    score: entry.score,
-                })
-                .collect(),
-            selected: selected
-                .iter()
-                .map(|entry| Scored {
-                    id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
-                    score: entry.score,
-                })
-                .collect(),
-        })
-    } else {
-        None
-    };
+    let trace = build_trace(
+        request.trace,
+        lexical,
+        merged,
+        walk,
+        dropped,
+        &scored,
+        &selected,
+    );
 
     RecallResult {
         context: assembled.context,
         truncated: assembled.truncated,
         included_memories: assembled.included_memories,
         omitted: assembled.omitted,
+        seed_count,
+        expanded_count,
+        trace,
+        relations,
+    }
+}
+
+#[must_use]
+pub fn pack_without_context(
+    deps: &PackDeps<'_>,
+    request: &RecallRequest,
+    ranking: Ranking,
+) -> RecallResult {
+    let Ranking {
+        lexical,
+        merged,
+        walk,
+        dropped,
+        ranked: scored,
+        picked: diversified,
+        expanded_count,
+        as_of_ms,
+    } = ranking;
+    let selected = substitute_derived(&diversified);
+    let admit = |file: &MemoryFile| {
+        rejection(file, &request.namespace, as_of_ms, request.include_derived).is_none()
+    };
+    let cap = request.limit.and_then(|n| usize::try_from(n).ok());
+    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
+    let budget = Budget {
+        chars: usize::try_from(request.budget_chars).unwrap_or(0),
+        tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
+    };
+
+    let mut entries = grouped(&selected);
+    let (mut chosen_idx, mut truncated) = select_within_budget(&entries, budget);
+    let packed_ids: BTreeSet<&str> = chosen_idx
+        .iter()
+        .filter_map(|&i| entries.get(i)?.file.frontmatter.id())
+        .collect();
+    let lost_conclusion = selected.iter().any(|entry| {
+        is_derived(&entry.file.frontmatter)
+            && !entry
+                .file
+                .frontmatter
+                .id()
+                .is_some_and(|id| packed_ids.contains(id))
+    });
+    if lost_conclusion && selected.len() != diversified.len() {
+        entries = grouped(&diversified);
+        let (rebuilt_idx, rebuilt_truncated) = select_within_budget(&entries, budget);
+        chosen_idx = rebuilt_idx;
+        truncated = rebuilt_truncated;
+    }
+
+    let resolver = deps
+        .aliases
+        .map(|table| move |reference: &str| table.resolve(reference));
+    let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
+    let walked_pairs = walked_pairs_of(&walk);
+    let mut included_memories = Vec::with_capacity(chosen_idx.len());
+    let mut relations: BTreeMap<String, Vec<RecalledRelation>> = BTreeMap::new();
+    for idx in chosen_idx {
+        let Some(entry) = entries.get(idx) else {
+            continue;
+        };
+        let id = entry.file.frontmatter.id().unwrap_or_default();
+        included_memories.push(crate::memory::recall_budget::IncludedMemory {
+            id: id.to_owned(),
+            locator: entry.file.locator.clone(),
+        });
+        if !id.is_empty() {
+            let rels = relations_for_memory(
+                &entry.file,
+                deps.graph,
+                &walked_pairs,
+                resolve,
+                deps.vocab,
+                as_of_ms,
+            );
+            if !rels.is_empty() {
+                relations.insert(id.to_owned(), rels);
+            }
+        }
+    }
+
+    let seed_count = merged.len();
+    let trace = build_trace(
+        request.trace,
+        lexical,
+        merged,
+        walk,
+        dropped,
+        &scored,
+        &selected,
+    );
+
+    RecallResult {
+        context: String::new(),
+        truncated,
+        included_memories,
+        omitted: Vec::new(),
         seed_count,
         expanded_count,
         trace,
@@ -899,4 +1047,254 @@ fn neighbours_use_the_graphs_thread_role() {
         with_neighbours(&picked, Some(&open), &source, &|_| true, None),
         picked
     );
+}
+
+#[cfg(test)]
+#[test]
+fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_budgets() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::core::graph::store::build_view;
+    use crate::core::search::local::LocalSearchBackend;
+    use fixtures::{JUL_MS, mem, source_of};
+
+    struct CountingSource {
+        inner: crate::core::source::MapSource,
+        lookups: AtomicUsize,
+    }
+
+    impl MemorySource for CountingSource {
+        fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile> {
+            self.lookups.fetch_add(1, Ordering::Relaxed);
+            self.inner.get_memory_by_id(id)
+        }
+
+        fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile> {
+            self.inner.read_all_memories(namespace)
+        }
+
+        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+            self.inner.memories(namespace)
+        }
+    }
+
+    let links_m1 = serde_json::json!([{"kind": "supports", "targetId": "m2"}]);
+    let mut files = vec![
+        mem(
+            "m1",
+            "checkout service retries synchronous payments",
+            "team",
+            &[("entityRef", "superaligned".into()), ("links", links_m1)],
+        ),
+        mem(
+            "m2",
+            "checkout service uses idempotency keys",
+            "team",
+            &[("entityRef", "superaligned".into())],
+        ),
+    ];
+    for i in 0..50 {
+        files.push(mem(
+            &format!("hub-{i:02}"),
+            &format!("unrelated hub fact {i}"),
+            "team",
+            &[("entityRef", "superaligned".into())],
+        ));
+    }
+
+    let inner = source_of(&files);
+    let index = EntityIndex::build(files.iter(), &crate::memory::entity_recall::default_resolve);
+    let view = build_view(&files, None, &crate::memory::FIXTURE);
+    let source = CountingSource {
+        inner,
+        lookups: AtomicUsize::new(0),
+    };
+    let req = RecallRequest::new("checkout service retries", "team")
+        .with_limit(5)
+        .with_budget(4000, 1000);
+    let mut search = LocalSearchBackend::new(&source);
+    let ranking = rank(
+        RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: Some(&view),
+            aliases: None,
+        },
+        &RankRequest {
+            prompt: req.prompt.clone(),
+            namespace: req.namespace.clone(),
+            as_of_ms: req.as_of_ms,
+            width: seed_width(req.limit, req.budget_tokens),
+            depth: mmr_depth(req.limit, req.budget_tokens),
+            include_derived: req.include_derived,
+            graph: None,
+            weights: weights(0.7, None),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    source.lookups.store(0, Ordering::Relaxed);
+    let no_ctx = pack_without_context(
+        &PackDeps {
+            source: &source,
+            graph: Some(&view),
+            aliases: None,
+            entities: Some(&index),
+            vocab: &crate::memory::FIXTURE,
+        },
+        &req,
+        ranking.clone(),
+    );
+    assert_eq!(no_ctx.context, "");
+    assert!(no_ctx.omitted.is_empty());
+    assert_eq!(
+        source.lookups.load(Ordering::Relaxed),
+        0,
+        "pack_without_context must not read entity cards"
+    );
+    let ids: Vec<&str> = no_ctx
+        .included_memories
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
+    assert!(ids.contains(&"m1"), "{ids:?}");
+    assert!(
+        no_ctx.relations.get("m1").is_some_and(|rels| rels
+            .iter()
+            .any(|r| r.edge == "supports" && r.target == "m2")),
+        "{:?}",
+        no_ctx.relations
+    );
+
+    let tight_req = req.with_budget(50, 15);
+    let tight = pack_without_context(
+        &PackDeps {
+            source: &source,
+            graph: Some(&view),
+            aliases: None,
+            entities: Some(&index),
+            vocab: &crate::memory::FIXTURE,
+        },
+        &tight_req,
+        ranking,
+    );
+    assert_eq!(tight.context, "");
+    assert!(tight.truncated);
+    assert_eq!(tight.included_memories.len(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
+    use crate::core::graph::store::build_view;
+    use crate::core::search::local::LocalSearchBackend;
+    use fixtures::{JUL_MS, mem, source_of};
+
+    let files = vec![
+        mem(
+            "obs1",
+            "shipping goes out on friday",
+            "team",
+            &[("threadId", "t1".into())],
+        ),
+        mem(
+            "obs2",
+            "cargo manifest closes at noon",
+            "team",
+            &[("threadId", "t1".into())],
+        ),
+        mem(
+            "concluded",
+            "shipping happens weekly on friday after manifest lock",
+            "team",
+            &[("derivedFrom", serde_json::json!(["obs1"]))],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = build_view(&files, None, &crate::memory::FIXTURE);
+    let mut req = RecallRequest::new("shipping friday", "team")
+        .with_limit(5)
+        .with_budget(4000, 1000);
+    req.include_derived = true;
+    let mut search = LocalSearchBackend::new(&source);
+    let ranking = rank(
+        RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: Some(&view),
+            aliases: None,
+        },
+        &RankRequest {
+            prompt: req.prompt.clone(),
+            namespace: req.namespace.clone(),
+            as_of_ms: req.as_of_ms,
+            width: seed_width(req.limit, req.budget_tokens),
+            depth: mmr_depth(req.limit, req.budget_tokens),
+            include_derived: req.include_derived,
+            graph: None,
+            weights: weights(0.7, None),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let deps = PackDeps {
+        source: &source,
+        graph: Some(&view),
+        aliases: None,
+        entities: None,
+        vocab: &crate::memory::FIXTURE,
+    };
+    let substituted = pack_without_context(&deps, &req, ranking.clone());
+    let sub_ids: Vec<&str> = substituted
+        .included_memories
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
+    assert!(sub_ids.contains(&"concluded"), "{sub_ids:?}");
+    assert!(!sub_ids.contains(&"obs1"), "{sub_ids:?}");
+
+    let tight_req = req.with_budget(30, 10);
+    let fallback = pack_without_context(&deps, &tight_req, ranking);
+    let fb_ids: Vec<&str> = fallback
+        .included_memories
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
+    assert!(fb_ids.contains(&"obs1"), "{fb_ids:?}");
+    assert!(!fb_ids.contains(&"concluded"), "{fb_ids:?}");
+
+    let neighbour_req = RecallRequest::new("shipping friday", "team")
+        .with_limit(5)
+        .with_budget(4000, 1000);
+    let mut search2 = LocalSearchBackend::new(&source);
+    let ranking2 = rank(
+        RankDeps {
+            source: &source,
+            search: &mut search2,
+            now_ms: JUL_MS,
+            graph: Some(&view),
+            aliases: None,
+        },
+        &RankRequest {
+            prompt: neighbour_req.prompt.clone(),
+            namespace: neighbour_req.namespace.clone(),
+            as_of_ms: neighbour_req.as_of_ms,
+            width: seed_width(neighbour_req.limit, neighbour_req.budget_tokens),
+            depth: mmr_depth(neighbour_req.limit, neighbour_req.budget_tokens),
+            include_derived: false,
+            graph: None,
+            weights: weights(0.7, None),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let with_sib = pack_without_context(&deps, &neighbour_req, ranking2);
+    let sib_ids: Vec<&str> = with_sib
+        .included_memories
+        .iter()
+        .map(|m| m.id.as_str())
+        .collect();
+    assert!(sib_ids.contains(&"obs1"), "{sib_ids:?}");
+    assert!(sib_ids.contains(&"obs2"), "{sib_ids:?}");
 }

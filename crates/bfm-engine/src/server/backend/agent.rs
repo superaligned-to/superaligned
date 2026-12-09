@@ -23,6 +23,7 @@ pub(super) fn recall_in(body: &Value) -> RecallIn {
             trace: bflag(body, "trace"),
             include_derived: bflag(body, "includeDerived"),
             include_source: body.get("includeSource").and_then(Value::as_bool),
+            include_context: body.get("includeContext").and_then(Value::as_bool),
         },
         as_of: bstr(body, "asOf"),
         with_memories: bflag(body, "withMemories"),
@@ -79,5 +80,19 @@ mod tests {
         let parsed = recall_in(&body);
         assert_eq!(parsed.prompt, Some(Value::String("a question".to_owned())));
         assert!(parsed.with_memories);
+        assert_eq!(parsed.overrides.include_context, None);
+    }
+
+    #[test]
+    fn recall_in_reads_include_context_flag() {
+        let off: Value = serde_json::from_str(
+            r#"{"prompt":"a question","withMemories":true,"includeContext":false}"#,
+        )
+        .unwrap_or(Value::Null);
+        assert_eq!(recall_in(&off).overrides.include_context, Some(false));
+
+        let on: Value = serde_json::from_str(r#"{"prompt":"a question","includeContext":true}"#)
+            .unwrap_or(Value::Null);
+        assert_eq!(recall_in(&on).overrides.include_context, Some(true));
     }
 }
