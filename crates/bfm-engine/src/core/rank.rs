@@ -777,10 +777,6 @@ mod tests {
             ["a", "c"],
             "the near-duplicate is skipped for the diverse one"
         );
-    }
-
-    #[test]
-    fn a_zero_limit_diversifies_to_nothing() {
-        assert!(diversify(&[], 0.7, 0).is_empty());
+        assert!(diversify(&ranked, 0.5, 0).is_empty());
     }
 }

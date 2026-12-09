@@ -78,12 +78,17 @@ fn a_query_in_one_namespace_never_returns_another_namespaces_memories() {
 
 #[test]
 fn an_artifact_path_never_appears_in_generic_results() {
-    let source = source_of(&[mem("plain", "staging runs on port 3000", "team", &[])]);
+    let mut artifact = mem("artifact", "staging runs on port 3000", "team", &[]);
+    artifact.locator = "team/artifacts/x.md".to_owned();
+    let source = source_of(&[
+        mem("plain", "staging runs on port 3000", "team", &[]),
+        artifact,
+    ]);
     let result = match run_full(&source, &request("team"), None, None, None) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
-    assert_eq!(result.included_memories.len(), 1);
+    assert_eq!(ids(&result), ["plain"]);
     assert!(is_generic_recall_excluded("/data/team/artifacts/x.md"));
     assert!(!is_generic_recall_excluded(
         "/data/team/memories/2026-03-01/x.md"
@@ -534,10 +539,17 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
             ],
         ),
     ]);
-    let result = match run_full(&source, &request("office"), None, None, None) {
+    let result = match run_full(
+        &source,
+        &RecallRequest::new("office", "team"),
+        None,
+        None,
+        None,
+    ) {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
+    assert!(result.context.contains("Lisbon"));
     assert!(
         !result.context.contains("grew steadily"),
         "the entities section is a read path and obeys the same check"
@@ -593,13 +605,12 @@ fn evidence_a_conclusion_displaced_does_not_come_back_as_supporting_text() {
         Ok(result) => result,
         Err(error) => panic!("{error}"),
     };
-    if ids(&result).contains(&"concluded".to_owned()) {
-        assert!(
-            !result.context.contains("goes out on friday"),
-            "obs1 stepped aside everywhere"
-        );
-        assert!(!result.context.contains("shipping is weekly\n"), "obs2 too");
-    }
+    assert!(ids(&result).contains(&"concluded".to_owned()));
+    assert!(
+        !result.context.contains("goes out on friday"),
+        "obs1 stepped aside everywhere"
+    );
+    assert!(!result.context.contains("shipping is weekly\n"), "obs2 too");
 }
 
 #[test]

@@ -751,10 +751,12 @@ mod tests {
         let original = "listen_port = 8787\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
         std::fs::write(&cfg_path, original).unwrap_or_else(|e| panic!("{e}"));
         let target = cfg_path.to_string_lossy().into_owned();
+        let mut env = bfm_engine::core::compat::Env::new();
+        env.insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
         let sys = Sys {
             home: dir.to_string_lossy().into_owned(),
             cwd: dir.to_string_lossy().into_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env,
         };
 
         let kept = run_init(&["--yes".to_owned()], Some(&target), &sys).await;
@@ -838,10 +840,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let cfg_path = dir.join("bfm.toml");
         let target = cfg_path.to_string_lossy().into_owned();
+        let mut env = bfm_engine::core::compat::Env::new();
+        env.insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
         let sys = Sys {
             home: dir.to_string_lossy().into_owned(),
             cwd: dir.to_string_lossy().into_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env,
         };
 
         let ok = run_init(
