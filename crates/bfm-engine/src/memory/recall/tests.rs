@@ -522,7 +522,7 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
         ),
         mem(
             "obs2",
-            "the office has forty desks",
+            "forty desks sit on the third floor",
             "team",
             &[("entityRef", "office".into())],
         ),
@@ -550,6 +550,8 @@ fn a_conclusion_never_leaks_into_the_context_through_an_entity_card() {
         Err(error) => panic!("{error}"),
     };
     assert!(result.context.contains("Lisbon"));
+    assert!(result.context.contains("Related entities"));
+    assert!(result.context.contains("forty desks"));
     assert!(
         !result.context.contains("grew steadily"),
         "the entities section is a read path and obeys the same check"

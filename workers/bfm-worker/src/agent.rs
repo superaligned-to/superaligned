@@ -2137,6 +2137,7 @@ mod tests {
         assert!(PROMPT.contains("add_links"));
         assert!(PROMPT.contains("\"targetId\""));
         assert!(!PROMPT.contains("\"target\":"));
+        assert!(!PROMPT.contains("\"type\":\"uses\""));
     }
 
     #[test]

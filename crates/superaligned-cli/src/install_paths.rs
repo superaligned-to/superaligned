@@ -35,7 +35,8 @@ pub fn mcp_binary_path() -> String {
 
 pub fn default_url(cfg: &Config) -> String {
     let host = match cfg.listen_address.as_str() {
-        "0.0.0.0" | "::" | "" => "127.0.0.1",
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" | "::0" => "::1",
         other => other,
     };
     let bracketed = if host.contains(':') {
@@ -64,4 +65,34 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let origin = url.origin().ascii_serialization();
     let path = url.path().trim_end_matches('/');
     Ok(format!("{origin}{path}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use bfm_engine::core::compat::Env;
+    use bfm_engine::service::config::parse_config;
+
+    use super::*;
+
+    #[test]
+    fn default_url_normalizes_wildcard_and_empty_bind_hosts() {
+        let mut cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        cfg.listen_port = 8787;
+
+        cfg.listen_address = "0.0.0.0".to_owned();
+        assert_eq!(default_url(&cfg), "http://127.0.0.1:8787");
+
+        cfg.listen_address = String::new();
+        assert_eq!(default_url(&cfg), "http://127.0.0.1:8787");
+
+        cfg.listen_address = "::".to_owned();
+        assert_eq!(default_url(&cfg), "http://[::1]:8787");
+
+        cfg.listen_address = "::0".to_owned();
+        assert_eq!(default_url(&cfg), "http://[::1]:8787");
+
+        cfg.listen_address = "127.0.0.2".to_owned();
+        assert_eq!(default_url(&cfg), "http://127.0.0.2:8787");
+    }
 }
