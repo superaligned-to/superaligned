@@ -148,6 +148,27 @@ const SHELL_TOOLS: &[&str] = &[
 ];
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
+const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
+const MAX_ARG_SUMMARY_CHARS: usize = 300;
+
+const SYNTHETIC_XML_TAGS: &[&str] = &[
+    "<task-notification",
+    "<cross-session-message",
+    "<system-reminder",
+    "<command-name",
+    "<command-message",
+    "<command-args",
+];
+
+const SYNTHETIC_XML_PREFIXES: &[&str] = &["<local-command-"];
+
+const ACK_WORDS: &[&str] = &[
+    "ack", "ahead", "alright", "awesome", "carry", "continue", "cool", "copy", "ditto", "done",
+    "fine", "go", "going", "good", "got", "great", "it", "k", "keep", "kk", "lgtm", "next", "nice",
+    "now", "ok", "okay", "on", "perfect", "please", "pls", "proceed", "right", "roger", "same",
+    "sounds", "sure", "thank", "thanks", "thx", "ty", "tysm", "ya", "yea", "yeah", "yep", "yes",
+    "you", "yup",
+];
 
 #[derive(Clone, Debug)]
 pub struct ServeMeta {
@@ -199,10 +220,67 @@ pub fn prompt(params: &InputSubmittedParams) -> String {
     prompt_text(params)
 }
 
+fn starts_with_synthetic_tag(trimmed: &str) -> bool {
+    for &tag in SYNTHETIC_XML_TAGS {
+        if trimmed.len() >= tag.len()
+            && trimmed.is_char_boundary(tag.len())
+            && trimmed[..tag.len()].eq_ignore_ascii_case(tag)
+        {
+            let next = trimmed[tag.len()..].chars().next();
+            if next.is_none_or(|c| matches!(c, '>' | '/' | ' ' | '\t' | '\n' | '\r')) {
+                return true;
+            }
+        }
+    }
+    for &prefix in SYNTHETIC_XML_PREFIXES {
+        if trimmed.len() >= prefix.len()
+            && trimmed.is_char_boundary(prefix.len())
+            && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[must_use]
+pub fn is_synthetic_harness_payload(prompt: &str) -> bool {
+    let trimmed = prompt.trim_start_matches('\u{feff}').trim();
+    !trimmed.is_empty() && starts_with_synthetic_tag(trimmed)
+}
+
+fn is_pure_ack(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.contains('?') {
+        return false;
+    }
+    let words: Vec<String> = trimmed
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return true;
+    }
+    words.len() <= 4 && words.iter().all(|w| ACK_WORDS.contains(&w.as_str()))
+}
+
+#[must_use]
+pub fn skipped_capture(prompt: &str) -> bool {
+    is_synthetic_harness_payload(prompt) || is_pure_ack(prompt)
+}
+
+#[must_use]
+pub fn skipped_recall(prompt: &str) -> bool {
+    skipped_capture(prompt) || session::low_info(prompt.trim())
+}
+
 #[must_use]
 pub fn skipped(prompt: &str) -> bool {
-    let p = prompt.trim();
-    p.starts_with("<task-notification") || session::low_info(p)
+    skipped_recall(prompt)
 }
 
 fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
@@ -212,18 +290,66 @@ fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_owned();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let end = s.char_indices().nth(keep).map_or(s.len(), |(idx, _)| idx);
+    format!("{}...", &s[..end])
+}
+
+fn bound_command_summary(raw: &str, max_chars: usize) -> String {
+    let mut first_non_empty: Option<&str> = None;
+    let mut first_code: Option<&str> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if first_non_empty.is_none() {
+            first_non_empty = Some(trimmed);
+        }
+        if !trimmed.starts_with('#') {
+            first_code = Some(trimmed);
+            break;
+        }
+    }
+    let chosen = first_code.or(first_non_empty).unwrap_or_default();
+    truncate_chars(chosen, max_chars)
+}
+
+fn bound_single_line(raw: &str, max_chars: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&collapsed, max_chars)
+}
+
+fn format_summary_value(key: &str, raw: &str) -> String {
+    let scrubbed = crate::scrub::scrub_text(raw);
+    if COMMAND_KEYS.contains(&key) {
+        return bound_command_summary(&scrubbed, MAX_COMMAND_SUMMARY_CHARS);
+    }
+    if matches!(key, "description" | "pattern" | "url") {
+        return bound_single_line(&scrubbed, MAX_ARG_SUMMARY_CHARS);
+    }
+    scrubbed
+}
+
 #[must_use]
 pub fn summary(name: &str, args: Option<&Value>, status: Option<&str>) -> String {
     let mut lines = vec![format!("tool: {name}")];
     for &k in SUMMARY_KEYS {
         if let Some(v) = arg(args, k) {
-            lines.push(format!("{k}: {v}"));
+            let formatted = format_summary_value(k, v);
+            if !formatted.is_empty() {
+                lines.push(format!("{k}: {formatted}"));
+            }
         } else if matches!(k, "path" | "file_path" | "filePath" | "file_paths")
             && let Some(paths) = args.and_then(|a| a.get(k)).and_then(Value::as_array)
         {
             let named = paths.iter().take(32).filter_map(Value::as_str);
             for path in named.filter(|p| !p.is_empty()) {
-                lines.push(format!("{k}: {path}"));
+                lines.push(format!("{k}: {}", crate::scrub::scrub_text(path)));
             }
         }
     }
@@ -350,14 +476,38 @@ fn read_shell_word(chars: &[char], i: &mut usize) -> Option<ShellWord> {
     })
 }
 
-fn consume_output_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) -> bool {
+fn is_temp_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.split('/').any(|part| part == "..") {
+        return false;
+    }
+    raw == "/tmp"
+        || raw.starts_with("/tmp/")
+        || raw == "/private/tmp"
+        || raw.starts_with("/private/tmp/")
+        || raw == "/var/tmp"
+        || raw.starts_with("/var/tmp/")
+        || raw.starts_with("$TMPDIR/")
+        || raw.starts_with("${TMPDIR}/")
+}
+
+fn is_allowed_output_target(target: &str, allow_temp_targets: bool) -> bool {
+    target == "/dev/null" || (allow_temp_targets && is_temp_path(target))
+}
+
+fn consume_output_redirection(
+    fd: Option<&str>,
+    chars: &[char],
+    i: &mut usize,
+    allow_temp_targets: bool,
+) -> bool {
     if fd.is_none() && chars.get(*i) == Some(&'&') && chars.get(*i + 1) == Some(&'>') {
         *i += 2;
         if chars.get(*i) == Some(&'>') {
             *i += 1;
         }
         skip_hspace(chars, i);
-        return read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null");
+        return read_shell_word(chars, i)
+            .is_some_and(|w| is_allowed_output_target(&w.text, allow_temp_targets));
     }
     if chars.get(*i) != Some(&'>') {
         return false;
@@ -371,7 +521,8 @@ fn consume_output_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) -
             let Some(target) = read_shell_word(chars, i) else {
                 return false;
             };
-            (fd == Some("2") && target.text == "1") || (fd.is_none() && target.text == "/dev/null")
+            (fd == Some("2") && target.text == "1")
+                || (fd.is_none() && is_allowed_output_target(&target.text, allow_temp_targets))
         }
         Some(&'>' | &'|') => {
             *i += 1;
@@ -379,14 +530,16 @@ fn consume_output_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) -
                 return false;
             }
             skip_hspace(chars, i);
-            read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null")
+            read_shell_word(chars, i)
+                .is_some_and(|w| is_allowed_output_target(&w.text, allow_temp_targets))
         }
         _ => {
             if !matches!(fd, None | Some("1") | Some("2")) {
                 return false;
             }
             skip_hspace(chars, i);
-            read_shell_word(chars, i).is_some_and(|w| w.text == "/dev/null")
+            read_shell_word(chars, i)
+                .is_some_and(|w| is_allowed_output_target(&w.text, allow_temp_targets))
         }
     }
 }
@@ -403,7 +556,10 @@ fn consume_input_redirection(fd: Option<&str>, chars: &[char], i: &mut usize) ->
     read_shell_word(chars, i).is_some()
 }
 
-fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
+fn tokenize_shell_segments_with(
+    input: &str,
+    allow_temp_targets: bool,
+) -> Option<Vec<Vec<ShellWord>>> {
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
     let mut segments: Vec<Vec<ShellWord>> = Vec::new();
@@ -460,7 +616,7 @@ fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
                     expect_segment = true;
                     i += 2;
                 } else if chars.get(i + 1) == Some(&'>') {
-                    if !consume_output_redirection(None, &chars, &mut i) {
+                    if !consume_output_redirection(None, &chars, &mut i, allow_temp_targets) {
                         return None;
                     }
                 } else {
@@ -468,7 +624,7 @@ fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
                 }
             }
             '>' => {
-                if !consume_output_redirection(None, &chars, &mut i) {
+                if !consume_output_redirection(None, &chars, &mut i, allow_temp_targets) {
                     return None;
                 }
             }
@@ -485,7 +641,12 @@ fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
                     && !word.text.is_empty()
                     && word.text.bytes().all(|b| b.is_ascii_digit());
                 if is_fd_prefix && chars.get(i) == Some(&'>') {
-                    if !consume_output_redirection(Some(&word.text), &chars, &mut i) {
+                    if !consume_output_redirection(
+                        Some(&word.text),
+                        &chars,
+                        &mut i,
+                        allow_temp_targets,
+                    ) {
                         return None;
                     }
                 } else if is_fd_prefix && chars.get(i) == Some(&'<') {
@@ -507,6 +668,142 @@ fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
         segments.push(current);
     }
     Some(segments)
+}
+
+fn tokenize_shell_segments(input: &str) -> Option<Vec<Vec<ShellWord>>> {
+    tokenize_shell_segments_with(input, false)
+}
+
+fn extract_heredoc_delim(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let mut i = start;
+    while matches!(chars.get(i), Some(' ' | '\t')) {
+        i += 1;
+    }
+    let mut delim = String::new();
+    let mut saw = false;
+    while let Some(&c) = chars.get(i) {
+        match c {
+            ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | '<' | '>' | '(' | ')' => break,
+            '\'' => {
+                i += 1;
+                saw = true;
+                while let Some(&sc) = chars.get(i) {
+                    i += 1;
+                    if sc == '\'' {
+                        break;
+                    }
+                    delim.push(sc);
+                }
+            }
+            '"' => {
+                i += 1;
+                saw = true;
+                while let Some(&dc) = chars.get(i) {
+                    i += 1;
+                    if dc == '"' {
+                        break;
+                    }
+                    delim.push(dc);
+                }
+            }
+            '\\' => {
+                i += 1;
+                if let Some(&nc) = chars.get(i) {
+                    i += 1;
+                    saw = true;
+                    delim.push(nc);
+                }
+            }
+            other => {
+                i += 1;
+                saw = true;
+                delim.push(other);
+            }
+        }
+    }
+    (saw && !delim.is_empty()).then_some((delim, i))
+}
+
+fn strip_heredoc_bodies(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut pending: std::collections::VecDeque<(String, bool)> = std::collections::VecDeque::new();
+
+    for raw_line in command.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if let Some((delim, strip_tabs)) = pending.front() {
+            let candidate = if *strip_tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if candidate == delim.as_str() {
+                pending.pop_front();
+            }
+            continue;
+        }
+
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut cleaned_line = String::with_capacity(line.len());
+
+        while let Some(&c) = chars.get(i) {
+            if !in_single && !in_double && c == '#' {
+                for &rest_ch in &chars[i..] {
+                    cleaned_line.push(rest_ch);
+                }
+                break;
+            }
+            if !in_single && c == '\\' {
+                cleaned_line.push(c);
+                i += 1;
+                if let Some(&next) = chars.get(i) {
+                    cleaned_line.push(next);
+                    i += 1;
+                }
+                continue;
+            }
+            if !in_double && c == '\'' {
+                in_single = !in_single;
+                cleaned_line.push(c);
+                i += 1;
+                continue;
+            }
+            if !in_single && c == '"' {
+                in_double = !in_double;
+                cleaned_line.push(c);
+                i += 1;
+                continue;
+            }
+            if !in_single
+                && !in_double
+                && c == '<'
+                && chars.get(i + 1) == Some(&'<')
+                && chars.get(i + 2) != Some(&'<')
+            {
+                let mut pos = i + 2;
+                let strip_tabs = if chars.get(pos) == Some(&'-') {
+                    pos += 1;
+                    true
+                } else {
+                    false
+                };
+                if let Some((delim, after)) = extract_heredoc_delim(&chars, pos) {
+                    pending.push_back((delim, strip_tabs));
+                    cleaned_line.push(' ');
+                    i = after;
+                    continue;
+                }
+            }
+            cleaned_line.push(c);
+            i += 1;
+        }
+        out.push_str(&cleaned_line);
+        out.push('\n');
+    }
+
+    out
 }
 
 fn is_env_assignment(word: &ShellWord) -> bool {
@@ -544,8 +841,9 @@ fn canonical_command_name(raw: &str) -> Option<&str> {
     None
 }
 
-fn unwrap_segment(words: &[ShellWord]) -> Option<(&str, &[ShellWord])> {
+fn unwrap_segment_with_rtk(words: &[ShellWord]) -> Option<(&str, &[ShellWord], bool)> {
     let mut idx = 0;
+    let mut via_rtk = false;
     loop {
         while let Some(w) = words.get(idx) {
             if is_env_assignment(w) {
@@ -576,9 +874,11 @@ fn unwrap_segment(words: &[ShellWord]) -> Option<(&str, &[ShellWord])> {
                 idx += 1;
                 if words.get(idx).is_some_and(|w| w.text == "bypass") {
                     idx += 1;
+                } else {
+                    via_rtk = true;
                 }
             }
-            _ => return Some((cmd, words.get(idx + 1..).unwrap_or_default())),
+            _ => return Some((cmd, words.get(idx + 1..).unwrap_or_default(), via_rtk)),
         }
     }
 }
@@ -660,7 +960,189 @@ fn is_read_only_find(args: &[ShellWord]) -> bool {
     })
 }
 
-fn is_read_only_git(args: &[ShellWord]) -> bool {
+fn is_read_only_sort(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--" {
+            break;
+        }
+        if s == "-o"
+            || s == "--output"
+            || s.starts_with("--output=")
+            || (s.starts_with("-o") && s.len() > 2)
+        {
+            return false;
+        }
+        idx += 1;
+    }
+    true
+}
+
+fn is_read_only_ast_grep(args: &[ShellWord]) -> bool {
+    !args.iter().any(|arg| {
+        matches!(
+            arg.text.as_str(),
+            "-U" | "--update-all" | "-i" | "--interactive"
+        )
+    })
+}
+
+fn is_read_only_git_branch(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    let mut list_mode = false;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--" {
+            return list_mode;
+        }
+        if matches!(
+            s,
+            "-a" | "--all"
+                | "-r"
+                | "--remotes"
+                | "-v"
+                | "-vv"
+                | "--verbose"
+                | "--show-current"
+                | "--no-color"
+                | "--no-abbrev"
+                | "--no-column"
+                | "-i"
+                | "--ignore-case"
+                | "--merged"
+                | "--no-merged"
+                | "--column"
+        ) {
+            if matches!(s, "--merged" | "--no-merged")
+                && args.get(idx + 1).is_some_and(|n| !n.text.starts_with('-'))
+            {
+                idx += 2;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        if matches!(s, "-l" | "--list") {
+            list_mode = true;
+            idx += 1;
+            continue;
+        }
+        if matches!(
+            s,
+            "--contains"
+                | "--no-contains"
+                | "--points-at"
+                | "--sort"
+                | "--format"
+                | "--color"
+                | "--abbrev"
+        ) {
+            if idx + 1 >= args.len() {
+                return false;
+            }
+            list_mode = true;
+            idx += 2;
+            continue;
+        }
+        if s.starts_with("--contains=")
+            || s.starts_with("--no-contains=")
+            || s.starts_with("--points-at=")
+            || s.starts_with("--sort=")
+            || s.starts_with("--format=")
+            || s.starts_with("--color=")
+            || s.starts_with("--abbrev=")
+            || s.starts_with("--column=")
+            || s.starts_with("--merged=")
+            || s.starts_with("--no-merged=")
+        {
+            list_mode = true;
+            idx += 1;
+            continue;
+        }
+        if s.starts_with('-') {
+            return false;
+        }
+        if !list_mode {
+            return false;
+        }
+        idx += 1;
+    }
+    true
+}
+
+fn is_read_only_git_remote(args: &[ShellWord]) -> bool {
+    match args.first().map(|w| w.text.as_str()) {
+        None => true,
+        Some("-v" | "--verbose") => args.len() == 1,
+        Some("show" | "get-url") => true,
+        _ => false,
+    }
+}
+
+fn is_read_only_git_tag(args: &[ShellWord]) -> bool {
+    if args.is_empty() {
+        return true;
+    }
+    let mut list_mode = false;
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if matches!(s, "-l" | "--list" | "-n") {
+            list_mode = true;
+            idx += 1;
+            continue;
+        }
+        if matches!(
+            s,
+            "--contains"
+                | "--no-contains"
+                | "--points-at"
+                | "--merged"
+                | "--no-merged"
+                | "--sort"
+                | "--format"
+        ) {
+            list_mode = true;
+            if idx + 1 >= args.len() {
+                return false;
+            }
+            idx += 2;
+            continue;
+        }
+        if s.starts_with("--sort=")
+            || s.starts_with("--format=")
+            || s.starts_with("--contains=")
+            || s.starts_with("--no-contains=")
+            || s.starts_with("--points-at=")
+            || s.starts_with("--merged=")
+            || s.starts_with("--no-merged=")
+        {
+            list_mode = true;
+            idx += 1;
+            continue;
+        }
+        if s.starts_with('-') {
+            return false;
+        }
+        if !list_mode {
+            return false;
+        }
+        idx += 1;
+    }
+    list_mode
+}
+
+fn is_read_only_git_config(args: &[ShellWord]) -> bool {
+    args.iter().any(|w| {
+        matches!(
+            w.text.as_str(),
+            "-l" | "--list" | "--get" | "--get-all" | "--get-regexp" | "--get-urlmatch"
+        )
+    })
+}
+
+fn git_subcommand(args: &[ShellWord]) -> Option<(&str, &[ShellWord])> {
     let mut idx = 0;
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
@@ -669,7 +1151,7 @@ fn is_read_only_git(args: &[ShellWord]) -> bool {
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
         ) {
             if idx + 1 >= args.len() {
-                return false;
+                return None;
             }
             idx += 2;
             continue;
@@ -699,39 +1181,80 @@ fn is_read_only_git(args: &[ShellWord]) -> bool {
             continue;
         }
         if s.starts_with('-') {
-            return false;
+            return None;
         }
-        let rest = args.get(idx + 1..).unwrap_or_default();
-        return match s {
-            "status" | "rev-parse" | "ls-files" | "blame" | "shortlog" => true,
-            "diff" | "log" | "show" => {
-                for r in rest {
-                    if r.text == "--" {
-                        break;
-                    }
-                    if r.text == "--output" || r.text.starts_with("--output=") {
-                        return false;
-                    }
-                }
-                true
-            }
-            _ => false,
-        };
+        return Some((s, args.get(idx + 1..).unwrap_or_default()));
     }
-    false
+    None
+}
+
+fn is_read_only_git(args: &[ShellWord]) -> bool {
+    let Some((sub, rest)) = git_subcommand(args) else {
+        return false;
+    };
+    match sub {
+        "status" | "rev-parse" | "ls-files" | "blame" | "shortlog" | "describe" | "merge-base"
+        | "rev-list" | "ls-tree" | "ls-remote" | "cat-file" | "name-rev" | "check-ignore"
+        | "for-each-ref" | "diff-tree" | "diff-index" | "diff-files" => true,
+        "diff" | "log" | "show" => {
+            for r in rest {
+                if r.text == "--" {
+                    break;
+                }
+                if r.text == "--output" || r.text.starts_with("--output=") {
+                    return false;
+                }
+            }
+            true
+        }
+        "branch" => is_read_only_git_branch(rest),
+        "remote" => is_read_only_git_remote(rest),
+        "tag" => is_read_only_git_tag(rest),
+        "stash" => rest
+            .first()
+            .is_some_and(|w| matches!(w.text.as_str(), "list" | "show")),
+        "worktree" => rest.first().is_some_and(|w| w.text == "list"),
+        "config" => is_read_only_git_config(rest),
+        _ => false,
+    }
 }
 
 fn is_read_only_segment(words: &[ShellWord]) -> bool {
-    let Some((cmd, args)) = unwrap_segment(words) else {
+    let Some((cmd, args, via_rtk)) = unwrap_segment_with_rtk(words) else {
         return false;
     };
+    if via_rtk
+        && matches!(
+            cmd,
+            "read"
+                | "diff"
+                | "log"
+                | "summary"
+                | "gain"
+                | "discover"
+                | "json"
+                | "deps"
+                | "env"
+                | "find"
+                | "grep"
+                | "ls"
+        )
+    {
+        return true;
+    }
     match cmd {
         "grep" | "egrep" | "fgrep" => true,
         "rg" => is_read_only_rg(args),
         "sed" => is_read_only_sed(args),
-        "cat" | "ls" | "head" | "tail" | "pwd" | "wc" | "cd" => true,
+        "cat" | "ls" | "ll" | "la" | "head" | "tail" | "pwd" | "wc" | "cd" | "stat" | "file"
+        | "which" | "whereis" | "realpath" | "readlink" | "dirname" | "basename" | "du" | "df"
+        | "tree" | "bat" | "fd" | "ag" | "ack" | "uniq" | "cut" | "tr" | "nl" | "tac" | "rev"
+        | "jq" | "ps" | "pgrep" | "lsof" | "whoami" | "id" | "hostname" | "date" | "uptime"
+        | "echo" | "printf" | "true" | "false" | "test" | "[" | "printenv" => true,
+        "sort" => is_read_only_sort(args),
         "find" => is_read_only_find(args),
         "git" => is_read_only_git(args),
+        "ast-grep" | "sg" => is_read_only_ast_grep(args),
         _ => false,
     }
 }
@@ -744,7 +1267,577 @@ pub fn is_read_only_shell_command(command: &str) -> bool {
     !segments.is_empty() && segments.iter().all(|seg| is_read_only_segment(seg))
 }
 
-fn is_read_only_shell_call(name: &str, args: Option<&Value>) -> bool {
+fn is_noisy_cargo(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s.starts_with('+') {
+            idx += 1;
+            continue;
+        }
+        if matches!(
+            s,
+            "--color" | "--manifest-path" | "--target-dir" | "-Z" | "--config" | "-C"
+        ) {
+            idx += 2;
+            continue;
+        }
+        if s.starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        return matches!(
+            s,
+            "check"
+                | "c"
+                | "test"
+                | "t"
+                | "clippy"
+                | "fmt"
+                | "build"
+                | "b"
+                | "doc"
+                | "bench"
+                | "nextest"
+                | "metadata"
+                | "tree"
+                | "verify-project"
+                | "audit"
+                | "deny"
+                | "tarpaulin"
+                | "llvm-cov"
+                | "udeps"
+                | "machete"
+        );
+    }
+    false
+}
+
+fn is_noisy_pkg_script(script: &str) -> bool {
+    let lower = script.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "test"
+            | "tests"
+            | "check"
+            | "checks"
+            | "build"
+            | "lint"
+            | "fmt"
+            | "format"
+            | "typecheck"
+            | "type-check"
+            | "types"
+            | "tsc"
+            | "vitest"
+            | "jest"
+            | "eslint"
+            | "prettier"
+            | "biome"
+            | "oxlint"
+            | "stylelint"
+            | "verify"
+            | "ci"
+            | "coverage"
+            | "bench"
+            | "benchmark"
+            | "list"
+            | "ls"
+            | "why"
+            | "outdated"
+            | "audit"
+            | "info"
+            | "view"
+            | "help"
+    ) {
+        return true;
+    }
+    for prefix in [
+        "test:",
+        "test-",
+        "check:",
+        "check-",
+        "build:",
+        "build-",
+        "lint:",
+        "lint-",
+        "fmt:",
+        "fmt-",
+        "format:",
+        "format-",
+        "typecheck:",
+        "type-check:",
+        "ci:",
+        "verify:",
+    ] {
+        if lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_noisy_pkg_manager(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if matches!(
+            s,
+            "--filter"
+                | "-F"
+                | "--dir"
+                | "-C"
+                | "--prefix"
+                | "--workspace"
+                | "--reporter"
+                | "--loglevel"
+                | "--cwd"
+        ) {
+            idx += 2;
+            continue;
+        }
+        if s.starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        if matches!(s, "run" | "run-script") {
+            idx += 1;
+            while let Some(flag) = args.get(idx) {
+                if flag.text.starts_with('-') {
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            return args.get(idx).is_some_and(|w| is_noisy_pkg_script(&w.text));
+        }
+        if matches!(s, "exec" | "x") {
+            let rest = args.get(idx + 1..).unwrap_or_default();
+            return !rest.is_empty() && is_noisy_segment(rest);
+        }
+        return is_noisy_pkg_script(s);
+    }
+    false
+}
+
+fn is_noisy_npx(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if matches!(s, "-p" | "--package") {
+            idx += 2;
+            continue;
+        }
+        if s.starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        let rest = args.get(idx..).unwrap_or_default();
+        return !rest.is_empty() && is_noisy_segment(rest);
+    }
+    false
+}
+
+fn is_noisy_go(args: &[ShellWord]) -> bool {
+    args.first().is_some_and(|w| {
+        matches!(
+            w.text.as_str(),
+            "test" | "vet" | "build" | "fmt" | "list" | "doc" | "version" | "env"
+        )
+    })
+}
+
+fn is_noisy_python(args: &[ShellWord]) -> bool {
+    if args.is_empty() {
+        return false;
+    }
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "-m" {
+            return args.get(idx + 1).is_some_and(|m| {
+                matches!(
+                    m.text.as_str(),
+                    "pytest" | "unittest" | "mypy" | "ruff" | "flake8" | "py_compile" | "json.tool"
+                )
+            });
+        }
+        if matches!(s, "-V" | "--version") {
+            return true;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-W" | "-X") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return is_temp_path(s);
+    }
+    false
+}
+
+fn is_noisy_script_runner(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if matches!(s, "-v" | "-V" | "--version") {
+            return true;
+        }
+        if s == "--test" {
+            return true;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-e" | "--eval" | "-p") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return is_temp_path(s);
+    }
+    false
+}
+
+fn all_positional_args_are_temp(args: &[ShellWord]) -> bool {
+    let mut saw_positional = false;
+    let mut after_sep = false;
+    for arg in args {
+        if !after_sep && arg.text == "--" {
+            after_sep = true;
+            continue;
+        }
+        if !after_sep && arg.text.starts_with('-') {
+            continue;
+        }
+        saw_positional = true;
+        if !is_temp_path(&arg.text) {
+            return false;
+        }
+    }
+    saw_positional
+}
+
+fn is_noisy_temp_file_op(cmd: &str, args: &[ShellWord]) -> bool {
+    match cmd {
+        "mktemp" => true,
+        "tee" | "rm" | "mkdir" | "touch" => all_positional_args_are_temp(args),
+        "chmod" => {
+            let positionals: Vec<&str> = args
+                .iter()
+                .filter(|a| !a.text.starts_with('-'))
+                .map(|a| a.text.as_str())
+                .collect();
+            positionals.len() >= 2 && positionals[1..].iter().all(|p| is_temp_path(p))
+        }
+        "cp" | "mv" => {
+            let positionals: Vec<&str> = args
+                .iter()
+                .filter(|a| !a.text.starts_with('-'))
+                .map(|a| a.text.as_str())
+                .collect();
+            positionals.len() >= 2 && positionals.last().is_some_and(|p| is_temp_path(p))
+        }
+        _ => false,
+    }
+}
+
+fn is_noisy_segment(words: &[ShellWord]) -> bool {
+    if is_read_only_segment(words) {
+        return true;
+    }
+    let Some((cmd, args, via_rtk)) = unwrap_segment_with_rtk(words) else {
+        return false;
+    };
+    if via_rtk
+        && matches!(
+            cmd,
+            "test" | "err" | "lint" | "vitest" | "tsc" | "next" | "pytest" | "ruff"
+        )
+    {
+        return true;
+    }
+    match cmd {
+        "git" => git_subcommand(args).is_some_and(|(sub, _)| sub == "fetch"),
+        "cargo" => is_noisy_cargo(args),
+        "pnpm" | "npm" | "yarn" | "bun" => is_noisy_pkg_manager(args),
+        "npx" => is_noisy_npx(args),
+        "pytest" | "py.test" | "vitest" | "jest" | "mocha" | "ava" | "tsc" | "eslint"
+        | "prettier" | "biome" | "oxlint" | "stylelint" | "ruff" | "mypy" | "pyright"
+        | "flake8" | "black" | "isort" | "rustfmt" | "clippy-driver" => true,
+        "go" => is_noisy_go(args),
+        "deno" => args
+            .first()
+            .is_some_and(|w| matches!(w.text.as_str(), "test" | "check" | "lint" | "fmt")),
+        "uv" => {
+            args.first().is_some_and(|w| w.text == "run")
+                && args
+                    .get(1..)
+                    .is_some_and(|rest| !rest.is_empty() && is_noisy_segment(rest))
+        }
+        "python" | "python3" => is_noisy_python(args),
+        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => is_noisy_script_runner(args),
+        "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
+            is_noisy_temp_file_op(cmd, args)
+        }
+        _ => false,
+    }
+}
+
+fn is_db_url_key(ident: &str) -> bool {
+    let k: String = ident
+        .chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect();
+    k == "databaseurl"
+        || k.ends_with("databaseurl")
+        || k == "dburl"
+        || k.ends_with("dburl")
+        || k == "pgurl"
+        || k == "postgresurl"
+        || k == "redisurl"
+        || k == "mongourl"
+        || k == "mongodburl"
+}
+
+fn is_sensitive_file_token(raw: &str) -> bool {
+    let trimmed = raw.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':'
+        )
+    });
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains(".aws/credentials")
+        || lower.contains(".docker/config.json")
+        || lower.contains(".ssh/id_")
+    {
+        return true;
+    }
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(lower.as_str());
+    if base == ".env" || base.starts_with(".env.") || base.ends_with(".env") {
+        return true;
+    }
+    if base.ends_with(".key")
+        || base.ends_with(".pem")
+        || base.ends_with(".p12")
+        || base.ends_with(".pfx")
+        || base.ends_with(".jks")
+        || base.ends_with(".keystore")
+        || base.ends_with(".kdbx")
+    {
+        return true;
+    }
+    matches!(
+        base,
+        ".1ptoken"
+            | ".netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".pgpass"
+            | "credentials.json"
+            | "secrets.json"
+            | "secrets.yaml"
+            | "secrets.yml"
+            | "secrets.toml"
+            | "id_rsa"
+            | "id_ed25519"
+            | "id_ecdsa"
+            | "id_dsa"
+    )
+}
+
+fn is_sensitive_env_or_secret_cmd(words: &[&str]) -> bool {
+    let mut idx = 0;
+    loop {
+        while let Some(&w) = words.get(idx) {
+            if w.contains('=') && !w.starts_with('-') {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        let Some(&raw_cmd) = words.get(idx) else {
+            return false;
+        };
+        let cmd = canonical_command_name(raw_cmd).unwrap_or(raw_cmd);
+        match cmd {
+            "command" | "time" | "sudo" => {
+                idx += 1;
+                while words.get(idx).is_some_and(|w| w.starts_with('-')) {
+                    idx += 1;
+                }
+            }
+            "rtk" => {
+                idx += 1;
+                if words.get(idx) == Some(&"bypass") {
+                    idx += 1;
+                }
+            }
+            _ => {
+                let rest = words.get(idx + 1..).unwrap_or_default();
+                return match cmd {
+                    "printenv" => true,
+                    "env" => {
+                        let mut r = 0;
+                        while let Some(&arg) = rest.get(r) {
+                            if arg == "-u" {
+                                r += 2;
+                                continue;
+                            }
+                            if arg.starts_with('-') || arg.contains('=') {
+                                r += 1;
+                                continue;
+                            }
+                            return false;
+                        }
+                        true
+                    }
+                    "export" => rest.is_empty() || rest.iter().all(|a| *a == "-p"),
+                    "op" => rest.first().is_some_and(|s| {
+                        matches!(
+                            *s,
+                            "read" | "item" | "signin" | "inject" | "run" | "document"
+                        )
+                    }),
+                    "gh" => rest.first() == Some(&"auth") && rest.get(1) == Some(&"token"),
+                    "vault" => rest.first().is_some_and(|s| matches!(*s, "read" | "kv")),
+                    "security" => rest.first().is_some_and(|s| {
+                        matches!(*s, "find-generic-password" | "find-internet-password")
+                    }),
+                    "aws" => {
+                        rest.first() == Some(&"secretsmanager")
+                            || (rest.first() == Some(&"ssm")
+                                && rest.get(1).is_some_and(|s| s.starts_with("get-parameter")))
+                    }
+                    "gcloud" => {
+                        rest.first() == Some(&"auth")
+                            && rest.get(1).is_some_and(|s| {
+                                matches!(*s, "print-access-token" | "print-identity-token")
+                            })
+                    }
+                    _ => false,
+                };
+            }
+        }
+    }
+}
+
+fn is_git_commit_or_tag_command(command: &str) -> bool {
+    let Some(segments) = tokenize_shell_segments(command) else {
+        return false;
+    };
+    segments.len() == 1
+        && segments[0].first().is_some_and(|_| {
+            unwrap_segment_with_rtk(&segments[0]).is_some_and(|(cmd, args, _)| {
+                cmd == "git"
+                    && git_subcommand(args).is_some_and(|(sub, _)| matches!(sub, "commit" | "tag"))
+            })
+        })
+}
+
+fn has_sensitive_var_or_assignment(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let mut j = i + 1;
+            let braced = bytes.get(j) == Some(&b'{');
+            if braced {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            if j > start {
+                let ident = &command[start..j];
+                if crate::scrub::is_secret_key(ident) || is_db_url_key(ident) {
+                    return true;
+                }
+            }
+            i = j.max(i + 1);
+            continue;
+        }
+        i += 1;
+    }
+
+    for token in command.split(|c: char| {
+        c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '"' | '\'' | '`')
+    }) {
+        if let Some((lhs, _)) = token.split_once('=')
+            && !lhs.is_empty()
+            && !lhs.starts_with('-')
+            && (crate::scrub::is_secret_key(lhs) || is_db_url_key(lhs))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[must_use]
+pub fn is_sensitive_shell_command(command: &str) -> bool {
+    for raw_seg in command.split(['\n', ';', '|']) {
+        for sub_seg in raw_seg.split("&&") {
+            let words: Vec<&str> = sub_seg.split_whitespace().collect();
+            if !words.is_empty() && is_sensitive_env_or_secret_cmd(&words) {
+                return true;
+            }
+        }
+    }
+
+    for tok in command.split(|c: char| {
+        c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')' | ',')
+    }) {
+        if is_sensitive_file_token(tok) {
+            return true;
+        }
+    }
+
+    if has_sensitive_var_or_assignment(command) {
+        return true;
+    }
+
+    if is_git_commit_or_tag_command(command) {
+        return false;
+    }
+
+    let lower_cmd = command.to_ascii_lowercase();
+    if lower_cmd.contains("password") || lower_cmd.contains("passwd") {
+        return true;
+    }
+
+    for ident in command.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')) {
+        let trimmed = ident.trim_matches('-');
+        if trimmed.is_empty() {
+            continue;
+        }
+        if is_db_url_key(trimmed) || crate::scrub::is_secret_key(trimmed) {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[must_use]
+pub fn is_noisy_shell_command(command: &str) -> bool {
+    if is_sensitive_shell_command(command) || is_read_only_shell_command(command) {
+        return true;
+    }
+    let cleaned = strip_heredoc_bodies(command);
+    let Some(segments) = tokenize_shell_segments_with(&cleaned, true) else {
+        return false;
+    };
+    !segments.is_empty() && segments.iter().all(|seg| is_noisy_segment(seg))
+}
+
+fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
     if !is_shell_tool(name) {
         return false;
     }
@@ -752,7 +1845,10 @@ fn is_read_only_shell_call(name: &str, args: Option<&Value>) -> bool {
     for &key in COMMAND_KEYS {
         if let Some(cmd) = arg(args, key) {
             found = true;
-            if !is_read_only_shell_command(cmd) {
+            if is_sensitive_shell_command(cmd) {
+                return true;
+            }
+            if !is_noisy_shell_command(cmd) {
                 return false;
             }
         }
@@ -778,7 +1874,7 @@ pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Op
         ToolCompletion::Unknown { .. } => None,
         ToolCompletion::Denied { .. } => return None,
     };
-    if is_read_only_shell_call(name, params.call.arguments.as_ref()) {
+    if is_skipped_shell_call(name, params.call.arguments.as_ref()) {
         return None;
     }
     Some(summary(name, params.call.arguments.as_ref(), status))
@@ -960,13 +2056,20 @@ fn scope_with_agent(scope: Option<SessionScope>, agent_id: Option<&str>) -> Opti
 
 impl Hooks {
     fn capture(&self, session: &str, role: &str, content: String) {
-        if !self.sessions.record_turn(session, role, &content) {
+        if role == "user" && is_synthetic_harness_payload(&content) {
+            return;
+        }
+        let scrubbed = crate::scrub::scrub_text(&content);
+        if scrubbed.trim().is_empty() {
+            return;
+        }
+        if !self.sessions.record_turn(session, role, &scrubbed) {
             return;
         }
         let turn = Turn {
             id: format!("turn-{}", uuid::Uuid::new_v4().simple()),
             role: role.to_owned(),
-            content,
+            content: scrubbed,
             at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             workspace: self.sessions.effective_workspace(session),
             workspace_path: self.sessions.workspace_path(session),
@@ -1127,18 +2230,20 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if !prompt.is_empty() {
-            self.capture(id, "user", prompt.clone());
+        if skipped_capture(&prompt) {
+            return Ok(ContextReply::default());
         }
+        let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
+        self.capture(id, "user", scrubbed_prompt.clone());
         let skip_recall = capture_only
             || params
                 .structured_content
                 .as_ref()
                 .is_some_and(is_capture_only_value);
-        if skip_recall || skipped(&prompt) {
+        if skip_recall || skipped_recall(&prompt) {
             return Ok(ContextReply::default());
         }
-        let query = self.sessions.query(id, &prompt, None);
+        let query = self.sessions.query(id, &scrubbed_prompt, None);
         let context = self.recall(id, &query).await?;
         Ok(ContextReply { context })
     }
@@ -1784,6 +2889,22 @@ mod tests {
             ("shell_command", "command", "git log -n 5 --oneline"),
             ("run_shell_command", "command", "grep -n TODO src/main.rs"),
             ("developer__shell", "command", "tail -n 30 app.log"),
+            ("Bash", "command", "cargo test"),
+            ("Bash", "command", "rtk read src/lib.rs"),
+            ("Bash", "command", "pnpm check:all"),
+            ("Bash", "command", "pytest -q"),
+            ("Bash", "command", "npm test"),
+            ("Bash", "command", "vitest run"),
+            ("Bash", "command", "git fetch origin && git branch -a"),
+            (
+                "Bash",
+                "command",
+                "cat > /tmp/check.py << 'EOF'\nprint(1)\nEOF",
+            ),
+            ("Bash", "command", "grep VARCO_MASTER_KEY .env"),
+            ("Bash", "command", "op read op://dev/api/token"),
+            ("Bash", "command", "printenv"),
+            ("Bash", "command", "env"),
         ] {
             let params = tool_with_args(name, Some(json!({ key: cmd })));
             assert!(
@@ -1793,7 +2914,7 @@ mod tests {
         }
 
         for (name, key, cmd) in [
-            ("Bash", "command", "cargo test"),
+            ("Bash", "command", "git push origin main"),
             ("shell", "cmd", "cat a.txt > b.txt"),
             ("exec", "command", "git commit -m 'fix'"),
             ("exec_command", "cmd", "uname -a"),
@@ -1872,6 +2993,11 @@ mod tests {
             None,
         );
         hooks.on_tool_finished(
+            &tool_with_args("Bash", Some(json!({"command": "git push origin main"}))),
+            None,
+            None,
+        );
+        hooks.on_tool_finished(
             &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
             None,
             None,
@@ -1880,8 +3006,9 @@ mod tests {
         assert_eq!(buf.pending(), 2);
         let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL))
             .unwrap_or_else(|e| panic!("read spool: {e}"));
-        assert!(spool.contains("cargo test"), "{spool}");
+        assert!(spool.contains("git push origin main"), "{spool}");
         assert!(spool.contains("cat a.txt > b.txt"), "{spool}");
+        assert!(!spool.contains("cargo test"), "{spool}");
         assert!(!spool.contains("git status"), "{spool}");
         assert!(!spool.contains("sed -n"), "{spool}");
 
@@ -2172,5 +3299,289 @@ mod tests {
         assert_eq!(t2.workspace.as_deref(), Some("openclaw:group:slack:C999"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn synthetic_harness_xml_and_pure_acks_are_dropped_before_spool_capture() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-synthetic-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+
+        for dropped in [
+            "<task-notification><task-id>t1</task-id></task-notification>",
+            "  \n<task-notification>\n<status>completed</status>\n</task-notification>\n<task-notification>second</task-notification>",
+            "  <cross-session-message from=\"s1\">ping</cross-session-message>",
+            "\n\t<system-reminder>internal harness note</system-reminder>",
+            "<local-command-caveat>caveat</local-command-caveat>\n<command-name>/clear</command-name>",
+            "<command-name>/status</command-name>",
+            "ok",
+            "Thanks!",
+            "continue",
+            "   ",
+        ] {
+            assert!(
+                skipped_capture(dropped),
+                "expected skipped_capture=true for {dropped:?}"
+            );
+            assert!(
+                skipped_recall(dropped),
+                "expected skipped_recall=true for {dropped:?}"
+            );
+            let params: InputSubmittedParams = serde_json::from_value(json!({
+                "sessionId": "s-syn",
+                "content": [{"type": "text", "text": dropped}]
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let reply = hooks
+                .on_input_submitted(&params, None, None, true)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert!(reply.context.is_empty());
+        }
+        assert_eq!(buf.pending(), 0);
+
+        for kept in [
+            "remove master-key",
+            "no, use pnpm",
+            "no",
+            "Fix <task-notification> filtering in hook/mod.rs",
+        ] {
+            assert!(
+                !skipped_capture(kept),
+                "expected skipped_capture=false for {kept:?}"
+            );
+            let params: InputSubmittedParams = serde_json::from_value(json!({
+                "sessionId": "s-syn",
+                "content": [{"type": "text", "text": kept}]
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let _ = hooks
+                .on_input_submitted(&params, None, None, true)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        assert_eq!(buf.pending(), 4);
+        assert!(skipped_recall("no"));
+        assert!(!skipped_recall("remove master-key"));
+        assert!(!skipped_recall("no, use pnpm"));
+
+        let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL)).unwrap_or_default();
+        assert!(!spool.contains("<task-notification><task-id>"), "{spool}");
+        assert!(!spool.contains("<cross-session-message"), "{spool}");
+        assert!(!spool.contains("<system-reminder>"), "{spool}");
+        assert!(!spool.contains("<local-command-caveat>"), "{spool}");
+        assert!(spool.contains("remove master-key"), "{spool}");
+        assert!(spool.contains("no, use pnpm"), "{spool}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn hooks_redact_secrets_across_user_assistant_and_tool_turns_before_spooling() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-hook-redact-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        let api_key = format!("{}{}", "sk-", "abcdefghij0123456789xy");
+        let gh_tok = format!("{}{}", "ghp_", "0123456789abcdef0123");
+        let pg_val = "pgval99";
+        let url_val = "urlval77";
+        let rsa_begin = format!("-----BEGIN {}-----", "RSA PRIVATE KEY");
+        let rsa_end = format!("-----END {}-----", "RSA PRIVATE KEY");
+
+        let user_params: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "s-sec",
+            "content": [{
+                "type": "text",
+                "text": format!("Deploy with VARCO_MASTER_KEY=mk_live_secret_9988 and postgres://bfm:{pg_val}@db:5432/bfm and {api_key}")
+            }]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = hooks
+            .on_input_submitted(&user_params, None, None, true)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let pem_msg = format!(
+            "Rotated Authorization: Bearer bearer-tok-7788 and key:\n{rsa_begin}\nMIIEpAIBAAKCAQEAsecretkeybody123456\n{rsa_end}\nand {gh_tok}"
+        );
+        let model_params: ModelFinishedParams = serde_json::from_value(json!({
+            "sessionId": "s-sec",
+            "outcome": {
+                "status": "succeeded",
+                "output": {"content": [{"type": "text", "text": pem_msg}]}
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_model_finished(&model_params, None, None);
+
+        let bash_tool_params = tool_with_args(
+            "Bash",
+            Some(json!({
+                "command": format!("curl -X POST https://user:{url_val}@api.example.com/deploy")
+            })),
+        );
+        hooks.on_tool_finished(&bash_tool_params, None, None);
+
+        let browser_tool_params = tool_with_args(
+            "browser",
+            Some(json!({
+                "url": "https://api.example.com/deploy?api_key=query-secret-55",
+                "description": "Verify Authorization: Bearer curl-secret-4411"
+            })),
+        );
+        hooks.on_tool_finished(&browser_tool_params, None, None);
+
+        assert_eq!(buf.pending(), 4);
+        let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL)).unwrap_or_default();
+        for secret in [
+            "mk_live_secret_9988",
+            pg_val,
+            api_key.as_str(),
+            "bearer-tok-7788",
+            "MIIEpAIBAAKCAQEAsecretkeybody123456",
+            gh_tok.as_str(),
+            "curl-secret-4411",
+            url_val,
+            "query-secret-55",
+        ] {
+            assert!(
+                !spool.contains(secret),
+                "secret {secret} leaked into spool: {spool}"
+            );
+        }
+        assert!(spool.contains("VARCO_MASTER_KEY=[REDACTED]"), "{spool}");
+        assert!(
+            spool.contains("postgres://bfm:[REDACTED]@db:5432/bfm"),
+            "{spool}"
+        );
+        assert!(spool.contains("[REDACTED_PRIVATE_KEY]"), "{spool}");
+        assert!(
+            spool.contains("Authorization: Bearer [REDACTED]"),
+            "{spool}"
+        );
+        assert!(
+            spool.contains("https://user:[REDACTED]@api.example.com/deploy"),
+            "{spool}"
+        );
+        assert!(spool.contains("api_key=[REDACTED]"), "{spool}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn noisy_and_sensitive_shell_commands_are_filtered_and_legitimate_mutations_are_capped() {
+        for noisy in [
+            "cat > /tmp/check.py << 'EOF'\nimport json\nprint('hi')\nEOF",
+            "cat <<'EOF' > /tmp/run.sh\necho ok\nEOF\nbash /tmp/run.sh && rm -f /tmp/run.sh",
+            "tee /private/tmp/out.log << EOF\nline1\nEOF",
+            "rtk read workers/bfm-worker/src/hook/mod.rs",
+            "rtk read -l minimal Cargo.toml",
+            "cargo check --workspace --locked",
+            "cargo test --manifest-path workers/bfm-worker/Cargo.toml --locked",
+            "cargo clippy --all-targets -- -D warnings",
+            "cargo fmt --check",
+            "cd /repo && cargo test && cargo clippy",
+            "pnpm test",
+            "pnpm check:all",
+            "pnpm check:comments",
+            "pnpm build",
+            "pnpm lint",
+            "npm test",
+            "npm run typecheck",
+            "pytest tests/unit",
+            "vitest run",
+            "git fetch origin",
+            "git branch",
+            "git branch -a",
+            "git branch --show-current",
+            "grep -rn VARCO_MASTER_KEY .",
+            "rg master_key config/",
+            "rg salt_key src/",
+            "cat .env",
+            "sed -i 's/foo/bar/' .env.local",
+            "chmod 600 server.key",
+            "cat *password*",
+            "echo $API_KEY",
+            "export TOKEN=live123",
+            "echo $SECRET",
+            "psql \"$DATABASE_URL\" -c '\\dt'",
+            "op read op://dev/superaligned/token",
+            "printenv",
+            "env",
+            "env | grep PATH",
+        ] {
+            assert!(
+                is_noisy_shell_command(noisy),
+                "expected noisy/sensitive shell command to be filtered: {noisy:?}"
+            );
+            assert!(
+                tool_text(&tool_with_args("Bash", Some(json!({"command": noisy})))).is_none(),
+                "expected tool_text=None for noisy/sensitive Bash command: {noisy:?}"
+            );
+        }
+
+        for kept in [
+            "git push origin main",
+            "git commit -m 'fix(worker): filter noisy hooks and redact secrets'",
+            "fly deploy --app billing",
+            "docker compose up -d",
+            "systemctl reload nginx",
+        ] {
+            assert!(
+                !is_noisy_shell_command(kept),
+                "expected legitimate mutating command to remain captured: {kept:?}"
+            );
+            assert!(
+                tool_text(&tool_with_args("Bash", Some(json!({"command": kept})))).is_some(),
+                "expected tool_text=Some for legitimate command: {kept:?}"
+            );
+        }
+
+        let big_body = "x".repeat(18_000);
+        let real_heredoc = format!("cat > config/deploy.toml << 'EOF'\n{big_body}\nEOF");
+        let captured = tool_text(&tool_with_args(
+            "Bash",
+            Some(json!({"command": real_heredoc})),
+        ))
+        .unwrap_or_else(|| panic!("expected non-tmp heredoc to remain captured"));
+        assert_eq!(
+            captured,
+            "tool: Bash\ncommand: cat > config/deploy.toml << 'EOF'\nstatus: success"
+        );
+        assert!(captured.len() < 256, "{captured}");
+
+        let long_cmd = format!("fly deploy --app billing --env {}", "a".repeat(300));
+        let capped = tool_text(&tool_with_args("Bash", Some(json!({"command": long_cmd}))))
+            .unwrap_or_else(|| panic!("expected long deploy command to remain captured"));
+        let cmd_line = capped
+            .lines()
+            .find_map(|l| l.strip_prefix("command: "))
+            .unwrap_or_else(|| panic!("missing command line in {capped}"));
+        assert!(
+            cmd_line.chars().count() <= MAX_COMMAND_SUMMARY_CHARS,
+            "command line exceeded cap: {}",
+            cmd_line.chars().count()
+        );
+        assert!(cmd_line.ends_with("..."), "{cmd_line}");
+
+        let boundary_tok = format!("{}{}", "sk-", "boundarysecret1234567890");
+        let boundary_secret = format!(
+            "fly deploy --app billing --note {} {boundary_tok}",
+            "b".repeat(165)
+        );
+        let boundary_captured = tool_text(&tool_with_args(
+            "Bash",
+            Some(json!({"command": boundary_secret})),
+        ))
+        .unwrap_or_else(|| panic!("expected long deploy command with boundary secret"));
+        assert!(
+            !boundary_captured.contains("boundarysecret"),
+            "secret must be scrubbed before truncation: {boundary_captured}"
+        );
     }
 }

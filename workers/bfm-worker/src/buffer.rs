@@ -83,9 +83,10 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
     let now = Instant::now();
     for raw in BufReader::new(f).lines() {
         let raw = raw.map_err(|e| format!("read spool {}: {e}", path.display()))?;
-        let Ok(line) = serde_json::from_str::<Line>(&raw) else {
+        let Ok(mut line) = serde_json::from_str::<Line>(&raw) else {
             continue;
         };
+        line.turn.content = crate::scrub::scrub_text(&line.turn.content);
         out.entry(line.session)
             .or_insert_with(|| Pending {
                 turns: Vec::new(),
@@ -156,7 +157,8 @@ impl Buffer {
         Ok(())
     }
 
-    pub fn push(&self, session: &str, turn: Turn) -> Result<(), String> {
+    pub fn push(&self, session: &str, mut turn: Turn) -> Result<(), String> {
+        turn.content = crate::scrub::scrub_text(&turn.content);
         let line = encode(session, &turn)?;
         let mut st = self.lock();
         let file = self.ensure_file(&mut st)?;
@@ -424,6 +426,81 @@ mod tests {
                 failed_turns: 2,
             }
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn buffer_redacts_secrets_before_spooling_and_failing_and_on_replay() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let api_key = format!("{}{}", "sk-", "abcdefghij0123456789xy");
+        let gh_tok = format!("{}{}", "ghp_", "0123456789abcdef0123");
+        let db_val = "s3cret_db_val";
+        let mut secret_turn = turn("sec-1");
+        secret_turn.content = format!(
+            "VARCO_MASTER_KEY=mk_live_9876543210 postgres://bfm:{db_val}@db:5432/bfm Authorization: Bearer tok-live-5555 {api_key}"
+        );
+        b.push("s-sec", secret_turn)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let spooled = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        for leaked in [
+            "mk_live_9876543210",
+            db_val,
+            "tok-live-5555",
+            api_key.as_str(),
+        ] {
+            assert!(
+                !spooled.contains(leaked),
+                "secret leaked to spool: {spooled}"
+            );
+        }
+        assert!(spooled.contains("VARCO_MASTER_KEY=[REDACTED]"), "{spooled}");
+        assert!(
+            spooled.contains("postgres://bfm:[REDACTED]@db:5432/bfm"),
+            "{spooled}"
+        );
+        assert!(
+            spooled.contains("Authorization: Bearer [REDACTED]"),
+            "{spooled}"
+        );
+
+        let due = b.due(Duration::ZERO);
+        assert_eq!(due.len(), 1);
+        assert!(!due[0].1[0].content.contains("mk_live_9876543210"));
+
+        for _ in 0..MAX_TRIES {
+            let _ = b.failed("s-sec", 1);
+        }
+        let failed = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        for leaked in [
+            "mk_live_9876543210",
+            db_val,
+            "tok-live-5555",
+            api_key.as_str(),
+        ] {
+            assert!(
+                !failed.contains(leaked),
+                "secret leaked to failed: {failed}"
+            );
+        }
+        drop(b);
+
+        let legacy_line = serde_json::json!({
+            "session": "s-legacy",
+            "id": "leg-1",
+            "role": "user",
+            "content": format!("legacy {gh_tok} token"),
+            "at": "2026-12-09T10:00:00Z"
+        })
+        .to_string();
+        std::fs::write(d.join(SPOOL), format!("{legacy_line}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let replayed = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let rewritten = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        assert!(!rewritten.contains(&gh_tok), "{rewritten}");
+        assert!(rewritten.contains("[REDACTED]"), "{rewritten}");
+        assert_eq!(replayed.pending(), 1);
+
         let _ = std::fs::remove_dir_all(&d);
     }
 }

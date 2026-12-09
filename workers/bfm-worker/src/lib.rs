@@ -9,6 +9,7 @@ pub mod document;
 pub mod hook;
 pub mod install;
 pub mod mcp;
+pub mod scrub;
 
 use std::collections::VecDeque;
 use std::future::Future;

@@ -234,10 +234,12 @@ fn harness_cases() -> Vec<HarnessCase> {
                 json!({
                     "session_id": "s-codex",
                     "tool_name": "shell_command",
-                    "tool_input": {"command": "cargo test"}
+                    "tool_input": {"command": "git push origin main"}
                 }),
             )],
-            expected_tools: vec!["tool: shell_command\ncommand: cargo test\nstatus: success"],
+            expected_tools: vec![
+                "tool: shell_command\ncommand: git push origin main\nstatus: success",
+            ],
             replies: vec![
                 (
                     "Stop",
@@ -476,10 +478,10 @@ fn harness_cases() -> Vec<HarnessCase> {
                 json!({
                     "session_id": "s-hermes",
                     "tool_name": "terminal",
-                    "tool_input": {"command": "pytest"}
+                    "tool_input": {"command": "docker compose up -d"}
                 }),
             )],
-            expected_tools: vec!["tool: terminal\ncommand: pytest\nstatus: success"],
+            expected_tools: vec!["tool: terminal\ncommand: docker compose up -d\nstatus: success"],
             replies: vec![
                 (
                     "post_llm_call",
@@ -554,11 +556,11 @@ fn harness_cases() -> Vec<HarnessCase> {
                 json!({
                     "session_id": "s-gemini-cli",
                     "tool_name": "run_shell_command",
-                    "tool_input": {"command": "go test ./..."}
+                    "tool_input": {"command": "kubectl apply -f deploy.yaml"}
                 }),
             )],
             expected_tools: vec![
-                "tool: run_shell_command\ncommand: go test ./...\nstatus: success",
+                "tool: run_shell_command\ncommand: kubectl apply -f deploy.yaml\nstatus: success",
             ],
             replies: vec![
                 (
@@ -718,10 +720,10 @@ fn harness_cases() -> Vec<HarnessCase> {
                 json!({
                     "sessionId": "s-cline-cli",
                     "toolName": "execute_command",
-                    "input": {"command": "npm test"}
+                    "input": {"command": "npm publish"}
                 }),
             )],
-            expected_tools: vec!["tool: execute_command\ncommand: npm test\nstatus: success"],
+            expected_tools: vec!["tool: execute_command\ncommand: npm publish\nstatus: success"],
             replies: vec![
                 (
                     "run.after",
@@ -823,10 +825,10 @@ fn harness_cases() -> Vec<HarnessCase> {
                 json!({
                     "session_id": "s-droid",
                     "tool_name": "Execute",
-                    "tool_input": {"command": "cargo check"}
+                    "tool_input": {"command": "fly deploy"}
                 }),
             )],
-            expected_tools: vec!["tool: Execute\ncommand: cargo check\nstatus: success"],
+            expected_tools: vec!["tool: Execute\ncommand: fly deploy\nstatus: success"],
             replies: vec![(
                 "Stop",
                 json!({"session_id": "s-droid", "last_assistant_message": "Droid reply."}),
@@ -1089,7 +1091,7 @@ fn harness_cases() -> Vec<HarnessCase> {
                         "trajectory_id": "s-windsurf",
                         "agent_action_name": "post_run_command",
                         "tool_info": {
-                            "command_line": "cargo build",
+                            "command_line": "docker build -t windsurf .",
                             "cwd": "/work/windsurf"
                         }
                     }),
@@ -1104,7 +1106,7 @@ fn harness_cases() -> Vec<HarnessCase> {
                 ),
             ],
             expected_tools: vec![
-                "tool: run_command\ncommand_line: cargo build\nstatus: success",
+                "tool: run_command\ncommand_line: docker build -t windsurf .\nstatus: success",
                 "tool: write_code\nfile_path: src/windsurf.rs\nstatus: success",
             ],
             replies: vec![

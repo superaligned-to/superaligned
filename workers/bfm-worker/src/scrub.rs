@@ -1,0 +1,939 @@
+pub const REDACTED: &str = "[REDACTED]";
+pub const REDACTED_PRIVATE_KEY: &str = "[REDACTED_PRIVATE_KEY]";
+
+const MIN_SEG: usize = 4;
+
+const EXACT_SECRET_KEYS: &[&str] = &[
+    "token",
+    "authtoken",
+    "authorization",
+    "proxyauthorization",
+    "orization",
+    "apikey",
+    "xapikey",
+    "xauthtoken",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "pgpass",
+    "pgpassword",
+    "credential",
+    "credentials",
+    "bearer",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "devicetoken",
+    "usertoken",
+    "csrftoken",
+    "authorizationcode",
+    "devicecode",
+    "usercode",
+    "codeverifier",
+    "clientsecret",
+    "sessionid",
+    "nonce",
+    "assertion",
+    "cookie",
+    "setcookie",
+    "jwt",
+    "pkce",
+    "privatekey",
+    "masterkey",
+    "saltkey",
+    "secretkey",
+    "accesskey",
+    "signingkey",
+    "encryptionkey",
+    "awsaccesskeyid",
+];
+
+const SECRET_KEY_SUFFIXES: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "masterkey",
+    "saltkey",
+    "privatekey",
+    "secretkey",
+    "accesskey",
+    "signingkey",
+    "encryptionkey",
+    "authkey",
+    "webhookkey",
+    "clientkey",
+    "servicekey",
+    "credential",
+    "credentials",
+    "authorization",
+    "cookie",
+];
+
+const AUTH_HEADER_KEYS: &[&str] = &["authorization", "proxyauthorization"];
+
+const ALWAYS_REDACT_HEADER_KEYS: &[&str] = &[
+    "authorization",
+    "proxyauthorization",
+    "xapikey",
+    "xauthtoken",
+    "xaccesstoken",
+    "xsecretkey",
+];
+
+const STANDARD_PREFIXES: &[(&str, usize)] = &[
+    ("sk-", 12),
+    ("sk_live_", 12),
+    ("sk_test_", 12),
+    ("rk_live_", 12),
+    ("rk_test_", 12),
+    ("whsec_", 12),
+    ("ghp_", 12),
+    ("gho_", 12),
+    ("ghu_", 12),
+    ("ghs_", 12),
+    ("ghr_", 12),
+    ("github_pat_", 12),
+    ("xoxb-", 10),
+    ("xoxp-", 10),
+    ("xoxa-", 10),
+    ("xoxr-", 10),
+    ("xoxs-", 10),
+    ("xapp-", 10),
+    ("AIza", 16),
+    ("glpat-", 12),
+    ("npm_", 16),
+    ("hf_", 16),
+    ("pypi-", 16),
+];
+
+fn normalize_key(key: &str) -> String {
+    key.chars()
+        .filter(|c| *c != '-' && *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+#[must_use]
+pub fn is_secret_key(key: &str) -> bool {
+    let k = normalize_key(key);
+    EXACT_SECRET_KEYS.contains(&k.as_str())
+        || SECRET_KEY_SUFFIXES.iter().any(|suffix| k.ends_with(suffix))
+}
+
+fn is_auth_header_key(key: &str) -> bool {
+    let k = normalize_key(key);
+    AUTH_HEADER_KEYS.contains(&k.as_str())
+}
+
+fn is_always_redact_header_key(key: &str) -> bool {
+    let k = normalize_key(key);
+    ALWAYS_REDACT_HEADER_KEYS.contains(&k.as_str())
+}
+
+fn is_tok(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+fn ends_value(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '&' | ',' | ';' | '"' | '\'' | ')' | ']' | '}' | '>' | '`'
+        )
+}
+
+fn ends_auth_value(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | ',' | ';' | ')' | ']' | '}' | '>' | '\\' | '`'
+        )
+}
+
+fn run_end(s: &str, i: usize) -> usize {
+    s[i..].find(|c| !is_tok(c)).map_or(s.len(), |n| i + n)
+}
+
+fn value_end(s: &str, i: usize) -> usize {
+    s[i..].find(ends_value).map_or(s.len(), |n| i + n)
+}
+
+fn auth_value_end(s: &str, i: usize) -> usize {
+    s[i..].find(ends_auth_value).map_or(s.len(), |n| i + n)
+}
+
+fn is_already_redacted(s: &str) -> bool {
+    s.starts_with(REDACTED) || s.starts_with(REDACTED_PRIVATE_KEY) || s == "***"
+}
+
+fn is_env_var_ref(val: &str) -> bool {
+    if let Some(rest) = val.strip_prefix("${") {
+        rest.ends_with('}') && rest.len() > 1
+    } else if let Some(rest) = val.strip_prefix('$') {
+        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    } else {
+        false
+    }
+}
+
+fn is_non_secret_literal(val: &str) -> bool {
+    matches!(
+        val.to_ascii_lowercase().as_str(),
+        "true" | "false" | "null" | "none" | "nil" | "undefined" | "0" | "1"
+    )
+}
+
+fn looks_like_credential(val: &str) -> bool {
+    if val.len() >= 16 {
+        return true;
+    }
+    let has_digit = val.bytes().any(|b| b.is_ascii_digit());
+    let has_upper = val.bytes().any(|b| b.is_ascii_uppercase());
+    let has_lower = val.bytes().any(|b| b.is_ascii_lowercase());
+    let has_symbol = val
+        .bytes()
+        .any(|b| matches!(b, b'+' | b'/' | b'=' | b'_' | b'-' | b'.' | b':' | b'@'));
+    has_digit || (has_upper && has_lower) || has_symbol
+}
+
+fn skip_hspace(s: &str, mut i: usize) -> usize {
+    let bytes = s.as_bytes();
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    i
+}
+
+fn find_closing_quote(s: &str, start: usize, quote: u8) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if b == b'\\' {
+            if i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            return None;
+        }
+        if b == quote {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_escaped_closing_quote(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\n' || bytes[i] == b'\r' {
+            return None;
+        }
+        if bytes[i] == b'\\' && bytes[i + 1] == b'"' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn strip_auth_scheme(s: &str) -> Option<&str> {
+    for scheme in ["bearer", "basic", "token", "digest"] {
+        if s.len() > scheme.len()
+            && s.is_char_boundary(scheme.len())
+            && s[..scheme.len()].eq_ignore_ascii_case(scheme)
+        {
+            let rest = &s[scheme.len()..];
+            if rest.starts_with([' ', '\t']) {
+                let ws_end = skip_hspace(rest, 0);
+                return Some(&s[..scheme.len() + ws_end]);
+            }
+        }
+    }
+    None
+}
+
+fn is_pem_body_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with("Proc-Type:") || trimmed.starts_with("DEK-Info:") {
+        return true;
+    }
+    trimmed.len() >= 16
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_'))
+}
+
+fn scrub_pem_private_keys(input: &str) -> String {
+    if !input.contains("-----BEGIN ") {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        let Some(rel) = input[i..].find("-----BEGIN ") else {
+            out.push_str(&input[i..]);
+            break;
+        };
+        let start = i + rel;
+        out.push_str(&input[i..start]);
+        let after_begin = start + "-----BEGIN ".len();
+        let header_limit = (after_begin + 96).min(input.len());
+        let mut header_end_limit = header_limit;
+        while header_end_limit < input.len() && !input.is_char_boundary(header_end_limit) {
+            header_end_limit += 1;
+        }
+        let header_window = &input[after_begin..header_end_limit];
+        let Some(dash_rel) = header_window.find("-----") else {
+            out.push_str("-----BEGIN ");
+            i = after_begin;
+            continue;
+        };
+        let label = &header_window[..dash_rel];
+        if label.contains('\n') || !label.to_ascii_uppercase().contains("PRIVATE KEY") {
+            let end_hdr = after_begin + dash_rel + 5;
+            out.push_str(&input[start..end_hdr]);
+            i = end_hdr;
+            continue;
+        }
+        let body_start = after_begin + dash_rel + 5;
+        let mut end_pos = None;
+        let mut search = body_start;
+        while let Some(end_rel) = input[search..].find("-----END ") {
+            let end_begin = search + end_rel;
+            let after_end = end_begin + "-----END ".len();
+            let tail_limit = (after_end + 96).min(input.len());
+            let mut end_limit = tail_limit;
+            while end_limit < input.len() && !input.is_char_boundary(end_limit) {
+                end_limit += 1;
+            }
+            if let Some(end_dash) = input[after_end..end_limit].find("-----") {
+                let end_label = &input[after_end..after_end + end_dash];
+                if !end_label.contains('\n')
+                    && end_label.to_ascii_uppercase().contains("PRIVATE KEY")
+                {
+                    end_pos = Some(after_end + end_dash + 5);
+                    break;
+                }
+            }
+            search = after_end;
+        }
+        out.push_str(REDACTED_PRIVATE_KEY);
+        if let Some(pos) = end_pos {
+            i = pos;
+            continue;
+        }
+        let mut cursor = body_start;
+        while cursor < input.len() {
+            if let Some(nl_rel) = input[cursor..].find('\n') {
+                let line = &input[cursor..cursor + nl_rel];
+                if cursor == body_start && line.trim().is_empty() {
+                    cursor += nl_rel + 1;
+                    continue;
+                }
+                if is_pem_body_line(line) {
+                    cursor += nl_rel + 1;
+                    continue;
+                }
+                break;
+            } else {
+                let line = &input[cursor..];
+                if is_pem_body_line(line) {
+                    cursor = input.len();
+                } else if let Some(escaped_end) = line.find(['"', '\'', '}', ']', ')']) {
+                    let prefix = &line[..escaped_end];
+                    if prefix.contains("\\n") || is_pem_body_line(prefix) {
+                        cursor += escaped_end;
+                    }
+                }
+                break;
+            }
+        }
+        i = cursor;
+    }
+    out
+}
+
+fn uri_password_span(s: &str, us: usize) -> Option<(usize, usize)> {
+    let auth_len = s[us..]
+        .find(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '/' | '?' | '#' | '"' | '\'' | ')' | ']' | '}' | '>' | '<' | ',' | ';' | '`'
+                )
+        })
+        .unwrap_or(s.len() - us);
+    let authority = &s[us..us + auth_len];
+    let at_rel = authority.rfind('@')?;
+    let userinfo = &authority[..at_rel];
+    let colon_rel = userinfo.find(':')?;
+    Some((us + colon_rel + 1, us + at_rel))
+}
+
+fn jws_end(s: &str, i: usize, first_end: usize) -> Option<usize> {
+    if !s[i..first_end].starts_with("eyJ") || first_end - i < MIN_SEG {
+        return None;
+    }
+    let mut end = first_end;
+    for _ in 0..2 {
+        if !s[end..].starts_with('.') {
+            return None;
+        }
+        let e = run_end(s, end + 1);
+        if e - (end + 1) < MIN_SEG {
+            return None;
+        }
+        end = e;
+    }
+    Some(end)
+}
+
+fn sendgrid_end(s: &str, first_end: usize) -> Option<usize> {
+    if !s[first_end..].starts_with('.') {
+        return None;
+    }
+    let seg1_end = run_end(s, first_end + 1);
+    if seg1_end - (first_end + 1) < 12 {
+        return None;
+    }
+    if !s[seg1_end..].starts_with('.') {
+        return None;
+    }
+    let seg2_end = run_end(s, seg1_end + 1);
+    if seg2_end - (seg1_end + 1) < 12 {
+        return None;
+    }
+    Some(seg2_end)
+}
+
+fn extend_dot_segments(s: &str, mut end: usize) -> usize {
+    while s[end..].starts_with('.') {
+        let next = run_end(s, end + 1);
+        if next - (end + 1) < MIN_SEG {
+            break;
+        }
+        end = next;
+    }
+    end
+}
+
+fn provider_secret_end(s: &str, start: usize, run: &str, end: usize) -> Option<usize> {
+    if let Some(suffix) = run
+        .strip_prefix("AKIA")
+        .or_else(|| run.strip_prefix("ASIA"))
+        && suffix.len() >= 16
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return Some(end);
+    }
+    if run.starts_with("op_") {
+        let full_end = extend_dot_segments(s, end);
+        let full_suffix = &s[start + 3..full_end];
+        if full_suffix.len() >= 12
+            && full_suffix
+                .bytes()
+                .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        {
+            return Some(full_end);
+        }
+        return None;
+    }
+    if run.starts_with("ops_") {
+        let full_end = extend_dot_segments(s, end);
+        if full_end - (start + 4) >= 12 {
+            return Some(full_end);
+        }
+        return None;
+    }
+    for &(prefix, min_suffix) in STANDARD_PREFIXES {
+        if let Some(suffix) = run.strip_prefix(prefix)
+            && suffix.len() >= min_suffix
+        {
+            return Some(end);
+        }
+    }
+    None
+}
+
+fn try_scrub_secret_assignment(
+    text: &str,
+    key_start: usize,
+    key_end: usize,
+    key: &str,
+    out: &mut String,
+) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = key_end;
+    let mut key_was_quoted = false;
+    let mut escaped_json = false;
+
+    if key_start > 0 {
+        let prev = bytes[key_start - 1];
+        if prev == b'"' || prev == b'\'' {
+            if key_start >= 2 && bytes[key_start - 2] == b'\\' && prev == b'"' {
+                if j + 1 < bytes.len() && bytes[j] == b'\\' && bytes[j + 1] == b'"' {
+                    j += 2;
+                    key_was_quoted = true;
+                    escaped_json = true;
+                }
+            } else if j < bytes.len() && bytes[j] == prev {
+                j += 1;
+                key_was_quoted = true;
+            }
+        }
+    }
+
+    let pre_sep_end = j;
+    j = skip_hspace(text, j);
+    if j >= bytes.len() {
+        return None;
+    }
+    let sep_pos = j;
+    let sep = bytes[j];
+    if sep == b'=' {
+        if j + 1 < bytes.len() && bytes[j + 1] == b'=' {
+            return None;
+        }
+    } else if sep == b':' {
+        if j + 1 < bytes.len() && bytes[j + 1] == b':' {
+            return None;
+        }
+    } else {
+        return None;
+    }
+
+    let after_sep = sep_pos + 1;
+    j = skip_hspace(text, after_sep);
+    if j >= bytes.len() {
+        return None;
+    }
+    if sep == b'=' && sep_pos == pre_sep_end && j > after_sep {
+        return None;
+    }
+
+    if escaped_json && j + 1 < bytes.len() && bytes[j] == b'\\' && bytes[j + 1] == b'"' {
+        let val_start = j + 2;
+        let close = find_escaped_closing_quote(text, val_start)?;
+        let inner = &text[val_start..close];
+        if inner.is_empty() || is_already_redacted(inner) || is_env_var_ref(inner) {
+            return None;
+        }
+        if is_auth_header_key(key)
+            && let Some(scheme_prefix) = strip_auth_scheme(inner)
+        {
+            let rest = &inner[scheme_prefix.len()..];
+            if rest.is_empty() || is_already_redacted(rest) || is_env_var_ref(rest) {
+                return None;
+            }
+            out.push_str(&text[key_start..val_start]);
+            out.push_str(scheme_prefix);
+            out.push_str(REDACTED);
+            out.push_str("\\\"");
+            return Some(close + 2);
+        }
+        out.push_str(&text[key_start..val_start]);
+        out.push_str(REDACTED);
+        out.push_str("\\\"");
+        return Some(close + 2);
+    }
+
+    if matches!(bytes[j], b'"' | b'\'') {
+        let quote = bytes[j];
+        let val_start = j + 1;
+        let close = find_closing_quote(text, val_start, quote)?;
+        let inner = &text[val_start..close];
+        if inner.is_empty() || is_already_redacted(inner) || is_env_var_ref(inner) {
+            return None;
+        }
+        if is_auth_header_key(key)
+            && let Some(scheme_prefix) = strip_auth_scheme(inner)
+        {
+            let rest = &inner[scheme_prefix.len()..];
+            if rest.is_empty() || is_already_redacted(rest) || is_env_var_ref(rest) {
+                return None;
+            }
+            out.push_str(&text[key_start..val_start]);
+            out.push_str(scheme_prefix);
+            out.push_str(REDACTED);
+            out.push(char::from(quote));
+            return Some(close + 1);
+        }
+        out.push_str(&text[key_start..val_start]);
+        out.push_str(REDACTED);
+        out.push(char::from(quote));
+        return Some(close + 1);
+    }
+
+    if is_auth_header_key(key) {
+        let mut vs = j;
+        if let Some(scheme_prefix) = strip_auth_scheme(&text[vs..]) {
+            vs += scheme_prefix.len();
+        }
+        if vs >= text.len() || is_already_redacted(&text[vs..]) {
+            return None;
+        }
+        let ve = auth_value_end(text, vs);
+        let val = &text[vs..ve];
+        if val.is_empty() || is_already_redacted(val) || is_env_var_ref(val) {
+            return None;
+        }
+        out.push_str(&text[key_start..vs]);
+        out.push_str(REDACTED);
+        return Some(ve);
+    }
+
+    if is_already_redacted(&text[j..]) {
+        return None;
+    }
+
+    let ve = value_end(text, j);
+    let val = &text[j..ve];
+    if val.is_empty()
+        || is_already_redacted(val)
+        || is_env_var_ref(val)
+        || is_non_secret_literal(val)
+    {
+        return None;
+    }
+
+    if sep == b':' && !key_was_quoted && !is_always_redact_header_key(key) {
+        let is_compound = key.contains('_') || key.contains('-');
+        let after = skip_hspace(text, ve);
+        let at_item_end = text[after..].chars().next().is_none_or(|ch| {
+            matches!(
+                ch,
+                '\n' | '\r' | ',' | ';' | '}' | ']' | ')' | '"' | '\'' | '`'
+            )
+        });
+        if !is_compound && !at_item_end && !looks_like_credential(val) {
+            return None;
+        }
+    }
+
+    out.push_str(&text[key_start..j]);
+    out.push_str(REDACTED);
+    Some(ve)
+}
+
+#[must_use]
+pub fn scrub_text(text: &str) -> String {
+    let pem_scrubbed = scrub_pem_private_keys(text);
+    let text = pem_scrubbed.as_str();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+
+    while i < text.len() {
+        let Some(c) = text[i..].chars().next() else {
+            break;
+        };
+        if !is_tok(c) {
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+        let start = i;
+        let end = run_end(text, i);
+        let run = &text[start..end];
+        let rest = &text[end..];
+        i = end;
+
+        if rest.starts_with("://") {
+            let us = end + 3;
+            if let Some((pw_start, at_pos)) = uri_password_span(text, us) {
+                let pw = &text[pw_start..at_pos];
+                if !pw.is_empty() && !is_already_redacted(pw) && !is_env_var_ref(pw) {
+                    out.push_str(&text[start..pw_start]);
+                    out.push_str(REDACTED);
+                    i = at_pos;
+                    continue;
+                }
+            }
+        }
+
+        if run.eq_ignore_ascii_case("bearer") {
+            let vs = skip_hspace(text, end);
+            if vs > end && vs < text.len() && !is_already_redacted(&text[vs..]) {
+                let ve = auth_value_end(text, vs);
+                let val = &text[vs..ve];
+                let prose_bearer_of = run == "bearer"
+                    && val.eq_ignore_ascii_case("of")
+                    && text[ve..].starts_with(' ');
+                if !val.is_empty()
+                    && !prose_bearer_of
+                    && !is_already_redacted(val)
+                    && !is_env_var_ref(val)
+                {
+                    out.push_str(&text[start..vs]);
+                    out.push_str(REDACTED);
+                    i = ve;
+                    continue;
+                }
+            }
+        }
+
+        if is_secret_key(run)
+            && let Some(next_i) = try_scrub_secret_assignment(text, start, end, run, &mut out)
+        {
+            i = next_i;
+            continue;
+        }
+
+        if let Some(je) = jws_end(text, start, end) {
+            out.push_str(REDACTED);
+            i = je;
+            continue;
+        }
+
+        if run == "SG"
+            && let Some(se) = sendgrid_end(text, end)
+        {
+            out.push_str(REDACTED);
+            i = se;
+            continue;
+        }
+
+        if let Some(pe) = provider_secret_end(text, start, run, end) {
+            out.push_str(REDACTED);
+            i = pe;
+            continue;
+        }
+
+        out.push_str(run);
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_standard_and_compound_secret_keys_without_false_positives() {
+        for key in [
+            "apiKey",
+            "api_key",
+            "api-key",
+            "OPENAI_API_KEY",
+            "X-Api-Key",
+            "X-Auth-Token",
+            "VARCO_MASTER_KEY",
+            "master_key",
+            "salt_key",
+            "SALT_KEY",
+            "DB_PASSWORD",
+            "POSTGRES_PASSWORD",
+            "refresh_token",
+            "GITHUB_TOKEN",
+            "SUPERALIGNED_ADMIN_TOKEN",
+            "STRIPE_WEBHOOK_SECRET",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "Authorization",
+            "Proxy-Authorization",
+            "session_id",
+            "PRIVATE_KEY",
+        ] {
+            assert!(is_secret_key(key), "expected secret key: {key}");
+        }
+
+        for key in [
+            "tokenId",
+            "token_id",
+            "max_tokens",
+            "input_tokens",
+            "output_tokens",
+            "session_key",
+            "idempotency_key",
+            "public_key",
+            "namespace",
+            "key",
+            "name",
+            "host",
+            "user",
+            "password_policy",
+            "secret_count",
+        ] {
+            assert!(!is_secret_key(key), "unexpected secret key match: {key}");
+        }
+    }
+
+    #[test]
+    fn redacts_bearer_auth_headers_api_keys_uri_creds_assignments_and_pem_keys() {
+        let sk_key = format!("{}{}", "sk-", "abcdefghij0123456789xy");
+        let ghp_key = format!("{}{}", "ghp_", "0123456789abcdef0123");
+        let gho_key = format!("{}{}", "gho_", "0123456789abcdef0123");
+        let gh_pat = format!("{}{}", "github_pat_", "0123456789abcdef");
+        let slack_bot = format!("{}{}", "xoxb-", "1234567890-abcdef123456");
+        let slack_user = format!("{}{}", "xoxp-", "1234567890-abcdef123456");
+        let slack_app = format!("{}{}", "xapp-", "1-A12345-67890-abcdef");
+        let google_key = format!("{}{}", "AIza", "Sy0123456789abcdef0123456789abcdef0");
+        let aws_key = format!("{}{}", "AKIA", "0123456789ABCDEF");
+        let gitlab_pat = format!("{}{}", "glpat-", "1234567890abcdef1234");
+        let op_tok = format!("{}{}", "op_", "1234567890abcdef");
+        let ops_tok = format!(
+            "{}{}.{}.{}",
+            "ops_", "eyJhbGciOi", "eyJzdWIiOi", "c2lnbmF0dXJl"
+        );
+        let jws_tok = format!("{}.{}.{}", "eyJhbGciOi", "eyJzdWIiOi", "c2lnbmF0dXJl");
+        let rsa_begin = format!("-----BEGIN {}-----", "RSA PRIVATE KEY");
+        let rsa_end = format!("-----END {}-----", "RSA PRIVATE KEY");
+        let ssh_begin = format!("-----BEGIN {}-----", "OPENSSH PRIVATE KEY");
+        let ssh_end = format!("-----END {}-----", "OPENSSH PRIVATE KEY");
+        let pk_begin = format!("-----BEGIN {}-----", "PRIVATE KEY");
+        let pk_end = format!("-----END {}-----", "PRIVATE KEY");
+
+        let pg_val = "s3cret";
+        let web_val = "hunter2";
+        let redis_val = "r3disval";
+        let pg_uri = format!("postgres://bfm:{pg_val}@db:5432/bfm?sslmode=require");
+        let multi_uri =
+            format!("https://user:{web_val}@host/x and redis://:{redis_val}@cache:6379/0");
+
+        let cases = [
+            (
+                format!(
+                    "Authorization: Bearer {}{}",
+                    "sk-", "live-secret-token-12345"
+                ),
+                "Authorization: Bearer [REDACTED]",
+            ),
+            (
+                "Authorization: Basic dXNlcjpwYXNz".to_owned(),
+                "Authorization: Basic [REDACTED]",
+            ),
+            (
+                "{\"Authorization\": \"Bearer live-bearer-9911\"}".to_owned(),
+                "{\"Authorization\": \"Bearer [REDACTED]\"}",
+            ),
+            ("bEaReR abc123".to_owned(), "bEaReR [REDACTED]"),
+            (format!("key {sk_key} here"), "key [REDACTED] here"),
+            (
+                format!("{ghp_key} and {gho_key} and {gh_pat}"),
+                "[REDACTED] and [REDACTED] and [REDACTED]",
+            ),
+            (
+                format!("{slack_bot} {slack_user} {slack_app}"),
+                "[REDACTED] [REDACTED] [REDACTED]",
+            ),
+            (
+                format!("{google_key} {aws_key} {gitlab_pat}"),
+                "[REDACTED] [REDACTED] [REDACTED]",
+            ),
+            (
+                format!("{op_tok} and {ops_tok}"),
+                "[REDACTED] and [REDACTED]",
+            ),
+            (format!("jwt {jws_tok} end"), "jwt [REDACTED] end"),
+            (
+                pg_uri,
+                "postgres://bfm:[REDACTED]@db:5432/bfm?sslmode=require",
+            ),
+            (
+                multi_uri,
+                "https://user:[REDACTED]@host/x and redis://:[REDACTED]@cache:6379/0",
+            ),
+            (
+                "VARCO_MASTER_KEY=mk_super_secret_val_99".to_owned(),
+                "VARCO_MASTER_KEY=[REDACTED]",
+            ),
+            (
+                "VARCO_MASTER_KEY=\"mk super secret val 99\"".to_owned(),
+                "VARCO_MASTER_KEY=\"[REDACTED]\"",
+            ),
+            (
+                "master_key = \"toml-secret-42\"".to_owned(),
+                "master_key = \"[REDACTED]\"",
+            ),
+            (
+                "host=db user=bfm password=hunter2 dbname=bfm".to_owned(),
+                "host=db user=bfm password=[REDACTED] dbname=bfm",
+            ),
+            (
+                "https://x/y?api_key=abc&x=1".to_owned(),
+                "https://x/y?api_key=[REDACTED]&x=1",
+            ),
+            (
+                "{\"api_key\": \"raw-key-value\", \"session_key\": \"s-1\"}".to_owned(),
+                "{\"api_key\": \"[REDACTED]\", \"session_key\": \"s-1\"}",
+            ),
+            (
+                "{\"password\": \"abc\\\"def\"}".to_owned(),
+                "{\"password\": \"[REDACTED]\"}",
+            ),
+            (
+                format!("\"{pk_begin}\\nMIIEvQIBADANBgkqh\\n{pk_end}\""),
+                "\"[REDACTED_PRIVATE_KEY]\"",
+            ),
+            (
+                "X-Api-Key: custom-header-key-99".to_owned(),
+                "X-Api-Key: [REDACTED]",
+            ),
+            (
+                format!("key:\n{rsa_begin}\nMIIEpAIBAAKCAQEA1234567890\nabcdef==\n{rsa_end}\ndone"),
+                "key:\n[REDACTED_PRIVATE_KEY]\ndone",
+            ),
+            (
+                format!("{ssh_begin}\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n{ssh_end}"),
+                "[REDACTED_PRIVATE_KEY]",
+            ),
+            (
+                format!(
+                    "truncated:\n{pk_begin}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\nggSjAgEAAoIBAQC7"
+                ),
+                "truncated:\n[REDACTED_PRIVATE_KEY]",
+            ),
+            (
+                "日本 password=ключ 日本".to_owned(),
+                "日本 password=[REDACTED] 日本",
+            ),
+        ];
+
+        for (input, expected) in cases {
+            let scrubbed = scrub_text(&input);
+            assert_eq!(scrubbed, expected, "input: {input}");
+            assert_eq!(
+                scrub_text(&scrubbed),
+                scrubbed,
+                "scrub_text must be idempotent for: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_normal_prose_code_identifiers_git_shas_and_non_secret_urls() {
+        for safe in [
+            "the quick brown fox, a naïve café — 日本語 and a-b_c.",
+            "https://host/x@y and https://user@host/x",
+            "name=bob password= token=",
+            "sk-short ghp_short eyJab.cde.ghij",
+            "op_write_batch_memories_and_sync_graph",
+            "non_openclaw_subagent_id_never_synthesizes_openclaw_dm_workspace",
+            "commit 52b0e990c99f8e872ce37ee04dc30a89f3d5cb1b fixes workspace routing",
+            "session_key=s1 idempotency_key=abc max_tokens=4096",
+            "if token == expected && secret::check() { return true; }",
+            "The secret: we deploy on Fridays after tests pass.",
+            "The bearer of bad news arrived early.",
+            "export API_KEY=$OPENAI_API_KEY and DB_PASS=${POSTGRES_PASSWORD}",
+            "use_password=false has_token=true",
+            "-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A\n-----END CERTIFICATE-----",
+        ] {
+            assert_eq!(scrub_text(safe), safe, "should not alter: {safe}");
+        }
+    }
+}

@@ -12,15 +12,15 @@ use crate::buffer::Turn;
 use crate::config::{HarnessKind, InferenceProvider};
 use crate::mcp::{Mcp, SERVER, TOOLS};
 
-pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the bfm graph tools; every call names the graph you are given.
+pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the bfm graph tools; every call names the graph you are given. Default to writing nothing unless the session contains durable knowledge worth recalling in future sessions.
 
-Keep: durable facts, decisions and their reasons, preferences, named entities (people, projects, companies, tools, topics, resources), and updates or corrections to what the graph already holds.
-Skip: chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens and passwords.
+Keep only: durable facts, architectural or product decisions with their reasons, explicit user preferences, constraints, and corrections, canonical named entities (people, projects, companies, tools, topics, resources), reusable procedures, and updates or corrections to what the graph already holds.
+Discard by default: routine coding, debugging steps, temporary branches or worktrees, PIDs, command or test output, changes already recorded in git, chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens, and passwords. If a session contains only those, write nothing.
 
 1. Call graph_ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
-2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse).
-3. Link new knowledge to existing nodes by id. When new turns update, replace, contradict, correct, or confirm existing memories, connect them with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge, and use supersede_by_key on write, set_node, close_node, or retract with a reason instead of leaving stale duplicates.
-4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<node id>\",\"type\":\"<declared type>\",\"properties\":{}}, {\"op\":\"retract\",\"target_id\":\"<id>\",\"reason\":\"...\"}. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
+2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse). If nothing new is worth keeping, stop and write nothing.
+3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node only for entity nodes, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
+4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"target\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
@@ -66,7 +66,8 @@ pub fn transcript(turns: &[Turn], max: usize) -> Vec<String> {
             .workspace
             .as_deref()
             .map_or_else(String::new, |w| format!(" in {w}"));
-        let line = format!("[{} {}{ws}] {}\n", t.at, t.role, t.content.trim());
+        let content = crate::scrub::scrub_text(t.content.trim());
+        let line = format!("[{} {}{ws}] {content}\n", t.at, t.role);
         for piece in split(&line, max) {
             if !cur.is_empty() && cur.len() + piece.len() > max {
                 parts.push(std::mem::take(&mut cur));
@@ -2005,9 +2006,62 @@ mod tests {
             assert!(PROMPT.contains(edge), "PROMPT missing edge guidance {edge}");
         }
         assert!(PROMPT.contains("supersede_by_key"));
+        assert!(PROMPT.contains("Default to writing nothing"));
+        assert!(PROMPT.contains("Discard by default"));
+        assert!(PROMPT.contains("PIDs"));
+        assert!(PROMPT.contains("reusable procedures"));
+        assert!(PROMPT.contains("entity nodes, never for memory-category types"));
+        assert!(PROMPT.contains("update_attributes"));
+        assert!(PROMPT.contains("add_links"));
+        assert!(PROMPT.contains("retract"));
         assert!(!PROMPT.contains("\"type\":\"uses\""));
         assert!(!PROMPT.contains('\u{2014}'), "PROMPT must not use em dash");
         assert!(!PROMPT.contains('\u{2013}'), "PROMPT must not use en dash");
+    }
+
+    #[test]
+    fn transcript_redacts_secrets_before_sending_to_extraction_model() {
+        let api_key = format!("{}{}", "sk-", "abcdefghij0123456789xy");
+        let db_val = "dbval99";
+        let turns = vec![
+            Turn {
+                id: "t1".to_owned(),
+                role: "user".to_owned(),
+                content: format!(
+                    "Set VARCO_MASTER_KEY=mk_live_998877 and postgres://bfm:{db_val}@db:5432/bfm"
+                ),
+                at: "2026-12-09T10:00:00Z".to_owned(),
+                workspace: Some("superaligned".to_owned()),
+                workspace_path: None,
+                agent_id: None,
+                is_group: false,
+            },
+            Turn {
+                id: "t2".to_owned(),
+                role: "assistant".to_owned(),
+                content: format!("Used Authorization: Bearer tok-live-4455 with {api_key}"),
+                at: "2026-12-09T10:00:01Z".to_owned(),
+                workspace: Some("superaligned".to_owned()),
+                workspace_path: None,
+                agent_id: None,
+                is_group: false,
+            },
+        ];
+        let parts = transcript(&turns, MAX_CHARS);
+        assert_eq!(parts.len(), 1);
+        let body = &parts[0];
+        for secret in ["mk_live_998877", db_val, "tok-live-4455", api_key.as_str()] {
+            assert!(
+                !body.contains(secret),
+                "secret leaked in transcript: {body}"
+            );
+        }
+        assert!(body.contains("VARCO_MASTER_KEY=[REDACTED]"), "{body}");
+        assert!(
+            body.contains("postgres://bfm:[REDACTED]@db:5432/bfm"),
+            "{body}"
+        );
+        assert!(body.contains("Authorization: Bearer [REDACTED]"), "{body}");
     }
 
     #[cfg(unix)]
