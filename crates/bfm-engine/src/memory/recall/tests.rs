@@ -773,7 +773,7 @@ fn archived_retired_and_forgotten_records_respect_include_archived_flag() {
                 ("entityRef", Value::String("project:legacy".into())),
                 (
                     "structuredAttributes",
-                    serde_json::json!({"status": "retired"}),
+                    serde_json::json!({"entityStatus": "retired"}),
                 ),
             ],
         ),
@@ -998,7 +998,7 @@ fn entity_archival_honors_retraction_and_historical_as_of_instants() {
             ("valid_at", Value::String(JUN.into())),
             (
                 "structuredAttributes",
-                serde_json::json!({"status": "retired"}),
+                serde_json::json!({"entityStatus": "retired"}),
             ),
         ],
     );
@@ -1023,4 +1023,35 @@ fn entity_archival_honors_retraction_and_historical_as_of_instants() {
     let after_retract = run(&retracted_source, &after_req).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&after_retract), ["legacy-fact"]);
     assert_eq!(after_retract.telemetry.filtered_by_archived, 0);
+}
+
+#[test]
+fn subcomponent_retired_attribute_does_not_archive_entire_project_entity() {
+    let source = source_of(&[
+        mem(
+            "active-fact",
+            "staging port is 4000 for superaligned",
+            "team",
+            &[("entityRef", Value::String("superaligned".into()))],
+        ),
+        mem(
+            "retired-subfeature",
+            "the slides app has been retired from superaligned infrastructure",
+            "team",
+            &[
+                ("entityRef", Value::String("superaligned".into())),
+                (
+                    "structuredAttributes",
+                    serde_json::json!({"app": "slides", "status": "retired"}),
+                ),
+            ],
+        ),
+    ]);
+    let res = run(&source, &request("team")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        ids(&res).contains(&"active-fact".to_owned()),
+        "{:?}",
+        ids(&res)
+    );
+    assert_eq!(res.telemetry.filtered_by_archived, 0);
 }

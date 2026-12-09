@@ -545,7 +545,6 @@ impl Bm25Index {
         }
         touched.sort_unstable();
         touched.dedup();
-        let denom = total_query_idf.max(idf_rare);
         let mut scored: Vec<ScoredHit> = touched
             .into_iter()
             .filter_map(|i| {
@@ -562,15 +561,15 @@ impl Bm25Index {
                     0.0
                 };
                 let score = raw_bm25 * (0.5 + 0.5 * coverage);
-                let bm25_norm = if denom > 0.0 {
-                    (raw_bm25 / denom).clamp(0.0, 1.0)
+                let score_units = if idf_rare > 0.0 {
+                    score / idf_rare
                 } else {
                     0.0
                 };
-                let relevance = if terms.len() <= 2 {
+                let relevance = if terms.len() <= 2 || coverage >= 0.95 {
                     coverage
                 } else {
-                    (0.55 * coverage + 0.45 * bm25_norm).clamp(0.0, 1.0)
+                    (score_units / (score_units + 1.8)).clamp(0.0, 1.0)
                 };
                 Some(ScoredHit {
                     id: self.docs[i].id.clone(),

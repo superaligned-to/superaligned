@@ -98,9 +98,8 @@ fn marks_entity_archived(file: &MemoryFile) -> bool {
         return true;
     }
     if let Some(Value::Object(attrs)) = file.frontmatter.get("structuredAttributes")
-        && (entity_status_is_archived(attrs.get("status"))
-            || entity_status_is_archived(attrs.get("state"))
-            || attr_flag_is_true(attrs.get("archived")))
+        && (entity_status_is_archived(attrs.get("entityStatus"))
+            || attr_flag_is_true(attrs.get("entityArchived")))
     {
         return true;
     }
@@ -300,6 +299,13 @@ impl ScopeIndex {
     }
 }
 
+fn workspace_matches(candidate: &str, target: &str) -> bool {
+    candidate == target
+        || candidate
+            .strip_prefix(target)
+            .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
+}
+
 #[must_use]
 pub fn workspace_admits(
     file: &MemoryFile,
@@ -321,7 +327,7 @@ pub fn workspace_admits(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return canonical_workspace(mem_ws, aliases) == target;
+        return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
     }
     let Some(entity_ref) = file
         .frontmatter
@@ -335,11 +341,11 @@ pub fn workspace_admits(
     let lowered = normalize_entity(entity_ref);
     let resolved = resolve_entity_ref(&lowered, aliases);
     if lowered.starts_with("project:") || resolved.starts_with("project:") {
-        return canonical_workspace(&resolved, aliases) == target;
+        return workspace_matches(&canonical_workspace(&resolved, aliases), &target);
     }
     if !resolved.contains(':') {
         let canon = canonical_workspace(&resolved, aliases);
-        if scope_index.known_projects.contains(&canon) && canon != target {
+        if scope_index.known_projects.contains(&canon) && !workspace_matches(&canon, &target) {
             return false;
         }
     }
@@ -385,7 +391,7 @@ pub fn entity_admitted_in_scope(
                 && scope_index
                     .known_projects
                     .contains(&canonical_workspace(&canon, aliases)));
-        if is_project && canonical_workspace(&canon, aliases) != target {
+        if is_project && !workspace_matches(&canonical_workspace(&canon, aliases), &target) {
             return false;
         }
     }
@@ -1530,6 +1536,12 @@ mod tests {
                 "team",
                 &[("entityRef", "project:bfm".into())],
             ),
+            mem(
+                "proj-worktree",
+                "staging port is 3008",
+                "team",
+                &[("entityRef", "project:superaligned-website".into())],
+            ),
         ];
         let mut source = MapSource::new();
         for f in &files {
@@ -1591,6 +1603,18 @@ mod tests {
         assert!(workspace_admits(
             &files[7],
             "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(workspace_admits(
+            &files[8],
+            "superaligned",
+            &scope,
+            Some(&aliases)
+        ));
+        assert!(!workspace_admits(
+            &files[8],
+            "orbit",
             &scope,
             Some(&aliases)
         ));

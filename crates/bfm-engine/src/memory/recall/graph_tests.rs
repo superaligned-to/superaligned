@@ -954,7 +954,7 @@ fn relations_on_shared_entity_never_leak_cross_workspace_or_retired_relations() 
                 ("entityRef", "tool:dead-tool".into()),
                 (
                     "structuredAttributes",
-                    serde_json::json!({"status": "retired"}),
+                    serde_json::json!({"entityStatus": "retired"}),
                 ),
             ],
         ),
