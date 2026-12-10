@@ -62,7 +62,7 @@ A launchd agent is the same idea: `ProgramArguments` = the binary with `--config
 
 ## Connect a harness
 
-Use `superaligned connect` to wire both Streamable HTTP MCP and zero-Node Rust ACLP hooks (27 ACLP hook harnesses and 20 MCP clients, 31 connectable harnesses total):
+Use `superaligned connect` to wire both Streamable HTTP MCP and zero-Node Rust ACLP hooks (27 ACLP hook harnesses and 26 MCP clients, 31 connectable harnesses total):
 
 ```sh
 superaligned connect --list               # inspect all 31 harnesses and connection status
