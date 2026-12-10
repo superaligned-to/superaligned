@@ -216,6 +216,12 @@ pub struct RecallTelemetry {
     pub filtered_by_archived: u32,
     #[serde(default)]
     pub filtered_by_budget: u32,
+    #[serde(default)]
+    pub filtered_by_similarity: u32,
+    #[serde(default)]
+    pub vector_used: bool,
+    #[serde(default)]
+    pub vector_degraded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

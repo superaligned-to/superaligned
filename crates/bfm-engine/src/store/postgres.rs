@@ -8,6 +8,7 @@ mod derive;
 #[cfg(test)]
 mod derive_tests;
 mod edges;
+mod embeddings;
 mod encoding;
 mod gc;
 mod graph;
@@ -1090,6 +1091,39 @@ impl StorageLike for PostgresStorage {
 
     async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
         self.close_edge(id).await
+    }
+
+    async fn upsert_memory_embeddings(
+        &self,
+        rows: &[crate::store::port::MemoryEmbeddingRow],
+    ) -> Result<usize, StoreError> {
+        self.upsert_memory_embeddings(rows).await
+    }
+
+    async fn load_memory_embeddings(
+        &self,
+        model_id: &str,
+    ) -> Result<Vec<crate::store::port::MemoryEmbeddingRow>, StoreError> {
+        self.load_memory_embeddings(model_id).await
+    }
+
+    async fn list_pending_embeddings(
+        &self,
+        model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::store::port::PendingEmbeddingRow>, StoreError> {
+        self.list_pending_embeddings(model_id, limit).await
+    }
+
+    async fn embedding_stats(
+        &self,
+        model_id: &str,
+    ) -> Result<crate::store::port::EmbeddingStoreStats, StoreError> {
+        self.embedding_stats(model_id).await
+    }
+
+    async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {
+        self.clear_memory_embeddings().await
     }
 }
 

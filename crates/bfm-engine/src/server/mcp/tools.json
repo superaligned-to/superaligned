@@ -46,6 +46,10 @@
           "type": "boolean",
           "description": "include retired memories, memories with archived: true flags, and memories about retired or archived entities in recall (defaults to false); administratively removed status: archived and status: forgotten records remain excluded"
         },
+        "includeCandidates": {
+          "type": "boolean",
+          "description": "include uncorroborated inferred candidate memories in recall (defaults to false)"
+        },
         "withMemories": {
           "type": "boolean",
           "description": "also return each packed memory's id and content, in packed order"
@@ -220,6 +224,31 @@
         "if_absent": {
           "type": "boolean",
           "description": "skip write if an active memory with the same content hash already exists"
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["explicit", "inferred"],
+          "description": "whether this memory was explicitly stated (active immediately) or inferred from behavior (candidate until corroborated)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "candidate", "dormant"],
+          "description": "optional initial lifecycle status override"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["user", "workspace", "org"],
+          "description": "optional alignment scope (user, workspace, or org)"
+        },
+        "supersedes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional memory ids superseded by this write"
+        },
+        "derived_from": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional source memory ids this memory was synthesized or consolidated from"
         },
         "idempotency_key": {
           "type": "string",
@@ -417,6 +446,24 @@
           "type": "string",
           "description": "optional ISO-8601 validity end for entity replacement"
         },
+        "status": {
+          "type": "string",
+          "enum": ["active", "candidate", "dormant", "superseded"],
+          "description": "update a memory's lifecycle status"
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["explicit", "inferred"],
+          "description": "update a memory's origin classification"
+        },
+        "corroborate_session": {
+          "type": "string",
+          "description": "record a distinct session corroborating a candidate memory (auto-promotes to active at threshold)"
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "explicitly confirm a candidate or dormant memory, promoting it to active immediately"
+        },
         "idempotency_key": {
           "type": "string",
           "description": "optional idempotency key"
@@ -456,6 +503,11 @@
         "workspace": {
           "type": "string",
           "description": "optional repository or project workspace scope"
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["user", "workspace", "org"],
+          "description": "optional alignment scope (user, workspace, or org)"
         },
         "tags": {
           "type": "array",
@@ -774,6 +826,13 @@
                   "observed_at": { "type": "string", "description": "ISO-8601 observation instant" },
                   "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
                   "workspace": { "type": "string" },
+                  "origin": { "type": "string", "enum": ["explicit", "inferred"] },
+                  "status": { "type": "string", "enum": ["active", "candidate", "dormant"] },
+                  "scope": { "type": "string", "enum": ["user", "workspace", "org"] },
+                  "derived_from": { "type": "array", "items": { "type": "string" } },
+                  "consolidated": { "type": "boolean" },
+                  "supersedes": { "type": "array", "items": { "type": "string" } },
+                  "supersession_cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
                   "document_ref": { "type": "string" },
                   "chunk_hash": { "type": "string" },
                   "sources": { "type": "array", "items": {} },
@@ -854,6 +913,26 @@
                     "type": "object",
                     "description": "attribute key/value updates (null deletes a key)"
                   }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["op", "target_id"],
+                "additionalProperties": false,
+                "properties": {
+                  "op": { "const": "update_lifecycle" },
+                  "target_id": { "type": "string", "description": "target memory id" },
+                  "status": { "type": "string", "enum": ["active", "candidate", "dormant", "superseded"] },
+                  "origin": { "type": "string", "enum": ["explicit", "inferred"] },
+                  "corroborate_session": {
+                    "type": "string",
+                    "description": "distinct session id corroborating this candidate memory"
+                  },
+                  "confirm": { "type": "boolean", "description": "explicitly confirm and promote to active" },
+                  "superseded_by": { "type": "string", "description": "replacement memory id or ref_id" },
+                  "invalid_at": { "type": "string" },
+                  "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
+                  "reason": { "type": "string" }
                 }
               },
               {

@@ -1584,6 +1584,10 @@
             "type": "boolean",
             "description": "Include retired memories, memories with archived: true flags, and memories about retired or archived entities in recall (defaults to false). Administratively removed status: archived and status: forgotten records remain excluded."
           },
+          "includeCandidates": {
+            "type": "boolean",
+            "description": "Include uncorroborated inferred candidate memories in recall (defaults to false)."
+          },
           "includeSource": {
             "type": "boolean",
             "description": "Also pack the nodes the matching memories cite over source edges, with their same-session neighbours, inside the same budget."
@@ -1673,6 +1677,16 @@
           "filteredByBudget": {
             "type": "integer",
             "minimum": 0
+          },
+          "filteredBySimilarity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "vectorUsed": {
+            "type": "boolean"
+          },
+          "vectorDegraded": {
+            "type": "boolean"
           }
         },
         "additionalProperties": true

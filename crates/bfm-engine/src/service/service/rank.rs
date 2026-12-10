@@ -1,8 +1,12 @@
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
-use crate::core::rank::{RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage};
+use crate::core::rank::{
+    RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_rejection, seed_stage,
+};
+use crate::core::search::bm25::is_acknowledgement_prompt;
+use crate::core::source::MemorySource;
 
 use crate::store::port::StorageLike;
 
@@ -45,6 +49,7 @@ pub struct RankIn {
     pub depth: i64,
     pub include_derived: bool,
     pub include_archived: bool,
+    pub include_candidates: bool,
     pub workspace: Option<String>,
     pub strict_workspace: bool,
     pub min_relevance: f64,
@@ -62,6 +67,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn rank(&self, p: Permit<'_, Read>, req: &RankIn) -> Result<RankOut, Fault> {
         let namespace = p.graph().as_str();
         let mut laps = Laps::new(&self.clock.mono_ms);
+        let filter_candidates =
+            self.learning.effective_candidate_filtering() && !req.include_candidates;
+        let suppress_contradictions = self.learning.effective_contradiction_suppression();
+        let mut weights = req.weights.clone();
+        weights.type_decay = self.learning.effective_type_decay();
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
             namespace: namespace.to_owned(),
@@ -70,17 +80,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             depth: req.depth,
             include_derived: req.include_derived,
             include_archived: req.include_archived,
+            filter_candidates,
+            suppress_contradictions,
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
             graph: Some(req.graph),
-            weights: req.weights.clone(),
+            weights,
         };
         laps.lap("context");
         let proj = self.projections.get(&*self.storage, namespace).await?;
         laps.lap("projection");
         let now_ms = (self.clock.wall_ms)();
-        let ranking = {
+        let mut seeded = {
             let mut search =
                 ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
             let mut deps = RankDeps {
@@ -91,8 +103,86 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 aliases: Some(&proj.aliases),
                 scope_index: Some(proj.scope_index()),
             };
-            let seeded = seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?;
-            laps.lap("seed");
+            seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?
+        };
+
+        let should_embed = self.embeddings.is_enabled()
+            && !(rreq.min_relevance > 0.0 && is_acknowledgement_prompt(&rreq.prompt));
+        if should_embed {
+            let loaded_ok = self
+                .embeddings
+                .ensure_loaded(namespace, &*self.storage)
+                .await;
+            let index = self.embeddings.index_for(namespace);
+            let has_vectors = loaded_ok.is_ok()
+                && !index
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty();
+            if has_vectors {
+                match self.embeddings.embed_query(&rreq.prompt).await {
+                    Ok(query_unit) => {
+                        let scope = proj.scope_index();
+                        let aliases = Some(&proj.aliases);
+                        let target_ws = rreq
+                            .strict_workspace
+                            .then_some(rreq.workspace.as_deref())
+                            .flatten()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let as_of_ms = seeded.as_of_ms;
+                        let allow = |id: &str| -> bool {
+                            let Some(file) = proj.snap.get_memory_by_id(id) else {
+                                return false;
+                            };
+                            seed_rejection(
+                                &file,
+                                as_of_ms,
+                                rreq.include_archived,
+                                rreq.filter_candidates,
+                                target_ws,
+                                scope,
+                                aliases,
+                            )
+                            .is_none()
+                        };
+                        let vec_limit = usize::try_from(rreq.width.max(1))
+                            .unwrap_or(16)
+                            .saturating_mul(2);
+                        let guard = index.read().unwrap_or_else(PoisonError::into_inner);
+                        seeded.vector = guard.search_cosine(&query_unit, vec_limit, Some(&allow));
+                        for lex in &seeded.lexical {
+                            if let Some(cos) = guard.cosine_with_id(&lex.id, &query_unit) {
+                                seeded.lexical_cosines.insert(lex.id.clone(), cos);
+                            }
+                        }
+                        seeded.min_cosine = self.embeddings.min_cosine();
+                        seeded.vector_used = true;
+                        seeded.vector_degraded = false;
+                    }
+                    Err(_) => {
+                        seeded.vector_used = false;
+                        seeded.vector_degraded = true;
+                    }
+                }
+            } else {
+                seeded.vector_used = false;
+                seeded.vector_degraded = true;
+            }
+        }
+        laps.lap("seed");
+
+        let ranking = {
+            let mut search =
+                ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
+            let deps = RankDeps {
+                source: &proj.snap,
+                search: &mut search,
+                now_ms,
+                graph: Some(proj.graph()),
+                aliases: Some(&proj.aliases),
+                scope_index: Some(proj.scope_index()),
+            };
             let ranking = rank_seeded(&deps, &rreq, seeded);
             laps.lap("rank");
             ranking

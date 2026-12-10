@@ -20,6 +20,7 @@ use super::batch::ApplyRequest;
 use super::deps::SharedOntologyCache;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
+use crate::service::embeddings::EmbeddingRuntime;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::{
     DEFAULT_ONTOLOGY_GRAPH, compile_document, default_document, default_ontology,
@@ -38,6 +39,7 @@ pub struct GraphServices {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
+    embeddings: Arc<EmbeddingRuntime>,
     open: std::sync::Mutex<HashMap<String, Arc<MemoryService<PostgresStorage>>>>,
     opening: Mutex<()>,
     ontology_cache: SharedOntologyCache,
@@ -47,14 +49,24 @@ impl GraphServices {
     #[must_use]
     pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
         let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
+        let embeddings = deps
+            .embeddings
+            .clone()
+            .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
         Self {
             graphs,
             deps,
             budget,
+            embeddings,
             open: std::sync::Mutex::default(),
             opening: Mutex::default(),
             ontology_cache: Arc::new(RwLock::default()),
         }
+    }
+
+    #[must_use]
+    pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
+        &self.embeddings
     }
 
     #[must_use]
@@ -425,6 +437,7 @@ impl GraphServices {
             .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
         let mut deps = self.deps.clone();
         deps.ontology_cache = Some(Arc::clone(&self.ontology_cache));
+        deps.embeddings = Some(Arc::clone(&self.embeddings));
         if name != DEFAULT_GRAPH {
             let store = self
                 .graphs

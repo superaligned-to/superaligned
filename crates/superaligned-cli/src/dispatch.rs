@@ -4,8 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    config, doctor, entity, hook, import, init, install, mcp, memory, serve, service, tool,
-    uninstall, update, worker,
+    config, consolidate, doctor, embeddings, entity, hook, import, init, install, mcp, memory,
+    serve, service, tool, uninstall, update, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -71,6 +71,12 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "config" {
         return config::run_config(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "embeddings" {
+        return embeddings::run_embeddings(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "consolidate" {
+        return consolidate::run_consolidate(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "update" {
         return update::run_update(rest, explicit_config.as_deref(), sys).await;

@@ -370,7 +370,9 @@ impl<G: Auth> Server<G> {
             return Ok(err_reply(405, "method not allowed").with_header("allow", "POST"));
         }
         let rpc = key == "POST /mcp";
-        let hit = match_route(self.backend.routes(), key).filter(|_| !rpc);
+        let hit = match_route(self.backend.routes(), key)
+            .or_else(|| match_route(self.backend.internal_routes(), key))
+            .filter(|_| !rpc);
         let effective_graph = match hit.as_ref().and_then(|(_, params)| params.graph()) {
             Some(raw) => GraphName::parse(raw)
                 .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,

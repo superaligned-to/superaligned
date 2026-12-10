@@ -96,6 +96,14 @@ pub fn is_derived(frontmatter: &MemoryFrontmatter) -> bool {
     }
 }
 
+#[must_use]
+pub fn is_consolidated(frontmatter: &MemoryFrontmatter) -> bool {
+    frontmatter
+        .get("consolidated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub fn lifecycle_of(frontmatter: &MemoryFrontmatter) -> Option<LifecycleEvent> {
     if !is_indexable(frontmatter) {
         let at = first_text([frontmatter.archived_at(), frontmatter.forgotten_at()])?;

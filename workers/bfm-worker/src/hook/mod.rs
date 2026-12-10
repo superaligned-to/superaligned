@@ -186,6 +186,7 @@ pub struct ServeMeta {
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
+    pub learning: crate::config::LearningConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3890,6 +3891,7 @@ mod tests {
                 strict_workspace: true,
                 min_relevance: None,
                 curator: CuratorConfig::default(),
+                learning: crate::config::LearningConfig::default(),
             },
         };
         (hooks, buf)

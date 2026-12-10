@@ -4,7 +4,10 @@ use std::time::Duration;
 use bfm_engine::core::access::GraphName;
 use bfm_engine::core::compat::Env;
 use bfm_engine::core::rank::DEFAULT_MIN_RELEVANCE;
-use bfm_engine::service::config::read_config_path;
+use bfm_engine::service::config::{
+    DEFAULT_CORROBORATION_THRESHOLD, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, EmbeddingMode,
+    EmbeddingsConfig, LearningConfig, load_config_file, read_config_path,
+};
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
@@ -26,6 +29,8 @@ pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
 pub const DEFAULT_CURATOR_TTL_SECS: u64 = 300;
 pub const DEFAULT_CURATOR_MIN_INTERVAL_MS: u64 = 1_500;
 pub const DEFAULT_CURATOR_CANDIDATE_LIMIT: u32 = 16;
+pub const DEFAULT_CONSOLIDATION_INTERVAL_SECS: u64 = 1_800;
+pub const DEFAULT_CONSOLIDATION_BATCH_LIMIT: usize = 100;
 
 const DEFAULT_ACLP_LISTEN: &str = "127.0.0.1";
 const DEFAULT_GRAPH: &str = "default";
@@ -87,6 +92,17 @@ pub struct ResolvedCuratorConfig {
     pub candidate_limit: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedWorkerLearningConfig {
+    pub enabled: bool,
+    pub correction_detection: bool,
+    pub inferred_corroboration: bool,
+    pub consolidation: bool,
+    pub consolidation_interval_secs: u64,
+    pub consolidation_batch_limit: usize,
+    pub corroboration_threshold: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedWorkerConfig {
     pub path: PathBuf,
@@ -105,6 +121,7 @@ pub struct ResolvedWorkerConfig {
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
     pub curator: ResolvedCuratorConfig,
+    pub learning: ResolvedWorkerLearningConfig,
     pub env_overrides: Vec<String>,
 }
 
@@ -127,6 +144,12 @@ enum Feature {
     StrictWorkspace,
     RelevanceThreshold,
     DmInGroups,
+    Embeddings,
+    Learning,
+    LearningCorrections,
+    LearningCorroboration,
+    LearningConsolidation,
+    LearningDecay,
 }
 
 impl Feature {
@@ -139,6 +162,14 @@ impl Feature {
             "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
             "relevance-threshold" | "min-relevance" => Some(Self::RelevanceThreshold),
             "dm-in-groups" | "allow-dm-in-groups" => Some(Self::DmInGroups),
+            "embeddings" | "semantic-embeddings" => Some(Self::Embeddings),
+            "learning" | "async-learning" => Some(Self::Learning),
+            "learning-corrections" | "correction-detection" => Some(Self::LearningCorrections),
+            "learning-corroboration" | "inferred-corroboration" => {
+                Some(Self::LearningCorroboration)
+            }
+            "learning-consolidation" | "consolidation" => Some(Self::LearningConsolidation),
+            "learning-decay" | "type-decay" => Some(Self::LearningDecay),
             _ => None,
         }
     }
@@ -151,6 +182,12 @@ impl Feature {
             Self::StrictWorkspace => "strict-workspace",
             Self::RelevanceThreshold => "relevance-threshold",
             Self::DmInGroups => "dm-in-groups",
+            Self::Embeddings => "embeddings",
+            Self::Learning => "learning",
+            Self::LearningCorrections => "learning-corrections",
+            Self::LearningCorroboration => "learning-corroboration",
+            Self::LearningConsolidation => "learning-consolidation",
+            Self::LearningDecay => "learning-decay",
         }
     }
 }
@@ -175,6 +212,25 @@ enum ConfigKey {
     CuratorTtlSecs,
     CuratorMinIntervalMs,
     CuratorCandidateLimit,
+    EmbeddingsEnabled,
+    EmbeddingsMode,
+    EmbeddingsBaseUrl,
+    EmbeddingsModel,
+    EmbeddingsDimensions,
+    EmbeddingsApiKey,
+    EmbeddingsTimeoutMs,
+    EmbeddingsMinCosine,
+    LearningEnabled,
+    LearningCorrectionDetection,
+    LearningInferredCorroboration,
+    LearningConsolidation,
+    LearningConsolidationIntervalSecs,
+    LearningConsolidationBatchLimit,
+    LearningCorroborationThreshold,
+    LearningTypeDecay,
+    LearningCandidateFiltering,
+    LearningContradictionSuppression,
+    LearningDormancyDaysEphemeral,
 }
 
 impl ConfigKey {
@@ -199,6 +255,25 @@ impl ConfigKey {
             "curator.ttl-secs" => Some(Self::CuratorTtlSecs),
             "curator.min-interval-ms" => Some(Self::CuratorMinIntervalMs),
             "curator.candidate-limit" => Some(Self::CuratorCandidateLimit),
+            "embeddings.enabled" => Some(Self::EmbeddingsEnabled),
+            "embeddings.mode" => Some(Self::EmbeddingsMode),
+            "embeddings.base-url" => Some(Self::EmbeddingsBaseUrl),
+            "embeddings.model" => Some(Self::EmbeddingsModel),
+            "embeddings.dimensions" => Some(Self::EmbeddingsDimensions),
+            "embeddings.api-key" => Some(Self::EmbeddingsApiKey),
+            "embeddings.timeout-ms" => Some(Self::EmbeddingsTimeoutMs),
+            "embeddings.min-cosine" => Some(Self::EmbeddingsMinCosine),
+            "learning.enabled" => Some(Self::LearningEnabled),
+            "learning.correction-detection" => Some(Self::LearningCorrectionDetection),
+            "learning.inferred-corroboration" => Some(Self::LearningInferredCorroboration),
+            "learning.consolidation" => Some(Self::LearningConsolidation),
+            "learning.consolidation-interval-secs" => Some(Self::LearningConsolidationIntervalSecs),
+            "learning.consolidation-batch-limit" => Some(Self::LearningConsolidationBatchLimit),
+            "learning.corroboration-threshold" => Some(Self::LearningCorroborationThreshold),
+            "learning.type-decay" => Some(Self::LearningTypeDecay),
+            "learning.candidate-filtering" => Some(Self::LearningCandidateFiltering),
+            "learning.contradiction-suppression" => Some(Self::LearningContradictionSuppression),
+            "learning.dormancy-days-ephemeral" => Some(Self::LearningDormancyDaysEphemeral),
             _ => None,
         }
     }
@@ -223,6 +298,25 @@ impl ConfigKey {
             Self::CuratorTtlSecs => "curator.ttl-secs",
             Self::CuratorMinIntervalMs => "curator.min-interval-ms",
             Self::CuratorCandidateLimit => "curator.candidate-limit",
+            Self::EmbeddingsEnabled => "embeddings.enabled",
+            Self::EmbeddingsMode => "embeddings.mode",
+            Self::EmbeddingsBaseUrl => "embeddings.base-url",
+            Self::EmbeddingsModel => "embeddings.model",
+            Self::EmbeddingsDimensions => "embeddings.dimensions",
+            Self::EmbeddingsApiKey => "embeddings.api-key",
+            Self::EmbeddingsTimeoutMs => "embeddings.timeout-ms",
+            Self::EmbeddingsMinCosine => "embeddings.min-cosine",
+            Self::LearningEnabled => "learning.enabled",
+            Self::LearningCorrectionDetection => "learning.correction-detection",
+            Self::LearningInferredCorroboration => "learning.inferred-corroboration",
+            Self::LearningConsolidation => "learning.consolidation",
+            Self::LearningConsolidationIntervalSecs => "learning.consolidation-interval-secs",
+            Self::LearningConsolidationBatchLimit => "learning.consolidation-batch-limit",
+            Self::LearningCorroborationThreshold => "learning.corroboration-threshold",
+            Self::LearningTypeDecay => "learning.type-decay",
+            Self::LearningCandidateFiltering => "learning.candidate-filtering",
+            Self::LearningContradictionSuppression => "learning.contradiction-suppression",
+            Self::LearningDormancyDaysEphemeral => "learning.dormancy-days-ephemeral",
         }
     }
 
@@ -246,7 +340,57 @@ impl ConfigKey {
             Self::CuratorTtlSecs => (Some("curator"), "ttl_secs"),
             Self::CuratorMinIntervalMs => (Some("curator"), "min_interval_ms"),
             Self::CuratorCandidateLimit => (Some("curator"), "candidate_limit"),
+            Self::EmbeddingsEnabled => (Some("embeddings"), "enabled"),
+            Self::EmbeddingsMode => (Some("embeddings"), "mode"),
+            Self::EmbeddingsBaseUrl => (Some("embeddings"), "base_url"),
+            Self::EmbeddingsModel => (Some("embeddings"), "model"),
+            Self::EmbeddingsDimensions => (Some("embeddings"), "dimensions"),
+            Self::EmbeddingsApiKey => (Some("embeddings"), "api_key"),
+            Self::EmbeddingsTimeoutMs => (Some("embeddings"), "timeout_ms"),
+            Self::EmbeddingsMinCosine => (Some("embeddings"), "min_cosine"),
+            Self::LearningEnabled => (Some("learning"), "enabled"),
+            Self::LearningCorrectionDetection => (Some("learning"), "correction_detection"),
+            Self::LearningInferredCorroboration => (Some("learning"), "inferred_corroboration"),
+            Self::LearningConsolidation => (Some("learning"), "consolidation"),
+            Self::LearningConsolidationIntervalSecs => {
+                (Some("learning"), "consolidation_interval_secs")
+            }
+            Self::LearningConsolidationBatchLimit => {
+                (Some("learning"), "consolidation_batch_limit")
+            }
+            Self::LearningCorroborationThreshold => (Some("learning"), "corroboration_threshold"),
+            Self::LearningTypeDecay => (Some("learning"), "type_decay"),
+            Self::LearningCandidateFiltering => (Some("learning"), "candidate_filtering"),
+            Self::LearningContradictionSuppression => {
+                (Some("learning"), "contradiction_suppression")
+            }
+            Self::LearningDormancyDaysEphemeral => (Some("learning"), "dormancy_days_ephemeral"),
         }
+    }
+
+    const fn is_server_only(self) -> bool {
+        matches!(
+            self,
+            Self::EmbeddingsEnabled
+                | Self::EmbeddingsMode
+                | Self::EmbeddingsBaseUrl
+                | Self::EmbeddingsModel
+                | Self::EmbeddingsDimensions
+                | Self::EmbeddingsApiKey
+                | Self::EmbeddingsTimeoutMs
+                | Self::EmbeddingsMinCosine
+                | Self::LearningTypeDecay
+                | Self::LearningCandidateFiltering
+                | Self::LearningContradictionSuppression
+                | Self::LearningDormancyDaysEphemeral
+        )
+    }
+
+    const fn mirrors_to_server(self) -> bool {
+        matches!(
+            self,
+            Self::LearningEnabled | Self::LearningCorroborationThreshold
+        )
     }
 }
 
@@ -725,6 +869,41 @@ pub fn load_effective_worker_config(
             .unwrap_or(DEFAULT_CURATOR_CANDIDATE_LIMIT),
     };
 
+    let learning_doc = doc
+        .get("learning")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let mut learning_enabled = learning_doc
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_LEARNING_ENABLED") {
+        learning_enabled = parse_bool_value("SUPERALIGNED_LEARNING_ENABLED", &raw)?;
+        note_env("SUPERALIGNED_LEARNING_ENABLED".to_owned());
+    }
+    let learning = ResolvedWorkerLearningConfig {
+        enabled: learning_enabled,
+        correction_detection: learning_doc
+            .get("correction_detection")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        inferred_corroboration: learning_doc
+            .get("inferred_corroboration")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        consolidation: learning_doc
+            .get("consolidation")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        consolidation_interval_secs: u64_positive(&learning_doc, "consolidation_interval_secs")
+            .unwrap_or(DEFAULT_CONSOLIDATION_INTERVAL_SECS),
+        consolidation_batch_limit: usize_positive(&learning_doc, "consolidation_batch_limit")
+            .unwrap_or(DEFAULT_CONSOLIDATION_BATCH_LIMIT),
+        corroboration_threshold: u32_positive(&learning_doc, "corroboration_threshold")
+            .unwrap_or(DEFAULT_CORROBORATION_THRESHOLD),
+    };
+
     Ok(ResolvedWorkerConfig {
         path: path.to_path_buf(),
         exists,
@@ -742,6 +921,7 @@ pub fn load_effective_worker_config(
         strict_workspace,
         min_relevance,
         curator,
+        learning,
         env_overrides,
     })
 }
@@ -775,27 +955,90 @@ fn doc_float(doc: &DocumentMut, key: &str) -> Option<f64> {
 pub(crate) fn curator_table_mut(
     doc: &mut DocumentMut,
 ) -> Result<&mut dyn toml_edit::TableLike, String> {
-    if doc.get("curator").is_none() {
-        doc.insert("curator", Item::Table(Table::new()));
-    }
-    doc.get_mut("curator")
-        .and_then(Item::as_table_like_mut)
-        .ok_or_else(|| "curator in worker.toml must be a table".to_owned())
+    named_table_mut(doc, "curator", "worker.toml")
 }
 
-fn remove_curator_key(doc: &mut DocumentMut, key: &str) -> Result<bool, String> {
-    let Some(item) = doc.get_mut("curator") else {
+fn named_table_mut<'a>(
+    doc: &'a mut DocumentMut,
+    table: &str,
+    label: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike, String> {
+    if doc.get(table).is_none() {
+        doc.insert(table, Item::Table(Table::new()));
+    }
+    doc.get_mut(table)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| format!("{table} in {label} must be a table"))
+}
+
+fn remove_table_key(
+    doc: &mut DocumentMut,
+    table: &str,
+    key: &str,
+    label: &str,
+) -> Result<bool, String> {
+    let Some(item) = doc.get_mut(table) else {
         return Ok(false);
     };
     let Some(tbl) = item.as_table_like_mut() else {
-        return Err("curator in worker.toml must be a table".to_owned());
+        return Err(format!("{table} in {label} must be a table"));
     };
     let removed = tbl.remove(key).is_some();
     let empty = tbl.is_empty();
     if empty {
-        doc.remove("curator");
+        doc.remove(table);
     }
     Ok(removed)
+}
+
+fn resolve_server_config_path(server_config: Option<&str>, sys: &Sys) -> PathBuf {
+    if let Some(p) = server_config {
+        return PathBuf::from(p);
+    }
+    read_config_path(&[], &sys.cwd, &sys.home)
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(&sys.home)
+                .join(".superaligned")
+                .join("bfm.toml")
+        })
+}
+
+fn load_server_doc_for_edit(path: &Path) -> Result<DocumentMut, String> {
+    if !path.exists() {
+        return Err(format!(
+            "server config not found at {}; run `superaligned init` first",
+            path.display()
+        ));
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    raw.parse::<DocumentMut>()
+        .map_err(|e| format!("could not parse {}: {e}", path.display()))
+}
+
+fn load_server_features(path: &Path, env: &Env) -> (EmbeddingsConfig, LearningConfig, bool) {
+    if !path.exists() {
+        return (
+            EmbeddingsConfig::default(),
+            LearningConfig::default(),
+            false,
+        );
+    }
+    match load_config_file(&path.to_string_lossy(), env, false) {
+        Ok(cfg) => (cfg.embeddings, cfg.learning, true),
+        Err(_) => (EmbeddingsConfig::default(), LearningConfig::default(), true),
+    }
+}
+
+fn restart_server_process(sys: &Sys) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        service::restart_server_only(&service::real_ctx(sys))
+    } else if cfg!(target_os = "linux") {
+        systemd::restart_server_only(&systemd::real_ctx(sys))
+    } else {
+        Err("background service management is not supported on this platform; restart `superaligned serve` manually".to_owned())
+    }
 }
 
 pub(crate) fn validate_curator_enable_prereqs(doc: &DocumentMut) -> Result<(), String> {
@@ -991,7 +1234,7 @@ fn live_differs_from_config(cfg: &ResolvedWorkerConfig, health: &WorkerHealth) -
     }
 }
 
-async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
+async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(config_sub_usage("show"));
     }
@@ -1008,6 +1251,7 @@ async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    let (emb_cfg, engine_learning, server_exists) = load_server_features(server_path, &sys.env);
     let endpoint = cfg.aclp_endpoint();
     let health =
         probe_worker_healthz_timeout(&endpoint, cfg.aclp_token.as_deref(), SHOW_HEALTH_TIMEOUT)
@@ -1019,6 +1263,8 @@ async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
         let payload = json!({
             "config_path": cfg.path.display().to_string(),
             "config_exists": cfg.exists,
+            "server_config_path": server_path.display().to_string(),
+            "server_config_exists": server_exists,
             "daemon": if health.is_some() { "running" } else { "not_reachable" },
             "live_health": health,
             "provider": cfg.provider,
@@ -1035,6 +1281,8 @@ async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
                 "inject_max_items": cfg.inject_max_items,
                 "inject_max_tokens": cfg.inject_max_tokens,
                 "allow_dm_in_groups": cfg.allow_dm_in_groups,
+                "embeddings": emb_cfg.enabled,
+                "learning": cfg.learning.enabled && engine_learning.enabled,
             },
             "curator": {
                 "mode": cfg.curator.mode.as_str(),
@@ -1047,6 +1295,31 @@ async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
                 "ttl_secs": cfg.curator.ttl_secs,
                 "min_interval_ms": cfg.curator.min_interval_ms,
                 "candidate_limit": cfg.curator.candidate_limit,
+            },
+            "embeddings": {
+                "enabled": emb_cfg.enabled,
+                "mode": emb_cfg.mode.as_str(),
+                "base_url": emb_cfg.effective_base_url(),
+                "model": emb_cfg.effective_model(),
+                "dimensions": emb_cfg.dimensions,
+                "api_key_set": emb_cfg.api_key.is_some(),
+                "timeout_ms": emb_cfg.effective_timeout_ms(),
+                "min_cosine": emb_cfg.min_cosine,
+            },
+            "learning": {
+                "enabled": cfg.learning.enabled && engine_learning.enabled,
+                "worker_enabled": cfg.learning.enabled,
+                "engine_enabled": engine_learning.enabled,
+                "correction_detection": cfg.learning.correction_detection,
+                "inferred_corroboration": cfg.learning.inferred_corroboration,
+                "consolidation": cfg.learning.consolidation,
+                "consolidation_interval_secs": cfg.learning.consolidation_interval_secs,
+                "consolidation_batch_limit": cfg.learning.consolidation_batch_limit,
+                "corroboration_threshold": cfg.learning.corroboration_threshold,
+                "type_decay": engine_learning.type_decay,
+                "candidate_filtering": engine_learning.candidate_filtering,
+                "contradiction_suppression": engine_learning.contradiction_suppression,
+                "dormancy_days_ephemeral": engine_learning.dormancy_days_ephemeral,
             },
             "env_overrides": cfg.env_overrides,
         });
@@ -1194,6 +1467,87 @@ async fn run_show(argv: &[String], path: &Path, sys: &Sys) -> CommandResult {
         out.push(format!("  {label:<25}{value}"));
     }
 
+    out.push(String::new());
+    out.push("Embeddings:".to_owned());
+    let emb_rows = [
+        ("embeddings", on_off(emb_cfg.enabled).to_owned()),
+        ("embeddings.mode", emb_cfg.mode.as_str().to_owned()),
+        (
+            "embeddings.base-url",
+            emb_cfg
+                .effective_base_url()
+                .unwrap_or_else(|| "(unset)".to_owned()),
+        ),
+        (
+            "embeddings.model",
+            if emb_cfg.effective_model().is_empty() {
+                "(unset)".to_owned()
+            } else {
+                emb_cfg.effective_model()
+            },
+        ),
+        ("embeddings.min-cosine", format!("{}", emb_cfg.min_cosine)),
+        (
+            "embeddings.timeout-ms",
+            emb_cfg.effective_timeout_ms().to_string(),
+        ),
+        (
+            "embeddings.api-key",
+            if emb_cfg.api_key.is_some() {
+                "configured".to_owned()
+            } else {
+                "unset".to_owned()
+            },
+        ),
+    ];
+    for (label, value) in emb_rows {
+        out.push(format!("  {label:<25}{value}"));
+    }
+
+    out.push(String::new());
+    out.push("Learning:".to_owned());
+    let learning_rows = [
+        (
+            "learning",
+            tag_env(
+                on_off(cfg.learning.enabled && engine_learning.enabled).to_owned(),
+                &["SUPERALIGNED_LEARNING_ENABLED"],
+            ),
+        ),
+        (
+            "learning-corrections",
+            on_off(cfg.learning.correction_detection).to_owned(),
+        ),
+        (
+            "learning-corroboration",
+            on_off(cfg.learning.inferred_corroboration && engine_learning.candidate_filtering)
+                .to_owned(),
+        ),
+        (
+            "learning-consolidation",
+            on_off(cfg.learning.consolidation).to_owned(),
+        ),
+        (
+            "learning-decay",
+            on_off(engine_learning.type_decay).to_owned(),
+        ),
+        (
+            "learning.corroboration-threshold",
+            cfg.learning.corroboration_threshold.to_string(),
+        ),
+        (
+            "learning.consolidation-interval-secs",
+            cfg.learning.consolidation_interval_secs.to_string(),
+        ),
+        (
+            "learning.consolidation-batch-limit",
+            cfg.learning.consolidation_batch_limit.to_string(),
+        ),
+    ];
+    for (label, value) in learning_rows {
+        out.push(format!("  {label:<37}{value}"));
+    }
+
     if let Some(ref h) = health
         && live_differs_from_config(&cfg, h)
     {
@@ -1211,6 +1565,7 @@ fn run_toggle(
     enable: bool,
     argv: &[String],
     path: &Path,
+    server_path: &Path,
     listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
@@ -1233,22 +1588,80 @@ fn run_toggle(
     let restart = flags.iter().any(|(k, _)| k == "--restart");
     let [raw_feature] = pos.as_slice() else {
         let mut err = vec![format!(
-            "config {sub} takes exactly one feature name (curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups)"
+            "config {sub} takes exactly one feature name (curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay)"
         )];
         err.extend(config_sub_usage(sub));
         return CommandResult::fail(err);
     };
     let Some(feature) = Feature::parse(raw_feature) else {
         return CommandResult::fail(vec![format!(
-            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups"
+            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay"
         )]);
     };
+
+    if matches!(feature, Feature::Embeddings | Feature::LearningDecay) {
+        let mut sdoc = match load_server_doc_for_edit(server_path) {
+            Ok(d) => d,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let detail = match feature {
+            Feature::Embeddings => {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("enabled", toml_edit::value(enable));
+                if enable {
+                    let cur_mode = tbl
+                        .get("mode")
+                        .and_then(Item::as_str)
+                        .map(str::trim)
+                        .unwrap_or("off");
+                    if cur_mode == "off" || cur_mode.is_empty() {
+                        tbl.insert("mode", toml_edit::value("ollama"));
+                    }
+                    if tbl.get("base_url").is_none()
+                        && tbl.get("mode").and_then(Item::as_str) == Some("ollama")
+                    {
+                        tbl.insert("base_url", toml_edit::value(DEFAULT_OLLAMA_BASE_URL));
+                    }
+                    if tbl.get("model").is_none()
+                        && tbl.get("mode").and_then(Item::as_str) == Some("ollama")
+                    {
+                        tbl.insert("model", toml_edit::value(DEFAULT_OLLAMA_MODEL));
+                    }
+                    format!(
+                        "embeddings: on (mode {})",
+                        tbl.get("mode").and_then(Item::as_str).unwrap_or("ollama")
+                    )
+                } else {
+                    "embeddings: off".to_owned()
+                }
+            }
+            Feature::LearningDecay => {
+                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("type_decay", toml_edit::value(enable));
+                format!("learning-decay: {}", on_off(enable))
+            }
+            _ => String::new(),
+        };
+        let written = match save_doc(server_path, &sdoc) {
+            Ok(p) => p,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let out = vec![wrote_line(&written), detail];
+        return finish_mutation(out, restart, sys, &restart_server_process);
+    }
 
     let mut doc = match load_doc_for_edit(path, true, listen_port) {
         Ok(d) => d,
         Err(e) => return CommandResult::fail(vec![e]),
     };
 
+    let mut mirrored_server_out: Option<String> = None;
     let detail = match (feature, enable) {
         (Feature::Curator, true) => {
             if let Err(e) = validate_curator_enable_prereqs(&doc) {
@@ -1303,19 +1716,83 @@ fn run_toggle(
             doc["min_relevance"] = toml_edit::value(0.0_f64);
             "relevance-threshold: off (min_relevance = 0.0)".to_owned()
         }
+        (Feature::Learning, on) => {
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("enabled", toml_edit::value(on));
+            if server_path.exists()
+                && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
+                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+            {
+                stbl.insert("enabled", toml_edit::value(on));
+                if let Ok(sp) = save_doc(server_path, &sdoc) {
+                    mirrored_server_out = Some(wrote_line(&sp));
+                }
+            }
+            format!("learning: {}", on_off(on))
+        }
+        (Feature::LearningCorrections, on) => {
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("correction_detection", toml_edit::value(on));
+            format!("learning-corrections: {}", on_off(on))
+        }
+        (Feature::LearningCorroboration, on) => {
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("inferred_corroboration", toml_edit::value(on));
+            if server_path.exists()
+                && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
+                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+            {
+                stbl.insert("candidate_filtering", toml_edit::value(on));
+                if let Ok(sp) = save_doc(server_path, &sdoc) {
+                    mirrored_server_out = Some(wrote_line(&sp));
+                }
+            }
+            format!("learning-corroboration: {}", on_off(on))
+        }
+        (Feature::LearningConsolidation, on) => {
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("consolidation", toml_edit::value(on));
+            format!("learning-consolidation: {}", on_off(on))
+        }
+        (Feature::Embeddings | Feature::LearningDecay, _) => unreachable!(),
     };
 
     let written = match save_doc(path, &doc) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let out = vec![wrote_line(&written), detail];
-    finish_mutation(out, restart, sys, restart_fn)
+    let mut out = vec![wrote_line(&written)];
+    if let Some(sp) = mirrored_server_out {
+        out.push(sp);
+    }
+    out.push(detail);
+    if restart && matches!(feature, Feature::Learning | Feature::LearningCorroboration) {
+        let combined = |s: &Sys| {
+            let _ = restart_server_process(s);
+            restart_fn(s)
+        };
+        finish_mutation(out, true, sys, &combined)
+    } else {
+        finish_mutation(out, restart, sys, restart_fn)
+    }
 }
 
 fn run_set(
     argv: &[String],
     path: &Path,
+    server_path: &Path,
     listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
@@ -1345,6 +1822,174 @@ fn run_set(
             "unknown config key {raw_key:?}; run `superaligned config set --help` to see supported keys"
         )]);
     };
+
+    if key.is_server_only() {
+        let mut sdoc = match load_server_doc_for_edit(server_path) {
+            Ok(d) => d,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let display_val = match key {
+            ConfigKey::EmbeddingsEnabled => {
+                let v = match parse_bool_value(key.display_name(), raw_val) {
+                    Ok(v) => v,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("enabled", toml_edit::value(v));
+                v.to_string()
+            }
+            ConfigKey::EmbeddingsMode => {
+                let norm = raw_val.trim().to_ascii_lowercase();
+                let Some(mode) = EmbeddingMode::parse(&norm) else {
+                    return CommandResult::fail(vec![format!(
+                        "embeddings.mode takes off, ollama, or openai, got {raw_val:?}"
+                    )]);
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("mode", toml_edit::value(mode.as_str()));
+                mode.as_str().to_owned()
+            }
+            ConfigKey::EmbeddingsBaseUrl => {
+                let validated = match validate_curator_base_url(raw_val) {
+                    Ok(u) => u,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("base_url", toml_edit::value(validated.as_str()));
+                validated
+            }
+            ConfigKey::EmbeddingsModel => {
+                let trimmed = raw_val.trim();
+                if trimmed.is_empty() {
+                    return CommandResult::fail(vec![
+                        "embeddings.model must be a non-empty string".to_owned(),
+                    ]);
+                }
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("model", toml_edit::value(trimmed));
+                trimmed.to_owned()
+            }
+            ConfigKey::EmbeddingsDimensions => {
+                let v = match parse_positive_usize(key.display_name(), raw_val) {
+                    Ok(v) if (16..=4096).contains(&v) => v,
+                    Ok(_) => {
+                        return CommandResult::fail(vec![
+                            "embeddings.dimensions must be in [16, 4096]".to_owned(),
+                        ]);
+                    }
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert(
+                    "dimensions",
+                    toml_edit::value(i64::try_from(v).unwrap_or(512)),
+                );
+                v.to_string()
+            }
+            ConfigKey::EmbeddingsApiKey => {
+                let trimmed = raw_val.trim();
+                if trimmed.is_empty() {
+                    return CommandResult::fail(vec![
+                        "embeddings.api-key must be a non-empty string".to_owned(),
+                    ]);
+                }
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("api_key", toml_edit::value(trimmed));
+                "(set)".to_owned()
+            }
+            ConfigKey::EmbeddingsTimeoutMs => {
+                let v = match parse_positive_u64(key.display_name(), raw_val) {
+                    Ok(v) if (10..=60_000).contains(&v) => v,
+                    Ok(_) => {
+                        return CommandResult::fail(vec![
+                            "embeddings.timeout-ms must be in [10, 60000]".to_owned(),
+                        ]);
+                    }
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert(
+                    "timeout_ms",
+                    toml_edit::value(i64::try_from(v).unwrap_or(350)),
+                );
+                v.to_string()
+            }
+            ConfigKey::EmbeddingsMinCosine => {
+                let v = match parse_min_relevance(key.display_name(), raw_val) {
+                    Ok(v) => v,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("min_cosine", toml_edit::value(v));
+                format!("{v}")
+            }
+            ConfigKey::LearningTypeDecay
+            | ConfigKey::LearningCandidateFiltering
+            | ConfigKey::LearningContradictionSuppression => {
+                let v = match parse_bool_value(key.display_name(), raw_val) {
+                    Ok(v) => v,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                let (_, toml_key) = key.toml_location();
+                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert(toml_key, toml_edit::value(v));
+                v.to_string()
+            }
+            ConfigKey::LearningDormancyDaysEphemeral => {
+                let v = match raw_val.trim().parse::<f64>() {
+                    Ok(v) if v.is_finite() && (1.0..=3650.0).contains(&v) => v,
+                    _ => {
+                        return CommandResult::fail(vec![
+                            "learning.dormancy-days-ephemeral must be in [1.0, 3650.0]".to_owned(),
+                        ]);
+                    }
+                };
+                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("dormancy_days_ephemeral", toml_edit::value(v));
+                format!("{v}")
+            }
+            _ => unreachable!(),
+        };
+        let written = match save_doc(server_path, &sdoc) {
+            Ok(p) => p,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let out = vec![
+            wrote_line(&written),
+            format!("set {} = {display_val}", key.display_name()),
+        ];
+        return finish_mutation(out, restart, sys, &restart_server_process);
+    }
 
     let mut doc = match load_doc_for_edit(path, true, listen_port) {
         Ok(d) => d,
@@ -1554,22 +2199,107 @@ fn run_set(
             tbl.insert("candidate_limit", toml_edit::value(i64::from(v)));
             v.to_string()
         }
+        ConfigKey::LearningEnabled
+        | ConfigKey::LearningCorrectionDetection
+        | ConfigKey::LearningInferredCorroboration
+        | ConfigKey::LearningConsolidation => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let (_, toml_key) = key.toml_location();
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert(toml_key, toml_edit::value(v));
+            v.to_string()
+        }
+        ConfigKey::LearningConsolidationIntervalSecs => {
+            let v = match parse_positive_u64(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert(
+                "consolidation_interval_secs",
+                toml_edit::value(i64::try_from(v).unwrap_or(i64::MAX)),
+            );
+            v.to_string()
+        }
+        ConfigKey::LearningConsolidationBatchLimit => {
+            let v = match parse_positive_usize(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert(
+                "consolidation_batch_limit",
+                toml_edit::value(i64::try_from(v).unwrap_or(i64::MAX)),
+            );
+            v.to_string()
+        }
+        ConfigKey::LearningCorroborationThreshold => {
+            let v = match parse_positive_u32(key.display_name(), raw_val) {
+                Ok(v) if (1..=20).contains(&v) => v,
+                Ok(_) => {
+                    return CommandResult::fail(vec![
+                        "learning.corroboration-threshold must be in [1, 20]".to_owned(),
+                    ]);
+                }
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
+                Ok(t) => t,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            tbl.insert("corroboration_threshold", toml_edit::value(i64::from(v)));
+            v.to_string()
+        }
+        _ => unreachable!(),
     };
 
     let written = match save_doc(path, &doc) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let out = vec![
-        wrote_line(&written),
-        format!("set {} = {display_val}", key.display_name()),
-    ];
+    let mut out = vec![wrote_line(&written)];
+    if key.mirrors_to_server()
+        && server_path.exists()
+        && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
+        && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+    {
+        match key {
+            ConfigKey::LearningEnabled => {
+                if let Ok(v) = parse_bool_value(key.display_name(), raw_val) {
+                    stbl.insert("enabled", toml_edit::value(v));
+                }
+            }
+            ConfigKey::LearningCorroborationThreshold => {
+                if let Ok(v) = parse_positive_u32(key.display_name(), raw_val) {
+                    stbl.insert("corroboration_threshold", toml_edit::value(i64::from(v)));
+                }
+            }
+            _ => {}
+        }
+        if let Ok(sp) = save_doc(server_path, &sdoc) {
+            out.push(wrote_line(&sp));
+        }
+    }
+    out.push(format!("set {} = {display_val}", key.display_name()));
     finish_mutation(out, restart, sys, restart_fn)
 }
 
 fn run_reset(
     argv: &[String],
     path: &Path,
+    server_path: &Path,
     listen_port: u16,
     sys: &Sys,
     restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
@@ -1600,6 +2330,43 @@ fn run_reset(
         )]);
     };
 
+    if key.is_server_only() {
+        if !server_path.exists() {
+            let out = vec![format!(
+                "{} is already at default (no config at {})",
+                key.display_name(),
+                server_path.display()
+            )];
+            return CommandResult::ok(out);
+        }
+        let mut sdoc = match load_server_doc_for_edit(server_path) {
+            Ok(d) => d,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let (Some(table), toml_key) = key.toml_location() else {
+            return CommandResult::fail(vec!["invalid server key".to_owned()]);
+        };
+        let removed = match remove_table_key(&mut sdoc, table, toml_key, "bfm.toml") {
+            Ok(r) => r,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        if !removed {
+            return CommandResult::ok(vec![format!(
+                "{} is already at default",
+                key.display_name()
+            )]);
+        }
+        let written = match save_doc(server_path, &sdoc) {
+            Ok(p) => p,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let out = vec![
+            wrote_line(&written),
+            format!("reset {} to default", key.display_name()),
+        ];
+        return finish_mutation(out, restart, sys, &restart_server_process);
+    }
+
     if !path.exists() {
         let out = vec![format!(
             "{} is already at default (no config at {})",
@@ -1620,7 +2387,8 @@ fn run_reset(
 
     let removed = match key.toml_location() {
         (None, toml_key) => doc.remove(toml_key).is_some(),
-        (Some(_), toml_key) => match remove_curator_key(&mut doc, toml_key) {
+        (Some(table), toml_key) => match remove_table_key(&mut doc, table, toml_key, "worker.toml")
+        {
             Ok(r) => r,
             Err(e) => return CommandResult::fail(vec![e]),
         },
@@ -1664,23 +2432,40 @@ async fn run_config_with_restart(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let path = resolve_worker_config_path(worker_config.as_deref(), sys);
+    let server_path = resolve_server_config_path(server_config, sys);
     let listen_port = default_listen_port(server_config, sys);
     let Some(first) = stripped.first().map(String::as_str) else {
-        return run_show(&[], &path, sys).await;
+        return run_show(&[], &path, &server_path, sys).await;
     };
     if first == "--help" || first == "-h" {
         return CommandResult::ok(config_usage());
     }
     if first.starts_with("--") {
-        return run_show(&stripped, &path, sys).await;
+        return run_show(&stripped, &path, &server_path, sys).await;
     }
     let rest = &stripped[1..];
     match first {
-        "show" => run_show(rest, &path, sys).await,
-        "enable" => run_toggle(true, rest, &path, listen_port, sys, restart_fn),
-        "disable" => run_toggle(false, rest, &path, listen_port, sys, restart_fn),
-        "set" => run_set(rest, &path, listen_port, sys, restart_fn),
-        "reset" => run_reset(rest, &path, listen_port, sys, restart_fn),
+        "show" => run_show(rest, &path, &server_path, sys).await,
+        "enable" => run_toggle(
+            true,
+            rest,
+            &path,
+            &server_path,
+            listen_port,
+            sys,
+            restart_fn,
+        ),
+        "disable" => run_toggle(
+            false,
+            rest,
+            &path,
+            &server_path,
+            listen_port,
+            sys,
+            restart_fn,
+        ),
+        "set" => run_set(rest, &path, &server_path, listen_port, sys, restart_fn),
+        "reset" => run_reset(rest, &path, &server_path, listen_port, sys, restart_fn),
         other => {
             let mut err = vec![format!("unknown config command: {other}")];
             err.extend(config_usage());

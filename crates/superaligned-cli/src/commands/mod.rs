@@ -1,5 +1,7 @@
 pub mod config;
+pub mod consolidate;
 pub mod doctor;
+pub mod embeddings;
 pub mod entity;
 pub mod gc;
 pub mod hook;

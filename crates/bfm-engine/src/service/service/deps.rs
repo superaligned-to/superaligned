@@ -9,7 +9,8 @@ use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
 use super::{WritePolicy, projection, recorder};
-use crate::service::config::Config;
+use crate::service::config::{Config, LearningConfig};
+use crate::service::embeddings::EmbeddingRuntime;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::default_ontology;
 
@@ -21,6 +22,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
     pub(crate) ontology_cache: Option<SharedOntologyCache>,
+    pub(crate) embeddings: Option<Arc<EmbeddingRuntime>>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -32,6 +34,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             clock: Clock::system(),
             ontology: None,
             ontology_cache: None,
+            embeddings: None,
         }
     }
 }
@@ -47,6 +50,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
                 .as_ref()
                 .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
             ontology_cache: self.ontology_cache.as_ref().map(Arc::clone),
+            embeddings: self.embeddings.as_ref().map(Arc::clone),
         }
     }
 }
@@ -62,6 +66,8 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) node_bm25: std::sync::Mutex<Option<Arc<super::search::CachedNodeBm25>>>,
     pub(crate) recorder: recorder::Recorder,
+    pub(crate) embeddings: Arc<EmbeddingRuntime>,
+    pub(crate) learning: LearningConfig,
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -82,6 +88,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .unwrap_or_else(|| (Arc::new(default_ontology().clone()), GraphOntology::Unset));
         let vocab = Arc::new(ontology.vocab.clone());
         let recorder = recorder::Recorder::spawn(Arc::clone(&deps.storage));
+        let embeddings = deps
+            .embeddings
+            .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
+        let learning = deps.cfg.learning.clone();
         Ok(Self {
             graph: name,
             storage: deps.storage,
@@ -93,6 +103,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             ontology_cache: deps.ontology_cache,
             recorder,
+            embeddings,
+            learning,
         })
     }
 
@@ -154,9 +166,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
     }
 
+    #[must_use]
+    pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
+        &self.embeddings
+    }
+
+    #[must_use]
+    pub fn learning(&self) -> &LearningConfig {
+        &self.learning
+    }
+
     pub fn reindex(&self, namespace: &str) {
         self.projections
             .spawn_refresh(self.storage.clone(), namespace.to_owned());
+        self.embeddings.notify_work();
     }
 }
 

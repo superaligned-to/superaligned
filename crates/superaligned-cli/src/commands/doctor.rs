@@ -108,6 +108,7 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
     }
     res.out
         .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
+    res.out.extend(super::embeddings::doctor_report(cfg).await);
     res
 }
 

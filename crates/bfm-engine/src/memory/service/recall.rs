@@ -170,6 +170,7 @@ pub async fn recall<S: StorageLike + 'static>(
                 depth: mmr_depth(limit, rreq.budget_tokens),
                 include_derived: rreq.include_derived,
                 include_archived: rreq.include_archived,
+                include_candidates: req.overrides.include_candidates,
                 workspace: rreq.workspace.clone(),
                 strict_workspace: rreq.strict_workspace,
                 min_relevance: rreq.min_relevance,

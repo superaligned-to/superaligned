@@ -20,6 +20,8 @@ pub(crate) enum Validator {
     Enum(&'static [&'static str]),
     Users,
     Tokens,
+    Embeddings,
+    Learning,
 }
 
 pub(crate) struct Field {
@@ -32,7 +34,7 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 12] = [
+pub(crate) const FIELDS: [Field; 14] = [
     Field {
         key: "listen_address",
         default: Default::Str("127.0.0.1"),
@@ -98,6 +100,16 @@ pub(crate) const FIELDS: [Field; 12] = [
         key: "tokens",
         default: Default::None,
         validator: Validator::Tokens,
+    },
+    Field {
+        key: "embeddings",
+        default: Default::None,
+        validator: Validator::Embeddings,
+    },
+    Field {
+        key: "learning",
+        default: Default::None,
+        validator: Validator::Learning,
     },
 ];
 

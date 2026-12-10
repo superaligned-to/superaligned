@@ -1,7 +1,8 @@
 use crate::core::content_hash::compute_hash;
 use crate::core::json::num;
 use crate::core::types::{
-    ImportanceScore, MemoryFrontmatter, MemoryLink, MemorySubject, MemoryWrite, ProvenanceSource,
+    ImportanceScore, MemoryFrontmatter, MemoryLink, MemoryOrigin, MemoryStatus, MemorySubject,
+    MemoryWrite, ProvenanceSource,
 };
 use crate::core::vocab::{NAME_MAX, Vocabulary};
 use serde_json::Value;
@@ -32,6 +33,11 @@ pub struct MemoryWriteInput {
     pub supersedes: Option<String>,
     pub derived_from: Option<Vec<String>>,
     pub actor: Option<crate::core::access::Actor>,
+    pub origin: Option<MemoryOrigin>,
+    pub status: Option<MemoryStatus>,
+    pub scope: Option<String>,
+    pub corroborations: Option<Vec<String>>,
+    pub consolidated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,10 +89,17 @@ fn id_for(input: &MemoryWriteInput, created_at: &str) -> Result<String, Envelope
         }
         return Ok(trimmed.to_owned());
     }
-    let hash = compute_hash(&format!(
-        "{}\u{0}{created_at}\u{0}{}",
-        input.namespace, input.content
-    ));
+    let mut seed = format!("{}\u{0}{created_at}\u{0}{}", input.namespace, input.content);
+    if input.consolidated {
+        seed.push_str("\u{0}consolidated");
+        if let Some(df) = &input.derived_from {
+            for src in df {
+                seed.push('\u{0}');
+                seed.push_str(src);
+            }
+        }
+    }
+    let hash = compute_hash(&seed);
     Ok(format!("mem-{}", &hash[..24]))
 }
 
@@ -226,6 +239,35 @@ pub fn compose_memory_envelope_in(
         derived_from = Some(set);
     }
 
+    let scope = match &input.scope {
+        None => None,
+        Some(raw) => {
+            let norm = raw.trim().to_ascii_lowercase();
+            if !matches!(norm.as_str(), "user" | "workspace" | "org") {
+                return Err(fatal(format!(
+                    "scope must be 'user', 'workspace', or 'org', got {raw:?}"
+                )));
+            }
+            Some(norm)
+        }
+    };
+    let effective_origin = input.origin.unwrap_or(MemoryOrigin::Explicit);
+    let initial_status = match input.status {
+        Some(status @ (MemoryStatus::Active | MemoryStatus::Candidate | MemoryStatus::Dormant)) => {
+            status
+        }
+        Some(other) => {
+            return Err(fatal(format!(
+                "initial status must be active, candidate, or dormant, got {}",
+                other.as_str()
+            )));
+        }
+        None => match effective_origin {
+            MemoryOrigin::Inferred => MemoryStatus::Candidate,
+            MemoryOrigin::Explicit => MemoryStatus::Active,
+        },
+    };
+
     let id = id_for(input, &created_at)?;
     let mut frontmatter = MemoryFrontmatter::new(
         id,
@@ -235,7 +277,38 @@ pub fn compose_memory_envelope_in(
         source,
         namespace,
     );
-    frontmatter.set("status", "active");
+    frontmatter.set("status", initial_status.as_str());
+    if let Some(origin) = input.origin {
+        frontmatter.set("origin", origin.as_str());
+    }
+    if let Some(scope) = scope {
+        frontmatter.set("scope", scope);
+    }
+    if initial_status == MemoryStatus::Candidate || input.corroborations.is_some() {
+        let mut sessions = input.corroborations.clone().unwrap_or_else(|| {
+            let key = input
+                .thread_id
+                .as_deref()
+                .unwrap_or(&context.session_key)
+                .trim();
+            if key.is_empty() {
+                Vec::new()
+            } else {
+                vec![key.to_owned()]
+            }
+        });
+        sessions.sort();
+        sessions.dedup();
+        let count = sessions.len();
+        frontmatter.set(
+            "corroborations",
+            Value::Array(sessions.into_iter().map(Value::String).collect()),
+        );
+        frontmatter.set("corroborationCount", Value::from(count as u64));
+    }
+    if input.consolidated {
+        frontmatter.set("consolidated", true);
+    }
     frontmatter.set("observedAt", observed_at);
     frontmatter.set("contentHash", compute_hash(&content));
     if let Some(subject) = subject {

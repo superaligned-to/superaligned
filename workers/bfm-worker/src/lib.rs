@@ -71,7 +71,12 @@ impl Worker {
         let mcp = Mcp::new(&cfg.server_url, cfg.token.clone())?;
         Ok(Self {
             client: client(cfg)?,
-            agent: Agent::new(cfg.provider.clone(), mcp, cfg.graph_instructions.clone())?,
+            agent: Agent::new_with_learning(
+                cfg.provider.clone(),
+                mcp,
+                cfg.graph_instructions.clone(),
+                cfg.learning.clone(),
+            )?,
             routes: cfg.graph_router(),
             max_concurrency: cfg.effective_max_concurrency(),
         })
@@ -411,6 +416,7 @@ fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
         strict_workspace: cfg.strict_workspace,
         min_relevance: cfg.min_relevance,
         curator: cfg.curator.clone(),
+        learning: cfg.learning.clone(),
     }
 }
 
@@ -447,6 +453,47 @@ pub async fn serve(
             }
         })
     };
+    let consolidator = if cfg.learning.enabled && cfg.learning.consolidation {
+        let server_url = cfg.server_url.trim_end_matches('/').to_owned();
+        let token = cfg.token.clone();
+        let interval = Duration::from_secs(cfg.learning.consolidation_interval_secs.max(60));
+        let limit = cfg.learning.consolidation_batch_limit;
+        let mut graphs: Vec<String> = vec![cfg.default_graph.clone()];
+        for g in cfg
+            .workspace_graphs
+            .values()
+            .chain(cfg.agent_graphs.values())
+        {
+            if !graphs.iter().any(|x| x == g) {
+                graphs.push(g.clone());
+            }
+        }
+        Some(tokio::spawn(async move {
+            let Ok(http) = reqwest::Client::builder()
+                .tls_backend_preconfigured(crate::tls_config())
+                .timeout(Duration::from_secs(60))
+                .build()
+            else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            loop {
+                for g in &graphs {
+                    let url = format!("{server_url}/v1/internal/graphs/{g}/consolidate");
+                    let mut req = http.post(&url).json(&serde_json::json!({ "limit": limit }));
+                    if let Some(tok) = &token {
+                        req = req.bearer_auth(tok);
+                    }
+                    if let Err(err) = req.send().await {
+                        eprintln!("bfm-worker: consolidation on graph {g} failed: {err}");
+                    }
+                }
+                tokio::time::sleep(interval).await;
+            }
+        }))
+    } else {
+        None
+    };
     let meta = serve_meta(&cfg);
     let res = hook::serve(
         listener,
@@ -459,6 +506,9 @@ pub async fn serve(
     )
     .await;
     flusher.abort();
+    if let Some(c) = consolidator {
+        c.abort();
+    }
     res
 }
 

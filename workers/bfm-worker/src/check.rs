@@ -134,6 +134,7 @@ mod tests {
             strict_workspace: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
+            learning: crate::config::LearningConfig::default(),
         }
     }
 

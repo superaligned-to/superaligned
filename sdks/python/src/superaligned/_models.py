@@ -74,6 +74,9 @@ class RecallTelemetry(WireModel):
     filtered_by_workspace: int
     filtered_by_archived: int
     filtered_by_budget: int
+    filtered_by_similarity: int = 0
+    vector_used: bool = False
+    vector_degraded: bool = False
 
 
 class RecallResult(WireModel):

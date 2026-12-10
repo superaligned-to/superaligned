@@ -5,6 +5,10 @@ use serde_json::{Map, Value};
 
 use super::auth::{tokens_json, tokens_of, unowned_token, users_json, users_of};
 use super::env::{ENV_KEYS, trimmed_with_legacy};
+use super::features::{
+    EMBEDDINGS_API_KEY_ENV, EmbeddingsConfig, LearningConfig, embeddings_json, embeddings_of,
+    learning_json, learning_of,
+};
 #[cfg(test)]
 use super::schema::Default;
 use super::schema::{FIELDS, config_fields};
@@ -57,6 +61,8 @@ pub struct Config {
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
     pub projection_memory_mb: u32,
+    pub embeddings: EmbeddingsConfig,
+    pub learning: LearningConfig,
 }
 
 fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {
@@ -106,6 +112,8 @@ impl Config {
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
             projection_memory_mb: number_of(object, "projection_memory_mb"),
+            embeddings: embeddings_of(object),
+            learning: learning_of(object),
         }
     }
 }
@@ -190,6 +198,29 @@ impl Config {
             Some(format!(
                 "allowed_hosts names {host}, which is not a loopback host, and auth_mode \"none\" admits every caller with every scope: set auth_mode = \"tokens\" (SUPERALIGNED_AUTH_MODE=tokens) and declare an administrator, or remove allowed_hosts"
             ))
+        })
+        .or_else(|| {
+            if !self.embeddings.enabled {
+                return None;
+            }
+            if self.embeddings.mode == super::features::EmbeddingMode::Off {
+                return Some(
+                    "embeddings.enabled is true but embeddings.mode is \"off\": set embeddings.mode = \"ollama\" or \"openai\""
+                        .to_owned(),
+                );
+            }
+            if self.embeddings.effective_base_url().is_none() {
+                return Some(
+                    "embeddings.enabled is true with mode \"openai\" but embeddings.base_url is not set"
+                        .to_owned(),
+                );
+            }
+            if self.embeddings.effective_model().is_empty() {
+                return Some(
+                    "embeddings.enabled is true but embeddings.model is not set".to_owned(),
+                );
+            }
+            None
         })
     }
 
@@ -354,7 +385,13 @@ pub fn parse_config(raw: &Value, env: &Env) -> Result<Config, ConfigError> {
         )));
     }
 
-    let config = Config::from_object(&validated);
+    let mut config = Config::from_object(&validated);
+    if let Some(env_key) = crate::core::compat::env_value(env, EMBEDDINGS_API_KEY_ENV)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        config.embeddings.api_key = Some(env_key);
+    }
     if let Some(broken) = config.invariant() {
         return Err(ConfigError::message(broken));
     }
@@ -395,6 +432,12 @@ impl Config {
         }
         if !self.tokens.is_empty() {
             put("tokens", tokens_json(&self.tokens));
+        }
+        if !self.embeddings.is_default() {
+            put("embeddings", embeddings_json(&self.embeddings));
+        }
+        if !self.learning.is_default() {
+            put("learning", learning_json(&self.learning));
         }
         Value::Object(object.into_iter().collect())
     }

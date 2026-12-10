@@ -10,7 +10,9 @@ listen_port = 8787
 
 ```bash
 superaligned init               # interactive setup -> ~/.superaligned/bfm.toml and worker.toml (--yes for defaults)
-superaligned config show        # inspect effective worker feature toggles and curator settings
+superaligned config show        # inspect effective engine and worker feature toggles
+superaligned embeddings status  # check optional semantic embeddings coverage
+superaligned consolidate        # run idempotent memory consolidation and dormancy pass
 superaligned serve              # run the local server
 superaligned doctor             # check local setup
 ```
@@ -81,6 +83,42 @@ Recall and graph reads serve the current revision of each graph from an in-memor
 | `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only |
 
 When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
+
+## Optional semantic embeddings
+
+Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Superaligned never requires `pgvector` or an embedded ONNX runtime: vectors are stored as packed `f16` `BYTEA` rows in plain PostgreSQL 18 and scanned in-memory alongside BM25 via Reciprocal Rank Fusion (RRF) with a semantic cosine similarity floor. Any timeout or unreachable endpoint fails open to pure BM25.
+
+Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `bfm.toml`:
+
+```toml
+[embeddings]
+enabled = true
+mode = "ollama"                          # "off", "ollama", or "openai"
+base_url = "http://127.0.0.1:11434/v1"   # Ollama or any OpenAI-compatible /v1 endpoint
+model = "embeddinggemma"                 # default local model
+# dimensions = 384                       # optional Matryoshka dimension cap (16-4096)
+# timeout_ms = 150                       # interactive query budget (default 150ms local, 350ms remote)
+min_cosine = 0.38                        # semantic similarity floor in [0.0, 1.0]
+```
+
+Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `bfm.toml`) when using a remote authenticated endpoint. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
+
+## Asynchronous learning
+
+Asynchronous learning (1-shot explicit corrections and constraints, inferred candidate corroboration, automatic supersession and contradiction handling, background consolidation, and type-specific decay curves) is configurable and toggleable via `superaligned config` across `bfm.toml` and `worker.toml`:
+
+```toml
+# ~/.superaligned/bfm.toml
+[learning]
+enabled = true
+type_decay = true
+candidate_filtering = true
+contradiction_suppression = true
+corroboration_threshold = 2
+dormancy_days_ephemeral = 14.0
+```
+
+Toggle the full subsystem with `superaligned config disable learning --restart` / `superaligned config enable learning --restart` (or set `SUPERALIGNED_LEARNING_ENABLED=false`), or toggle individual pieces (`learning-corrections`, `learning-corroboration`, `learning-consolidation`, `learning-decay`). Run consolidation on demand with `superaligned consolidate [--dry-run]`.
 
 ## Authentication
 

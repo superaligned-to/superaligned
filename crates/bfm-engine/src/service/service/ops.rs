@@ -32,6 +32,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Ok(false);
         }
         self.invalidate_ontology_cache();
+        self.embeddings.remove_id(&namespace, id);
         self.projections.evict_namespace(&namespace).await;
         self.reindex(&namespace);
         Ok(true)
@@ -50,6 +51,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 *guard = None;
             }
             let namespace = self.graph().as_str();
+            self.embeddings.clear_memory_index(namespace);
             self.projections.evict_namespace(namespace).await;
             self.reindex(namespace);
         }

@@ -116,6 +116,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "reqwest",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -128,6 +129,7 @@ dependencies = [
  "toml_edit",
  "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -109,6 +109,10 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
 
     fn routes(&self) -> &[Route];
 
+    fn internal_routes(&self) -> &[Route] {
+        &[]
+    }
+
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>>;
 
     fn mcp<'a>(&'a self, call: &'a McpCall<'a, P>) -> Fut<'a, Result<Value, Fail>>;

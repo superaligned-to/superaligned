@@ -2,13 +2,13 @@ use crate::core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdm
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
 use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
-use crate::core::types::SupersessionCause;
+use crate::core::types::{MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::service::fault::Fault;
 use crate::service::ontology::parse_ontology_spec;
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchWriteOp, WriteCondition,
+    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
@@ -369,7 +369,62 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             w.sources = obj.get("sources").cloned().filter(|v| !v.is_null());
             w.links = obj.get("links").cloned().filter(|v| !v.is_null());
             w.condition = parse_write_condition(obj.get("condition"))?;
+            if let Some(raw_origin) = opt_str(obj, "origin")? {
+                w.origin = Some(MemoryOrigin::parse(&raw_origin).ok_or_else(|| {
+                    Fail::range(format!("{ctx}: origin must be 'explicit' or 'inferred'"))
+                })?);
+            }
+            if let Some(raw_status) = opt_str(obj, "status")? {
+                w.status =
+                    Some(MemoryStatus::parse(&raw_status).ok_or_else(|| {
+                        Fail::range(format!("{ctx}: invalid status {raw_status:?}"))
+                    })?);
+            }
+            w.scope = opt_str(obj, "scope")?;
+            w.derived_from = opt_string_vec(obj, "derived_from")?;
+            w.consolidated = obj
+                .get("consolidated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if let Some(sup) = opt_string_vec(obj, "supersedes")? {
+                w.supersedes = sup;
+            }
+            w.supersession_cause =
+                parse_cause(obj.get("supersession_cause").and_then(Value::as_str))?;
             Ok(BatchOp::Write(w))
+        }
+        "update_lifecycle" => {
+            let target_id = req_str(obj, "target_id", &ctx)?.to_owned();
+            let status = match opt_str(obj, "status")? {
+                None => None,
+                Some(raw) => Some(
+                    MemoryStatus::parse(&raw)
+                        .ok_or_else(|| Fail::range(format!("{ctx}: invalid status {raw:?}")))?,
+                ),
+            };
+            let origin = match opt_str(obj, "origin")? {
+                None => None,
+                Some(raw) => Some(MemoryOrigin::parse(&raw).ok_or_else(|| {
+                    Fail::range(format!("{ctx}: origin must be 'explicit' or 'inferred'"))
+                })?),
+            };
+            let corroborate_session = opt_str(obj, "corroborate_session")?;
+            let confirm = obj.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            let superseded_by = opt_str(obj, "superseded_by")?;
+            let invalid_at = opt_str(obj, "invalid_at")?;
+            let cause = parse_cause(obj.get("cause").and_then(Value::as_str))?;
+            let reason = opt_str(obj, "reason")?;
+            Ok(BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                target_id,
+                status,
+                origin,
+                corroborate_session,
+                confirm,
+                superseded_by,
+                invalid_at,
+                cause,
+                reason,
+            }))
         }
         "retract" => {
             let target_id = req_str(obj, "target_id", &ctx)?.to_owned();

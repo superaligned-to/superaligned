@@ -124,10 +124,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn health(&self) -> Value {
         let (ok, db) = self.db_state().await;
+        let embeddings_status = self
+            .embeddings
+            .status_for(self.graph().as_str(), &*self.storage)
+            .await;
+        let embeddings_val = serde_json::to_value(&embeddings_status).unwrap_or(Value::Null);
+        let learning_val = serde_json::json!({
+            "enabled": self.learning.enabled,
+            "typeDecay": self.learning.effective_type_decay(),
+            "candidateFiltering": self.learning.effective_candidate_filtering(),
+            "contradictionSuppression": self.learning.effective_contradiction_suppression(),
+            "corroborationThreshold": self.learning.corroboration_threshold,
+            "dormancyDaysEphemeral": self.learning.dormancy_days_ephemeral,
+        });
         Value::Object(
             vec![
                 ("ok".to_owned(), Value::Bool(ok)),
                 ("database".to_owned(), db),
+                ("embeddings".to_owned(), embeddings_val),
+                ("learning".to_owned(), learning_val),
             ]
             .into_iter()
             .collect(),

@@ -147,6 +147,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         strict_workspace: true,
         min_relevance: None,
         curator: bfm_worker::config::CuratorConfig::default(),
+        learning: bfm_worker::config::LearningConfig::default(),
     }
 }
 

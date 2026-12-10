@@ -55,6 +55,10 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
         &crate::server::routes::ROUTES
     }
 
+    fn internal_routes(&self) -> &[Route] {
+        &crate::server::routes::INTERNAL_ROUTES
+    }
+
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
             let call = &Call {

@@ -29,11 +29,11 @@ superaligned worker logs --lines 100    # print recent worker log lines
 superaligned worker retry               # re-queue failed turns back into the active spool
 ```
 
-`superaligned config` edits `~/.superaligned/worker.toml` in place while preserving existing tables and comments (`--worker-config <path>` overrides the file path, `--restart` restarts the worker service after saving, and API keys are written with mode `600` and never printed):
+`superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/bfm.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):
 
-- `superaligned config [show] [--json]` — print effective feature toggles, `[curator]` settings, environment overrides, and live daemon drift.
-- `superaligned config enable|disable <feature> [--restart]` — toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), or `dm-in-groups` (`allow-dm-in-groups`).
-- `superaligned config set <key> <value> [--restart]` — set validated top-level or `curator.*` keys (kebab-case or snake_case).
+- `superaligned config [show] [--json]` — print effective worker and engine feature toggles, `[curator]`, `[embeddings]`, `[learning]`, environment overrides, and live daemon drift.
+- `superaligned config enable|disable <feature> [--restart]` — toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), `dm-in-groups` (`allow-dm-in-groups`), `embeddings`, `learning`, `learning-corrections`, `learning-corroboration`, `learning-consolidation`, or `learning-decay`.
+- `superaligned config set <key> <value> [--restart]` — set validated top-level, `curator.*`, `embeddings.*`, or `learning.*` keys (kebab-case or snake_case).
 - `superaligned config reset <key> [--restart]` — remove a key so its default applies.
 
 You can also run `bfm-worker` directly in the foreground or under your own service manager:
@@ -143,6 +143,15 @@ ttl_secs = 300
 min_interval_ms = 1500
 candidate_limit = 16
 
+[learning]
+enabled = true                   # master toggle for async learning behaviors
+correction_detection = true      # 1-shot explicit corrections & supersession
+inferred_corroboration = true    # inferred memories enter as candidate until corroborated
+consolidation = true             # scheduled background consolidation pass
+consolidation_interval_secs = 1800
+consolidation_batch_limit = 100
+corroboration_threshold = 2
+
 [graphs.ops]
 instructions = "Track P0/P1 incidents and affected services."
 ```
@@ -190,6 +199,18 @@ instructions = "Track P0/P1 incidents and affected services."
 | `curator.min_interval_ms` | `1500`                                            | `--curator-min-interval-ms`                                                     |
 | `curator.candidate_limit` | `16`                                              | `--curator-candidate-limit`                                                     |
 
+### `[learning]` keys
+
+| Key                                    | Default | Flag / environment                                                  |
+| -------------------------------------- | ------- | ------------------------------------------------------------------- |
+| `learning.enabled`                     | `true`  | `SUPERALIGNED_LEARNING_ENABLED` (`config enable\|disable learning`) |
+| `learning.correction_detection`        | `true`  | `config enable\|disable learning-corrections`                       |
+| `learning.inferred_corroboration`      | `true`  | `config enable\|disable learning-corroboration`                     |
+| `learning.consolidation`               | `true`  | `config enable\|disable learning-consolidation`                     |
+| `learning.consolidation_interval_secs` | `1800`  | `config set learning.consolidation-interval-secs <secs>`            |
+| `learning.consolidation_batch_limit`   | `100`   | `config set learning.consolidation-batch-limit <n>`                 |
+| `learning.corroboration_threshold`     | `2`     | `config set learning.corroboration-threshold <n>`                   |
+
 Flags override `SUPERALIGNED_*` environment variables, which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `capture_tools`, `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
 
 ## Retrieval, deduplication, and async context curator
@@ -202,7 +223,15 @@ On every `input.submitted` hook, the worker recalls memories from the routed gra
 - **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.
 - **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary — including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks — capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
 
-Inspect live feature toggles and curator counters (`runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) via `superaligned worker status`, `superaligned config show`, or `GET http://127.0.0.1:8788/healthz`.
+Inspect live feature toggles, learning configuration, and curator counters (`runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) via `superaligned worker status`, `superaligned config show`, or `GET http://127.0.0.1:8788/healthz`.
+
+## Asynchronous learning and background consolidation
+
+When `[learning]` is enabled (on by default, toggleable globally with `superaligned config disable learning --restart` or per-capability via `learning-corrections`, `learning-corroboration`, `learning-consolidation`, and `learning-decay`):
+
+- **Explicit corrections & durable constraints (1-shot active):** extraction writes explicit user directives and corrections with `origin: "explicit"`, `status: "active"`, `scope: "user" | "workspace" | "org"`, and `supersedes: [...]` + `corrects` links so prior outdated facts are superseded while preserving `as_of` time-travel history.
+- **Inferred candidate corroboration:** inferred preferences or patterns enter with `origin: "inferred"` and `status: "candidate"` and stay hidden from default recall until corroborated across distinct sessions (`corroboration_threshold`, default `2`) or explicitly confirmed. Org-level rules always require explicit evidence (never inferred from a single session).
+- **Scheduled background consolidation:** when `learning.enabled` and `learning.consolidation` are both true, the worker runs a periodic background task every `learning.consolidation_interval_secs` (default `1800`s) that calls `POST /v1/internal/graphs/{graph}/consolidate` on configured graphs to corroborate/promote matching candidates, merge near-duplicate clusters into consolidated canonical memories (`derivedFrom` + `supersedes`), link unresolved contradictions (`contradicts`, with lower-ranked twins suppressed in recall), and mark expired ephemeral `moment` memories `dormant`. You can also trigger a pass manually via `superaligned consolidate [--dry-run]`.
 
 ## Extraction agent
 

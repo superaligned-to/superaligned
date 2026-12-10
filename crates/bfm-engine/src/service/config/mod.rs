@@ -88,11 +88,17 @@ impl std::error::Error for ConfigError {}
 
 mod auth;
 mod env;
+mod features;
 mod parse;
 pub(crate) mod schema;
 pub(crate) mod validate;
 
 pub use env::{ADMIN_TOKEN_ENV, env_config};
+pub use features::{
+    DEFAULT_CORROBORATION_THRESHOLD, DEFAULT_DORMANCY_DAYS_EPHEMERAL, DEFAULT_LOCAL_TIMEOUT_MS,
+    DEFAULT_MIN_COSINE, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, DEFAULT_REMOTE_TIMEOUT_MS,
+    EMBEDDINGS_API_KEY_ENV, EmbeddingMode, EmbeddingsConfig, LearningConfig,
+};
 pub use parse::{
     AuthMode, Config, LogLevel, NO_DATABASE_URL, home_config_path, is_loopback_host,
     load_config_file, parse_config, read_config_path, require_database_url,

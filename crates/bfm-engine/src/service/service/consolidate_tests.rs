@@ -1,0 +1,583 @@
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::core::access::{Access, GraphName, Lifecycle, Read, Write};
+use crate::core::compat::Env;
+use crate::core::rank::{Weights, boost};
+use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryOrigin, SupersessionCause};
+use crate::memory::service::{RecallIn, RecallOverrides, recall};
+use crate::service::config::parse_config;
+use crate::service::service::{
+    ApplyRequest, BatchOp, BatchOpResult, BatchUpdateLifecycleOp, BatchWriteOp, Clock,
+    ConsolidateOptions, MemoryService, ServiceDeps, WriteCondition,
+};
+use crate::store::port::StorageLike;
+use crate::store::testing::temp_dir;
+
+fn fixed_clock(iso: &'static str, ms: f64) -> Clock {
+    Clock {
+        now: Arc::new(move || iso.to_owned()),
+        wall_ms: Arc::new(move || ms),
+        mono_ms: Arc::new(|| 0.0),
+    }
+}
+
+#[test]
+fn type_specific_decay_preserves_enduring_rules_while_fading_ephemeral_moments() {
+    let created = "2026-01-01T00:00:00.000Z";
+    let now_120d_ms = crate::core::temporal::parse_instant("2026-05-01T00:00:00.000Z")
+        .unwrap_or_else(|| panic!("parse instant"));
+    let mut principle_fm =
+        MemoryFrontmatter::new("p1", "principle", created, created, "t", "default");
+    principle_fm.set("importance", json!({ "score": 0.5 }));
+    let principle = MemoryFile {
+        locator: "p1".to_owned(),
+        frontmatter: principle_fm,
+        content: "Never print .env lines".to_owned(),
+    };
+    let mut moment_fm = MemoryFrontmatter::new("m1", "moment", created, created, "t", "default");
+    moment_fm.set("importance", json!({ "score": 0.5 }));
+    let moment = MemoryFile {
+        locator: "m1".to_owned(),
+        frontmatter: moment_fm,
+        content: "Debug PID 59682 stall".to_owned(),
+    };
+
+    let typed = Weights {
+        importance: 0.5,
+        unscored: 0.35,
+        recency: 0.3,
+        recency_days: 30.0,
+        undated: 0.5,
+        mmr_lambda: 0.7,
+        boosts: Vec::new(),
+        type_decay: true,
+    };
+    let flat = Weights {
+        type_decay: false,
+        ..typed.clone()
+    };
+
+    let p_typed = boost(&principle, 1.0, now_120d_ms, &typed);
+    let m_typed = boost(&moment, 1.0, now_120d_ms, &typed);
+    assert!(
+        p_typed > m_typed * 1.15,
+        "enduring principle ({p_typed}) must clearly outrank 120d moment ({m_typed})"
+    );
+
+    let p_flat = boost(&principle, 1.0, now_120d_ms, &flat);
+    let m_flat = boost(&moment, 1.0, now_120d_ms, &flat);
+    assert!(
+        (p_flat - m_flat).abs() < 1e-9,
+        "when type_decay is disabled, both use flat 30d curve"
+    );
+}
+
+#[tokio::test]
+async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
+    let dir = temp_dir("memory-p2-learning-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let t1 = "2026-06-01T10:00:00.000Z";
+    let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
+    let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    deps.clock = fixed_clock(t1, t1_ms);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut explicit_op = BatchWriteOp::new(
+        "Never print .env lines into terminal output or logs.",
+        "principle",
+    );
+    explicit_op.origin = Some(MemoryOrigin::Explicit);
+    explicit_op.scope = Some("user".to_owned());
+    explicit_op.workspace = Some("superaligned".to_owned());
+    explicit_op.condition = WriteCondition::Always;
+
+    let mut inferred_op = BatchWriteOp::new(
+        "User prefers compact bullet lists for architecture summaries.",
+        "preference",
+    );
+    inferred_op.origin = Some(MemoryOrigin::Inferred);
+    inferred_op.workspace = Some("superaligned".to_owned());
+    inferred_op.session_key = Some("sess-1".to_owned());
+    inferred_op.condition = WriteCondition::Always;
+
+    let mut luca_old = BatchWriteOp::new("Luca is the Founding Engineer on superaligned.", "fact");
+    luca_old.entity_ref = Some("person:luca".to_owned());
+    luca_old.workspace = Some("superaligned".to_owned());
+    luca_old.valid_at = Some("2026-01-01T00:00:00.000Z".to_owned());
+    luca_old.condition = WriteCondition::Always;
+
+    let res = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-1".to_owned()),
+                operations: vec![
+                    BatchOp::Write(explicit_op),
+                    BatchOp::Write(inferred_op),
+                    BatchOp::Write(luca_old),
+                ],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let BatchOpResult::Written {
+        id: explicit_id, ..
+    } = &res.results[0]
+    else {
+        panic!("expected written explicit");
+    };
+    let BatchOpResult::Written {
+        id: inferred_id, ..
+    } = &res.results[1]
+    else {
+        panic!("expected written inferred");
+    };
+    let BatchOpResult::Written {
+        id: luca_old_id, ..
+    } = &res.results[2]
+    else {
+        panic!("expected written luca_old");
+    };
+
+    let r_explicit = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Can I print .env lines into logs?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_explicit
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == *explicit_id)
+    );
+
+    let r_cand_hidden = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "compact bullet lists architecture summaries".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_cand_hidden.result.included_memories.is_empty(),
+        "uncorroborated inferred candidate must stay out of default recall"
+    );
+
+    let promo = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-2".to_owned()),
+                operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                    target_id: inferred_id.clone(),
+                    corroborate_session: Some("sess-2".to_owned()),
+                    ..BatchUpdateLifecycleOp::default()
+                })],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        promo.results[0],
+        BatchOpResult::LifecycleUpdated {
+            id: inferred_id.clone(),
+            status: "active".to_owned(),
+            corroborations: 2,
+            changed: true,
+        }
+    );
+
+    let r_cand_promoted = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "compact bullet lists architecture summaries".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_cand_promoted
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == *inferred_id)
+    );
+
+    let mut luca_new = BatchWriteOp::new(
+        "Luca was offboarded from superaligned in May 2026.",
+        "correction",
+    );
+    luca_new.origin = Some(MemoryOrigin::Explicit);
+    luca_new.entity_ref = Some("person:luca".to_owned());
+    luca_new.workspace = Some("superaligned".to_owned());
+    luca_new.valid_at = Some("2026-05-15T00:00:00.000Z".to_owned());
+    luca_new.supersedes = vec![luca_old_id.clone()];
+    luca_new.supersession_cause = Some(SupersessionCause::Correction);
+
+    let sup_res = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-2".to_owned()),
+                operations: vec![BatchOp::Write(luca_new)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written {
+        id: luca_new_id,
+        superseded_ids,
+    } = &sup_res.results[0]
+    else {
+        panic!("expected written luca_new");
+    };
+    assert_eq!(superseded_ids, std::slice::from_ref(luca_old_id));
+
+    let r_now = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "What is Luca's role on superaligned?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_now
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == *luca_new_id),
+        "new offboarding fact must be recalled"
+    );
+    assert!(
+        r_now
+            .result
+            .included_memories
+            .iter()
+            .all(|m| m.id != *luca_old_id),
+        "superseded Founding Engineer fact must be excluded from default recall"
+    );
+
+    let r_past = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "What is Luca's role on superaligned?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: Some("2026-03-01T00:00:00.000Z".to_owned()),
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_past
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == *luca_old_id),
+        "as_of time-travel must return pre-supersession history"
+    );
+}
+
+#[tokio::test]
+async fn consolidation_merges_duplicates_promotes_candidates_links_contradictions_and_marks_dormant()
+ {
+    let dir = temp_dir("memory-p2-consolidate-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let now_iso = "2026-06-30T00:00:00.000Z";
+    let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
+    let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    deps.clock = fixed_clock(now_iso, now_ms);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut dup1 = BatchWriteOp::new(
+        "Always run pnpm check:all before pushing TypeScript and Rust changes.",
+        "principle",
+    );
+    dup1.workspace = Some("superaligned".to_owned());
+    dup1.entity_ref = Some("project:superaligned".to_owned());
+
+    let mut dup2 = BatchWriteOp::new(
+        "Always run pnpm check:all before pushing Rust and TypeScript changes to main.",
+        "principle",
+    );
+    dup2.workspace = Some("superaligned".to_owned());
+    dup2.entity_ref = Some("project:superaligned".to_owned());
+
+    let mut cand1 = BatchWriteOp::new(
+        "Prefers terse single-line commit messages in git history.",
+        "preference",
+    );
+    cand1.origin = Some(MemoryOrigin::Inferred);
+    cand1.workspace = Some("superaligned".to_owned());
+    cand1.session_key = Some("s-alpha".to_owned());
+
+    let mut cand2 = BatchWriteOp::new(
+        "Prefers terse single-line commit messages in git commits.",
+        "preference",
+    );
+    cand2.origin = Some(MemoryOrigin::Inferred);
+    cand2.workspace = Some("superaligned".to_owned());
+    cand2.session_key = Some("s-beta".to_owned());
+
+    let mut contra_a = BatchWriteOp::new(
+        "Keep /team and /how-it-works routes published on the website.",
+        "decision",
+    );
+    contra_a.workspace = Some("website".to_owned());
+    contra_a.entity_ref = Some("project:website".to_owned());
+
+    let mut contra_b = BatchWriteOp::new(
+        "Never publish /team and /how-it-works routes; removed from the website.",
+        "decision",
+    );
+    contra_b.workspace = Some("website".to_owned());
+    contra_b.entity_ref = Some("project:website".to_owned());
+
+    svc.apply_batch(
+        Some(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
+        Some(
+            access
+                .permit::<Lifecycle>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
+        &ApplyRequest {
+            idempotency_key: None,
+            session_key: None,
+            operations: vec![
+                BatchOp::Write(dup1),
+                BatchOp::Write(dup2),
+                BatchOp::Write(cand1),
+                BatchOp::Write(cand2),
+                BatchOp::Write(contra_a),
+                BatchOp::Write(contra_b),
+            ],
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let old_created = "2026-06-01T00:00:00.000Z";
+    let mut old_fm = MemoryFrontmatter::new(
+        "mem-old-moment",
+        "moment",
+        old_created,
+        old_created,
+        "write",
+        "default",
+    );
+    old_fm.set("status", "active");
+    old_fm.set("workspace", "superaligned");
+    storage
+        .write_memory(crate::core::types::MemoryWrite {
+            frontmatter: old_fm,
+            content: "Temporary debug PID 59682 stall on local branch.".to_owned(),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let first = svc
+        .consolidate(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            ConsolidateOptions::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert_eq!(first.candidates_promoted, 1, "{first:?}");
+    assert_eq!(first.candidates_merged, 1, "{first:?}");
+    assert_eq!(first.duplicate_clusters_merged, 1, "{first:?}");
+    assert_eq!(first.duplicates_superseded, 2, "{first:?}");
+    assert_eq!(first.contradictions_linked, 1, "{first:?}");
+    assert_eq!(first.dormant_marked, 1, "{first:?}");
+    assert!(first.ops_applied > 0);
+
+    let r_canon = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "pnpm check:all before pushing changes".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        r_canon.result.included_memories.len(),
+        1,
+        "consolidated canonical memory must replace both duplicates in default recall"
+    );
+
+    let r_contra = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "/team and /how-it-works routes website".to_owned(),
+            )),
+            workspace: Some("website".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        r_contra.result.included_memories.len(),
+        1,
+        "unresolved contradicting memories must not be silently injected side by side: {:?}",
+        r_contra.memories
+    );
+
+    let r_dormant = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String("PID 59682 stall local branch".to_owned())),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        r_dormant.result.included_memories.is_empty(),
+        "expired ephemeral moment marked dormant must leave default recall"
+    );
+
+    let second = svc
+        .consolidate(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            ConsolidateOptions::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        second.ops_applied, 0,
+        "consolidation must be idempotent: {second:?}"
+    );
+}

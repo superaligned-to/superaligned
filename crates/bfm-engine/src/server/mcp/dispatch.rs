@@ -132,6 +132,7 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
             "strictWorkspace",
             "minRelevance",
             "includeArchived",
+            "includeCandidates",
             "includeSource",
             "includeContext",
             "trace",
@@ -455,7 +456,21 @@ async fn run_remember<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<
         }
         op.insert("structured_attributes".to_owned(), attrs.clone());
     }
-    copy_present(&mut op, a, &["tags", "confidence", "sources", "links"]);
+    copy_present(
+        &mut op,
+        a,
+        &[
+            "tags",
+            "confidence",
+            "sources",
+            "links",
+            "origin",
+            "status",
+            "scope",
+            "derived_from",
+            "supersedes",
+        ],
+    );
     if supersede {
         op.insert("condition".to_owned(), text("supersede_by_key"));
     } else if if_absent {
@@ -622,6 +637,10 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
     let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
     let attrs = a.raw("attrs").filter(|v| !v.is_null());
     let links = a.raw("links").filter(|v| !v.is_null());
+    let lc_status = opt_non_empty_str(a, "status")?;
+    let lc_origin = opt_non_empty_str(a, "origin")?;
+    let corroborate_session = opt_non_empty_str(a, "corroborate_session")?;
+    let confirm = opt_bool(a, "confirm")?;
     let node_type = opt_non_empty_str(a, "type")?;
     let properties = a.raw("properties").filter(|v| !v.is_null());
     let valid_at = opt_non_empty_str(a, "valid_at")?;
@@ -629,10 +648,12 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
 
     let has_entity =
         node_type.is_some() || properties.is_some() || valid_at.is_some() || invalid_at.is_some();
-    let has_memory = attrs.is_some() || links.is_some();
+    let has_lifecycle =
+        lc_status.is_some() || lc_origin.is_some() || corroborate_session.is_some() || confirm;
+    let has_memory = attrs.is_some() || links.is_some() || has_lifecycle;
     if has_entity && has_memory {
         return Err(McpError::bad_request(
-            "cannot combine entity replacement (type/properties) with memory updates (attrs/links)",
+            "cannot combine entity replacement (type/properties) with memory updates (attrs/links/lifecycle)",
         ));
     }
 
@@ -685,10 +706,28 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
                 "links": link_items,
             }));
         }
+        if has_lifecycle {
+            let mut lc = Map::new();
+            lc.insert("op".to_owned(), text("update_lifecycle"));
+            lc.insert("target_id".to_owned(), Value::String(id.clone()));
+            if let Some(s) = lc_status {
+                lc.insert("status".to_owned(), Value::String(s));
+            }
+            if let Some(o) = lc_origin {
+                lc.insert("origin".to_owned(), Value::String(o));
+            }
+            if let Some(cs) = corroborate_session {
+                lc.insert("corroborate_session".to_owned(), Value::String(cs));
+            }
+            if confirm {
+                lc.insert("confirm".to_owned(), Value::Bool(true));
+            }
+            ops.push(Value::Object(lc));
+        }
     }
     if ops.is_empty() {
         return Err(McpError::bad_request(
-            "update requires at least one of attrs, links, or properties",
+            "update requires at least one of attrs, links, status, confirm, corroborate_session, or properties",
         ));
     }
     apply_ops(
@@ -720,11 +759,16 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
     write_op.insert("ref_id".to_owned(), text("c1"));
     write_op.insert("content".to_owned(), Value::String(content));
     write_op.insert("category".to_owned(), Value::String(category));
+    write_op.insert("origin".to_owned(), text("explicit"));
+    write_op.insert("status".to_owned(), text("active"));
     if let Some(entity) = about {
         write_op.insert("entity_ref".to_owned(), Value::String(entity));
     }
     if let Some(ws) = workspace {
         write_op.insert("workspace".to_owned(), Value::String(ws));
+    }
+    if let Some(scope) = opt_non_empty_str(a, "scope")? {
+        write_op.insert("scope".to_owned(), Value::String(scope));
     }
     if let Some(ref sess) = session_key {
         write_op.insert("session_key".to_owned(), Value::String(sess.clone()));
@@ -736,6 +780,10 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
         write_op.insert("structured_attributes".to_owned(), attrs.clone());
     }
     copy_present(&mut write_op, a, &["tags"]);
+    if !keep_old {
+        write_op.insert("supersedes".to_owned(), json!([old_id]));
+        write_op.insert("supersession_cause".to_owned(), text("correction"));
+    }
 
     let mut ops = vec![
         Value::Object(write_op),
@@ -748,8 +796,10 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
     ];
     if !keep_old {
         ops.push(json!({
-            "op": "retract",
+            "op": "update_lifecycle",
             "target_id": old_id,
+            "status": "superseded",
+            "superseded_by": "c1",
             "cause": "correction",
             "reason": reason,
         }));
@@ -1717,7 +1767,12 @@ mod tests {
             corr_calls[0].body["operations"].as_array().map(Vec::len),
             Some(3)
         );
-        assert_eq!(corr_calls[0].body["operations"][2]["op"], "retract");
+        assert_eq!(
+            corr_calls[0].body["operations"][2]["op"],
+            "update_lifecycle"
+        );
+        assert_eq!(corr_calls[0].body["operations"][2]["status"], "superseded");
+        assert_eq!(corr_calls[0].body["operations"][2]["superseded_by"], "c1");
         assert_eq!(corr_calls[0].body["operations"][2]["cause"], "correction");
         assert_eq!(
             corr_calls[1].body["operations"].as_array().map(Vec::len),

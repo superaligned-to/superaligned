@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::buffer::Turn;
-use crate::config::{HarnessKind, InferenceProvider};
+use crate::config::{HarnessKind, InferenceProvider, LearningConfig};
 use crate::mcp::{Mcp, SERVER, TOOLS};
 
 pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the bfm graph tools; every call names the graph you are given. Default to writing nothing unless the session contains durable knowledge worth recalling in future sessions.
@@ -42,6 +42,7 @@ const STRIPPED: &[&str] = &[
     "SUPERALIGNED_DATABASE_URL",
     "SUPERALIGNED_LLM_API_KEY",
     "SUPERALIGNED_CURATOR_API_KEY",
+    "SUPERALIGNED_EMBEDDINGS_API_KEY",
     "SUPERALIGNED_ADMIN_TOKEN",
     "BFM_TOKEN",
     "BFM_WORKER_TOKEN",
@@ -51,6 +52,28 @@ const STRIPPED: &[&str] = &[
     "BFM_AUTH_TOKEN",
     "BFM_ADMIN_TOKEN",
 ];
+
+#[must_use]
+pub fn prompt_for_learning(cfg: &LearningConfig) -> String {
+    if !cfg.enabled {
+        return PROMPT.to_owned();
+    }
+    let mut out = String::from(PROMPT);
+    if cfg.correction_detection {
+        out.push_str("\n\nExplicit corrections and constraints (1-shot learning):\n\
+- Treat direct user pushback, prohibitions, standing imperatives (\"never ...\", \"always ...\", \"stop ...\"), and state reversals (\"we switched to ...\", \"X was offboarded\") as highest-priority learning events.\n\
+- Record them immediately on the first occurrence with origin=\"explicit\", status=\"active\", category=\"correction\" (or \"principle\" / \"preference\"), scope=\"user\"|\"workspace\"|\"org\", and sources citing the triggering turn.\n\
+- Search existing memories first. When a correction updates or reverses prior state, set supersedes=[\"<old_id>\"], supersession_cause=\"correction\" on the write op and emit {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"<ref_id>\",\"to\":\"<old_id>\"}.\n\
+- When two claims on the same entity or topic conflict without a clear resolution, link them via {\"op\":\"add_links\",\"target_id\":\"<id>\",\"links\":[{\"targetId\":\"<other_id>\",\"kind\":\"contradicts\"}]} instead of silently duplicating.");
+    }
+    if cfg.inferred_corroboration {
+        out.push_str(&format!("\n\nInferred knowledge and corroboration:\n\
+- Implicit behavioral patterns, inferred coding preferences, or recurring habits that the user did not state directly MUST be written with origin=\"inferred\" and status=\"candidate\".\n\
+- Before creating a new inferred candidate, search existing memories. If a matching candidate already exists from an earlier session, do NOT duplicate it; emit {{\"op\":\"update_lifecycle\",\"target_id\":\"<existing_id>\",\"corroborate_session\":\"<session_key>\"}} so it promotes to active after {} distinct sessions.\n\
+- Org-scoped knowledge (scope=\"org\") MUST record shared team principles, architectural decisions, and patterns only; never score, rank, or evaluate individual workers (AI Act AI-05).", cfg.corroboration_threshold));
+    }
+    out
+}
 
 #[must_use]
 pub fn task(graph: &str, instructions: Option<&str>, source: &str, body: &str) -> String {
@@ -1514,6 +1537,20 @@ pub async fn chat(
     graph: &str,
     task: &str,
 ) -> Result<String, String> {
+    chat_with_prompt(http, base_url, model, api_key, mcp, graph, PROMPT, task).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_with_prompt(
+    http: &reqwest::Client,
+    base_url: &str,
+    model: &str,
+    api_key: Option<&str>,
+    mcp: &Mcp,
+    graph: &str,
+    system_prompt: &str,
+    task: &str,
+) -> Result<String, String> {
     let base = base_url.trim_end_matches('/');
     let url = if base.ends_with("/chat/completions") {
         base.to_owned()
@@ -1533,7 +1570,7 @@ pub async fn chat(
         })
         .collect();
     let mut msgs = vec![
-        json!({"role": "system", "content": PROMPT}),
+        json!({"role": "system", "content": system_prompt}),
         json!({"role": "user", "content": task}),
     ];
     let mut log = String::new();
@@ -1587,6 +1624,7 @@ pub struct Agent {
     pub provider: InferenceProvider,
     pub mcp: Mcp,
     pub instructions: BTreeMap<String, String>,
+    pub learning: LearningConfig,
     http: reqwest::Client,
 }
 
@@ -1595,6 +1633,15 @@ impl Agent {
         provider: InferenceProvider,
         mcp: Mcp,
         instructions: BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        Self::new_with_learning(provider, mcp, instructions, LearningConfig::default())
+    }
+
+    pub fn new_with_learning(
+        provider: InferenceProvider,
+        mcp: Mcp,
+        instructions: BTreeMap<String, String>,
+        learning: LearningConfig,
     ) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(crate::tls_config())
@@ -1605,6 +1652,7 @@ impl Agent {
             provider,
             mcp,
             instructions,
+            learning,
             http,
         })
     }
@@ -1616,6 +1664,7 @@ impl Agent {
             source,
             body,
         );
+        let sys_prompt = prompt_for_learning(&self.learning);
         match &self.provider {
             InferenceProvider::Passthrough => Ok(String::new()),
             InferenceProvider::OpenAi {
@@ -1623,19 +1672,20 @@ impl Agent {
                 model,
                 api_key,
             } => {
-                chat(
+                chat_with_prompt(
                     &self.http,
                     base_url,
                     model,
                     api_key.as_deref(),
                     &self.mcp,
                     graph,
+                    &sys_prompt,
                     &task,
                 )
                 .await
             }
             InferenceProvider::Harness { kind, model, bin } => {
-                let prompt = format!("{PROMPT}\n\n{task}");
+                let prompt = format!("{sys_prompt}\n\n{task}");
                 harness(*kind, bin.as_deref(), model.as_deref(), &self.mcp, &prompt).await
             }
         }
@@ -1645,6 +1695,29 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_for_learning_respects_master_and_sub_feature_toggles() {
+        let disabled = LearningConfig {
+            enabled: false,
+            ..LearningConfig::default()
+        };
+        assert_eq!(prompt_for_learning(&disabled), PROMPT);
+
+        let enabled = LearningConfig::default();
+        let full = prompt_for_learning(&enabled);
+        assert!(full.contains("1-shot learning"), "{full}");
+        assert!(full.contains("AI-05"), "{full}");
+        assert!(full.contains("corroborate_session"), "{full}");
+
+        let only_corrections = LearningConfig {
+            inferred_corroboration: false,
+            ..LearningConfig::default()
+        };
+        let corr = prompt_for_learning(&only_corrections);
+        assert!(corr.contains("1-shot learning"), "{corr}");
+        assert!(!corr.contains("corroborate_session"), "{corr}");
+    }
 
     type Envs = Vec<(String, Option<String>)>;
 

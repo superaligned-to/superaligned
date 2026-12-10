@@ -68,6 +68,30 @@ impl From<std::io::Error> for StoreError {
 pub type LockedWork<'a, T> =
     std::pin::Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryEmbeddingRow {
+    pub node_id: String,
+    pub content_hash: String,
+    pub model_id: String,
+    pub dims: usize,
+    pub vec: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingEmbeddingRow {
+    pub node_id: String,
+    pub content_hash: String,
+    pub content: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmbeddingStoreStats {
+    pub total_live: u64,
+    pub embedded_for_model: u64,
+    pub pending_for_model: u64,
+    pub stale_models: u64,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -431,6 +455,43 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Err(StoreError::message(
             "graph edges are not supported by this backend",
         )))
+    }
+
+    fn upsert_memory_embeddings(
+        &self,
+        rows: &[MemoryEmbeddingRow],
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send {
+        let _ = rows;
+        std::future::ready(Ok(0))
+    }
+
+    fn load_memory_embeddings(
+        &self,
+        model_id: &str,
+    ) -> impl Future<Output = Result<Vec<MemoryEmbeddingRow>, StoreError>> + Send {
+        let _ = model_id;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn list_pending_embeddings(
+        &self,
+        model_id: &str,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<PendingEmbeddingRow>, StoreError>> + Send {
+        let _ = (model_id, limit);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn embedding_stats(
+        &self,
+        model_id: &str,
+    ) -> impl Future<Output = Result<EmbeddingStoreStats, StoreError>> + Send {
+        let _ = model_id;
+        std::future::ready(Ok(EmbeddingStoreStats::default()))
+    }
+
+    fn clear_memory_embeddings(&self) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        std::future::ready(Ok(0))
     }
 }
 

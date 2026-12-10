@@ -128,6 +128,13 @@ pub const ROUTES: [Route; 21] = [
     read("POST /v1/graphs/{graph}/recalls"),
 ];
 
+pub const INTERNAL_ROUTES: [Route; 4] = [
+    read("GET /v1/internal/embeddings/status"),
+    write("POST /v1/internal/embeddings/backfill"),
+    erase("POST /v1/internal/embeddings/clear"),
+    write("POST /v1/internal/graphs/{graph}/consolidate"),
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathParams<'k> {
     pairs: Vec<(&'static str, &'k str)>,

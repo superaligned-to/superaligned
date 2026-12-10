@@ -5,6 +5,7 @@ use crate::core::vocab::Vocabulary;
 mod agent;
 mod batch;
 mod clock;
+mod consolidate;
 mod deps;
 pub mod graph_ops;
 mod graphs;
@@ -28,9 +29,10 @@ pub use agent::clamp;
 pub use batch::{
     ApplyOutcome, ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchWriteOp, WriteCondition,
+    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
 };
 pub use clock::{Clock, MsFn};
+pub use consolidate::{ConsolidateOptions, ConsolidateReport};
 pub use deps::{MemoryService, ServiceDeps};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};

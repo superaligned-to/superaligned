@@ -26,7 +26,11 @@ const TOP: &[(&str, Rows)] = &[
             ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
-                "Inspect, toggle, and tune worker features",
+                "Inspect, toggle, and tune engine and worker features",
+            ),
+            (
+                "embeddings <action>",
+                "Set up and inspect optional semantic embeddings",
             ),
             (
                 "connect <harness>",
@@ -70,6 +74,10 @@ const TOP: &[(&str, Rows)] = &[
             (
                 "graph <action>",
                 "Manage graphs, nodes, edges, ontology, and stats",
+            ),
+            (
+                "consolidate",
+                "Run async memory consolidation, dedup, and dormancy pass",
             ),
         ],
     ),
@@ -277,12 +285,209 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--llm-base-url <url>", "OpenAI-compatible API base URL"),
                     ("--llm-model <model>", "Model name for LLM extraction"),
                     ("--llm-api-key <key>", "API key for the LLM provider"),
+                    (
+                        "--embeddings <mode>",
+                        "Optional semantic embeddings: off (default), ollama, openai",
+                    ),
+                    (
+                        "--embeddings-url <url>",
+                        "OpenAI-compatible /v1 embeddings base URL",
+                    ),
+                    (
+                        "--embeddings-model <m>",
+                        "Embedding model name (default local: embeddinggemma)",
+                    ),
+                    (
+                        "--embeddings-dimensions <n>",
+                        "Optional Matryoshka dimension cap (16-4096)",
+                    ),
+                    (
+                        "--embeddings-api-key <key>",
+                        "API key for remote embeddings endpoint",
+                    ),
                     ("--config <path>", "Config file path to write"),
                     HELP_ROW,
                 ],
             )],
             note: None,
             example: Some("superaligned init --yes --provider opencode"),
+            footer: None,
+        },
+        "consolidate" => Page {
+            usage: &[
+                "consolidate [--graph <name>] [--dry-run] [--limit <n>] [--url <url>] [--json]",
+            ],
+            about: "Run an idempotent, bounded consolidation pass: promote corroborated candidates, merge near-duplicate rules, link unresolved contradictions, and mark expired ephemeral memories dormant.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: default)"),
+                    ("--dry-run", "Preview changes without modifying the graph"),
+                    (
+                        "--limit <n>",
+                        "Maximum operations per run (1-1000, default 100)",
+                    ),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: Some(
+                "Also runs automatically in the background when learning.consolidation is enabled.",
+            ),
+            example: Some("superaligned consolidate --dry-run"),
+            footer: None,
+        },
+        "embeddings" => Page {
+            usage: &[
+                "embeddings [status] [--json] [--graph <name>] [--url <url>]",
+                "embeddings setup [--mode off|ollama|openai] [options]",
+                "embeddings backfill [--graph <name>] [--url <url>]",
+                "embeddings rebuild [--graph <name>] [--url <url>]",
+                "embeddings clear [--graph <name>] [--url <url>]",
+            ],
+            about: "Manage optional zero-pgvector semantic embeddings and background backfill.",
+            sections: &[
+                (
+                    "Commands",
+                    &[
+                        (
+                            "status",
+                            "Show embeddings state, coverage, RAM, and p50 latency",
+                        ),
+                        (
+                            "setup",
+                            "Configure Ollama or OpenAI-compatible embeddings in bfm.toml",
+                        ),
+                        (
+                            "backfill",
+                            "Trigger non-blocking async backfill for pending memories",
+                        ),
+                        (
+                            "rebuild",
+                            "Clear stored vectors and re-embed all live memories",
+                        ),
+                        ("clear", "Delete stored vectors from PostgreSQL and RAM"),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--graph <name>", "Target graph (default: default)"),
+                        URL_ROW,
+                        JSON_ROW,
+                        CONFIG_ROW,
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: Some(
+                "Embeddings are strictly optional. Recall always fails open to BM25 when disabled or unreachable.",
+            ),
+            example: Some("superaligned embeddings setup --mode ollama --restart"),
+            footer: Some("Run `superaligned embeddings <action> --help` for an action's options."),
+        },
+        "embeddings status" => Page {
+            usage: &["embeddings status [--graph <name>] [--url <url>] [--json]"],
+            about: "Show live embeddings status, backfill coverage, RAM footprint, and query latency.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: default)"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned embeddings status --json"),
+            footer: None,
+        },
+        "embeddings setup" => Page {
+            usage: &["embeddings setup [--mode off|ollama|openai] [options]"],
+            about: "Configure optional semantic embeddings in bfm.toml.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--mode <mode>", "off, ollama (default), or openai"),
+                    ("--base-url <url>", "OpenAI-compatible /v1 base URL"),
+                    (
+                        "--model <name>",
+                        "Model name (default local: embeddinggemma)",
+                    ),
+                    (
+                        "--dimensions <n>",
+                        "Optional Matryoshka dimension cap (16-4096)",
+                    ),
+                    ("--api-key <key>", "API key for remote endpoint"),
+                    (
+                        "--min-cosine <f>",
+                        "Semantic cosine similarity floor in [0.0, 1.0]",
+                    ),
+                    (
+                        "--timeout-ms <n>",
+                        "Interactive query timeout in ms (10-60000)",
+                    ),
+                    ("--restart", "Restart server service after saving"),
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned embeddings setup --mode ollama --restart"),
+            footer: None,
+        },
+        "embeddings backfill" => Page {
+            usage: &["embeddings backfill [--graph <name>] [--url <url>] [--json]"],
+            about: "Wake the background embeddings indexer to backfill unembedded live memories.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: default)"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned embeddings backfill"),
+            footer: None,
+        },
+        "embeddings rebuild" => Page {
+            usage: &["embeddings rebuild [--graph <name>] [--url <url>] [--json]"],
+            about: "Clear existing vectors and queue a full async rebuild for the active model.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: default)"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned embeddings rebuild"),
+            footer: None,
+        },
+        "embeddings clear" => Page {
+            usage: &["embeddings clear [--graph <name>] [--url <url>] [--json]"],
+            about: "Remove all stored embeddings from PostgreSQL and RAM for the target graph.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: default)"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned embeddings clear"),
             footer: None,
         },
         "config" => Page {
@@ -326,6 +531,21 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
+                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("learning", "Async learning master toggle (worker + engine)"),
+                        (
+                            "learning-corrections",
+                            "1-shot explicit correction extraction",
+                        ),
+                        (
+                            "learning-corroboration",
+                            "Inferred candidate corroboration gate",
+                        ),
+                        (
+                            "learning-consolidation",
+                            "Background consolidation and dedup pass",
+                        ),
+                        ("learning-decay", "Type-specific knowledge decay curves"),
                     ],
                 ),
                 (
@@ -384,6 +604,21 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
+                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("learning", "Async learning master toggle (worker + engine)"),
+                        (
+                            "learning-corrections",
+                            "1-shot explicit correction extraction",
+                        ),
+                        (
+                            "learning-corroboration",
+                            "Inferred candidate corroboration gate",
+                        ),
+                        (
+                            "learning-consolidation",
+                            "Background consolidation and dedup pass",
+                        ),
+                        ("learning-decay", "Type-specific knowledge decay curves"),
                     ],
                 ),
                 (
@@ -424,6 +659,21 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
+                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("learning", "Async learning master toggle (worker + engine)"),
+                        (
+                            "learning-corrections",
+                            "1-shot explicit correction extraction",
+                        ),
+                        (
+                            "learning-corroboration",
+                            "Inferred candidate corroboration gate",
+                        ),
+                        (
+                            "learning-consolidation",
+                            "Background consolidation and dedup pass",
+                        ),
+                        ("learning-decay", "Type-specific knowledge decay curves"),
                     ],
                 ),
                 (

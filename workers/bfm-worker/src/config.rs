@@ -188,6 +188,35 @@ impl Default for CuratorConfig {
     }
 }
 
+pub const DEFAULT_CONSOLIDATION_INTERVAL_SECS: u64 = 1_800;
+pub const DEFAULT_CONSOLIDATION_BATCH_LIMIT: usize = 100;
+pub const DEFAULT_CORROBORATION_THRESHOLD: u32 = 2;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LearningConfig {
+    pub enabled: bool,
+    pub correction_detection: bool,
+    pub inferred_corroboration: bool,
+    pub consolidation: bool,
+    pub consolidation_interval_secs: u64,
+    pub consolidation_batch_limit: usize,
+    pub corroboration_threshold: u32,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            correction_detection: true,
+            inferred_corroboration: true,
+            consolidation: true,
+            consolidation_interval_secs: DEFAULT_CONSOLIDATION_INTERVAL_SECS,
+            consolidation_batch_limit: DEFAULT_CONSOLIDATION_BATCH_LIMIT,
+            corroboration_threshold: DEFAULT_CORROBORATION_THRESHOLD,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerConfig {
     pub server_url: String,
@@ -212,6 +241,7 @@ pub struct WorkerConfig {
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
+    pub learning: LearningConfig,
 }
 
 impl WorkerConfig {
@@ -280,6 +310,18 @@ struct CuratorFileConfig {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct LearningFileConfig {
+    enabled: Option<bool>,
+    correction_detection: Option<bool>,
+    inferred_corroboration: Option<bool>,
+    consolidation: Option<bool>,
+    consolidation_interval_secs: Option<u64>,
+    consolidation_batch_limit: Option<usize>,
+    corroboration_threshold: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct WorkerFileConfig {
     server_url: Option<String>,
     token: Option<String>,
@@ -304,6 +346,7 @@ struct WorkerFileConfig {
     strict_workspace: Option<bool>,
     min_relevance: Option<f64>,
     curator: CuratorFileConfig,
+    learning: LearningFileConfig,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
     agent_graphs: BTreeMap<String, String>,
@@ -1035,6 +1078,32 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         candidate_limit: curator_candidate_limit,
     };
 
+    let mut learning_enabled = file_cfg.learning.enabled.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_LEARNING_ENABLED").cloned()) {
+        learning_enabled = parse_bool_flag("SUPERALIGNED_LEARNING_ENABLED", &raw)?;
+    }
+    let learning = LearningConfig {
+        enabled: learning_enabled,
+        correction_detection: file_cfg.learning.correction_detection.unwrap_or(true),
+        inferred_corroboration: file_cfg.learning.inferred_corroboration.unwrap_or(true),
+        consolidation: file_cfg.learning.consolidation.unwrap_or(true),
+        consolidation_interval_secs: file_cfg
+            .learning
+            .consolidation_interval_secs
+            .filter(|&v| v > 0)
+            .unwrap_or(DEFAULT_CONSOLIDATION_INTERVAL_SECS),
+        consolidation_batch_limit: file_cfg
+            .learning
+            .consolidation_batch_limit
+            .filter(|&v| v > 0)
+            .unwrap_or(DEFAULT_CONSOLIDATION_BATCH_LIMIT),
+        corroboration_threshold: file_cfg
+            .learning
+            .corroboration_threshold
+            .filter(|&v| (1..=20).contains(&v))
+            .unwrap_or(DEFAULT_CORROBORATION_THRESHOLD),
+    };
+
     if !graph_name_is_valid(&default_graph) {
         return Err(format!("invalid default_graph: {default_graph}"));
     }
@@ -1061,6 +1130,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         strict_workspace,
         min_relevance,
         curator,
+        learning,
     });
     if check {
         return Ok(ParseOutcome::Check(cfg));

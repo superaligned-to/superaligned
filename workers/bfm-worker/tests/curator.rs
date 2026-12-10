@@ -174,6 +174,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         strict_workspace: true,
         min_relevance: None,
         curator: CuratorConfig::default(),
+        learning: bfm_worker::config::LearningConfig::default(),
     }
 }
 

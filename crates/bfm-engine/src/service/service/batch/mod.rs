@@ -12,7 +12,7 @@ use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
 use crate::core::temporal::{LifecycleKind, is_current, is_indexable, lifecycle_of, parse_instant};
-use crate::core::types::{MemoryFile, MemoryLink, SupersessionCause};
+use crate::core::types::{MemoryFile, MemoryLink, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::EdgeRole;
 use crate::core::write_envelope::{
     EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
@@ -58,6 +58,13 @@ pub struct BatchWriteOp {
     pub links: Option<Value>,
     pub relations: Vec<(String, String)>,
     pub condition: WriteCondition,
+    pub origin: Option<MemoryOrigin>,
+    pub status: Option<MemoryStatus>,
+    pub scope: Option<String>,
+    pub derived_from: Option<Vec<String>>,
+    pub consolidated: bool,
+    pub supersedes: Vec<String>,
+    pub supersession_cause: Option<SupersessionCause>,
 }
 
 impl BatchWriteOp {
@@ -82,6 +89,13 @@ impl BatchWriteOp {
             links: None,
             relations: Vec::new(),
             condition: WriteCondition::Always,
+            origin: None,
+            status: None,
+            scope: None,
+            derived_from: None,
+            consolidated: false,
+            supersedes: Vec::new(),
+            supersession_cause: None,
         }
     }
 }
@@ -169,6 +183,19 @@ pub struct BatchCloseEdgeOp {
     pub id: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct BatchUpdateLifecycleOp {
+    pub target_id: String,
+    pub status: Option<MemoryStatus>,
+    pub origin: Option<MemoryOrigin>,
+    pub corroborate_session: Option<String>,
+    pub confirm: bool,
+    pub superseded_by: Option<String>,
+    pub invalid_at: Option<String>,
+    pub cause: Option<SupersessionCause>,
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum BatchOp {
@@ -176,6 +203,7 @@ pub enum BatchOp {
     Retract(BatchRetractOp),
     AddLinks(BatchAddLinksOp),
     UpdateAttributes(BatchUpdateAttributesOp),
+    UpdateLifecycle(BatchUpdateLifecycleOp),
     AddNode(BatchAddNodeOp),
     SetNode(BatchSetNodeOp),
     CloseNode(BatchCloseNodeOp),
@@ -211,6 +239,12 @@ pub enum BatchOpResult {
     },
     AttributesUpdated {
         id: String,
+        changed: bool,
+    },
+    LifecycleUpdated {
+        id: String,
+        status: String,
+        corroborations: usize,
         changed: bool,
     },
     NodeAdded {
@@ -423,6 +457,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .exec_batch_retract(retract_op, namespace, &mut corpus)
                         .await?;
                     if matches!(res, BatchOpResult::Retracted { replay: false, .. }) {
+                        any_changed = true;
+                    }
+                    results.push(res);
+                }
+                BatchOp::UpdateLifecycle(lc_op) => {
+                    let res = self
+                        .exec_batch_update_lifecycle(lc_op, &ref_map, namespace, &mut corpus)
+                        .await?;
+                    if matches!(res, BatchOpResult::LifecycleUpdated { changed: true, .. }) {
                         any_changed = true;
                     }
                     results.push(res);
@@ -744,10 +787,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let at = self.now();
 
         corpus.load_hash(&*self.storage, &hash).await?;
-        if matches!(
-            op.condition,
-            WriteCondition::Always | WriteCondition::IfAbsentByHash
-        ) && let Some(kept_id) = corpus.kept(&hash)
+        let skip_dedup = op.consolidated && !op.supersedes.is_empty();
+        if !skip_dedup
+            && matches!(
+                op.condition,
+                WriteCondition::Always | WriteCondition::IfAbsentByHash
+            )
+            && let Some(kept_id) = corpus.kept(&hash)
         {
             let kept_id = kept_id.clone();
             self.storage.record_recurrence(&kept_id, &at).await?;
@@ -805,7 +851,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 } else {
                     Some(std::mem::take(&mut links))
                 },
+                derived_from: op.derived_from.clone(),
                 actor: Some(actor.clone()),
+                origin: op.origin,
+                status: op.status,
+                scope: op.scope.clone(),
+                corroborations: None,
+                consolidated: op.consolidated,
                 ..MemoryWriteInput::default()
             },
             &EnvelopeContext {
@@ -878,7 +930,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 cause.unwrap_or(SupersessionCause::Direct)
             }
-            WriteCondition::Always | WriteCondition::IfAbsentByHash => SupersessionCause::Direct,
+            WriteCondition::Always | WriteCondition::IfAbsentByHash => {
+                op.supersession_cause.unwrap_or_else(|| {
+                    if op.category == "correction" {
+                        SupersessionCause::Correction
+                    } else {
+                        SupersessionCause::Direct
+                    }
+                })
+            }
         };
 
         let path = self
@@ -895,12 +955,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         corpus.wrote(hash, &new_id);
 
         let plans = plan_supersession(&envelope.frontmatter, &corpus.files);
-        let mut superseded_ids = Vec::with_capacity(plans.len());
+        let mut superseded_ids = Vec::with_capacity(plans.len() + op.supersedes.len());
+        let mut already_superseded: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
 
         for plan in plans {
             let Some(predecessor_id) = plan.predecessor.frontmatter.id().map(str::to_owned) else {
                 continue;
             };
+            if !already_superseded.insert(predecessor_id.clone()) {
+                continue;
+            }
             let sp = supersession_patch(&new_id, &plan.invalid_at, sup_cause);
             let mut patch = MemoryPatch::new();
             for (k, v) in sp.fields() {
@@ -914,11 +979,170 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             superseded_ids.push(predecessor_id);
         }
 
+        let explicit_invalid_at = op.valid_at.clone().unwrap_or_else(|| at.clone());
+        for raw_target in &op.supersedes {
+            let target_id = raw_target.trim();
+            if target_id.is_empty()
+                || target_id == new_id
+                || !already_superseded.insert(target_id.to_owned())
+            {
+                continue;
+            }
+            let Some(target) = self
+                .storage
+                .get_memory_for_update(target_id, Some(namespace))
+                .await?
+            else {
+                return Err(Fault::not_found(format!("no such memory: {target_id}")));
+            };
+            if target.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
+                return Err(Fault::not_found(format!("no such memory: {target_id}")));
+            }
+            if !is_indexable(&target.frontmatter) {
+                continue;
+            }
+            let sp = supersession_patch(&new_id, &explicit_invalid_at, sup_cause);
+            let mut patch = MemoryPatch::new();
+            for (k, v) in sp.fields() {
+                patch.set(k, v);
+            }
+            patch.set("updated", at.clone());
+            self.storage.update_memory(target_id, &patch, &[]).await?;
+            corpus.supersede(&*self.storage, &target).await?;
+            superseded_ids.push(target_id.to_owned());
+        }
+
         corpus.files.push(file);
 
         Ok(BatchOpResult::Written {
             id: new_id,
             superseded_ids,
+        })
+    }
+
+    async fn exec_batch_update_lifecycle(
+        &self,
+        op: &BatchUpdateLifecycleOp,
+        ref_map: &BTreeMap<String, String>,
+        namespace: &str,
+        corpus: &mut Corpus<'_>,
+    ) -> Result<BatchOpResult, Fault> {
+        let target_id = resolve_ref(ref_map, &op.target_id);
+        let Some(target) = self
+            .storage
+            .get_memory_for_update(&target_id, Some(namespace))
+            .await?
+        else {
+            return Err(Fault::not_found(format!("no such memory: {target_id}")));
+        };
+        if target.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
+            return Err(Fault::not_found(format!("no such memory: {target_id}")));
+        }
+        if !is_indexable(&target.frontmatter) {
+            return Err(Fault::bad_request(format!(
+                "memory {target_id} is archived or forgotten"
+            )));
+        }
+
+        let at = self.now();
+        let mut patch = MemoryPatch::new();
+        let mut changed = false;
+
+        let current_status = target.frontmatter.status().unwrap_or(MemoryStatus::Active);
+        let mut next_status = current_status;
+        let mut corroborations = target.frontmatter.corroborations();
+
+        if let Some(session) = op
+            .corroborate_session
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !corroborations.iter().any(|s| s == session)
+        {
+            corroborations.push(session.to_owned());
+            corroborations.sort();
+            corroborations.dedup();
+            patch.set(
+                "corroborations",
+                Value::Array(corroborations.iter().cloned().map(Value::String).collect()),
+            );
+            patch.set(
+                "corroborationCount",
+                Value::from(corroborations.len() as u64),
+            );
+            patch.set("lastCorroboratedAt", at.clone());
+            changed = true;
+            let threshold = usize::try_from(self.learning.corroboration_threshold).unwrap_or(2);
+            if next_status == MemoryStatus::Candidate && corroborations.len() >= threshold {
+                next_status = MemoryStatus::Active;
+            }
+        }
+
+        if op.confirm {
+            if next_status == MemoryStatus::Candidate || next_status == MemoryStatus::Dormant {
+                next_status = MemoryStatus::Active;
+            }
+            if target.frontmatter.origin() != Some(MemoryOrigin::Explicit) {
+                patch.set("origin", MemoryOrigin::Explicit.as_str());
+            }
+            patch.set("confirmedAt", at.clone());
+            changed = true;
+        }
+
+        if let Some(origin) = op.origin
+            && target.frontmatter.origin() != Some(origin)
+        {
+            patch.set("origin", origin.as_str());
+            changed = true;
+        }
+
+        if let Some(explicit_status) = op.status {
+            next_status = explicit_status;
+        }
+
+        if next_status != current_status {
+            patch.set("status", next_status.as_str());
+            changed = true;
+        }
+
+        if next_status == MemoryStatus::Superseded {
+            let sup_by = op
+                .superseded_by
+                .as_deref()
+                .map(|id| resolve_ref(ref_map, id))
+                .filter(|s| !s.is_empty());
+            let inv = op.invalid_at.clone().unwrap_or_else(|| at.clone());
+            if let Some(by) = sup_by {
+                patch.set("supersededBy", by);
+            }
+            patch.set("supersededAt", inv.clone());
+            patch.set("invalid_at", inv);
+            patch.set(
+                "supersessionCause",
+                op.cause.unwrap_or(SupersessionCause::Direct).as_str(),
+            );
+            if let Some(reason) = &op.reason {
+                patch.set("retractionReason", reason.clone());
+            }
+            changed = true;
+        } else if let Some(inv) = &op.invalid_at {
+            patch.set("invalid_at", inv.clone());
+            changed = true;
+        }
+
+        if changed {
+            patch.set("updated", at);
+            self.storage.update_memory(&target_id, &patch, &[]).await?;
+            if next_status == MemoryStatus::Superseded {
+                corpus.supersede(&*self.storage, &target).await?;
+            }
+        }
+
+        Ok(BatchOpResult::LifecycleUpdated {
+            id: target_id,
+            status: next_status.as_str().to_owned(),
+            corroborations: corroborations.len(),
+            changed,
         })
     }
 
@@ -1039,6 +1263,29 @@ fn resolve_permits(
                     return Err(Fault::service(
                         ServiceCode::Forbidden,
                         "write scope required",
+                    ));
+                }
+            }
+            BatchOp::UpdateLifecycle(lc) => {
+                if write.is_none() {
+                    return Err(Fault::service(
+                        ServiceCode::Forbidden,
+                        "write scope required",
+                    ));
+                }
+                let needs_lifecycle = matches!(
+                    lc.status,
+                    Some(
+                        MemoryStatus::Superseded
+                            | MemoryStatus::Retired
+                            | MemoryStatus::Archived
+                            | MemoryStatus::Forgotten
+                    )
+                ) || lc.invalid_at.is_some();
+                if needs_lifecycle && lifecycle.is_none() {
+                    return Err(Fault::service(
+                        ServiceCode::Forbidden,
+                        "lifecycle scope required for lifecycle closure",
                     ));
                 }
             }
@@ -1280,6 +1527,21 @@ fn validate_batch(
                     ));
                 }
                 let _ = parse_attribute_patch(&a.patch)?;
+            }
+            BatchOp::UpdateLifecycle(lc) => {
+                if lc.target_id.trim().is_empty() {
+                    return Err(Fault::bad_request("target_id must not be empty"));
+                }
+                if lc.status.is_none()
+                    && lc.origin.is_none()
+                    && lc.corroborate_session.is_none()
+                    && !lc.confirm
+                    && lc.invalid_at.is_none()
+                {
+                    return Err(Fault::bad_request(
+                        "update_lifecycle requires at least one of status, origin, corroborate_session, confirm, or invalid_at",
+                    ));
+                }
             }
             BatchOp::AddNode(n) => {
                 reject_memory_category_node_op("add_node", &n.kind, &n.properties, vocab, schema)?;

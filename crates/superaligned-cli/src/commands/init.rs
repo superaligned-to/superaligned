@@ -760,6 +760,11 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             "--llm-base-url",
             "--llm-model",
             "--llm-api-key",
+            "--embeddings",
+            "--embeddings-url",
+            "--embeddings-model",
+            "--embeddings-dimensions",
+            "--embeddings-api-key",
         ],
         &["--force", "--docker", "--yes"],
     ) {
@@ -793,6 +798,20 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             return CommandResult::fail(err);
         }
     };
+    let embeddings_choice = match crate::commands::embeddings::EmbeddingsChoice::from_flags(
+        last_of(&parsed, "--embeddings"),
+        last_of(&parsed, "--embeddings-url"),
+        last_of(&parsed, "--embeddings-model"),
+        last_of(&parsed, "--embeddings-dimensions"),
+        last_of(&parsed, "--embeddings-api-key"),
+    ) {
+        Ok(choice) => choice,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(init_usage());
+            return CommandResult::fail(err);
+        }
+    };
 
     let target = match config_path {
         Some(p) => p.to_owned(),
@@ -809,6 +828,17 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     if target_path.exists() && !force {
         if yes {
             let mut out = vec![format!("keeping existing {target}")];
+            if let Some(ref emb) = embeddings_choice {
+                match crate::commands::embeddings::write_embeddings_to_config_file(
+                    target_path,
+                    emb,
+                    None,
+                    None,
+                ) {
+                    Ok(p) => out.push(wrote_line(&p)),
+                    Err(e) => return CommandResult::fail(vec![e]),
+                }
+            }
             let port = listen_port_from_config(target_path);
             if let Some(ref choice) = provider_choice {
                 match write_worker_config_preserving(
@@ -875,10 +905,13 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             }
         }
     };
-    let body = match &url {
+    let mut body = match &url {
         Ok(u) => render_config(u),
         Err(_) => format!("{DEFAULT_CONFIG}{NO_URL}"),
     };
+    if let Some(ref emb) = embeddings_choice {
+        body.push_str(&crate::commands::embeddings::render_embeddings_toml(emb));
+    }
     if let Err(e) = write_private(&target, &body) {
         return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
     }

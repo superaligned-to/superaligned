@@ -61,6 +61,9 @@ export const RecallTelemetry = Schema.Struct({
   filteredByWorkspace: nonNegative,
   filteredByArchived: nonNegative,
   filteredByBudget: nonNegative,
+  filteredBySimilarity: Schema.optionalKey(nonNegative),
+  vectorUsed: Schema.optionalKey(Schema.Boolean),
+  vectorDegraded: Schema.optionalKey(Schema.Boolean),
 })
 export type RecallTelemetry = typeof RecallTelemetry.Type
 

@@ -716,6 +716,25 @@ pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
     }
 }
 
+pub fn restart_server_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
+    let Some((domain, label)) = locate_label(&c.uid, LABEL, c.run) else {
+        return Err(format!("{LABEL} is not loaded"));
+    };
+    let kicked = (c.run)(&[
+        "kickstart".to_owned(),
+        "-k".to_owned(),
+        format!("{domain}/{label}"),
+    ]);
+    if ok(&kicked) {
+        Ok(())
+    } else {
+        Err(format!(
+            "launchctl kickstart ({label}) failed: {}",
+            kicked.stderr.trim()
+        ))
+    }
+}
+
 pub fn real_ctx(sys: &Sys) -> SvcCtx<'static, RealOps> {
     let exe = crate::install_paths::hook_binary_path();
     let env_path = crate::platform::service_path(&sys.home, &exe, &sys.env);

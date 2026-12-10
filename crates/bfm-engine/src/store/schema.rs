@@ -6,7 +6,7 @@ use crate::store::port::StoreError;
 
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
-pub const CURRENT_VERSION: i32 = 13;
+pub const CURRENT_VERSION: i32 = 14;
 
 pub const DEFAULT_GRAPH: &str = "default";
 
@@ -65,7 +65,7 @@ pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 13, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 14, $1::text::uuid)";
 
 pub const CATALOG_STATEMENTS: [&str; 5] = [
     "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
@@ -77,7 +77,12 @@ pub const CATALOG_STATEMENTS: [&str; 5] = [
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-pub const BASELINE_STATEMENTS: [&str; 25] = [
+pub const MEMORY_EMBEDDINGS_STATEMENTS: [&str; 2] = [
+    "create table if not exists memory_embeddings (node_id text primary key references node_ids(id) on delete cascade, content_hash text not null, model_id text not null, dims integer not null, vec bytea not null, updated_at timestamptz not null default now())",
+    "create index if not exists memory_embeddings_model on memory_embeddings(model_id)",
+];
+
+pub const BASELINE_STATEMENTS: [&str; 27] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -103,6 +108,8 @@ pub const BASELINE_STATEMENTS: [&str; 25] = [
     "create index graph_edges_target on graph_edges(target)",
     "create table entity_relations (memory_id text not null references graph_nodes(id) on delete cascade, ord integer not null, type text not null, target text not null, primary key (memory_id, ord))",
     "create index entity_relations_target on entity_relations(target)",
+    MEMORY_EMBEDDINGS_STATEMENTS[0],
+    MEMORY_EMBEDDINGS_STATEMENTS[1],
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -132,6 +139,19 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
         .map_err(|error| StoreError::message(error.to_string()))?;
     if let Some(row) = rows.first() {
         let version: i32 = row.get(0);
+        if version == 13 {
+            for statement in MEMORY_EMBEDDINGS_STATEMENTS {
+                run(client, statement).await?;
+            }
+            client
+                .execute(
+                    "update schema_version set version = $1 where singleton",
+                    &[&CURRENT_VERSION],
+                )
+                .await
+                .map_err(|error| StoreError::message(error.to_string()))?;
+            return Ok(row.get(1));
+        }
         if version != CURRENT_VERSION {
             return Err(StoreError::message(unsupported_version_message(version)));
         }

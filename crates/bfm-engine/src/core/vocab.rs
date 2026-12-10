@@ -5,6 +5,28 @@ use crate::core::graph::types::{RELATION, SUPERSEDES};
 pub const NAME_MAX: usize = 64;
 pub const DEFAULT_BASE_IMPORTANCE: f64 = 0.35;
 
+#[must_use]
+pub fn default_decay_days(category: &str) -> Option<f64> {
+    match category.trim().to_ascii_lowercase().as_str() {
+        "principle" | "preference" | "correction" | "decision" | "skill" => None,
+        "moment" => Some(7.0),
+        "commitment" => Some(30.0),
+        "fact" => Some(60.0),
+        "relationship" => Some(180.0),
+        "procedure" => Some(365.0),
+        _ => Some(30.0),
+    }
+}
+
+#[must_use]
+pub fn default_dormancy_days(category: &str) -> Option<f64> {
+    match category.trim().to_ascii_lowercase().as_str() {
+        "moment" => Some(14.0),
+        "commitment" => Some(90.0),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CategoryDef {
     pub name: String,

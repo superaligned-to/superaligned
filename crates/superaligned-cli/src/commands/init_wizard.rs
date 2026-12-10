@@ -12,6 +12,7 @@ use rprompts::{
     multiselect, password, select, text,
 };
 
+use crate::commands::embeddings::EmbeddingsChoice;
 use crate::commands::init::{self, WorkerProviderChoice};
 #[cfg(unix)]
 use crate::commands::{install, service};
@@ -46,6 +47,7 @@ pub struct WizardPlan {
     pub storage: StorageChoice,
     pub install_service: bool,
     pub worker_provider: WorkerProviderChoice,
+    pub embeddings: EmbeddingsChoice,
     pub harnesses: Vec<&'static str>,
 }
 
@@ -347,6 +349,7 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     };
 
     let worker_provider = prompt_worker_provider(io, env, detected_cli_harnesses)?;
+    let embeddings = prompt_embeddings(io, env)?;
 
     let mut initial_harnesses = Vec::new();
     let mut agent_options = Vec::with_capacity(harnesses.len());
@@ -372,8 +375,72 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
         storage,
         install_service,
         worker_provider,
+        embeddings,
         harnesses: chosen_harnesses,
     })
+}
+
+pub fn prompt_embeddings<IO: TerminalIo + ?Sized>(
+    io: &mut IO,
+    env: &Env,
+) -> Result<EmbeddingsChoice, PromptError> {
+    let choice = select("Enable optional semantic embeddings? (hybrid recall)")
+        .option(
+            OptionItem::new(0u8, "Off (recommended default)")
+                .hint("BM25 lexical retrieval only, zero extra dependencies"),
+        )
+        .option(
+            OptionItem::new(1u8, "Ollama (local or sidecar)")
+                .hint("embeddinggemma via http://127.0.0.1:11434/v1"),
+        )
+        .option(
+            OptionItem::new(2u8, "OpenAI-compatible URL")
+                .hint("OpenAI, Voyage, LiteLLM, vLLM, or any /v1/embeddings endpoint"),
+        )
+        .interact_with(io)?;
+    match choice {
+        0 => Ok(EmbeddingsChoice::Off),
+        1 => {
+            let base_url = text("Ollama OpenAI-compatible base URL")
+                .default_value(bfm_engine::service::config::DEFAULT_OLLAMA_BASE_URL)
+                .validate(validate_http_url)
+                .interact_with(io)?;
+            let model = text("Ollama embedding model")
+                .default_value(bfm_engine::service::config::DEFAULT_OLLAMA_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            Ok(EmbeddingsChoice::Ollama {
+                base_url: base_url.trim().to_owned(),
+                model: model.trim().to_owned(),
+                dimensions: None,
+            })
+        }
+        _ => {
+            let base_url = text("Embeddings API base URL")
+                .placeholder("https://api.openai.com/v1")
+                .validate(validate_http_url)
+                .interact_with(io)?;
+            let model = text("Embeddings model name")
+                .default_value("text-embedding-3-small")
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let env_key = env_value(env, bfm_engine::service::config::EMBEDDINGS_API_KEY_ENV)
+                .and_then(|v| non_empty_owned(&v));
+            let api_key = if let Some(found) = env_key {
+                Some(found)
+            } else {
+                let entered =
+                    password("Embeddings API key (optional; Enter to skip)").interact_with(io)?;
+                non_empty_owned(&entered)
+            };
+            Ok(EmbeddingsChoice::OpenAi {
+                base_url: base_url.trim().to_owned(),
+                model: model.trim().to_owned(),
+                dimensions: None,
+                api_key,
+            })
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -495,6 +562,21 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
         }
     }
 
+    if plan.embeddings != EmbeddingsChoice::Off {
+        if let Err(e) = crate::commands::embeddings::write_embeddings_to_config_file(
+            Path::new(target),
+            &plan.embeddings,
+            None,
+            None,
+        ) {
+            let _ = log::warn(format!("Could not save embeddings config: {e}"));
+        } else {
+            let _ = log::step(
+                "Configured optional semantic embeddings (background backfill starts with server)",
+            );
+        }
+    }
+
     let cfg = match load_config_file(target, &sys.env, true) {
         Ok(c) => c,
         Err(e) => {
@@ -610,9 +692,9 @@ mod tests {
         let mut env = Env::new();
         env.insert("OPENROUTER_API_KEY".to_owned(), "sk-or-env".to_owned());
         let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\r\r\r\r\r"
-        } else {
             b"\r\r\r\r\r\r"
+        } else {
+            b"\r\r\r\r\r\r\r"
         };
         let expected_service = if cfg!(target_os = "macos") {
             true
@@ -641,6 +723,7 @@ mod tests {
                     model: OPENROUTER_DEFAULT_MODEL.to_owned(),
                     api_key: Some("sk-or-env".to_owned()),
                 },
+                embeddings: EmbeddingsChoice::Off,
                 harnesses: vec!["claude-code"],
             })
         );
@@ -658,9 +741,9 @@ mod tests {
     #[test]
     fn existing_config_can_be_kept_with_ollama_and_custom_agents_picked() {
         let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\r\x1b[B\x1b[B\r\r\x1b[B \r"
+            b"\r\x1b[B\x1b[B\r\r\r\x1b[B \r"
         } else {
-            b"\rn\r\x1b[B\x1b[B\r\r\x1b[B \r"
+            b"\rn\r\x1b[B\x1b[B\r\r\r\x1b[B \r"
         };
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
@@ -682,6 +765,7 @@ mod tests {
                     model: OLLAMA_DEFAULT_MODEL.to_owned(),
                     api_key: None,
                 },
+                embeddings: EmbeddingsChoice::Off,
                 harnesses: vec!["claude-code", "codex"],
             })
         );
@@ -690,9 +774,9 @@ mod tests {
     #[test]
     fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli() {
         let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
         } else {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\ry\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\ra\r"
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\ry\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
         };
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
@@ -710,6 +794,7 @@ mod tests {
                 storage: StorageChoice::ExistingUrl("postgres://u@127.0.0.1:5432/bfm".to_owned()),
                 install_service: !cfg!(target_os = "windows"),
                 worker_provider: WorkerProviderChoice::Harness("codex".to_owned()),
+                embeddings: EmbeddingsChoice::Off,
                 harnesses: vec!["claude-code", "codex"],
             })
         );

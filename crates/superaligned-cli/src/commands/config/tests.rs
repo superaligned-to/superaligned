@@ -29,6 +29,18 @@ struct StrictCuratorFileConfig {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct StrictLearningFileConfig {
+    enabled: Option<bool>,
+    correction_detection: Option<bool>,
+    inferred_corroboration: Option<bool>,
+    consolidation: Option<bool>,
+    consolidation_interval_secs: Option<u64>,
+    consolidation_batch_limit: Option<usize>,
+    corroboration_threshold: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct StrictGraphFileConfig {
     instructions: Option<String>,
 }
@@ -59,6 +71,7 @@ struct StrictWorkerFileConfig {
     strict_workspace: Option<bool>,
     min_relevance: Option<f64>,
     curator: StrictCuratorFileConfig,
+    learning: StrictLearningFileConfig,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
     agent_graphs: BTreeMap<String, String>,
@@ -955,6 +968,108 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
     );
     let parsed = parse_strict_worker_toml(&std::fs::read_to_string(&cfg_path).unwrap_or_default());
     assert_eq!(parsed.inject_max_items, Some(5));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_configs() {
+    let sys = temp_sys("emb-learn");
+    let server_cfg = PathBuf::from(&sys.home).join("bfm.toml");
+    let server_cfg_str = server_cfg.to_string_lossy().into_owned();
+    let worker_cfg = PathBuf::from(&sys.home).join("worker.toml");
+    let worker_cfg_str = worker_cfg.to_string_lossy().into_owned();
+    let init = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "init",
+            "--database-url",
+            "postgres://u@127.0.0.1:5432/bfm",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(init.exit_code, 0, "{:?}", init.err);
+
+    let emb_on = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "config",
+            "enable",
+            "embeddings",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(emb_on.exit_code, 0, "{:?}", emb_on.err);
+    let loaded = bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(loaded.embeddings.enabled);
+    assert_eq!(
+        loaded.embeddings.mode,
+        bfm_engine::service::config::EmbeddingMode::Ollama
+    );
+
+    let set_cos = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "config",
+            "set",
+            "embeddings.min-cosine",
+            "0.44",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(set_cos.exit_code, 0, "{:?}", set_cos.err);
+    let loaded2 =
+        bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert!((loaded2.embeddings.min_cosine - 0.44).abs() < 1e-9);
+
+    let learn_off = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "config",
+            "disable",
+            "learning",
+            "--worker-config",
+            &worker_cfg_str,
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(learn_off.exit_code, 0, "{:?}", learn_off.err);
+    let parsed_w =
+        parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
+    assert_eq!(parsed_w.learning.enabled, Some(false));
+    let loaded3 =
+        bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!loaded3.learning.enabled);
+
+    let show = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "config",
+            "show",
+            "--json",
+            "--worker-config",
+            &worker_cfg_str,
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(show.exit_code, 0, "{:?}", show.err);
+    let payload: Value =
+        serde_json::from_str(&show.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(payload["embeddings"]["enabled"], true);
+    assert_eq!(payload["learning"]["enabled"], false);
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }

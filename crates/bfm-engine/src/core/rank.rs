@@ -11,12 +11,14 @@ use crate::core::graph::traverse::{
 use crate::core::graph::types::{ENTITY_PREFIX, NodeKind};
 use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms, words};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
+use crate::core::search::vector::VectorHit;
 use crate::core::source::MemorySource;
 use crate::core::temporal::{
-    effective_invalid_at, effective_valid_at, is_archived_or_retired, is_derived, is_indexable,
-    is_valid_as_of, parse_instant,
+    effective_invalid_at, effective_valid_at, is_archived_or_retired, is_consolidated, is_derived,
+    is_indexable, is_valid_as_of, parse_instant,
 };
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
+use crate::core::vocab::default_decay_days;
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
@@ -414,6 +416,7 @@ pub struct Weights {
     pub undated: f64,
     pub mmr_lambda: f64,
     pub boosts: Vec<FieldBoost>,
+    pub type_decay: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -425,6 +428,8 @@ pub struct RankRequest {
     pub depth: i64,
     pub include_derived: bool,
     pub include_archived: bool,
+    pub filter_candidates: bool,
+    pub suppress_contradictions: bool,
     pub workspace: Option<String>,
     pub strict_workspace: bool,
     pub min_relevance: f64,
@@ -478,6 +483,11 @@ pub struct RankDeps<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedOutcome {
     pub lexical: Vec<SearchHit>,
+    pub vector: Vec<VectorHit>,
+    pub lexical_cosines: HashMap<String, f64>,
+    pub min_cosine: f64,
+    pub vector_used: bool,
+    pub vector_degraded: bool,
     pub dropped: Vec<DroppedCandidate>,
     pub as_of_ms: f64,
 }
@@ -492,6 +502,44 @@ pub struct Ranking {
     pub picked: Vec<Ranked>,
     pub expanded_count: usize,
     pub as_of_ms: f64,
+    pub vector_used: bool,
+    pub vector_degraded: bool,
+}
+
+#[must_use]
+pub fn seed_rejection(
+    file: &MemoryFile,
+    as_of_ms: f64,
+    include_archived: bool,
+    filter_candidates: bool,
+    target_ws: Option<&str>,
+    scope: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<&'static str> {
+    if file.frontmatter.status() == Some(MemoryStatus::Forgotten) {
+        return Some("forgotten");
+    }
+    if file.frontmatter.status() == Some(MemoryStatus::Archived) {
+        return Some("archived");
+    }
+    if filter_candidates && file.frontmatter.status() == Some(MemoryStatus::Candidate) {
+        return Some("candidate_uncorroborated");
+    }
+    if !include_archived && file.frontmatter.status() == Some(MemoryStatus::Dormant) {
+        return Some("dormant");
+    }
+    if !include_archived
+        && (is_archived_or_retired(&file.frontmatter)
+            || scope.is_memory_entity_archived(file, aliases, as_of_ms))
+    {
+        return Some("archived");
+    }
+    if let Some(ws) = target_ws
+        && !workspace_admits(file, ws, scope, aliases)
+    {
+        return Some("workspace_scope");
+    }
+    None
 }
 
 pub fn seed_stage(
@@ -502,6 +550,11 @@ pub fn seed_stage(
     if request.min_relevance > 0.0 && is_acknowledgement_prompt(&request.prompt) {
         return Ok(SeedOutcome {
             lexical: Vec::new(),
+            vector: Vec::new(),
+            lexical_cosines: HashMap::new(),
+            min_cosine: 0.0,
+            vector_used: false,
+            vector_degraded: false,
             dropped: Vec::new(),
             as_of_ms,
         });
@@ -534,33 +587,21 @@ pub fn seed_stage(
         let Some(file) = source.get_memory_by_id(id) else {
             return false;
         };
-        if file.frontmatter.status() == Some(MemoryStatus::Forgotten) {
-            return false;
-        }
-        if file.frontmatter.status() == Some(MemoryStatus::Archived) {
-            dropped.borrow_mut().push(DroppedCandidate {
-                id: id.to_owned(),
-                reason: "archived".to_owned(),
-            });
-            return false;
-        }
-        if !request.include_archived
-            && (is_archived_or_retired(&file.frontmatter)
-                || scope.is_memory_entity_archived(&file, aliases, as_of_ms))
-        {
-            dropped.borrow_mut().push(DroppedCandidate {
-                id: id.to_owned(),
-                reason: "archived".to_owned(),
-            });
-            return false;
-        }
-        if let Some(ws) = target_ws
-            && !workspace_admits(&file, ws, &scope, aliases)
-        {
-            dropped.borrow_mut().push(DroppedCandidate {
-                id: id.to_owned(),
-                reason: "workspace_scope".to_owned(),
-            });
+        if let Some(reason) = seed_rejection(
+            &file,
+            as_of_ms,
+            request.include_archived,
+            request.filter_candidates,
+            target_ws,
+            &scope,
+            aliases,
+        ) {
+            if reason != "forgotten" {
+                dropped.borrow_mut().push(DroppedCandidate {
+                    id: id.to_owned(),
+                    reason: reason.to_owned(),
+                });
+            }
             return false;
         }
         true
@@ -570,6 +611,11 @@ pub fn seed_stage(
         SearchOutcome::Err { error } => Err(RankError::new(error)),
         SearchOutcome::Ok(ok) => Ok(SeedOutcome {
             lexical: ok.lexical,
+            vector: Vec::new(),
+            lexical_cosines: HashMap::new(),
+            min_cosine: 0.0,
+            vector_used: false,
+            vector_degraded: false,
             dropped: dropped.into_inner(),
             as_of_ms,
         }),
@@ -834,6 +880,9 @@ pub fn rejection_with_scope(
     if file.frontmatter.status() == Some(MemoryStatus::Archived) {
         return Some("archived");
     }
+    if !include_archived && file.frontmatter.status() == Some(MemoryStatus::Dormant) {
+        return Some("dormant");
+    }
     if !include_archived
         && (is_archived_or_retired(&file.frontmatter)
             || scope_index
@@ -854,7 +903,7 @@ pub fn rejection_with_scope(
             return Some("workspace_scope");
         }
     }
-    if !include_derived && is_derived(&file.frontmatter) {
+    if !include_derived && is_derived(&file.frontmatter) && !is_consolidated(&file.frontmatter) {
         return Some("derived");
     }
     None
@@ -882,7 +931,15 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
         None => f64::NAN,
     };
     let recency = if age_days.is_finite() {
-        1.0 / (1.0 + age_days / weights.recency_days)
+        if weights.type_decay {
+            let cat = file.frontmatter.category_name().unwrap_or("fact");
+            match default_decay_days(cat) {
+                None => 1.0,
+                Some(half_life) => 1.0 / (1.0 + age_days / half_life),
+            }
+        } else {
+            1.0 / (1.0 + age_days / weights.recency_days)
+        }
     } else {
         weights.undated
     };
@@ -989,9 +1046,38 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
     Ok(rank_seeded(&deps, request, seeded))
 }
 
+const RRF_K: f64 = 60.0;
+
+fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
+    let mut scores: HashMap<String, f64> = HashMap::new();
+    for (idx, hit) in lexical.iter().enumerate() {
+        *scores.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + (idx + 1) as f64);
+    }
+    for (idx, hit) in vector.iter().enumerate() {
+        *scores.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + (idx + 1) as f64);
+    }
+    let mut fused: Vec<SearchHit> = scores
+        .into_iter()
+        .map(|(id, score)| SearchHit {
+            id,
+            score,
+            relevance: None,
+        })
+        .collect();
+    fused.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    scale_hits(&fused)
+}
+
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
+    let vector_used = seeded.vector_used;
+    let vector_degraded = seeded.vector_degraded;
     if request.min_relevance > 0.0 && is_acknowledgement_prompt(&request.prompt) {
         return Ranking {
             expanded_count: 0,
@@ -1002,6 +1088,8 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             ranked: Vec::new(),
             picked: Vec::new(),
             as_of_ms,
+            vector_used,
+            vector_degraded,
         };
     }
     let scope = match deps.scope_index {
@@ -1016,7 +1104,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
     let mut dropped: Vec<DroppedCandidate> = seeded.dropped;
     let mut dropped_ids: HashSet<String> = dropped.iter().map(|d| d.id.clone()).collect();
 
-    let passing_lexical: Vec<SearchHit> = if request.min_relevance > 0.0 {
+    let mut passing_lexical: Vec<SearchHit> = if request.min_relevance > 0.0 {
         let mut kept = Vec::with_capacity(seeded.lexical.len());
         for hit in &seeded.lexical {
             if hit.relevance.is_some_and(|rel| rel < request.min_relevance) {
@@ -1035,7 +1123,42 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         seeded.lexical.clone()
     };
 
-    let raw_seeds = scale_hits(&passing_lexical);
+    let raw_seeds = if vector_used {
+        let mut passing_vector = Vec::with_capacity(seeded.vector.len());
+        for hit in &seeded.vector {
+            if seeded.min_cosine > 0.0 && hit.cosine < seeded.min_cosine {
+                if dropped_ids.insert(hit.id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id: hit.id.clone(),
+                        reason: "below_similarity_threshold".to_owned(),
+                    });
+                }
+            } else {
+                passing_vector.push(hit.clone());
+            }
+        }
+        if seeded.min_cosine > 0.0 {
+            let mut semantically_ok = Vec::with_capacity(passing_lexical.len());
+            for hit in passing_lexical {
+                if let Some(&cos) = seeded.lexical_cosines.get(&hit.id)
+                    && cos < seeded.min_cosine
+                {
+                    if dropped_ids.insert(hit.id.clone()) {
+                        dropped.push(DroppedCandidate {
+                            id: hit.id,
+                            reason: "below_similarity_threshold".to_owned(),
+                        });
+                    }
+                    continue;
+                }
+                semantically_ok.push(hit);
+            }
+            passing_lexical = semantically_ok;
+        }
+        fuse_rrf(&passing_lexical, &passing_vector)
+    } else {
+        scale_hits(&passing_lexical)
+    };
     let scoped_ws = request
         .strict_workspace
         .then_some(request.workspace.as_deref())
@@ -1067,6 +1190,8 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             ranked: Vec::new(),
             picked: Vec::new(),
             as_of_ms,
+            vector_used,
+            vector_degraded,
         };
     }
 
@@ -1105,6 +1230,15 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             }
             continue;
         };
+        if request.filter_candidates && file.frontmatter.status() == Some(MemoryStatus::Candidate) {
+            if dropped_ids.insert(hit.id.clone()) {
+                dropped.push(DroppedCandidate {
+                    id: hit.id.clone(),
+                    reason: "candidate_uncorroborated".to_owned(),
+                });
+            }
+            continue;
+        }
         if let Some(reason) = rejection_with_scope(
             &file,
             &request.namespace,
@@ -1163,6 +1297,72 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         ranked = kept;
     }
 
+    if request.suppress_contradictions && ranked.len() > 1 {
+        let mut peers: HashMap<String, Vec<String>> = HashMap::new();
+        for entry in &ranked {
+            let Some(id) = entry.file.frontmatter.id() else {
+                continue;
+            };
+            if let Some(graph) = deps.graph
+                && let Some(edges) = graph.adjacency.get(id)
+            {
+                for edge in edges {
+                    if edge.kind == "contradicts" {
+                        let peer = if edge.from == id {
+                            &edge.to
+                        } else {
+                            &edge.from
+                        };
+                        peers.entry(id.to_owned()).or_default().push(peer.clone());
+                        peers.entry(peer.clone()).or_default().push(id.to_owned());
+                    }
+                }
+            }
+            if let Some(links) = entry
+                .file
+                .frontmatter
+                .get("links")
+                .and_then(Value::as_array)
+            {
+                for link in links {
+                    if link.get("kind").and_then(Value::as_str) == Some("contradicts")
+                        && let Some(target) = link.get("targetId").and_then(Value::as_str)
+                    {
+                        peers
+                            .entry(id.to_owned())
+                            .or_default()
+                            .push(target.to_owned());
+                        peers
+                            .entry(target.to_owned())
+                            .or_default()
+                            .push(id.to_owned());
+                    }
+                }
+            }
+        }
+        let mut suppressed: HashSet<String> = HashSet::new();
+        let mut kept = Vec::with_capacity(ranked.len());
+        for entry in ranked {
+            let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+            if !id.is_empty() && suppressed.contains(&id) {
+                if dropped_ids.insert(id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id,
+                        reason: "contradicted".to_owned(),
+                    });
+                }
+                continue;
+            }
+            if let Some(list) = peers.get(&id) {
+                for peer in list {
+                    suppressed.insert(peer.clone());
+                }
+            }
+            kept.push(entry);
+        }
+        ranked = kept;
+    }
+
     let surviving_ids: HashSet<&str> = ranked
         .iter()
         .filter_map(|entry| entry.file.frontmatter.id())
@@ -1180,6 +1380,8 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         ranked,
         picked,
         as_of_ms,
+        vector_used,
+        vector_degraded,
     }
 }
 
@@ -1216,6 +1418,7 @@ mod tests {
             undated: 0.5,
             mmr_lambda: 0.7,
             boosts: Vec::new(),
+            type_decay: false,
         }
     }
 
@@ -1228,6 +1431,8 @@ mod tests {
             depth: 10,
             include_derived: false,
             include_archived: false,
+            filter_candidates: false,
+            suppress_contradictions: false,
             workspace: None,
             strict_workspace: true,
             min_relevance: 0.0,

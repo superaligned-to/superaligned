@@ -8,6 +8,8 @@ use serde_json::Value;
 #[serde(rename_all = "lowercase")]
 pub enum MemoryStatus {
     Active,
+    Candidate,
+    Dormant,
     Superseded,
     Retired,
     Archived,
@@ -19,6 +21,8 @@ impl MemoryStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             MemoryStatus::Active => "active",
+            MemoryStatus::Candidate => "candidate",
+            MemoryStatus::Dormant => "dormant",
             MemoryStatus::Superseded => "superseded",
             MemoryStatus::Retired => "retired",
             MemoryStatus::Archived => "archived",
@@ -31,10 +35,39 @@ impl MemoryStatus {
         let lowered = value.trim().to_ascii_lowercase();
         Some(match lowered.as_str() {
             "active" => MemoryStatus::Active,
+            "candidate" => MemoryStatus::Candidate,
+            "dormant" => MemoryStatus::Dormant,
             "superseded" => MemoryStatus::Superseded,
             "retired" => MemoryStatus::Retired,
             "archived" => MemoryStatus::Archived,
             "forgotten" => MemoryStatus::Forgotten,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryOrigin {
+    Explicit,
+    Inferred,
+}
+
+impl MemoryOrigin {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            MemoryOrigin::Explicit => "explicit",
+            MemoryOrigin::Inferred => "inferred",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        let lowered = value.trim().to_ascii_lowercase();
+        Some(match lowered.as_str() {
+            "explicit" => MemoryOrigin::Explicit,
+            "inferred" => MemoryOrigin::Inferred,
             _ => return None,
         })
     }
@@ -299,6 +332,35 @@ impl MemoryFrontmatter {
     #[must_use]
     pub fn archived_at(&self) -> Option<&str> {
         self.text("archivedAt")
+    }
+
+    #[must_use]
+    pub fn origin(&self) -> Option<MemoryOrigin> {
+        self.text("origin").and_then(MemoryOrigin::parse)
+    }
+
+    #[must_use]
+    pub fn scope(&self) -> Option<&str> {
+        self.text("scope")
+    }
+
+    #[must_use]
+    pub fn corroborations(&self) -> Vec<String> {
+        match self.fields.get("corroborations") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn corroboration_count(&self) -> usize {
+        self.corroborations().len()
     }
 
     fn text(&self, key: &str) -> Option<&str> {

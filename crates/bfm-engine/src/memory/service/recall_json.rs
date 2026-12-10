@@ -75,6 +75,9 @@ fn telemetry(t: &RecallTelemetry) -> Value {
         ("filteredByWorkspace", n(t.filtered_by_workspace as f64)),
         ("filteredByArchived", n(t.filtered_by_archived as f64)),
         ("filteredByBudget", n(t.filtered_by_budget as f64)),
+        ("filteredBySimilarity", n(t.filtered_by_similarity as f64)),
+        ("vectorUsed", Value::Bool(t.vector_used)),
+        ("vectorDegraded", Value::Bool(t.vector_degraded)),
     ])
 }
 

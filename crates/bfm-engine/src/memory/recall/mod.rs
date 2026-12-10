@@ -13,7 +13,7 @@ use crate::core::rank::{
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{effective_invalid_at, is_derived, iso_instant, parse_instant};
-use crate::core::types::{MemoryFile, SourceNode};
+use crate::core::types::{MemoryFile, MemoryStatus, SourceNode};
 use crate::core::vocab::{DEFAULT_BASE_IMPORTANCE, EdgeRole, Vocabulary};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,6 +68,7 @@ pub fn weights(mmr_lambda: f64, workspace: Option<&str>) -> Weights {
             })
             .into_iter()
             .collect(),
+        type_decay: true,
     }
 }
 
@@ -179,6 +180,12 @@ pub struct RecallTelemetry {
     pub filtered_by_workspace: usize,
     pub filtered_by_archived: usize,
     pub filtered_by_budget: usize,
+    #[serde(default)]
+    pub filtered_by_similarity: usize,
+    #[serde(default)]
+    pub vector_used: bool,
+    #[serde(default)]
+    pub vector_degraded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -700,6 +707,8 @@ pub fn recall(
             depth: mmr_depth(request.limit, request.budget_tokens),
             include_derived: request.include_derived,
             include_archived: request.include_archived,
+            filter_candidates: true,
+            suppress_contradictions: false,
             workspace: request.workspace.clone(),
             strict_workspace: request.strict_workspace,
             min_relevance: request.min_relevance,
@@ -722,15 +731,19 @@ fn build_telemetry(
     dropped: &[DroppedCandidate],
     tokens_injected: usize,
     filtered_by_budget: usize,
+    vector_used: bool,
+    vector_degraded: bool,
 ) -> RecallTelemetry {
     let mut filtered_by_threshold = 0usize;
     let mut filtered_by_workspace = 0usize;
     let mut filtered_by_archived = 0usize;
+    let mut filtered_by_similarity = 0usize;
     for item in dropped {
         match item.reason.as_str() {
             "below_relevance_threshold" => filtered_by_threshold += 1,
             "workspace_scope" => filtered_by_workspace += 1,
-            "archived" => filtered_by_archived += 1,
+            "archived" | "dormant" => filtered_by_archived += 1,
+            "below_similarity_threshold" => filtered_by_similarity += 1,
             _ => {}
         }
     }
@@ -740,6 +753,9 @@ fn build_telemetry(
         filtered_by_workspace,
         filtered_by_archived,
         filtered_by_budget,
+        filtered_by_similarity,
+        vector_used,
+        vector_degraded,
     }
 }
 
@@ -826,6 +842,8 @@ pub fn pack(
         picked: diversified,
         expanded_count,
         as_of_ms,
+        vector_used,
+        vector_degraded,
     } = ranking;
     let selected = substitute_derived(&diversified);
     let kept: BTreeSet<&str> = selected
@@ -865,7 +883,25 @@ pub fn pack(
         .aliases
         .map(|table| move |reference: &str| table.resolve(reference));
     let resolve = resolver.as_ref().map(|f| f as &dyn Fn(&str) -> String);
+    let blocked_ids: HashSet<&str> = dropped
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.reason.as_str(),
+                "contradicted" | "candidate_uncorroborated"
+            )
+        })
+        .map(|d| d.id.as_str())
+        .collect();
     let entity_admit = |file: &MemoryFile| {
+        if file
+            .frontmatter
+            .id()
+            .is_some_and(|id| blocked_ids.contains(id))
+            || file.frontmatter.status() == Some(MemoryStatus::Candidate)
+        {
+            return false;
+        }
         rejection_with_scope(
             file,
             &request.namespace,
@@ -1013,7 +1049,18 @@ pub fn pack(
     };
 
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
+    let admit_neighbour = |file: &MemoryFile| {
+        let id = file.frontmatter.id().unwrap_or_default();
+        if (!id.is_empty() && blocked_ids.contains(id))
+            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
+                && !scored_ids.contains(id))
+        {
+            return false;
+        }
+        admit(file)
+    };
+    let grouped =
+        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit_neighbour, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
@@ -1063,7 +1110,13 @@ pub fn pack(
 
     let tokens_injected = crate::memory::ctxpack::estimate_tokens(&assembled.context);
     let filtered_by_budget = candidate_count.saturating_sub(assembled.included_memories.len());
-    let telemetry = build_telemetry(&dropped, tokens_injected, filtered_by_budget);
+    let telemetry = build_telemetry(
+        &dropped,
+        tokens_injected,
+        filtered_by_budget,
+        vector_used,
+        vector_degraded,
+    );
 
     let seed_count = merged.len();
     let trace = build_trace(
@@ -1104,6 +1157,8 @@ pub fn pack_without_context(
         picked: diversified,
         expanded_count,
         as_of_ms,
+        vector_used,
+        vector_degraded,
     } = ranking;
     let selected = substitute_derived(&diversified);
     let scope_index = match deps.scope_index {
@@ -1115,6 +1170,20 @@ pub fn pack_without_context(
             deps.aliases,
         )),
     };
+    let blocked_ids: HashSet<&str> = dropped
+        .iter()
+        .filter(|d| {
+            matches!(
+                d.reason.as_str(),
+                "contradicted" | "candidate_uncorroborated"
+            )
+        })
+        .map(|d| d.id.as_str())
+        .collect();
+    let scored_ids: HashSet<&str> = scored
+        .iter()
+        .filter_map(|entry| entry.file.frontmatter.id())
+        .collect();
     let admit = |file: &MemoryFile| {
         rejection_with_scope(
             file,
@@ -1129,8 +1198,19 @@ pub fn pack_without_context(
         )
         .is_none()
     };
+    let admit_neighbour = |file: &MemoryFile| {
+        let id = file.frontmatter.id().unwrap_or_default();
+        if (!id.is_empty() && blocked_ids.contains(id))
+            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
+                && !scored_ids.contains(id))
+        {
+            return false;
+        }
+        admit(file)
+    };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
+    let grouped =
+        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit_neighbour, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
@@ -1208,7 +1288,13 @@ pub fn pack_without_context(
     }
 
     let filtered_by_budget = entries.len().saturating_sub(included_memories.len());
-    let telemetry = build_telemetry(&dropped, tokens_injected, filtered_by_budget);
+    let telemetry = build_telemetry(
+        &dropped,
+        tokens_injected,
+        filtered_by_budget,
+        vector_used,
+        vector_degraded,
+    );
 
     let seed_count = merged.len();
     let trace = build_trace(
@@ -1369,6 +1455,8 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             depth: mmr_depth(req.limit, req.budget_tokens),
             include_derived: req.include_derived,
             include_archived: req.include_archived,
+            filter_candidates: true,
+            suppress_contradictions: false,
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
@@ -1481,6 +1569,8 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             depth: mmr_depth(req.limit, req.budget_tokens),
             include_derived: req.include_derived,
             include_archived: req.include_archived,
+            filter_candidates: true,
+            suppress_contradictions: false,
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
@@ -1538,6 +1628,8 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             depth: mmr_depth(neighbour_req.limit, neighbour_req.budget_tokens),
             include_derived: false,
             include_archived: false,
+            filter_candidates: true,
+            suppress_contradictions: false,
             workspace: None,
             strict_workspace: true,
             min_relevance: 0.0,

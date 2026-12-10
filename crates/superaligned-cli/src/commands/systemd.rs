@@ -387,6 +387,15 @@ pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
     }
 }
 
+pub fn restart_server_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
+    let done = systemctl(c, &["restart", UNIT]);
+    if done.status == Some(0) {
+        Ok(())
+    } else {
+        Err(failed("restart", &done))
+    }
+}
+
 async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -> Option<bool> {
     if !Path::new(&c.worker_unit_path()).exists() {
         return None;

@@ -239,13 +239,18 @@ async fn assemble(
     phase("listen", &mut at);
     let backend = ServiceBackend {
         svc: Arc::clone(&svc),
-        graphs,
+        graphs: Arc::clone(&graphs),
     };
     let (stop, rx) = watch::channel(false);
-    let tasks = match accounts {
+    let mut tasks = match accounts {
         None => spawn_listeners(LocalAuth::new(), backend, listener, &cfg, &rx),
         Some(accounts) => spawn_listeners(TokenAuth::new(accounts), backend, listener, &cfg, &rx),
     };
+    if graphs.embeddings().is_enabled() {
+        let handle =
+            Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), rx.clone());
+        tasks.push(handle);
+    }
     {
         let svc = Arc::clone(&svc);
         tokio::spawn(async move {
