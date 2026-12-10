@@ -87,7 +87,6 @@ jobs:
           node-version: 26.11.1
           cache: pnpm
           cache-dependency-path: plugins/openclaw/pnpm-lock.yaml
-          registry-url: https://registry.npmjs.org
 
       - name: Build TypeScript SDK dependency
         working-directory: sdks/typescript
@@ -103,7 +102,11 @@ jobs:
 
       - name: Rewrite SDK file reference and publish to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > ~/.npmrc
+            chmod 600 ~/.npmrc
+          fi
           pnpm run prepare:publish
-          pnpm publish --access public --provenance --no-git-checks
+          npm publish --access public --provenance
