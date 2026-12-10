@@ -487,12 +487,17 @@ fn kiro_reads_user_prompt_from_env_when_stdin_omits_it() {
 
 #[test]
 fn claude_code_and_codex_transcript_usage_and_clipping_match_spec() {
-    let claude_tx = fixture_path("claude-transcript.jsonl")
-        .to_string_lossy()
-        .into_owned();
+    let claude_tx = match serde_json::to_string(
+        &fixture_path("claude-transcript.jsonl")
+            .to_string_lossy()
+            .into_owned(),
+    ) {
+        Ok(val) => val,
+        Err(err) => panic!("escape transcript path failed: {err}"),
+    };
     let raw = read_fixture("claude-code.json")
-        .replace("@@TRANSCRIPT@@", &claude_tx)
-        .replace("@@AGENT_TRANSCRIPT@@", &claude_tx);
+        .replace("\"@@TRANSCRIPT@@\"", &claude_tx)
+        .replace("\"@@AGENT_TRANSCRIPT@@\"", &claude_tx);
     let payloads: BTreeMap<String, Value> = parse_json(&raw);
 
     let claude = adapter_for(HarnessId::ClaudeCode);
