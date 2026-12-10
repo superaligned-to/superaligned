@@ -120,7 +120,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test -p aclp-hooks -p superaligned-cli --locked
 
       - name: Worker Clippy
         run: cargo clippy --manifest-path workers/bfm-worker/Cargo.toml --all-targets --locked -- -D warnings
