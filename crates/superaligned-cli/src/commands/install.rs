@@ -9,7 +9,8 @@ use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
     is_hook_installed, is_supported_harness, kind_of, preview_connect_with_openclaw,
-    read_worker_aclp_token, resolve_aclp_url_with_env, validate_server_name,
+    read_worker_aclp_token, read_worker_server_url, resolve_aclp_url_with_env,
+    validate_server_name,
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
 use crate::harness::install::{apply, is_registered_in_raw};
@@ -99,6 +100,7 @@ fn resolve_connect_args(
         .map(str::to_owned)
         .or(env_settings.url)
         .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
+        .or_else(|| read_worker_server_url(&sys.home))
         .or_else(|| cfg.map(default_url));
     let server = match url {
         Some(u) => Some(normalize_server_url(&u)?),
@@ -578,9 +580,18 @@ mod tests {
             HarnessScope::Only(vec![HarnessId::ClaudeCode])
         );
 
-        let hermes_mcp_only = run_install(None, &args(&["hermes", "--mcp-only"]), &sys);
-        assert_eq!(hermes_mcp_only.exit_code, 1);
-        assert!(hermes_mcp_only.err[0].contains("has no MCP config target"));
+        let hermes_mcp_only = run_install(
+            None,
+            &args(&["hermes", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &sys,
+        );
+        assert_eq!(hermes_mcp_only.exit_code, 0, "{:?}", hermes_mcp_only.err);
+        assert!(Path::new(&format!("{}/.hermes/config.yaml", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.hermes/plugins/aclp/__init__.py", sys.home)).exists());
+
+        let pi_mcp_only = run_install(None, &args(&["pi", "--mcp-only"]), &sys);
+        assert_eq!(pi_mcp_only.exit_code, 1);
+        assert!(pi_mcp_only.err[0].contains("has no MCP config target"));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -700,7 +711,7 @@ mod tests {
     fn every_mcp_and_aclp_harness_can_be_connected() {
         let sys = home("all31");
         let all = all_connectable_harnesses();
-        assert_eq!(HARNESS_IDS.len(), 20);
+        assert_eq!(HARNESS_IDS.len(), 26);
         assert_eq!(ALL_HARNESSES.len(), 27);
         assert_eq!(all.len(), 31);
 

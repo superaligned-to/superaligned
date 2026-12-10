@@ -4,7 +4,7 @@ use std::path::Path;
 use bfm_engine::core::compat::{Env, env_value};
 use serde_json::Value;
 
-pub const HARNESS_IDS: [&str; 20] = [
+pub const HARNESS_IDS: [&str; 26] = [
     "claude-code",
     "openclaw",
     "codex",
@@ -25,6 +25,12 @@ pub const HARNESS_IDS: [&str; 20] = [
     "continue",
     "zeroclaw",
     "picoclaw",
+    "hermes",
+    "amp",
+    "kiro-cli",
+    "devin-cli",
+    "qwen-code",
+    "omp",
 ];
 
 #[must_use]
@@ -39,7 +45,7 @@ pub fn is_toml_harness(harness: &str) -> bool {
 
 #[must_use]
 pub fn is_yaml_harness(harness: &str) -> bool {
-    matches!(harness, "goose")
+    matches!(harness, "goose" | "hermes")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,12 +370,13 @@ pub const MCP_NAME: &str = "superaligned";
 #[must_use]
 pub fn mcp_key(harness: &str) -> &'static [&'static str] {
     match harness {
-        "codex" => &["mcp_servers"],
+        "codex" | "hermes" => &["mcp_servers"],
         "plasma" => &["mcp"],
         "opencode" | "openclaw" | "moltis" | "zeroclaw" => &["mcp", "servers"],
         "zed" => &["context_servers"],
         "goose" => &["extensions"],
         "picoclaw" => &["tools", "mcp", "servers"],
+        "amp" => &["amp.mcpServers"],
         _ => &["mcpServers"],
     }
 }
@@ -381,10 +388,17 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
         .filter(|t| !t.is_empty())
         .map(|t| obj(vec![("Authorization", s(&format!("Bearer {t}")))]));
     let mut entries = match harness {
-        "claude-code" | "droid" | "copilot-cli" => vec![("type", s("http")), ("url", s(mcp_url))],
+        "claude-code" | "droid" | "omp" => vec![("type", s("http")), ("url", s(mcp_url))],
+        "copilot-cli" => vec![
+            ("type", s("http")),
+            ("url", s(mcp_url)),
+            ("tools", Value::Array(vec![s("*")])),
+        ],
         "opencode" => vec![("type", s("remote")), ("url", s(mcp_url))],
-        "openclaw" => vec![("transport", s("streamable-http")), ("url", s(mcp_url))],
-        "gemini-cli" => vec![("httpUrl", s(mcp_url))],
+        "openclaw" | "openhands" => {
+            vec![("transport", s("streamable-http")), ("url", s(mcp_url))]
+        }
+        "gemini-cli" | "qwen-code" => vec![("httpUrl", s(mcp_url))],
         "antigravity" => vec![("disabled", Value::Bool(false)), ("serverUrl", s(mcp_url))],
         "windsurf" => vec![("serverUrl", s(mcp_url))],
         "cline-cli" => vec![("type", s("streamableHttp")), ("url", s(mcp_url))],
@@ -459,6 +473,17 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
         "continue" => path_join(&[home, ".continue", "config.json"]),
         "zeroclaw" => path_join(&[home, ".zeroclaw", "config.toml"]),
         "picoclaw" => path_join(&[home, ".picoclaw", "config.json"]),
+        "hermes" => {
+            let hermes_home = env_value(env, "HERMES_HOME")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[home, ".hermes"]));
+            path_join(&[&hermes_home, "config.yaml"])
+        }
+        "amp" => path_join(&[&xdg_config_home(home, env), "amp", "settings.json"]),
+        "kiro-cli" => path_join(&[home, ".kiro", "settings", "mcp.json"]),
+        "devin-cli" => path_join(&[&xdg_config_home(home, env), "devin", "mcp_config.json"]),
+        "qwen-code" => path_join(&[home, ".qwen", "settings.json"]),
+        "omp" => path_join(&[home, ".omp", "agent", "mcp.json"]),
         _ => path_join(&[home, ".claude.json"]),
     }
 }
@@ -751,8 +776,8 @@ mod tests {
     }
 
     #[test]
-    fn all_20_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
-        assert_eq!(HARNESS_IDS.len(), 20);
+    fn all_26_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
+        assert_eq!(HARNESS_IDS.len(), 26);
         for (h, path, merge) in [
             (
                 "droid",
@@ -814,12 +839,91 @@ mod tests {
                 "/home/test/.picoclaw/config.json",
                 Merge::Json(&["tools", "mcp", "servers"]),
             ),
+            (
+                "hermes",
+                "/home/test/.hermes/config.yaml",
+                Merge::Yaml(&["mcp_servers"]),
+            ),
+            (
+                "amp",
+                "/home/test/.config/amp/settings.json",
+                Merge::Json(&["amp.mcpServers"]),
+            ),
+            (
+                "kiro-cli",
+                "/home/test/.kiro/settings/mcp.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "devin-cli",
+                "/home/test/.config/devin/mcp_config.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "qwen-code",
+                "/home/test/.qwen/settings.json",
+                Merge::Json(&["mcpServers"]),
+            ),
+            (
+                "omp",
+                "/home/test/.omp/agent/mcp.json",
+                Merge::Json(&["mcpServers"]),
+            ),
         ] {
             let plan = plan_of(h);
             assert_eq!(plan.targets.len(), 1, "{h}");
             assert_eq!(plan.targets[0].path, path, "{h}");
             assert_eq!(plan.targets[0].merge, merge, "{h}");
         }
+
+        let hermes = plan_of_with_token("hermes", Some("tok_h"));
+        assert!(hermes.targets[0].contents.contains("mcp_servers:"));
+        assert!(
+            hermes.targets[0]
+                .contents
+                .contains("url: \"http://127.0.0.1:8787/mcp\"")
+        );
+        assert!(
+            hermes.targets[0]
+                .contents
+                .contains("Authorization: \"Bearer tok_h\"")
+        );
+
+        let amp: Value =
+            serde_json::from_str(&plan_of("amp").targets[0].contents).unwrap_or_default();
+        assert_eq!(
+            amp["amp.mcpServers"]["superaligned"]["url"],
+            "http://127.0.0.1:8787/mcp"
+        );
+
+        let qwen: Value =
+            serde_json::from_str(&plan_of("qwen-code").targets[0].contents).unwrap_or_default();
+        assert_eq!(
+            qwen["mcpServers"]["superaligned"]["httpUrl"],
+            "http://127.0.0.1:8787/mcp"
+        );
+
+        let omp: Value =
+            serde_json::from_str(&plan_of("omp").targets[0].contents).unwrap_or_default();
+        assert_eq!(omp["mcpServers"]["superaligned"]["type"], "http");
+        assert_eq!(
+            omp["mcpServers"]["superaligned"]["url"],
+            "http://127.0.0.1:8787/mcp"
+        );
+
+        let oh: Value =
+            serde_json::from_str(&plan_of("openhands").targets[0].contents).unwrap_or_default();
+        assert_eq!(
+            oh["mcpServers"]["superaligned"]["transport"],
+            "streamable-http"
+        );
+
+        let copilot: Value =
+            serde_json::from_str(&plan_of("copilot-cli").targets[0].contents).unwrap_or_default();
+        assert_eq!(
+            copilot["mcpServers"]["superaligned"]["tools"],
+            serde_json::json!(["*"])
+        );
 
         let goose = plan_of_with_token("goose", Some("tok_g"));
         assert!(goose.targets[0].contents.contains("type: streamable_http"));

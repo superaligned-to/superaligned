@@ -1,7 +1,14 @@
 # Contributing to Superaligned
 
-`crates/` is the Rust engine, CLI and HTTP/MCP service. `fixtures/` holds
-recorded contracts.
+Thank you for your interest in contributing to Superaligned. Superaligned is built in the open by [Superaligned Srl](https://superaligned.to) under the [MIT License](LICENSE). All contributors are expected to follow our [Code of Conduct](CODE_OF_CONDUCT.md). For security issues, never open a public issue; report privately following [SECURITY.md](SECURITY.md).
+
+## Repository Layout
+
+- `crates/`: Rust memory graph engine (`bfm-engine`), CLI (`superaligned`), ACLP hooks (`aclp-hooks`), and integration tests.
+- `workers/bfm-worker/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
+- `sdks/`: Independent TypeScript (`@superaligned/sdk`), Python (`superaligned`), and Rust (`superaligned`) graph SDKs synced to `docs/openapi.json`.
+- `plugins/`: Native memory plugins (`@superaligned/openclaw`, `superaligned-hermes`).
+- `fixtures/`: Recorded wire and contract fixtures.
 
 ## Toolchain
 

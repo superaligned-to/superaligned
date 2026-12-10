@@ -117,6 +117,30 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["picoclaw"],
         },
+        "hermes" => Probe {
+            apps: &[],
+            bins: &["hermes"],
+        },
+        "amp" => Probe {
+            apps: &[],
+            bins: &["amp"],
+        },
+        "kiro-cli" => Probe {
+            apps: &[],
+            bins: &["kiro-cli", "kiro"],
+        },
+        "devin-cli" => Probe {
+            apps: &[],
+            bins: &["devin"],
+        },
+        "qwen-code" => Probe {
+            apps: &[],
+            bins: &["qwen"],
+        },
+        "omp" => Probe {
+            apps: &[],
+            bins: &["omp"],
+        },
         _ => return None,
     })
 }
@@ -424,7 +448,7 @@ mod tests {
             &[apps],
             &bin.to_string_lossy(),
         );
-        assert_eq!(statuses.len(), 20);
+        assert_eq!(statuses.len(), HARNESS_IDS.len());
         let plasma = statuses
             .iter()
             .find(|s| s.id == "plasma")

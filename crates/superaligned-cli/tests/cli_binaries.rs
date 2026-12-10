@@ -159,6 +159,14 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         return;
     }
 
+    if harness == "hermes" {
+        assert!(raw.contains("mcp_servers:\n"), "{raw}");
+        assert!(raw.contains("  superaligned:\n"), "{raw}");
+        assert!(raw.contains("url: \"http://127.0.0.1:8787/mcp\""), "{raw}");
+        assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
+        return;
+    }
+
     if matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw") {
         let doc = bfm_engine::core::toml_json::parse(raw)
             .unwrap_or_else(|e| panic!("{harness} TOML parse: {e}\n{raw}"));
@@ -187,6 +195,9 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         "picoclaw" => doc["tools"]["mcp"]["servers"]
             .as_object()
             .unwrap_or_else(|| panic!("{harness} missing tools.mcp.servers: {raw}")),
+        "amp" => doc["amp.mcpServers"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{harness} missing amp.mcpServers: {raw}")),
         _ => doc["mcpServers"]
             .as_object()
             .unwrap_or_else(|| panic!("{harness} missing mcpServers: {raw}")),
@@ -202,15 +213,20 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         .unwrap_or_else(|| panic!("{harness} missing superaligned key: {raw}"));
     assert!(entry.get("command").is_none(), "{harness}: {entry}");
     match harness {
-        "claude-code" | "droid" | "copilot-cli" => {
+        "claude-code" | "droid" | "omp" => {
             assert_eq!(entry["type"], "http");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        }
+        "copilot-cli" => {
+            assert_eq!(entry["type"], "http");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["tools"], serde_json::json!(["*"]));
         }
         "opencode" => {
             assert_eq!(entry["type"], "remote");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
         }
-        "openclaw" => {
+        "openclaw" | "openhands" => {
             assert_eq!(entry["transport"], "streamable-http");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
         }
@@ -222,7 +238,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
             assert_eq!(entry["type"], "streamable-http");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
         }
-        "gemini-cli" => {
+        "gemini-cli" | "qwen-code" => {
             assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp");
         }
         "antigravity" => {
@@ -244,7 +260,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let token = "tok_m6_isolated_secret";
 
-    assert_eq!(HARNESS_IDS.len(), 20);
+    assert_eq!(HARNESS_IDS.len(), 26);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
         let extra = if idx == 0 {
             vec![("SUPERALIGNED_TOKEN", token)]

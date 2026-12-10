@@ -3,6 +3,6 @@ contact_links:
   - name: Report a vulnerability privately
     url: https://github.com/superaligned-to/superaligned/security/advisories/new
     about: Do not open a public issue for a suspected vulnerability. Use the private advisory form; see SECURITY.md.
-  - name: Setup and usage
-    url: https://github.com/superaligned-to/superaligned/blob/main/README.md
-    about: Build, run, agent wiring, storage and the HTTP API are summarized here before you file a bug.
+  - name: Documentation
+    url: https://superaligned.to/docs
+    about: CLI setup, agent wiring, SDK quickstarts, and HTTP/MCP API documentation.

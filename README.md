@@ -16,7 +16,16 @@
   <a href="docs/sdks.md">SDKs</a> |
   <a href="docs/configuration.md">Configuration</a> |
   <a href="docs/self-hosting.md">Self-hosting</a>
-  <br>
+</p>
+
+<p align="center">
+  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/superaligned-to/superaligned/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?color=3559FF&label=release"></a>
+  <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned?color=3559FF&label=crates.io"></a>
+  <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/%40superaligned%2Fsdk?color=3559FF&label=npm"></a>
+  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-rust.yml"><img alt="Rust SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-rust.yml/badge.svg"></a>
+  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-typescript.yml"><img alt="TypeScript SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-typescript.yml/badge.svg"></a>
+  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-python.yml"><img alt="Python SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-python.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3559FF.svg"></a>
 </p>
 
@@ -27,7 +36,7 @@
     <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Gemini CLI, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
   <br>
-  <sub>27 harnesses via zero-Node ACLP hooks, 20+ Streamable HTTP MCP clients, native OpenClaw &amp; Hermes plugins, and any SDK or HTTP caller.</sub>
+  <sub>27 harnesses via zero-Node ACLP hooks, 26 Streamable HTTP MCP clients, native OpenClaw &amp; Hermes plugins, and any SDK or HTTP caller.</sub>
 </p>
 
 ## Install

@@ -125,6 +125,18 @@ pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[must_use]
+pub fn read_worker_server_url(home: &str) -> Option<String> {
+    let path = worker_config_path(home);
+    let raw = std::fs::read_to_string(path).ok()?;
+    let doc = bfm_engine::core::toml_json::parse(&raw).ok()?;
+    doc.get("server_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 pub fn resolve_aclp_url_with_env(
     explicit: Option<&str>,
     home: &str,

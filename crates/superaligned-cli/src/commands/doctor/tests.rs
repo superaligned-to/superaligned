@@ -52,7 +52,7 @@ fn every_harness_registration_is_found() {
         ("CODEX_HOME", "/home/op/custom-codex"),
         ("XDG_CONFIG_HOME", "/home/op/custom-xdg"),
     ]);
-    assert_eq!(crate::harness::plan::HARNESS_IDS.len(), 20);
+    assert_eq!(crate::harness::plan::HARNESS_IDS.len(), 26);
     for h in crate::harness::plan::HARNESS_IDS {
         let r = run_harness_doctor_with(&probe(installed(h, &env), env.clone()));
         assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
