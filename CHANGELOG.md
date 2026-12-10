@@ -2,6 +2,42 @@
 
 All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.0] - 2026-12-10
+
+### Features
+
+- **engine:** Recalibrate importance scoring to remove critical inflation
+- **engine:** Add strict scoping, relevance threshold, and lexical ranking
+- **worker:** Add async context curator and mid-turn hook injection
+- **cli:** Add config feature toggles and worker setup options
+- **cli:** Add structured remember, memory, and entity commands
+
+### Fixes
+
+- **engine:** Align starter ontologies, fallback importance, and default ontology upgrade
+- **engine:** Resolve retrieval review findings across scoping, ranking, and workspace build
+- **worker:** Harden async curator security, concurrency, and hook parity
+- **cli:** Harden config path isolation, URL credential redaction, and curator validation
+- **cli:** Address review findings on memory, entity, and flag parsing
+- **engine:** Smooth OOV query term IDF for small-corpus relevance invariance
+- **engine:** Prevent subcomponent archival poisoning, support worktree scoping, and calibrate relevance saturation
+- **engine:** Smoothly blend coverage on small corpora where IDF is low
+- **engine:** Gate short generic 1-2 term queries by matched term rarity
+- **engine:** Use combined matched IDF for 1-2 term rarity gating
+- **engine:** Apply rarity gating specifically to single-term queries
+
+### Documentation
+
+- Refresh CLI, worker, API, and self-hosting docs for v0.5.0
+- **skills:** Remove em dash from portable SKILL.md
+
+### Chores
+
+- **integration:** Wire worker recall options, default importance constant, and parity checks
+- **cleanup:** Remove dead code, obsolete shims, and vacuous tests
+- **cleanup:** Prune dead code, duplicate helpers, and vacuous or racy tests
+- **release:** Prepare 0.5.0
+
 ## [0.4.1] - 2026-12-09
 
 ### Fixes
@@ -12,6 +48,7 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 ### Documentation
 
 - **release:** Restore full changelog for 0.4.0
+- **release:** Update changelog and self-hosting version for 0.4.1
 
 ### Tests
 
