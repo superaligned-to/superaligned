@@ -367,7 +367,12 @@ fn installing_replaces_legacy_node_runtime_command_with_the_stable_binary() {
     let cmd = doc["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap_or_default();
-    assert_eq!(cmd, format!("'{stable}' codex SessionStart"));
+    let expected = if env.platform == Platform::Windows {
+        format!("\"{stable}\" codex SessionStart")
+    } else {
+        format!("'{stable}' codex SessionStart")
+    };
+    assert_eq!(cmd, expected);
     assert!(!aclp_hooks::has_legacy_command(cmd, "codex"));
 }
 
