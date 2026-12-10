@@ -25,7 +25,7 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("login", "Sign in to Superaligned Personal Cloud"),
             ("logout", "Sign out of Superaligned Personal Cloud"),
-            ("init", "Set up local storage or cloud worker (--cloud)"),
+            ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
                 "Inspect, toggle, and tune engine and worker features",
