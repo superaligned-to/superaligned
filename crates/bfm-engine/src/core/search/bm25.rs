@@ -567,7 +567,7 @@ impl Bm25Index {
                 } else {
                     0.0
                 };
-                let relevance = if terms.len() <= 2 {
+                let relevance = if terms.len() == 1 {
                     let rarity = if idf_rare > 0.0 {
                         (matched_idf[i] / idf_rare).clamp(0.0, 1.0)
                     } else {
@@ -575,7 +575,7 @@ impl Bm25Index {
                     };
                     let gated = coverage * rarity;
                     ((1.0 - scale) * coverage + scale * gated).clamp(0.0, 1.0)
-                } else if coverage >= 0.95 {
+                } else if terms.len() == 2 || coverage >= 0.95 {
                     coverage
                 } else {
                     let sat = score_units / (score_units + 1.8);
