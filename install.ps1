@@ -110,6 +110,10 @@ try {
     Install-Binary -SourcePath $workerSrc -Name 'superaligned-worker.exe'
     $workerInstalled = $true
   }
+  $hookSrc = Join-Path $tmp 'aclp-hook.exe'
+  if (Test-Path -LiteralPath $hookSrc) {
+    Install-Binary -SourcePath $hookSrc -Name 'aclp-hook.exe'
+  }
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

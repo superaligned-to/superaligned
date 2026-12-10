@@ -99,6 +99,23 @@ def test_graphs_crud_and_url_encoding(kind):
     assert deleted.deleted is True
 
 
+@pytest.mark.parametrize("spec", ["founder", "onto_team@2"])
+def test_graphs_create_accepts_profile_ontology_strings(kind, spec):
+    created, seen = run(
+        kind,
+        json_reply({"name": "founders", "ontology": {"mode": "pinned", "graph": spec}}, status=201),
+        lambda c: c.graphs.create("founders", ontology=spec),
+    )
+    assert body_of(seen.last) == {"name": "founders", "ontology": spec}
+    assert created.ontology.mode == "pinned"
+
+
+@pytest.mark.parametrize("bad_spec", ["", "   "])
+def test_graphs_create_rejects_empty_ontology_string(kind, bad_spec):
+    with pytest.raises(superaligned.InvalidRequestError):
+        run(kind, json_reply({}), lambda c: c.graphs.create("founders", ontology=bad_spec))
+
+
 def test_nodes_edges_and_as_of_parameters(kind):
     nodes, seen_nodes = run(
         kind,
@@ -349,6 +366,8 @@ def test_graphs_recall(kind):
             "Which datastore?",
             with_memories=True,
             limit=5,
+            include_candidates=True,
+            principal="entity:person:alice",
         ),
     )
     assert seen.last.method == "POST"
@@ -357,6 +376,8 @@ def test_graphs_recall(kind):
         "prompt": "Which datastore?",
         "withMemories": True,
         "limit": 5,
+        "includeCandidates": True,
+        "principal": "entity:person:alice",
     }
     assert out.included_memories[0].id == "mem-1"
     assert out.memories is not None

@@ -43,7 +43,11 @@ fn edit_present(edit: &Edit, harness: &str, raw: &str) -> bool {
                 for seg in e.section.split('.').filter(|s| !s.is_empty()) {
                     cur = cur.get(seg)?.as_object()?;
                 }
-                cur.get(&e.key).cloned()
+                if e.section == "plugins.entries" && e.key == "aclp" {
+                    cur.get(&e.key).or_else(|| cur.get("superaligned")).cloned()
+                } else {
+                    cur.get(&e.key).cloned()
+                }
             })
             .is_some_and(|val| {
                 if e.section == "plugins.entries" {
@@ -107,6 +111,18 @@ pub fn installed(
         .collect()
 }
 
+fn openclaw_native_superaligned_ready(raw: &str) -> bool {
+    let Ok(doc) = serde_json::from_str::<Value>(&strip_jsonc(raw)) else {
+        return false;
+    };
+    let entry_enabled = doc
+        .pointer("/plugins/entries/superaligned")
+        .is_some_and(|v| v.get("enabled").and_then(Value::as_bool) != Some(false));
+    let slot_active =
+        doc.pointer("/plugins/slots/memory").and_then(Value::as_str) == Some("superaligned");
+    entry_enabled || (slot_active && doc.pointer("/plugins/entries/superaligned").is_none())
+}
+
 pub fn installed_aclp(
     home: &str,
     env: &Env,
@@ -117,6 +133,17 @@ pub fn installed_aclp(
     ALL_HARNESSES
         .iter()
         .filter_map(|&h| {
+            if h == HarnessId::Openclaw {
+                let openclaw_cfg = hook_env
+                    .home
+                    .join(".openclaw")
+                    .join("openclaw.json")
+                    .to_string_lossy()
+                    .into_owned();
+                if read(&openclaw_cfg).is_some_and(|raw| openclaw_native_superaligned_ready(&raw)) {
+                    return Some((h.as_str(), vec![openclaw_cfg], false));
+                }
+            }
             let p = plan(h, &hook_env, &opts);
             let mut matched = Vec::new();
             for edit in &p.edits {

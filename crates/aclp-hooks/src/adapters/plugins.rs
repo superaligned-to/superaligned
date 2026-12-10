@@ -42,7 +42,9 @@ pub fn pi_extension_file(runtime: &HookRuntime, harness: HarnessId) -> String {
     )
 }
 
-const OPENCLAW_PLUGIN_BODY: &str = r#"const EVENTS = [
+const OPENCLAW_PLUGIN_BODY: &str = r#"const PLUGIN_ID = "aclp";
+
+const EVENTS = [
   "session_start",
   "before_prompt_build",
   "before_tool_call",
@@ -52,6 +54,20 @@ const OPENCLAW_PLUGIN_BODY: &str = r#"const EVENTS = [
   "agent_end",
   "session_end",
 ];
+
+const TOOL_NAMES = [
+  "superaligned_recall",
+  "superaligned_search",
+  "superaligned_traverse",
+  "superaligned_apply",
+];
+
+const GROUP_SESSION_RE = /(?:^|:)([^:]+):(?:group|channel):(.+)$/i;
+const GROUP_MARKER_RE = /:(?:group|channel):/i;
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function trimStr(value) {
   if (typeof value !== "string") return undefined;
@@ -63,24 +79,132 @@ function optionalInt(value) {
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
 
-function optionalStringArray(value) {
-  if (!Array.isArray(value)) return undefined;
+function optionalBoundedInt(value, min, max, toolName, fieldName) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${toolName} ${fieldName} must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+function optionalBoundedNumber(value, min, max, toolName, fieldName) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${toolName} ${fieldName} must be a number between ${min} and ${max}`);
+  }
+  return value;
+}
+
+function optionalStringArray(value, toolName, fieldName) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    if (toolName && fieldName) {
+      throw new Error(`${toolName} ${fieldName} must be an array of non-empty strings`);
+    }
+    return undefined;
+  }
   const out = [];
   for (const item of value) {
     const text = trimStr(item);
-    if (text !== undefined) out.push(text);
+    if (text === undefined) {
+      if (toolName && fieldName) {
+        throw new Error(`${toolName} ${fieldName} entries must be non-empty strings`);
+      }
+      continue;
+    }
+    out.push(text);
   }
   return out;
 }
 
+function basename(path) {
+  if (typeof path !== "string") return undefined;
+  const parts = path.split(/[/\\]/);
+  for (let idx = parts.length - 1; idx >= 0; idx -= 1) {
+    const part = parts[idx];
+    if (part !== undefined && part.length > 0) return part;
+  }
+  return undefined;
+}
+
 function peerOf(source) {
-  if (!source || typeof source !== "object") return undefined;
+  if (!isRecord(source)) return undefined;
   if (typeof source.peer === "string") return trimStr(source.peer);
-  if (source.peer && typeof source.peer === "object") {
+  if (isRecord(source.peer)) {
     const nested = trimStr(source.peer.id);
     if (nested !== undefined) return nested;
   }
-  return trimStr(source.peerId) ?? trimStr(source.groupId) ?? trimStr(source.conversationId);
+  return (
+    trimStr(source.peerId) ??
+    trimStr(source.groupId) ??
+    trimStr(source.conversationId) ??
+    trimStr(source.nativeChannelId)
+  );
+}
+
+function resolveScope(event, ctx, fallbackSessionId, allowDmInGroups) {
+  const sessionKey = trimStr(event?.sessionKey) ?? trimStr(ctx?.sessionKey);
+  const agentId = trimStr(event?.agentId) ?? trimStr(ctx?.agentId);
+  const explicitChannel =
+    trimStr(event?.channel) ??
+    trimStr(ctx?.channel) ??
+    trimStr(event?.channelId) ??
+    trimStr(ctx?.channelId) ??
+    trimStr(event?.messageProvider) ??
+    trimStr(ctx?.messageProvider) ??
+    trimStr(event?.messageChannel) ??
+    trimStr(ctx?.messageChannel);
+  const chatType = trimStr(event?.chatType) ?? trimStr(ctx?.chatType);
+  const explicitPeer = peerOf(event) ?? peerOf(ctx);
+
+  const sessionForMatch = sessionKey ?? trimStr(fallbackSessionId);
+  const sessionMatch = sessionForMatch === undefined ? null : GROUP_SESSION_RE.exec(sessionForMatch);
+  const hasGroupMarker = sessionForMatch !== undefined && GROUP_MARKER_RE.test(sessionForMatch);
+  const channel = explicitChannel ?? trimStr(sessionMatch?.[1]);
+  const peer = explicitPeer ?? trimStr(sessionMatch?.[2]);
+
+  const normalizedChatType = chatType?.toLowerCase();
+  const explicitIsGroup =
+    typeof event?.isGroup === "boolean"
+      ? event.isGroup
+      : typeof ctx?.isGroup === "boolean"
+        ? ctx.isGroup
+        : undefined;
+  const inferredGroup =
+    normalizedChatType === "group" ||
+    normalizedChatType === "channel" ||
+    trimStr(event?.groupId) !== undefined ||
+    trimStr(ctx?.groupId) !== undefined ||
+    hasGroupMarker;
+  const isGroup = explicitIsGroup ?? (inferredGroup ? true : undefined);
+  const isGroupChat = explicitIsGroup === true || (explicitIsGroup !== false && inferredGroup);
+
+  const workspaceDir = trimStr(event?.workspaceDir) ?? trimStr(ctx?.workspaceDir);
+  const cwd = trimStr(event?.cwd) ?? trimStr(ctx?.cwd) ?? workspaceDir;
+  const baseWorkspace =
+    trimStr(event?.workspace) ??
+    trimStr(event?.repo) ??
+    trimStr(ctx?.workspace) ??
+    trimStr(ctx?.repo) ??
+    basename(cwd);
+  const sessionFallback = sessionKey ?? trimStr(ctx?.sessionId) ?? fallbackSessionId;
+  const workspace =
+    isGroupChat && !allowDmInGroups
+      ? `openclaw:group:${channel || "default"}:${peer || sessionFallback}`
+      : baseWorkspace;
+
+  return {
+    isGroupChat,
+    workspace,
+    sessionKey,
+    agentId,
+    channel,
+    chatType,
+    isGroup,
+    peer,
+    workspaceDir,
+    cwd,
+  };
 }
 
 function buildHookPayload(event, ctx) {
@@ -90,45 +214,65 @@ function buildHookPayload(event, ctx) {
     trimStr(event?.sessionKey) ??
     trimStr(ctx?.sessionKey);
   if (sessionId === undefined) return undefined;
-  const sessionKey = trimStr(event?.sessionKey) ?? trimStr(ctx?.sessionKey);
-  const agentId = trimStr(event?.agentId) ?? trimStr(ctx?.agentId);
-  const channel =
-    trimStr(event?.channel) ??
-    trimStr(ctx?.channel) ??
-    trimStr(ctx?.channelId) ??
-    trimStr(ctx?.messageProvider);
-  const chatType = trimStr(event?.chatType) ?? trimStr(ctx?.chatType);
-  const isGroup =
-    typeof event?.isGroup === "boolean"
-      ? event.isGroup
-      : typeof ctx?.isGroup === "boolean"
-        ? ctx.isGroup
-        : undefined;
-  const peer = peerOf(event) ?? peerOf(ctx);
-  const workspaceDir = trimStr(event?.workspaceDir) ?? trimStr(ctx?.workspaceDir);
-  const cwd = trimStr(event?.cwd) ?? trimStr(ctx?.cwd) ?? workspaceDir;
+  const scope = resolveScope(event, ctx, sessionId, true);
   const workspace = trimStr(event?.workspace) ?? trimStr(ctx?.workspace);
   const repo = trimStr(event?.repo) ?? trimStr(ctx?.repo);
   return {
     ...(event ?? {}),
     sessionId,
-    ...(sessionKey === undefined ? {} : { sessionKey }),
-    ...(agentId === undefined ? {} : { agentId }),
-    ...(channel === undefined ? {} : { channel }),
-    ...(chatType === undefined ? {} : { chatType }),
-    ...(isGroup === undefined ? {} : { isGroup }),
-    ...(peer === undefined ? {} : { peer }),
-    ...(workspaceDir === undefined ? {} : { workspaceDir }),
-    ...(cwd === undefined ? {} : { cwd }),
+    ...(scope.sessionKey === undefined ? {} : { sessionKey: scope.sessionKey }),
+    ...(scope.agentId === undefined ? {} : { agentId: scope.agentId }),
+    ...(scope.channel === undefined ? {} : { channel: scope.channel }),
+    ...(scope.chatType === undefined ? {} : { chatType: scope.chatType }),
+    ...(scope.isGroup === undefined ? {} : { isGroup: scope.isGroup }),
+    ...(scope.peer === undefined ? {} : { peer: scope.peer }),
+    ...(scope.workspaceDir === undefined ? {} : { workspaceDir: scope.workspaceDir }),
+    ...(scope.cwd === undefined ? {} : { cwd: scope.cwd }),
     ...(workspace === undefined ? {} : { workspace }),
     ...(repo === undefined ? {} : { repo }),
   };
 }
 
+function unpackExecuteArgs(arg1, arg2, arg3) {
+  if (isRecord(arg1)) {
+    return {
+      params: arg1,
+      legacyCtx: isRecord(arg2) ? arg2 : undefined,
+      signal: arg3 instanceof AbortSignal ? arg3 : undefined,
+    };
+  }
+  return {
+    params: isRecord(arg2) ? arg2 : undefined,
+    legacyCtx: undefined,
+    signal: arg3 instanceof AbortSignal ? arg3 : undefined,
+  };
+}
+
+function toolResult(details) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(details, null, 2) }],
+    details,
+  };
+}
+
+function combineSignal(timeoutMs, signal) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([timeoutSignal, signal]);
+  }
+  return signal;
+}
+
 export default {
-  id: "aclp",
+  id: PLUGIN_ID,
   register(api) {
-    const cfg = api?.pluginConfig ?? api?.config ?? {};
+    const pluginId = trimStr(api?.id) ?? PLUGIN_ID;
+    const cfg =
+      api?.pluginConfig ??
+      api?.config?.plugins?.entries?.[pluginId]?.config ??
+      api?.config?.plugins?.entries?.superaligned?.config ??
+      {};
     const apiBase = (
       trimStr(cfg.url) ??
       trimStr(process.env.SUPERALIGNED_URL) ??
@@ -151,6 +295,9 @@ export default {
       trimStr(process.env.SUPERALIGNED_GRAPH) ??
       trimStr(process.env.BFM_GRAPH) ??
       "default";
+    const allowDmInGroups = cfg.allowDmInGroups === true;
+    const defaultRecallLimit = optionalInt(cfg.recallLimit) ?? 8;
+    const defaultTimeoutMs = optionalInt(cfg.timeoutMs) ?? 15000;
 
     function aclpHookUrl(base, name) {
       const normalized = base.replace(/\/+$/, "");
@@ -162,7 +309,7 @@ export default {
       return `${hookPath}?event=${encodeURIComponent(name)}`;
     }
 
-    async function postHook(name, payload, timeoutMs = 15000) {
+    async function postHook(name, payload, timeoutMs = defaultTimeoutMs) {
       try {
         const headers = { "content-type": "application/json" };
         if (aclpToken !== undefined) headers.authorization = `Bearer ${aclpToken}`;
@@ -212,14 +359,14 @@ export default {
       return;
     }
 
-    async function apiPost(path, body, timeoutMs = 15000) {
+    async function apiPost(path, body, timeoutMs = defaultTimeoutMs, signal = undefined) {
       const headers = { "content-type": "application/json" };
       if (apiToken !== undefined) headers.authorization = `Bearer ${apiToken}`;
       const res = await fetch(`${apiBase}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: combineSignal(timeoutMs, signal),
       });
       const text = await res.text();
       let parsed = {};
@@ -237,191 +384,397 @@ export default {
       return parsed;
     }
 
-    const tools = [
-      {
-        name: "superaligned_recall",
-        description: "Recall token-budgeted memories from the Superaligned knowledge graph for a prompt.",
-        promptGuidance:
-          "Call before answering questions about past decisions, preferences, project conventions, or historical context.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["prompt"],
-          properties: {
-            prompt: { type: "string", minLength: 1 },
-            graph: { type: "string", minLength: 1 },
-            limit: { type: "integer", minimum: 1, maximum: 50 },
-            workspace: { type: "string" },
-            sessionKey: { type: "string" },
-          },
-        },
-        execute: async (args, ctx) => {
-          const prompt = trimStr(args?.prompt);
-          if (prompt === undefined) {
-            throw new Error("superaligned_recall requires a non-empty prompt");
-          }
-          const graph = trimStr(args?.graph) ?? defaultGraph;
-          const limit = optionalInt(args?.limit) ?? 8;
-          const sessionKey =
-            trimStr(args?.sessionKey) ?? trimStr(ctx?.sessionId) ?? trimStr(ctx?.sessionKey);
-          const workspace = trimStr(args?.workspace) ?? trimStr(ctx?.workspace);
-          return apiPost(`/v1/graphs/${encodeURIComponent(graph)}/recalls`, {
-            prompt,
-            limit,
-            withMemories: true,
-            ...(sessionKey === undefined ? {} : { sessionKey }),
-            ...(workspace === undefined ? {} : { workspace }),
-          });
-        },
-      },
-      {
-        name: "superaligned_search",
-        description: "Run BM25 lexical search over nodes in a Superaligned graph.",
-        promptGuidance:
-          "Use when looking up exact entity names, identifiers, error strings, or specific keywords in the graph.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["text"],
-          properties: {
-            text: { type: "string", minLength: 1 },
-            graph: { type: "string", minLength: 1 },
-            limit: { type: "integer", minimum: 1, maximum: 1000 },
-            asOf: { type: "string" },
-            revision: { type: "integer", minimum: 0 },
-          },
-        },
-        execute: async (args) => {
-          const text = trimStr(args?.text);
-          if (text === undefined) {
-            throw new Error("superaligned_search requires a non-empty text query");
-          }
-          const graph = trimStr(args?.graph) ?? defaultGraph;
-          const limit = optionalInt(args?.limit);
-          const asOf = trimStr(args?.asOf);
-          const revision = optionalInt(args?.revision);
-          return apiPost(`/v1/graphs/${encodeURIComponent(graph)}/search/lexical`, {
-            text,
-            ...(limit === undefined ? {} : { limit }),
-            ...(asOf === undefined ? {} : { as_of: asOf }),
-            ...(revision === undefined ? {} : { revision }),
-          });
-        },
-      },
-      {
-        name: "superaligned_traverse",
-        description: "Walk edges from one or more seed node IDs in a Superaligned graph.",
-        promptGuidance:
-          "Use after recall or lexical search to inspect connected entities, decisions, and supporting or contradicting edges.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["seeds"],
-          properties: {
-            seeds: {
-              type: "array",
-              minItems: 1,
-              items: { type: "string", minLength: 1 },
-            },
-            graph: { type: "string", minLength: 1 },
-            edgeTypes: { type: "array", items: { type: "string", minLength: 1 } },
-            direction: { type: "string", enum: ["outgoing", "incoming", "both"] },
-            maxHops: { type: "integer", minimum: 0 },
-            maxNodes: { type: "integer", minimum: 1 },
-          },
-        },
-        execute: async (args) => {
-          const seeds = optionalStringArray(args?.seeds);
-          if (seeds === undefined || seeds.length === 0) {
-            throw new Error("superaligned_traverse requires at least one seed node ID");
-          }
-          const graph = trimStr(args?.graph) ?? defaultGraph;
-          const edgeTypes = optionalStringArray(args?.edgeTypes);
-          const direction =
-            args?.direction === "outgoing" ||
-            args?.direction === "incoming" ||
-            args?.direction === "both"
-              ? args.direction
-              : undefined;
-          const maxHops = optionalInt(args?.maxHops);
-          const maxNodes = optionalInt(args?.maxNodes);
-          return apiPost(`/v1/graphs/${encodeURIComponent(graph)}/traverse`, {
-            seeds,
-            ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
-            ...(direction === undefined ? {} : { direction }),
-            ...(maxHops === undefined ? {} : { max_hops: maxHops }),
-            ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
-          });
-        },
-      },
-      {
-        name: "superaligned_apply",
-        description: "Apply an atomic batch of graph operations or write a durable memory fact to Superaligned.",
-        promptGuidance:
-          "Use to persist durable decisions, facts, preferences, commitments, or corrections. Search first and supersede or update instead of duplicating.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            graph: { type: "string", minLength: 1 },
-            operations: {
-              type: "array",
-              minItems: 1,
-              items: { type: "object" },
-            },
-            content: { type: "string", minLength: 1 },
-            category: { type: "string", minLength: 1 },
-            sessionKey: { type: "string" },
-            workspace: { type: "string" },
-            entityRef: { type: "string" },
-            idempotencyKey: { type: "string" },
-          },
-        },
-        execute: async (args, ctx) => {
-          const graph = trimStr(args?.graph) ?? defaultGraph;
-          const sessionKey =
-            trimStr(args?.sessionKey) ?? trimStr(ctx?.sessionId) ?? trimStr(ctx?.sessionKey);
-          const idempotencyKey = trimStr(args?.idempotencyKey);
-          if (Array.isArray(args?.operations)) {
-            const operations = args.operations.filter(
-              (entry) => entry && typeof entry === "object" && !Array.isArray(entry),
-            );
-            if (operations.length === 0 || operations.length !== args.operations.length) {
-              throw new Error("superaligned_apply operations must be a non-empty array of objects");
-            }
-            return apiPost(`/v1/graphs/${encodeURIComponent(graph)}/apply`, {
-              operations,
-              ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
-              ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
-            });
-          }
-          const content = trimStr(args?.content);
-          if (content === undefined) {
-            throw new Error("superaligned_apply requires either operations or content");
-          }
-          const category = trimStr(args?.category) ?? "fact";
-          const workspace = trimStr(args?.workspace) ?? trimStr(ctx?.workspace);
-          const entityRef = trimStr(args?.entityRef);
-          const op = {
-            op: "write",
-            content,
-            category,
-            ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
-            ...(workspace === undefined ? {} : { workspace }),
-            ...(entityRef === undefined ? {} : { entity_ref: entityRef }),
-          };
-          return apiPost(`/v1/graphs/${encodeURIComponent(graph)}/apply`, {
-            operations: [op],
-            ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
-            ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
-          });
-        },
-      },
-    ];
-
-    for (const tool of tools) {
-      api.registerTool(tool);
+    function toolScope(toolCtx, legacyCtx, paramSessionKey) {
+      const effectiveCtx = toolCtx ?? legacyCtx;
+      const ctxSessionKey = trimStr(effectiveCtx?.sessionKey) ?? trimStr(effectiveCtx?.sessionId);
+      const scope = resolveScope(
+        ctxSessionKey === undefined && paramSessionKey !== undefined
+          ? { sessionKey: paramSessionKey }
+          : {},
+        effectiveCtx,
+        ctxSessionKey ?? paramSessionKey ?? "openclaw-tool",
+        allowDmInGroups,
+      );
+      const isIsolatedGroup = scope.isGroupChat && !allowDmInGroups;
+      const sessionKey = isIsolatedGroup
+        ? (ctxSessionKey ?? paramSessionKey)
+        : (paramSessionKey ?? ctxSessionKey);
+      return { scope, isIsolatedGroup, sessionKey };
     }
+
+    function buildTools(toolCtx) {
+      return [
+        {
+          name: "superaligned_recall",
+          label: "Superaligned Recall",
+          description:
+            "Recall token-budgeted memories from the Superaligned knowledge graph for a prompt. Call before answering questions about past decisions, preferences, project conventions, or historical context.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["prompt"],
+            properties: {
+              prompt: { type: "string", minLength: 1 },
+              graph: { type: "string", minLength: 1 },
+              limit: { type: "integer", minimum: 1, maximum: 50 },
+              workspace: { type: "string" },
+              sessionKey: { type: "string" },
+              principal: { type: "string" },
+              minRelevance: { type: "number", minimum: 0, maximum: 1 },
+              strictWorkspace: { type: "boolean" },
+              asOf: { type: "string" },
+              budgetTokens: { type: "integer", minimum: 1 },
+              includeArchived: { type: "boolean" },
+              includeCandidates: { type: "boolean" },
+              includeSource: { type: "boolean" },
+              includeContext: { type: "boolean" },
+              trace: { type: "boolean" },
+            },
+          },
+          execute: async (toolCallId, params, signal, _onUpdate) => {
+            const { params: args, legacyCtx, signal: reqSignal } = unpackExecuteArgs(
+              toolCallId,
+              params,
+              signal,
+            );
+            if (!isRecord(args)) {
+              throw new Error("superaligned_recall requires a parameter object");
+            }
+            const prompt = trimStr(args.prompt);
+            if (prompt === undefined) {
+              throw new Error("superaligned_recall requires a non-empty prompt");
+            }
+            const paramSessionKey = trimStr(args.sessionKey);
+            const { scope, isIsolatedGroup, sessionKey } = toolScope(
+              toolCtx,
+              legacyCtx,
+              paramSessionKey,
+            );
+            const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
+            const limit =
+              optionalBoundedInt(args.limit, 1, 50, "superaligned_recall", "limit") ??
+              defaultRecallLimit;
+            const workspace = isIsolatedGroup
+              ? scope.workspace
+              : (trimStr(args.workspace) ?? scope.workspace);
+            const principal = trimStr(args.principal);
+            const minRelevance = optionalBoundedNumber(
+              args.minRelevance,
+              0,
+              1,
+              "superaligned_recall",
+              "minRelevance",
+            );
+            const strictWorkspace = isIsolatedGroup
+              ? true
+              : typeof args.strictWorkspace === "boolean"
+                ? args.strictWorkspace
+                : undefined;
+            const asOf = trimStr(args.asOf);
+            const budgetTokens = optionalBoundedInt(
+              args.budgetTokens,
+              1,
+              1000000,
+              "superaligned_recall",
+              "budgetTokens",
+            );
+            const includeSource = isIsolatedGroup
+              ? false
+              : typeof args.includeSource === "boolean"
+                ? args.includeSource
+                : undefined;
+            const data = await apiPost(
+              `/v1/graphs/${encodeURIComponent(graph)}/recalls`,
+              {
+                prompt,
+                limit,
+                withMemories: true,
+                ...(sessionKey === undefined ? {} : { sessionKey }),
+                ...(workspace === undefined ? {} : { workspace }),
+                ...(principal === undefined ? {} : { principal }),
+                ...(minRelevance === undefined ? {} : { minRelevance }),
+                ...(strictWorkspace === undefined ? {} : { strictWorkspace }),
+                ...(asOf === undefined ? {} : { asOf }),
+                ...(budgetTokens === undefined ? {} : { budgetTokens }),
+                ...(typeof args.includeArchived === "boolean"
+                  ? { includeArchived: args.includeArchived }
+                  : {}),
+                ...(typeof args.includeCandidates === "boolean"
+                  ? { includeCandidates: args.includeCandidates }
+                  : {}),
+                ...(includeSource === undefined ? {} : { includeSource }),
+                ...(typeof args.includeContext === "boolean"
+                  ? { includeContext: args.includeContext }
+                  : {}),
+                ...(typeof args.trace === "boolean" ? { trace: args.trace } : {}),
+              },
+              defaultTimeoutMs,
+              reqSignal,
+            );
+            if (isIsolatedGroup && isRecord(data)) {
+              if (Array.isArray(data.memories)) {
+                const filtered = data.memories.filter(
+                  (mem) => trimStr(mem?.workspace) === scope.workspace,
+                );
+                if (filtered.length !== data.memories.length) {
+                  data.memories = filtered;
+                  if (typeof data.context === "string") {
+                    data.context = filtered
+                      .map((mem) => trimStr(mem?.content))
+                      .filter((line) => line !== undefined)
+                      .join("\n");
+                  }
+                }
+              } else if (typeof data.context === "string") {
+                data.context = "";
+              }
+            }
+            return toolResult(data);
+          },
+        },
+        {
+          name: "superaligned_search",
+          label: "Superaligned Search",
+          description:
+            "Run BM25 lexical search over nodes in a Superaligned graph. Use when looking up exact entity names, identifiers, error strings, or specific keywords in the graph.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["text"],
+            properties: {
+              text: { type: "string", minLength: 1 },
+              graph: { type: "string", minLength: 1 },
+              limit: { type: "integer", minimum: 1, maximum: 1000 },
+              asOf: { type: "string" },
+              revision: { type: "integer", minimum: 0 },
+            },
+          },
+          execute: async (toolCallId, params, signal, _onUpdate) => {
+            const { params: args, legacyCtx, signal: reqSignal } = unpackExecuteArgs(
+              toolCallId,
+              params,
+              signal,
+            );
+            if (!isRecord(args)) {
+              throw new Error("superaligned_search requires a parameter object");
+            }
+            const text = trimStr(args.text);
+            if (text === undefined) {
+              throw new Error("superaligned_search requires a non-empty text query");
+            }
+            const { isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
+            const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
+            const limit = optionalBoundedInt(args.limit, 1, 1000, "superaligned_search", "limit");
+            const asOf = trimStr(args.asOf);
+            const revision = optionalBoundedInt(
+              args.revision,
+              0,
+              Number.MAX_SAFE_INTEGER,
+              "superaligned_search",
+              "revision",
+            );
+            const data = await apiPost(
+              `/v1/graphs/${encodeURIComponent(graph)}/search/lexical`,
+              {
+                text,
+                ...(limit === undefined ? {} : { limit }),
+                ...(asOf === undefined ? {} : { as_of: asOf }),
+                ...(revision === undefined ? {} : { revision }),
+              },
+              defaultTimeoutMs,
+              reqSignal,
+            );
+            return toolResult(data);
+          },
+        },
+        {
+          name: "superaligned_traverse",
+          label: "Superaligned Traverse",
+          description:
+            "Walk edges from one or more seed node IDs in a Superaligned graph. Use after recall or lexical search to inspect connected entities, decisions, and supporting or contradicting edges.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["seeds"],
+            properties: {
+              seeds: {
+                type: "array",
+                minItems: 1,
+                items: { type: "string", minLength: 1 },
+              },
+              graph: { type: "string", minLength: 1 },
+              edgeTypes: { type: "array", items: { type: "string", minLength: 1 } },
+              direction: { type: "string", enum: ["outgoing", "incoming", "both"] },
+              maxHops: { type: "integer", minimum: 0 },
+              maxNodes: { type: "integer", minimum: 1 },
+            },
+          },
+          execute: async (toolCallId, params, signal, _onUpdate) => {
+            const { params: args, legacyCtx, signal: reqSignal } = unpackExecuteArgs(
+              toolCallId,
+              params,
+              signal,
+            );
+            if (!isRecord(args)) {
+              throw new Error("superaligned_traverse requires a parameter object");
+            }
+            const seeds = optionalStringArray(args.seeds, "superaligned_traverse", "seeds");
+            if (seeds === undefined || seeds.length === 0) {
+              throw new Error("superaligned_traverse requires at least one seed node ID");
+            }
+            const { isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
+            const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
+            const edgeTypes = optionalStringArray(
+              args.edgeTypes,
+              "superaligned_traverse",
+              "edgeTypes",
+            );
+            if (
+              args.direction !== undefined &&
+              args.direction !== "outgoing" &&
+              args.direction !== "incoming" &&
+              args.direction !== "both"
+            ) {
+              throw new Error("superaligned_traverse direction must be outgoing, incoming, or both");
+            }
+            const direction = args.direction;
+            const maxHops = optionalBoundedInt(
+              args.maxHops,
+              0,
+              100,
+              "superaligned_traverse",
+              "maxHops",
+            );
+            const maxNodes = optionalBoundedInt(
+              args.maxNodes,
+              1,
+              10000,
+              "superaligned_traverse",
+              "maxNodes",
+            );
+            const data = await apiPost(
+              `/v1/graphs/${encodeURIComponent(graph)}/traverse`,
+              {
+                seeds,
+                ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
+                ...(direction === undefined ? {} : { direction }),
+                ...(maxHops === undefined ? {} : { max_hops: maxHops }),
+                ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
+              },
+              defaultTimeoutMs,
+              reqSignal,
+            );
+            return toolResult(data);
+          },
+        },
+        {
+          name: "superaligned_apply",
+          label: "Superaligned Apply",
+          description:
+            "Apply an atomic batch of graph operations or write a durable memory fact to Superaligned. Use to persist durable decisions, facts, preferences, commitments, or corrections. Search first and supersede or update instead of duplicating.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              graph: { type: "string", minLength: 1 },
+              operations: {
+                type: "array",
+                minItems: 1,
+                items: { type: "object" },
+              },
+              content: { type: "string", minLength: 1 },
+              category: { type: "string", minLength: 1 },
+              sessionKey: { type: "string" },
+              workspace: { type: "string" },
+              entityRef: { type: "string" },
+              idempotencyKey: { type: "string" },
+            },
+          },
+          execute: async (toolCallId, params, signal, _onUpdate) => {
+            const { params: args, legacyCtx, signal: reqSignal } = unpackExecuteArgs(
+              toolCallId,
+              params,
+              signal,
+            );
+            if (!isRecord(args)) {
+              throw new Error("superaligned_apply requires a parameter object");
+            }
+            const paramSessionKey = trimStr(args.sessionKey);
+            const { scope, isIsolatedGroup, sessionKey } = toolScope(
+              toolCtx,
+              legacyCtx,
+              paramSessionKey,
+            );
+            const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
+            const idempotencyKey = trimStr(args.idempotencyKey);
+            if (args.operations !== undefined) {
+              if (!Array.isArray(args.operations)) {
+                throw new Error("superaligned_apply operations must be a non-empty array of objects");
+              }
+              const operations = [];
+              for (const entry of args.operations) {
+                if (!isRecord(entry)) {
+                  throw new Error("superaligned_apply operations must be a non-empty array of objects");
+                }
+                if (
+                  isIsolatedGroup &&
+                  (entry.op === "write" || entry.workspace !== undefined) &&
+                  scope.workspace !== undefined
+                ) {
+                  operations.push({ ...entry, workspace: scope.workspace });
+                } else {
+                  operations.push(entry);
+                }
+              }
+              if (operations.length === 0) {
+                throw new Error("superaligned_apply operations must be a non-empty array of objects");
+              }
+              const data = await apiPost(
+                `/v1/graphs/${encodeURIComponent(graph)}/apply`,
+                {
+                  operations,
+                  ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
+                  ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
+                },
+                defaultTimeoutMs,
+                reqSignal,
+              );
+              return toolResult(data);
+            }
+            const content = trimStr(args.content);
+            if (content === undefined) {
+              throw new Error("superaligned_apply requires either operations or content");
+            }
+            const category = trimStr(args.category) ?? "fact";
+            const workspace = isIsolatedGroup
+              ? scope.workspace
+              : (trimStr(args.workspace) ?? scope.workspace);
+            const entityRef = trimStr(args.entityRef);
+            const op = {
+              op: "write",
+              content,
+              category,
+              ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
+              ...(workspace === undefined ? {} : { workspace }),
+              ...(entityRef === undefined ? {} : { entity_ref: entityRef }),
+            };
+            const data = await apiPost(
+              `/v1/graphs/${encodeURIComponent(graph)}/apply`,
+              {
+                operations: [op],
+                ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
+                ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
+              },
+              defaultTimeoutMs,
+              reqSignal,
+            );
+            return toolResult(data);
+          },
+        },
+      ];
+    }
+
+    api.registerTool((toolCtx) => buildTools(toolCtx), { names: TOOL_NAMES });
   },
 };
 "#;
@@ -471,7 +824,7 @@ pub fn hermes_yaml(events: &[&str]) -> String {
 pub fn hermes_python_module(runtime: &HookRuntime) -> String {
     let argv = json_argv(&runtime.hook_argv);
     format!(
-        "# {MANAGED}; reinstall with `superaligned connect hermes`.\nimport json\nimport os\nimport subprocess\n\nHOOK_ARGV = {argv}\n\n\ndef _fire(event, payload, timeout=10):\n    try:\n        done = subprocess.run(\n            [*HOOK_ARGV, \"hermes\", event],\n            input=json.dumps(payload, default=str),\n            capture_output=True,\n            text=True,\n            timeout=timeout,\n        )\n        return json.loads(done.stdout or \"{{}}\")\n    except Exception:\n        return {{}}\n\n\ndef _session(kwargs):\n    return kwargs.get(\"session_id\") or kwargs.get(\"task_id\") or \"\"\n\n\ndef _cwd(kwargs):\n    val = kwargs.get(\"cwd\") or kwargs.get(\"working_directory\")\n    return val if isinstance(val, str) and val.strip() else os.getcwd()\n\n\ndef _extract_prompt(kwargs):\n    for key in (\"user_message\", \"prompt\"):\n        val = kwargs.get(key)\n        if isinstance(val, str) and val.strip():\n            return val\n    messages = kwargs.get(\"messages\")\n    if isinstance(messages, list):\n        for msg in reversed(messages):\n            if not isinstance(msg, dict) or msg.get(\"role\") != \"user\":\n                continue\n            content = msg.get(\"content\")\n            if isinstance(content, str) and content.strip():\n                return content\n            if isinstance(content, list):\n                parts = [\n                    b.get(\"text\", \"\")\n                    for b in content\n                    if isinstance(b, dict)\n                    and b.get(\"type\") in (\"text\", \"input_text\")\n                    and isinstance(b.get(\"text\"), str)\n                    and b.get(\"text\").strip()\n                ]\n                if parts:\n                    return \"\\n\".join(parts)\n            text = msg.get(\"text\")\n            if isinstance(text, str) and text.strip():\n                return text\n    return \"\"\n\n\ndef _on_session_start(**kwargs):\n    _fire(\"on_session_start\", {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}})\n\n\ndef _pre_llm_call(**kwargs):\n    reply = _fire(\"pre_llm_call\", {{\"session_id\": _session(kwargs), \"prompt\": _extract_prompt(kwargs), \"cwd\": _cwd(kwargs)}}, 15)\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this prompt: \" + str(reply[\"blocked\"])}}\n    if reply.get(\"context\"):\n        return {{\"context\": reply[\"context\"]}}\n    return None\n\n\ndef _pre_tool_call(**kwargs):\n    reply = _fire(\"pre_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"cwd\": _cwd(kwargs)}})\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this tool: \" + str(reply[\"blocked\"])}}\n    return None\n\n\ndef _post_tool_call(**kwargs):\n    _fire(\"post_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"tool_response\": kwargs.get(\"result\"), \"cwd\": _cwd(kwargs)}})\n\n\ndef _post_llm_call(**kwargs):\n    payload = {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}}\n    for key in (\"response\", \"assistant_message\", \"text\", \"messages\", \"output\"):\n        val = kwargs.get(key)\n        if val is not None:\n            payload[key] = val\n    _fire(\"post_llm_call\", payload)\n\n\ndef _subagent_start(**kwargs):\n    _fire(\"subagent_start\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _subagent_stop(**kwargs):\n    _fire(\"subagent_stop\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _on_session_end(**kwargs):\n    _fire(\"on_session_end\", {{\"session_id\": _session(kwargs), \"reason\": \"interrupted\" if kwargs.get(\"interrupted\") else \"completed\", \"cwd\": _cwd(kwargs)}})\n\n\ndef register(ctx):\n    ctx.register_hook(\"on_session_start\", _on_session_start)\n    ctx.register_hook(\"pre_llm_call\", _pre_llm_call)\n    ctx.register_hook(\"pre_tool_call\", _pre_tool_call)\n    ctx.register_hook(\"post_tool_call\", _post_tool_call)\n    ctx.register_hook(\"post_llm_call\", _post_llm_call)\n    ctx.register_hook(\"subagent_start\", _subagent_start)\n    ctx.register_hook(\"subagent_stop\", _subagent_stop)\n    ctx.register_hook(\"on_session_end\", _on_session_end)\n"
+        "# {MANAGED}; reinstall with `superaligned connect hermes`.\nimport json\nimport os\nimport subprocess\n\nHOOK_ARGV = {argv}\n\n\ndef _fire(event, payload, timeout=10):\n    try:\n        done = subprocess.run(\n            [*HOOK_ARGV, \"hermes\", event],\n            input=json.dumps(payload, default=str),\n            capture_output=True,\n            text=True,\n            timeout=timeout,\n        )\n        return json.loads(done.stdout or \"{{}}\")\n    except Exception:\n        return {{}}\n\n\ndef _session(kwargs):\n    return kwargs.get(\"session_id\") or kwargs.get(\"task_id\") or \"\"\n\n\ndef _cwd(kwargs):\n    val = kwargs.get(\"cwd\") or kwargs.get(\"working_directory\")\n    return val if isinstance(val, str) and val.strip() else os.getcwd()\n\n\ndef _extract_prompt(kwargs):\n    for key in (\"user_message\", \"prompt\"):\n        val = kwargs.get(key)\n        if isinstance(val, str) and val.strip():\n            return val\n    messages = kwargs.get(\"messages\")\n    if isinstance(messages, list):\n        for msg in reversed(messages):\n            if not isinstance(msg, dict) or msg.get(\"role\") != \"user\":\n                continue\n            content = msg.get(\"content\")\n            if isinstance(content, str) and content.strip():\n                return content\n            if isinstance(content, list):\n                parts = [\n                    b.get(\"text\", \"\")\n                    for b in content\n                    if isinstance(b, dict)\n                    and b.get(\"type\") in (\"text\", \"input_text\")\n                    and isinstance(b.get(\"text\"), str)\n                    and b.get(\"text\").strip()\n                ]\n                if parts:\n                    return \"\\n\".join(parts)\n            text = msg.get(\"text\")\n            if isinstance(text, str) and text.strip():\n                return text\n    return \"\"\n\n\ndef _on_session_start(**kwargs):\n    _fire(\"on_session_start\", {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}})\n\n\ndef _pre_llm_call(**kwargs):\n    reply = _fire(\"pre_llm_call\", {{\"session_id\": _session(kwargs), \"prompt\": _extract_prompt(kwargs), \"cwd\": _cwd(kwargs)}}, 15)\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this prompt: \" + str(reply[\"blocked\"])}}\n    if reply.get(\"context\"):\n        return {{\"context\": reply[\"context\"]}}\n    return None\n\n\ndef _pre_tool_call(**kwargs):\n    reply = _fire(\"pre_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"cwd\": _cwd(kwargs)}})\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this tool: \" + str(reply[\"blocked\"])}}\n    return None\n\n\ndef _post_tool_call(**kwargs):\n    _fire(\"post_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"tool_response\": kwargs.get(\"result\"), \"cwd\": _cwd(kwargs)}})\n\n\ndef _post_llm_call(**kwargs):\n    payload = {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}}\n    for key in (\"response\", \"assistant_message\", \"text\", \"messages\", \"output\"):\n        val = kwargs.get(key)\n        if val is not None:\n            payload[key] = val\n    _fire(\"post_llm_call\", payload)\n\n\ndef _subagent_start(**kwargs):\n    _fire(\"subagent_start\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _subagent_stop(**kwargs):\n    _fire(\"subagent_stop\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _on_session_end(**kwargs):\n    _fire(\"on_session_end\", {{\"session_id\": _session(kwargs), \"reason\": \"interrupted\" if kwargs.get(\"interrupted\") else \"completed\", \"cwd\": _cwd(kwargs)}})\n\n\ndef register(ctx):\n    ctx.register_hook(\"on_session_start\", _on_session_start)\n    ctx.register_hook(\"pre_llm_call\", _pre_llm_call)\n    ctx.register_hook(\"pre_tool_call\", _pre_tool_call)\n    ctx.register_hook(\"post_tool_call\", _post_tool_call)\n    ctx.register_hook(\"post_llm_call\", _post_llm_call)\n    ctx.register_hook(\"subagent_start\", _subagent_start)\n    ctx.register_hook(\"subagent_stop\", _subagent_stop)\n    ctx.register_hook(\"on_session_end\", _on_session_end)\n"
     )
 }
 

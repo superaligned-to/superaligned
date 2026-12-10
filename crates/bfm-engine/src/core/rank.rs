@@ -303,10 +303,15 @@ impl ScopeIndex {
 }
 
 fn workspace_matches(candidate: &str, target: &str) -> bool {
-    candidate == target
-        || candidate
-            .strip_prefix(target)
-            .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
+    if candidate == target {
+        return true;
+    }
+    if candidate.starts_with("openclaw:") || target.starts_with("openclaw:") {
+        return false;
+    }
+    candidate
+        .strip_prefix(target)
+        .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
 }
 
 #[must_use]
@@ -331,6 +336,9 @@ pub fn workspace_admits(
         .filter(|s| !s.is_empty())
     {
         return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
+    }
+    if target.starts_with("openclaw:group:") {
+        return false;
     }
     let Some(entity_ref) = file
         .frontmatter
@@ -380,6 +388,9 @@ pub fn workspace_admits_vector(
         .filter(|s| !s.is_empty())
     {
         return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
+    }
+    if target.starts_with("openclaw:group:") {
+        return false;
     }
     if let Some(scope) = file.frontmatter.scope()
         && matches!(scope, "user" | "org")
@@ -1065,6 +1076,16 @@ fn prompt_role_labels(tokens: &[&str]) -> HashSet<&'static str> {
     labels
 }
 
+fn strip_entity_prefix_ci(raw: &str) -> &str {
+    let prefix = ENTITY_PREFIX.as_bytes();
+    let bytes = raw.as_bytes();
+    if bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        &raw[prefix.len()..]
+    } else {
+        raw
+    }
+}
+
 fn resolve_principal_entity_id(
     graph: &GraphView,
     raw_principal: &str,
@@ -1074,8 +1095,9 @@ fn resolve_principal_entity_id(
     if trimmed.is_empty() {
         return None;
     }
-    let stripped = trimmed.strip_prefix(ENTITY_PREFIX).unwrap_or(trimmed);
-    let canon = resolve_entity_ref(stripped, aliases);
+    let stripped = strip_entity_prefix_ci(trimmed).trim();
+    let canon_raw = resolve_entity_ref(stripped, aliases);
+    let canon = strip_entity_prefix_ci(&canon_raw).trim().to_owned();
     if canon.is_empty() {
         return None;
     }
@@ -1088,7 +1110,11 @@ fn resolve_principal_entity_id(
         return Some(exact);
     }
     if !canon.contains(':') {
-        let as_person = format!("{ENTITY_PREFIX}person:{canon}");
+        let person_canon = resolve_entity_ref(&format!("person:{canon}"), aliases);
+        let as_person = format!(
+            "{ENTITY_PREFIX}{}",
+            strip_entity_prefix_ci(&person_canon).trim()
+        );
         if graph
             .nodes
             .get(&as_person)
@@ -1096,17 +1122,62 @@ fn resolve_principal_entity_id(
         {
             return Some(as_person);
         }
+        let bare_canon = resolve_entity_ref(&canon, aliases);
+        let as_bare = format!(
+            "{ENTITY_PREFIX}{}",
+            strip_entity_prefix_ci(&bare_canon).trim()
+        );
+        if graph
+            .nodes
+            .get(&as_bare)
+            .is_some_and(|n| n.kind == NodeKind::Entity)
+        {
+            return Some(as_bare);
+        }
+    } else if let Some((kind, bare)) = canon.split_once(':') {
+        let bare_resolved = resolve_entity_ref(bare, aliases);
+        let qualified = format!("{ENTITY_PREFIX}{kind}:{bare_resolved}");
+        if graph
+            .nodes
+            .get(&qualified)
+            .is_some_and(|n| n.kind == NodeKind::Entity)
+        {
+            return Some(qualified);
+        }
     }
+    let req_kind = canon.split_once(':').map(|(k, _)| k);
     let bare = canon.rsplit_once(':').map_or(canon.as_str(), |(_, r)| r);
-    graph
-        .nodes
-        .values()
-        .filter(|n| n.kind == NodeKind::Entity)
-        .find_map(|n| {
-            let name = n.id.strip_prefix(ENTITY_PREFIX)?;
-            let node_bare = name.rsplit_once(':').map_or(name, |(_, r)| r);
-            (node_bare == bare).then(|| n.id.clone())
-        })
+    let bare_resolved = resolve_entity_ref(bare, aliases);
+    let mut untyped_match: Option<String> = None;
+    let mut other_match: Option<String> = None;
+    for n in graph.nodes.values().filter(|n| n.kind == NodeKind::Entity) {
+        let Some(name) = n.id.strip_prefix(ENTITY_PREFIX) else {
+            continue;
+        };
+        let node_kind = name.split_once(':').map(|(k, _)| k);
+        let node_bare = name.rsplit_once(':').map_or(name, |(_, r)| r);
+        if node_bare != bare && node_bare != bare_resolved {
+            continue;
+        }
+        if let Some(expected_kind) = req_kind {
+            if node_kind == Some(expected_kind) {
+                return Some(n.id.clone());
+            }
+            if node_kind.is_none() && untyped_match.is_none() {
+                untyped_match = Some(n.id.clone());
+            }
+            continue;
+        }
+        if node_kind == Some("person") {
+            return Some(n.id.clone());
+        }
+        if node_kind.is_none() && untyped_match.is_none() {
+            untyped_match = Some(n.id.clone());
+        } else if other_match.is_none() {
+            other_match = Some(n.id.clone());
+        }
+    }
+    untyped_match.or(other_match)
 }
 
 fn graph_node_interval(graph: &GraphView, id: &str) -> NodeInterval {
@@ -1138,6 +1209,13 @@ fn edge_is_affiliation(edge: &GraphEdge) -> bool {
         || AFFILIATION_ROLE_LABELS.contains(&edge.kind.to_ascii_lowercase().as_str())
 }
 
+#[derive(Default)]
+struct PrincipalSeeds {
+    entities: Vec<SearchHit>,
+    origins: Vec<SearchHit>,
+    role_matched: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn principal_seeds_scoped(
@@ -1151,18 +1229,54 @@ pub fn principal_seeds_scoped(
     workspace: Option<&str>,
     strict_workspace: bool,
     include_archived: bool,
+    filter_candidates: bool,
+    raw_seeds_empty: bool,
     as_of_ms: f64,
 ) -> Vec<SearchHit> {
+    principal_seeds_internal(
+        source,
+        graph,
+        namespace,
+        prompt,
+        principal,
+        aliases,
+        scope_index,
+        workspace,
+        strict_workspace,
+        include_archived,
+        filter_candidates,
+        raw_seeds_empty,
+        as_of_ms,
+    )
+    .entities
+}
+
+#[allow(clippy::too_many_arguments)]
+fn principal_seeds_internal(
+    source: &dyn MemorySource,
+    graph: &GraphView,
+    namespace: &str,
+    prompt: &str,
+    principal: Option<&str>,
+    aliases: Option<&AliasTable>,
+    scope_index: &ScopeIndex,
+    workspace: Option<&str>,
+    strict_workspace: bool,
+    include_archived: bool,
+    filter_candidates: bool,
+    raw_seeds_empty: bool,
+    as_of_ms: f64,
+) -> PrincipalSeeds {
     let Some(raw_principal) = principal.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Vec::new();
+        return PrincipalSeeds::default();
     };
     let lowered = prompt.to_lowercase();
     let tokens = words(&lowered);
     if !has_first_person_reference(&tokens) {
-        return Vec::new();
+        return PrincipalSeeds::default();
     }
     let Some(principal_id) = resolve_principal_entity_id(graph, raw_principal, aliases) else {
-        return Vec::new();
+        return PrincipalSeeds::default();
     };
     let scoped_ws = strict_workspace.then_some(workspace).flatten();
     let entity_ok = |entity_id: &str| {
@@ -1182,7 +1296,7 @@ pub fn principal_seeds_scoped(
             )
     };
     if !entity_ok(&principal_id) {
-        return Vec::new();
+        return PrincipalSeeds::default();
     }
     let edge_ok = |edge: &GraphEdge| {
         if !is_edge_valid_as_of(
@@ -1197,6 +1311,9 @@ pub fn principal_seeds_scoped(
             let Some(file) = source.get_memory_by_id(origin_id) else {
                 return false;
             };
+            if filter_candidates && file.frontmatter.status() == Some(MemoryStatus::Candidate) {
+                return false;
+            }
             if rejection_with_scope(
                 &file,
                 namespace,
@@ -1217,18 +1334,22 @@ pub fn principal_seeds_scoped(
     };
 
     let mut scores: BTreeMap<String, f64> = BTreeMap::new();
+    let mut origin_scores: BTreeMap<String, f64> = BTreeMap::new();
     let record = |scores: &mut BTreeMap<String, f64>, id: String, score: f64| {
         let entry = scores.entry(id).or_insert(0.0);
         if score > *entry {
             *entry = score;
         }
     };
-    record(&mut scores, principal_id.clone(), 0.9);
 
     let wanted = prompt_role_labels(&tokens);
-    if !wanted.is_empty()
-        && let Some(adj) = graph.adjacency.get(&principal_id)
-    {
+    let mut role_matched = false;
+    if wanted.is_empty() {
+        if raw_seeds_empty {
+            return PrincipalSeeds::default();
+        }
+        record(&mut scores, principal_id, 0.9);
+    } else if let Some(adj) = graph.adjacency.get(&principal_id) {
         for edge in adj {
             if !edge_ok(edge) {
                 continue;
@@ -1247,7 +1368,11 @@ pub fn principal_seeds_scoped(
                 continue;
             }
             if direct_match {
+                role_matched = true;
                 record(&mut scores, hop1.to_owned(), 0.95);
+                if let Some(origin_id) = edge.origin.as_deref() {
+                    record(&mut origin_scores, origin_id.to_owned(), 0.45);
+                }
             }
             if let Some(hop1_adj) = graph.adjacency.get(hop1) {
                 for peer_edge in hop1_adj {
@@ -1262,19 +1387,39 @@ pub fn principal_seeds_scoped(
                     if hop2 == principal_id || hop2 == hop1 || !entity_ok(hop2) {
                         continue;
                     }
-                    record(&mut scores, hop1.to_owned(), 0.9);
-                    record(&mut scores, hop2.to_owned(), 1.0);
+                    role_matched = true;
+                    let peer_score = if direct_match { 1.0 } else { 0.95 };
+                    record(&mut scores, hop2.to_owned(), peer_score);
+                    if let Some(origin_id) = peer_edge.origin.as_deref() {
+                        record(&mut origin_scores, origin_id.to_owned(), 0.48);
+                    }
                 }
             }
         }
+        if role_matched {
+            record(&mut scores, principal_id, 0.6);
+        } else {
+            return PrincipalSeeds::default();
+        }
+    } else {
+        return PrincipalSeeds::default();
     }
 
-    let mut out: Vec<SearchHit> = scores
+    let mut entities: Vec<SearchHit> = scores
         .into_iter()
         .map(|(id, score)| SearchHit::new(id, score))
         .collect();
-    out.sort_by(by_score_then_id);
-    out
+    entities.sort_by(by_score_then_id);
+    let mut origins: Vec<SearchHit> = origin_scores
+        .into_iter()
+        .map(|(id, score)| SearchHit::new(id, score))
+        .collect();
+    origins.sort_by(by_score_then_id);
+    PrincipalSeeds {
+        entities,
+        origins,
+        role_matched,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1578,10 +1723,14 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             } else {
                 seeded.min_cosine
             };
+        let passing_lexical_ids: HashSet<&str> =
+            passing_lexical.iter().map(|h| h.id.as_str()).collect();
         let mut passing_vector = Vec::with_capacity(seeded.vector.len());
         for hit in &seeded.vector {
             if vector_floor > 0.0 && hit.cosine < vector_floor {
-                if dropped_ids.insert(hit.id.clone()) {
+                if !passing_lexical_ids.contains(hit.id.as_str())
+                    && dropped_ids.insert(hit.id.clone())
+                {
                     dropped.push(DroppedCandidate {
                         id: hit.id.clone(),
                         reason: "below_similarity_threshold".to_owned(),
@@ -1599,7 +1748,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         .strict_workspace
         .then_some(request.workspace.as_deref())
         .flatten();
-    let mut named = deps
+    let entity_named = deps
         .graph
         .map(|graph| {
             entity_seeds_scoped(
@@ -1615,10 +1764,10 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             )
         })
         .unwrap_or_default();
-    if let Some(graph) = deps.graph
+    let anchored = if let Some(graph) = deps.graph
         && let Some(principal) = request.principal.as_deref()
     {
-        let anchored = principal_seeds_scoped(
+        principal_seeds_internal(
             deps.source,
             graph,
             &request.namespace,
@@ -1629,23 +1778,30 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             request.workspace.as_deref(),
             request.strict_workspace,
             request.include_archived,
+            request.filter_candidates,
+            raw_seeds.is_empty(),
             as_of_ms,
-        );
-        if !anchored.is_empty() {
-            let mut merged: BTreeMap<String, f64> = BTreeMap::new();
-            for hit in named.into_iter().chain(anchored) {
-                let slot = merged.entry(hit.id).or_insert(0.0);
-                if hit.score > *slot {
-                    *slot = hit.score;
-                }
+        )
+    } else {
+        PrincipalSeeds::default()
+    };
+    let named = if anchored.entities.is_empty() {
+        entity_named.clone()
+    } else {
+        let mut merged: BTreeMap<String, f64> = BTreeMap::new();
+        for hit in entity_named.iter().chain(anchored.entities.iter()) {
+            let slot = merged.entry(hit.id.clone()).or_insert(0.0);
+            if hit.score > *slot {
+                *slot = hit.score;
             }
-            named = merged
-                .into_iter()
-                .map(|(id, score)| SearchHit::new(id, score))
-                .collect();
-            named.sort_by(by_score_then_id);
         }
-    }
+        let mut out: Vec<SearchHit> = merged
+            .into_iter()
+            .map(|(id, score)| SearchHit::new(id, score))
+            .collect();
+        out.sort_by(by_score_then_id);
+        out
+    };
 
     if raw_seeds.is_empty() && named.is_empty() {
         return Ranking {
@@ -1672,14 +1828,81 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             from: None,
         })
         .collect();
-    let mut seeds = expand_via_graph(
+    let mut base_seeds = expand_via_graph(
         deps.graph,
         request.graph.as_ref(),
-        &[raw_seeds.as_slice(), named.as_slice()].concat(),
+        &[raw_seeds.as_slice(), entity_named.as_slice()].concat(),
         as_of_ms,
         Some(&mut walk),
         None,
     );
+    let mut role_protected_ids: HashSet<String> = HashSet::new();
+    let graph_walk_enabled = request
+        .graph
+        .as_ref()
+        .is_some_and(|opts| opts.max_hops > 0 && opts.beam_width > 0);
+    if !anchored.entities.is_empty() && graph_walk_enabled {
+        let mut merged_seeds: BTreeMap<String, f64> = BTreeMap::new();
+        for hit in base_seeds {
+            let slot = merged_seeds.entry(hit.id).or_insert(0.0);
+            if hit.score > *slot {
+                *slot = hit.score;
+            }
+        }
+        if anchored.role_matched {
+            for seed in &anchored.entities {
+                let expanded = expand_via_graph(
+                    deps.graph,
+                    request.graph.as_ref(),
+                    std::slice::from_ref(seed),
+                    as_of_ms,
+                    Some(&mut walk),
+                    None,
+                );
+                for hit in expanded {
+                    let is_entity = deps
+                        .graph
+                        .and_then(|g| g.nodes.get(&hit.id))
+                        .is_some_and(|n| n.kind == NodeKind::Entity);
+                    if !is_entity {
+                        role_protected_ids.insert(hit.id.clone());
+                    }
+                    let slot = merged_seeds.entry(hit.id).or_insert(0.0);
+                    if hit.score > *slot {
+                        *slot = hit.score;
+                    }
+                }
+            }
+            for hit in &anchored.origins {
+                role_protected_ids.insert(hit.id.clone());
+                let slot = merged_seeds.entry(hit.id.clone()).or_insert(0.0);
+                if hit.score > *slot {
+                    *slot = hit.score;
+                }
+            }
+        } else {
+            let expanded = expand_via_graph(
+                deps.graph,
+                request.graph.as_ref(),
+                &anchored.entities,
+                as_of_ms,
+                Some(&mut walk),
+                None,
+            );
+            for hit in expanded {
+                let slot = merged_seeds.entry(hit.id).or_insert(0.0);
+                if hit.score > *slot {
+                    *slot = hit.score;
+                }
+            }
+        }
+        base_seeds = merged_seeds
+            .into_iter()
+            .map(|(id, score)| SearchHit::new(id, score))
+            .collect();
+        base_seeds.sort_by(by_score_then_id);
+    }
+    let mut seeds = base_seeds;
     seeds.retain(|hit| {
         deps.graph
             .and_then(|graph| graph.nodes.get(&hit.id))
@@ -1749,8 +1972,8 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         let floor = ranked[0].score * RELATIVE_TAIL_RATIO;
         let mut kept = Vec::with_capacity(ranked.len());
         for entry in ranked {
-            if entry.score < floor {
-                let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+            let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+            if entry.score < floor && !role_protected_ids.contains(&id) {
                 if !id.is_empty() && dropped_ids.insert(id.clone()) {
                     dropped.push(DroppedCandidate {
                         id,
@@ -2436,5 +2659,176 @@ mod tests {
         assert_eq!(canonical_workspace("project:", None), "project:");
         assert!(!workspace_admits(&files[0], "project:", &scope, None));
         assert!(workspace_admits(&files[0], "   ", &scope, None));
+    }
+
+    #[test]
+    fn resolve_principal_handles_case_prefix_aliases_and_prefers_person() {
+        let aliases = crate::core::entity_alias::build_alias_table(&[
+            crate::core::entity_alias::AliasEntry {
+                from: "person:ali".to_owned(),
+                to: "person:alice".to_owned(),
+                verdict: crate::core::entity_alias::Verdict::Same,
+                at: MAR.to_owned(),
+                reason: None,
+            },
+            crate::core::entity_alias::AliasEntry {
+                from: "person:bob".to_owned(),
+                to: "person:bob_smith".to_owned(),
+                verdict: crate::core::entity_alias::Verdict::Same,
+                at: MAR.to_owned(),
+                reason: None,
+            },
+        ]);
+        let files = vec![
+            mem(
+                "m-agent",
+                "Alice agent profile",
+                "team",
+                &[("entityRef", "agent:alice".into())],
+            ),
+            mem(
+                "m-person",
+                "Alice person profile",
+                "team",
+                &[("entityRef", "person:alice".into())],
+            ),
+            mem(
+                "m-bob",
+                "Bob Smith profile",
+                "team",
+                &[("entityRef", "person:bob_smith".into())],
+            ),
+            mem(
+                "m-company",
+                "Acme company profile",
+                "team",
+                &[("entityRef", "company:acme".into())],
+            ),
+        ];
+        let view = crate::core::graph::store::build_view(
+            &files,
+            Some(&aliases),
+            &crate::core::vocab::FIXTURE,
+        );
+
+        assert_eq!(
+            resolve_principal_entity_id(&view, "Entity:person:Alice", Some(&aliases)),
+            Some("entity:person:alice".to_owned())
+        );
+        assert_eq!(
+            resolve_principal_entity_id(&view, "alice", Some(&aliases)),
+            Some("entity:person:alice".to_owned())
+        );
+        assert_eq!(
+            resolve_principal_entity_id(&view, "person:ali", Some(&aliases)),
+            Some("entity:person:alice".to_owned())
+        );
+        assert_eq!(
+            resolve_principal_entity_id(&view, "bob", Some(&aliases)),
+            Some("entity:person:bob_smith".to_owned())
+        );
+        assert_eq!(
+            resolve_principal_entity_id(&view, "person:acme", Some(&aliases)),
+            None
+        );
+    }
+
+    #[test]
+    fn openclaw_workspaces_disable_suffix_matching_and_group_blocks_globals() {
+        assert!(!workspace_matches(
+            "openclaw:group:slack:eng-private",
+            "openclaw:group:slack:eng"
+        ));
+        assert!(!workspace_matches(
+            "openclaw:dm:main-personal",
+            "openclaw:dm:main"
+        ));
+        assert!(workspace_matches(
+            "openclaw:group:slack:eng",
+            "openclaw:group:slack:eng"
+        ));
+        assert!(workspace_matches("superaligned-website", "superaligned"));
+
+        let files = vec![
+            mem(
+                "dm-mem",
+                "alice DM secret",
+                "team",
+                &[
+                    ("entityRef", "person:alice".into()),
+                    ("workspace", "openclaw:dm:main".into()),
+                ],
+            ),
+            mem(
+                "global-person",
+                "alice global preference",
+                "team",
+                &[
+                    ("category", "preference".into()),
+                    ("entityRef", "person:alice".into()),
+                ],
+            ),
+            mem(
+                "global-empty-ws",
+                "global principle",
+                "team",
+                &[("category", "principle".into()), ("workspace", "".into())],
+            ),
+            mem(
+                "group-mem",
+                "group chat note",
+                "team",
+                &[("workspace", "openclaw:group:whatsapp:999".into())],
+            ),
+            mem(
+                "group-other",
+                "other group note",
+                "team",
+                &[("workspace", "openclaw:group:whatsapp:999-private".into())],
+            ),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let scope = ScopeIndex::from_corpus(&source, "team", None, None);
+
+        assert!(!workspace_admits(
+            &files[0],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(!workspace_admits(
+            &files[1],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(!workspace_admits_vector(
+            &files[1],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(!workspace_admits(
+            &files[2],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(workspace_admits(
+            &files[3],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(!workspace_admits(
+            &files[4],
+            "openclaw:group:whatsapp:999",
+            &scope,
+            None
+        ));
+        assert!(workspace_admits(&files[1], "superaligned", &scope, None));
     }
 }

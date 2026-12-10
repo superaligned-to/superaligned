@@ -329,3 +329,40 @@ fn doctor_reports_installed_managed_harness_instructions() {
         "{text}"
     );
 }
+
+#[test]
+fn doctor_recognizes_native_superaligned_openclaw_plugin_entry() {
+    let env = Env::new();
+    let mut files = installed("openclaw", &env);
+    files.insert(
+        "/home/op/.openclaw/openclaw.json".to_owned(),
+        r#"{
+  "mcp": {
+    "servers": {
+      "superaligned": { "transport": "streamable-http", "url": "http://127.0.0.1:8787/mcp" }
+    }
+  },
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "superaligned": { "enabled": true, "config": { "mode": "exclusive" } }
+    }
+  }
+}"#
+        .to_owned(),
+    );
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["openclaw"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, env));
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    let text = r.out.join("\n");
+    assert!(
+        text.contains("aclp hook (openclaw): /home/op/.openclaw/openclaw.json"),
+        "{text}"
+    );
+    assert!(!text.contains("partial"), "{text}");
+    assert!(!text.contains("warning:"), "{text}");
+}

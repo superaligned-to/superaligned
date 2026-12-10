@@ -957,7 +957,18 @@ pub fn pack(
     }
 
     let walked_pairs = walked_pairs_of(&walk);
+    let scored_ids: HashSet<&str> = scored
+        .iter()
+        .filter_map(|entry| entry.file.frontmatter.id())
+        .collect();
     let admit = |file: &MemoryFile| {
+        let id = file.frontmatter.id().unwrap_or_default();
+        if (!id.is_empty() && blocked_ids.contains(id))
+            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
+                && !scored_ids.contains(id))
+        {
+            return false;
+        }
         rejection_with_scope(
             file,
             &request.namespace,
@@ -971,10 +982,6 @@ pub fn pack(
         )
         .is_none()
     };
-    let scored_ids: HashSet<&str> = scored
-        .iter()
-        .filter_map(|entry| entry.file.frontmatter.id())
-        .collect();
 
     let chunks_for =
         |picked: &[Ranked]| -> (Vec<SectionChunk>, BTreeMap<String, Vec<RecalledRelation>>) {
@@ -1058,18 +1065,7 @@ pub fn pack(
     };
 
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let admit_neighbour = |file: &MemoryFile| {
-        let id = file.frontmatter.id().unwrap_or_default();
-        if (!id.is_empty() && blocked_ids.contains(id))
-            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
-                && !scored_ids.contains(id))
-        {
-            return false;
-        }
-        admit(file)
-    };
-    let grouped =
-        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit_neighbour, cap);
+    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
@@ -1194,6 +1190,13 @@ pub fn pack_without_context(
         .filter_map(|entry| entry.file.frontmatter.id())
         .collect();
     let admit = |file: &MemoryFile| {
+        let id = file.frontmatter.id().unwrap_or_default();
+        if (!id.is_empty() && blocked_ids.contains(id))
+            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
+                && !scored_ids.contains(id))
+        {
+            return false;
+        }
         rejection_with_scope(
             file,
             &request.namespace,
@@ -1207,19 +1210,8 @@ pub fn pack_without_context(
         )
         .is_none()
     };
-    let admit_neighbour = |file: &MemoryFile| {
-        let id = file.frontmatter.id().unwrap_or_default();
-        if (!id.is_empty() && blocked_ids.contains(id))
-            || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
-                && !scored_ids.contains(id))
-        {
-            return false;
-        }
-        admit(file)
-    };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let grouped =
-        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit_neighbour, cap);
+    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),

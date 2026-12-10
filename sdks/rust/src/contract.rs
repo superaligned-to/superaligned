@@ -184,3 +184,41 @@ fn response_examples_decode_into_the_result_types() {
     assert_eq!(gc.memories_promoted, 4);
     assert_eq!(gc.empty_memories_closed, 9);
 }
+
+#[test]
+fn recall_request_covers_all_openapi_properties() {
+    let doc = doc();
+    let props = doc["components"]["schemas"]["RecallRequest"]["properties"]
+        .as_object()
+        .unwrap_or_else(|| panic!("RecallRequest.properties missing"));
+    let expected: BTreeSet<&str> = props.keys().map(String::as_str).collect();
+
+    let full = crate::Recall::new("p")
+        .session_key("s1")
+        .as_of("2026-11-01T00:00:00Z")
+        .limit(5)
+        .budget_tokens(1000)
+        .max_hops(2)
+        .beam_width(8)
+        .max_nodes(50)
+        .min_score(0.1)
+        .hop_decay(0.5)
+        .mmr_lambda(0.6)
+        .min_relevance(0.4)
+        .trace(true)
+        .include_derived(true)
+        .include_archived(true)
+        .include_candidates(true)
+        .include_source(true)
+        .include_context(true)
+        .with_memories(true)
+        .workspace("atlas")
+        .strict_workspace(true)
+        .principal("entity:person:alice");
+    let serialized = serde_json::to_value(full).unwrap_or_else(|e| panic!("{e}"));
+    let obj = serialized
+        .as_object()
+        .unwrap_or_else(|| panic!("Recall must serialize to object"));
+    let actual: BTreeSet<&str> = obj.keys().map(String::as_str).collect();
+    assert_eq!(actual, expected);
+}

@@ -470,10 +470,14 @@ async fn graph_recall_posts_to_named_graph_and_decodes_result() {
         .graphs()
         .recall(
             "team/a",
-            &Recall::new("Which datastore?").with_memories(true).limit(5),
+            &Recall::new("Which datastore?")
+                .with_memories(true)
+                .limit(5)
+                .include_candidates(true)
+                .principal("entity:person:alice"),
         )
         .await
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(out.included_memories[0].id, "mem-1");
     assert_eq!(out.memories.as_ref().map(Vec::len), Some(1));
 
@@ -485,8 +489,56 @@ async fn graph_recall_posts_to_named_graph_and_decodes_result() {
         json!({
             "prompt": "Which datastore?",
             "withMemories": true,
-            "limit": 5
+            "limit": 5,
+            "includeCandidates": true,
+            "principal": "entity:person:alice"
         })
+    );
+}
+
+#[tokio::test]
+async fn graph_create_accepts_profile_ontology_strings() {
+    let mock = Mock::start(vec![
+        Reply::json(
+            201,
+            &json!({"name": "founders", "ontology": {"mode": "pinned", "graph": "founder"}, "revision": 0}),
+        ),
+        Reply::json(
+            201,
+            &json!({"name": "team2", "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 0}),
+        ),
+    ])
+    .await;
+    let c = client(&mock);
+
+    let first = c
+        .graphs()
+        .create(
+            &CreateGraph::new("founders")
+                .ontology(GraphOntologyInit::Profile("founder".to_owned())),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(first.name, "founders");
+
+    let second = c
+        .graphs()
+        .create(
+            &CreateGraph::new("team2")
+                .ontology(GraphOntologyInit::Profile("onto_team@2".to_owned())),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(second.name, "team2");
+
+    let seen = mock.seen();
+    assert_eq!(
+        seen[0].json(),
+        json!({"name": "founders", "ontology": "founder"})
+    );
+    assert_eq!(
+        seen[1].json(),
+        json!({"name": "team2", "ontology": "onto_team@2"})
     );
 }
 

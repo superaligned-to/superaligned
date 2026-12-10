@@ -565,11 +565,12 @@ fn extract_function_calls(output: &[Value]) -> Vec<FunctionCall> {
         else {
             continue;
         };
-        let arguments = item
-            .get("arguments")
-            .and_then(Value::as_str)
-            .unwrap_or("{}")
-            .to_owned();
+        let arguments = match item.get("arguments") {
+            None | Some(Value::Null) => "{}".to_owned(),
+            Some(Value::String(s)) if s.trim().is_empty() => "{}".to_owned(),
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+        };
         let raw_item = json!({
             "type": "function_call",
             "call_id": call_id,
@@ -674,7 +675,10 @@ pub async fn run_responses_agent(
             }
             if !status.is_success() {
                 let text = res.text().await.unwrap_or_default();
-                let safe = crate::agent::redact_secrets(&text, Some(&access_token));
+                let safe = crate::agent::redact_secrets(
+                    &crate::agent::redact_secrets(&text, Some(&access_token)),
+                    mcp.token.as_deref(),
+                );
                 return Err(format!("ChatGPT returned HTTP {status}: {safe}"));
             }
             let ct = res
@@ -718,13 +722,15 @@ pub async fn run_responses_agent(
         }
         for call in calls {
             input.push(call.raw_item);
-            let args = serde_json::from_str::<Value>(&call.arguments).ok();
-            let out = match args {
-                Some(a) => mcp.call(&call.name, a).await?,
-                None => "error: arguments are not a JSON object".to_owned(),
+            let raw_args = Value::String(call.arguments);
+            let (out, ok) = match crate::agent::parse_tool_arguments(Some(&raw_args)) {
+                Some(a) => mcp.call_checked(&call.name, a).await?,
+                None => ("error: arguments are not a JSON object".to_owned(), false),
             };
-            log.push_str(&call.name);
-            log.push('\n');
+            if ok {
+                log.push_str(&call.name);
+                log.push('\n');
+            }
             input.push(json!({
                 "type": "function_call_output",
                 "call_id": call.call_id,
@@ -732,7 +738,10 @@ pub async fn run_responses_agent(
             }));
         }
     }
-    Ok(log)
+    Err(format!(
+        "ChatGPT responses agent exceeded {} tool rounds without finishing",
+        crate::agent::MAX_ROUNDS
+    ))
 }
 
 #[cfg(test)]
@@ -998,6 +1007,182 @@ data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"fun
                 & 0o777;
             assert_eq!(file_mode, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn responses_agent_handles_arg_shapes_failed_calls_and_max_rounds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone)]
+        struct TestState {
+            mode: Arc<Mutex<&'static str>>,
+            round: Arc<AtomicUsize>,
+            mcp_calls: Arc<Mutex<Vec<(String, Value)>>>,
+        }
+        let state = TestState {
+            mode: Arc::new(Mutex::new("args")),
+            round: Arc::new(AtomicUsize::new(0)),
+            mcp_calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let router = Router::new()
+            .route(
+                "/responses",
+                post(|State(st): State<TestState>, Json(_body): Json<Value>| async move {
+                    let mode = *st.mode.lock().unwrap_or_else(|e| panic!("{e}"));
+                    let r = st.round.fetch_add(1, Ordering::SeqCst);
+                    let sse = match mode {
+                        "args" => {
+                            if r == 0 {
+                                "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"ontology_get\",\"arguments\":\"\"},{\"type\":\"function_call\",\"call_id\":\"c2\",\"name\":\"search\",\"arguments\":{\"query\":\"rust\"}},{\"type\":\"function_call\",\"call_id\":\"c3\",\"name\":\"get\",\"arguments\":\"{\"}]}}\n\n"
+                            } else {
+                                "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n"
+                            }
+                        }
+                        "bad_tool" => {
+                            if r == 0 {
+                                "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"ontology_get\",\"arguments\":\"{\"}]}}\n\n"
+                            } else {
+                                "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n"
+                            }
+                        }
+                        _ => {
+                            "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"ontology_get\",\"arguments\":\"{}\"}]}}\n\n"
+                        }
+                    };
+                    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+                }),
+            )
+            .route(
+                "/mcp",
+                post(|State(st): State<TestState>, Json(req): Json<Value>| async move {
+                    let id = req["id"].clone();
+                    let method = req["method"].as_str().unwrap_or("");
+                    if method == "tools/list" {
+                        let tools: Vec<Value> = TOOLS
+                            .iter()
+                            .map(|n| json!({"name": n, "description": n, "inputSchema": {"type": "object"}}))
+                            .collect();
+                        return Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}));
+                    }
+                    let name = req.pointer("/params/name").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let args = req.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
+                    if let Ok(mut list) = st.mcp_calls.lock() {
+                        list.push((name.clone(), args));
+                    }
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"content": [{"type": "text", "text": "{\"ok\":true}"}]}
+                    }))
+                }),
+            )
+            .with_state(state.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let base = format!("http://{addr}");
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-chatgpt-args-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let store_path = dir.join("inference.json");
+        let future_exp = "2099-01-01T00:00:00Z".to_owned();
+        let store = InferenceStore {
+            chatgpt: ChatGptStore {
+                host_id: Some("urn:uuid:11111111-1111-4111-8111-111111111111".to_owned()),
+                active_profile_id: Some("p1".to_owned()),
+                profiles: vec![ChatGptProfile {
+                    id: "p1".to_owned(),
+                    client_id: "oaiapp_1".to_owned(),
+                    issuer: Some(base.clone()),
+                    sub: Some("sub1".to_owned()),
+                    email: None,
+                    name: None,
+                    plan: None,
+                    scope: None,
+                    sharing_eligible: true,
+                    access_token: Some("at_valid".to_owned()),
+                    refresh_token: Some("rt_valid".to_owned()),
+                    id_token: None,
+                    expires_at: Some(future_exp),
+                    updated_at: None,
+                }],
+            },
+        };
+        write_store_atomic(&store_path, &store).unwrap_or_else(|e| panic!("{e}"));
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = reqwest::Client::new();
+        let mcp = Mcp::new(&base, None).unwrap_or_else(|e| panic!("{e}"));
+
+        let log = run_responses_agent(
+            &http,
+            &store_path,
+            &format!("{base}/api/accounts/oauth/token"),
+            &base,
+            Some("gpt-6.2-sol"),
+            &mcp,
+            "default",
+            "sys",
+            "task",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(log, "ontology_get\nsearch\n");
+        let recorded = state
+            .mcp_calls
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .clone();
+        assert_eq!(
+            recorded,
+            vec![
+                ("ontology_get".to_owned(), json!({})),
+                ("search".to_owned(), json!({"query": "rust"}))
+            ]
+        );
+
+        *state.mode.lock().unwrap_or_else(|e| panic!("{e}")) = "bad_tool";
+        state.round.store(0, Ordering::SeqCst);
+        let bad_log = run_responses_agent(
+            &http,
+            &store_path,
+            &format!("{base}/api/accounts/oauth/token"),
+            &base,
+            Some("gpt-6.2-sol"),
+            &mcp,
+            "default",
+            "sys",
+            "task",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!bad_log.contains("ontology_get\n"), "{bad_log}");
+
+        *state.mode.lock().unwrap_or_else(|e| panic!("{e}")) = "loop";
+        state.round.store(0, Ordering::SeqCst);
+        let loop_err = run_responses_agent(
+            &http,
+            &store_path,
+            &format!("{base}/api/accounts/oauth/token"),
+            &base,
+            Some("gpt-6.2-sol"),
+            &mcp,
+            "default",
+            "sys",
+            "task",
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected MAX_ROUNDS error"));
+        assert!(loop_err.contains("exceeded"), "{loop_err}");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

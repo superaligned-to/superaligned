@@ -22,7 +22,7 @@ const NO_REPLY_SUFFIX = "\n\nIf no user-visible reply is needed, start with NO_R
 const DATE_PLACEHOLDER = "YYYY-MM-DD";
 
 const nonNegInt = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 
 const resolveTimeZone = (raw: unknown): string => {
   const fallback = Intl.DateTimeFormat().resolvedOptions().timeZone;

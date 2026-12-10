@@ -49,7 +49,9 @@ describe('requests', () => {
         limit: 3,
         minRelevance: 0.35,
         includeArchived: true,
+        includeCandidates: true,
         strictWorkspace: false,
+        principal: 'person:alice',
       }),
     )
     expect(out.context).toBe('- Use PostgreSQL.')
@@ -70,7 +72,9 @@ describe('requests', () => {
       limit: 3,
       minRelevance: 0.35,
       includeArchived: true,
+      includeCandidates: true,
       strictWorkspace: false,
+      principal: 'person:alice',
     })
   })
 })

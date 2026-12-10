@@ -603,5 +603,24 @@ mod tests {
         assert_eq!(ack.result.context, "");
         assert!(ack.result.included_memories.is_empty());
         assert_eq!(ack.result.telemetry.tokens_injected, 0);
+
+        let mut zero_limit = RecallIn::new("postgres connection pool port");
+        zero_limit.workspace = Some("superaligned".to_owned());
+        zero_limit.overrides.strict_workspace = Some(false);
+        zero_limit.overrides.min_relevance = Some(0.0);
+        zero_limit.overrides.limit = Some(0.0);
+        let all = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &zero_limit,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(all.settings.limit, 0.0);
+        assert!(
+            all.result.included_memories.len() >= 2,
+            "limit: 0 must be unlimited, got {:?}",
+            all.result.included_memories
+        );
     }
 }

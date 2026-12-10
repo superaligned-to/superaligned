@@ -4,10 +4,12 @@ import importlib
 import json
 import logging
 import os
+import re
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -168,6 +170,21 @@ _LIVE_LOOP_GUIDANCE = (
     "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, "
     "and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work."
 )
+_MAX_PENDING_PREFETCH = 64
+_CLOSE_MEMORY_TAG_RE = re.compile(r"</superaligned-memory", re.IGNORECASE)
+_OPEN_MEMORY_TAG_RE = re.compile(r"<superaligned-memory", re.IGNORECASE)
+
+
+def _neutralize_memory_tags(text: str) -> str:
+    current = text
+    while True:
+        next_text = _OPEN_MEMORY_TAG_RE.sub(
+            "[superaligned-memory",
+            _CLOSE_MEMORY_TAG_RE.sub("[/superaligned-memory", current),
+        )
+        if next_text == current:
+            return current
+        current = next_text
 
 
 def _format_recalled_memory(memory: RecalledMemory) -> str:
@@ -208,15 +225,16 @@ def _format_memory_block(graph: str, items: Sequence[Mapping[str, str]]) -> str:
         raw = item.get("content")
         if not raw:
             continue
-        text = raw.strip()
+        text = _neutralize_memory_tags(raw.strip())
         if not text:
             continue
         lines.append(text if text.startswith(("- ", "* ")) else f"- {text}")
     if not lines:
         return ""
     body = "\n".join(lines)
+    safe_graph = escape(graph, quote=True)
     return (
-        f'<superaligned-memory graph="{graph}">\n'
+        f'<superaligned-memory graph="{safe_graph}">\n'
         f"{body}\n\n"
         f"{_LIVE_LOOP_GUIDANCE}\n"
         "</superaligned-memory>"
@@ -256,6 +274,7 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         self._aclp_client: aclp.Client | None = None
         self._executor: ThreadPoolExecutor | None = None
         self._pending_prefetch: dict[tuple[str, str], Future[str]] = {}
+        self._closed = False
         self._lock = threading.Lock()
 
     @property
@@ -305,14 +324,19 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                 self._aclp_client = aclp_client
             return self._aclp_client
 
-    def _ensure_executor(self) -> ThreadPoolExecutor:
+    def _ensure_executor_locked(self) -> ThreadPoolExecutor | None:
+        if self._closed:
+            return None
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="superaligned-prefetch",
+            )
+        return self._executor
+
+    def _ensure_executor(self) -> ThreadPoolExecutor | None:
         with self._lock:
-            if self._executor is None:
-                self._executor = ThreadPoolExecutor(
-                    max_workers=1,
-                    thread_name_prefix="superaligned-prefetch",
-                )
-            return self._executor
+            return self._ensure_executor_locked()
 
     def _emit_aclp(self, method: EventMethod, params: Mapping[str, object]) -> None:
         try:
@@ -321,20 +345,6 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             aclp_client.flush()
         except Exception as err:
             _LOGGER.warning("aclp emit %s failed: %s", method, err)
-
-    def _emit_aclp_batch(
-        self,
-        events: Sequence[tuple[EventMethod, Mapping[str, object]]],
-    ) -> None:
-        if not events:
-            return
-        try:
-            aclp_client = self._ensure_aclp_client()
-            for method, params in events:
-                aclp_client.notify(method, params)
-            aclp_client.flush()
-        except Exception as err:
-            _LOGGER.warning("aclp batch emit failed: %s", err)
 
     def _structured_content(self, *, capture_only: bool = False) -> dict[str, object] | None:
         structured: dict[str, object] = {}
@@ -409,12 +419,23 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             return
         sid = _non_empty(session_id) or self._session_id or "hermes-session"
         key = (sid, cleaned)
-        executor = self._ensure_executor()
         with self._lock:
+            if self._closed:
+                return
             existing = self._pending_prefetch.get(key)
             if existing is not None and not existing.done():
                 return
-            self._pending_prefetch[key] = executor.submit(self._recall_sync, cleaned, sid)
+            if len(self._pending_prefetch) >= _MAX_PENDING_PREFETCH:
+                completed = [k for k, fut in self._pending_prefetch.items() if fut.done()]
+                for k in completed:
+                    del self._pending_prefetch[k]
+            executor = self._ensure_executor_locked()
+            if executor is None:
+                return
+            try:
+                self._pending_prefetch[key] = executor.submit(self._recall_sync, cleaned, sid)
+            except RuntimeError:
+                return
 
     def prefetch(self, query: str, session_id: str = "") -> str:
         cleaned = _non_empty(query)
@@ -424,12 +445,15 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         key = (sid, cleaned)
         with self._lock:
             future = self._pending_prefetch.pop(key, None)
+            closed = self._closed
         if future is not None:
             try:
                 return future.result(timeout=self._config.timeout_s)
             except Exception as err:
                 _LOGGER.warning("superaligned queued prefetch failed: %s", err)
                 return ""
+        if closed:
+            return ""
         return self._recall_sync(cleaned, sid)
 
     def sync_turn(
@@ -445,7 +469,6 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
         user_text = _non_empty(user) or _last_message_by_role(messages, "user")
         assistant_text = _non_empty(assistant) or _last_message_by_role(messages, "assistant")
 
-        events: list[tuple[EventMethod, Mapping[str, object]]] = []
         if user_text is not None:
             input_params: dict[str, object] = {
                 "sessionId": sid,
@@ -454,17 +477,22 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             structured = self._structured_content(capture_only=True)
             if structured is not None:
                 input_params["structuredContent"] = structured
-            events.append(("input.submitted", input_params))
+            self._emit_aclp("input.submitted", input_params)
         if assistant_text is not None:
+            output_payload: dict[str, object] = {
+                "content": [{"type": "text", "text": assistant_text}],
+            }
+            structured = self._structured_content()
+            if structured is not None:
+                output_payload["structuredContent"] = structured
             model_params: dict[str, object] = {
                 "sessionId": sid,
                 "outcome": {
                     "status": "succeeded",
-                    "output": {"content": [{"type": "text", "text": assistant_text}]},
+                    "output": output_payload,
                 },
             }
-            events.append(("model.finished", model_params))
-        self._emit_aclp_batch(events)
+            self._emit_aclp("model.finished", model_params)
 
     def on_pre_compress(self, messages: Sequence[Mapping[str, object]] | None = None) -> None:
         sid = self._session_id
@@ -732,6 +760,7 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
 
     def shutdown(self) -> None:
         with self._lock:
+            self._closed = True
             pending = list(self._pending_prefetch.values())
             self._pending_prefetch.clear()
             executor = self._executor

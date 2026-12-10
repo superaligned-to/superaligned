@@ -26,11 +26,13 @@ class RecallRequest(WireModel):
     trace: bool | None = None
     include_derived: bool | None = None
     include_archived: bool | None = None
+    include_candidates: bool | None = None
     include_source: bool | None = None
     include_context: bool | None = None
     with_memories: bool | None = None
     workspace: str | None = None
     strict_workspace: bool | None = None
+    principal: str | None = None
 
 
 def body(model: type[M], **fields: object) -> M:

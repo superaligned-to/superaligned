@@ -92,6 +92,13 @@ pub struct EmbeddingStoreStats {
     pub stale_models: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EmbeddingWatermark {
+    pub count: u64,
+    pub max_updated_at: String,
+    pub digest: i64,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -492,6 +499,14 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<EmbeddingStoreStats, StoreError>> + Send {
         let _ = model_id;
         std::future::ready(Ok(EmbeddingStoreStats::default()))
+    }
+
+    fn embedding_watermark(
+        &self,
+        model_id: &str,
+    ) -> impl Future<Output = Result<EmbeddingWatermark, StoreError>> + Send {
+        let _ = model_id;
+        std::future::ready(Ok(EmbeddingWatermark::default()))
     }
 
     fn clear_memory_embeddings(&self) -> impl Future<Output = Result<u64, StoreError>> + Send {

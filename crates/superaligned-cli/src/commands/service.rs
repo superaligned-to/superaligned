@@ -4,7 +4,9 @@ use bfm_engine::service::config::Config;
 
 use crate::commands::init;
 use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
-use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
+use crate::harness::aclp::{
+    read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
+};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -581,6 +583,7 @@ async fn append_worker_status<O: Ops>(c: &SvcCtx<'_, O>, out: &mut Vec<String>) 
         return None;
     }
     let port = read_worker_aclp_port(&c.home);
+    let addr = read_worker_aclp_listen_address(&c.home);
     let Some((domain, label)) = found else {
         out.push(format!(
             "worker: {WORKER_LABEL} is not running (port {port})"
@@ -589,7 +592,7 @@ async fn append_worker_status<O: Ops>(c: &SvcCtx<'_, O>, out: &mut Vec<String>) 
         return Some(false);
     };
     let (state, pid) = parse_print(&printed(c.run, &format!("{domain}/{label}")).stdout);
-    let running = state.as_deref() == Some("running") || !c.ops.free("127.0.0.1", port).await;
+    let running = state.as_deref() == Some("running") || !c.ops.free(&addr, port).await;
     out.push(if running {
         format!("worker: {label} is running (port {port})")
     } else {
@@ -620,11 +623,14 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         return res(1, out, Vec::new());
     };
     let (state, pid) = parse_print(&printed(c.run, &format!("{domain}/{label}")).stdout);
-    let up = c
-        .ops
-        .probe(&cfg.listen_address, cfg.listen_port as u16)
-        .await
-        == Health::Answering;
+    let up = u16::try_from(cfg.listen_port).is_ok_and(|p| p > 0)
+        && c.ops
+            .probe(
+                &cfg.listen_address,
+                u16::try_from(cfg.listen_port).unwrap_or(0),
+            )
+            .await
+            == Health::Answering;
     let mut out = vec![
         if up {
             format!("{label} is loaded and answering")

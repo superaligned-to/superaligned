@@ -6,7 +6,9 @@ use bfm_engine::service::config::Config;
 use super::init;
 use super::service::{Exec, find_worker_binary};
 use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
-use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
+use crate::harness::aclp::{
+    read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
+};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -389,18 +391,38 @@ fn install_worker<O: Ops>(
     Ok(())
 }
 
+fn is_unit_missing_or_unloaded(exec: &Exec) -> bool {
+    let combined = format!(
+        "{}\n{}",
+        exec.stderr.to_ascii_lowercase(),
+        exec.stdout.to_ascii_lowercase()
+    );
+    (combined.contains("unit file") && combined.contains("does not exist"))
+        || combined.contains("not loaded")
+        || combined.contains("could not be found")
+        || combined.contains("no such file")
+}
+
 fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
     let legacy_unit = c.legacy_unit_path();
-    if Path::new(&legacy_unit).exists() {
+    let had_legacy = Path::new(&legacy_unit).exists();
+    if had_legacy {
         let _ = systemctl(c, &["disable", "--now", LEGACY_UNIT]);
         let _ = std::fs::remove_file(&legacy_unit);
     }
-    let disabled = systemctl(c, &["disable", "--now", UNIT]);
     let unit = c.unit_path();
-    let _ = std::fs::remove_file(&unit);
+    let has_unit = Path::new(&unit).exists();
+    let disabled = if has_unit {
+        let d = systemctl(c, &["disable", "--now", UNIT]);
+        let _ = std::fs::remove_file(&unit);
+        Some(d)
+    } else {
+        None
+    };
 
     let legacy_worker = c.legacy_worker_unit_path();
-    if Path::new(&legacy_worker).exists() {
+    let had_legacy_worker = Path::new(&legacy_worker).exists();
+    if had_legacy_worker {
         let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
         let _ = std::fs::remove_file(&legacy_worker);
     }
@@ -414,23 +436,36 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
         None
     };
 
-    let _ = systemctl(c, &["daemon-reload"]);
+    if has_unit || had_legacy || has_worker || had_legacy_worker {
+        let _ = systemctl(c, &["daemon-reload"]);
+    }
 
     let mut out = Vec::new();
     let mut err = Vec::new();
-    if disabled.status == Some(0) {
-        out.push(format!("removed {UNIT}"));
-    } else {
-        err.push(failed("disable", &disabled));
+    if had_legacy {
+        out.push(format!("removed {LEGACY_UNIT}"));
     }
-    out.push(format!("unit: {unit} (deleted)"));
+    if let Some(d) = disabled {
+        if d.status == Some(0) || is_unit_missing_or_unloaded(&d) {
+            out.push(format!("removed {UNIT}"));
+        } else {
+            err.push(failed("disable", &d));
+        }
+        out.push(format!("unit: {unit} (deleted)"));
+    }
+    if had_legacy_worker {
+        out.push(format!("removed {LEGACY_WORKER_UNIT}"));
+    }
     if let Some(wd) = worker_disabled {
-        if wd.status == Some(0) {
+        if wd.status == Some(0) || is_unit_missing_or_unloaded(&wd) {
             out.push(format!("removed {WORKER_UNIT}"));
         } else {
             err.push(failed("disable", &wd));
         }
         out.push(format!("worker unit: {worker_unit} (deleted)"));
+    }
+    if out.is_empty() && err.is_empty() {
+        out.push(format!("{UNIT} is not installed"));
     }
     res(u32::from(!err.is_empty()), out, err)
 }
@@ -492,11 +527,12 @@ pub fn restart_server_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
 async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -> Option<bool> {
     let (w_unit, _) = c.active_worker_unit()?;
     let port = read_worker_aclp_port(&c.home);
+    let addr = read_worker_aclp_listen_address(&c.home);
     let active = systemctl(c, &["is-active", w_unit]);
     let state = active.stdout.trim().to_owned();
     let pid = systemctl(c, &["show", w_unit, "--property=MainPID", "--value"]);
     let pid = pid.stdout.trim().parse::<u64>().ok().filter(|p| *p > 0);
-    let running = state == "active" || !c.ops.free("127.0.0.1", port).await;
+    let running = state == "active" || !c.ops.free(&addr, port).await;
     out.push(if running {
         format!("worker: {w_unit} is running (port {port})")
     } else {
@@ -524,11 +560,14 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 
     let pid = systemctl(c, &["show", unit_name, "--property=MainPID", "--value"]);
     let pid = pid.stdout.trim().parse::<u64>().ok().filter(|p| *p > 0);
-    let up = c
-        .ops
-        .probe(&cfg.listen_address, cfg.listen_port as u16)
-        .await
-        == Health::Answering;
+    let up = u16::try_from(cfg.listen_port).is_ok_and(|p| p > 0)
+        && c.ops
+            .probe(
+                &cfg.listen_address,
+                u16::try_from(cfg.listen_port).unwrap_or(0),
+            )
+            .await
+            == Health::Answering;
     let headline = if up {
         format!("{unit_name} is running and answering")
     } else {
@@ -687,18 +726,40 @@ pub fn run_cloud_worker<O: Ops>(
             )
         }
         Some("uninstall") => {
+            let legacy_worker = c.legacy_worker_unit_path();
+            let had_legacy_worker = Path::new(&legacy_worker).exists();
+            if had_legacy_worker {
+                let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
+                let _ = std::fs::remove_file(&legacy_worker);
+            }
             let worker_unit = c.worker_unit_path();
-            let disabled = systemctl(c, &["disable", "--now", WORKER_UNIT]);
-            let _ = std::fs::remove_file(&worker_unit);
-            let _ = systemctl(c, &["daemon-reload"]);
+            let has_worker = Path::new(&worker_unit).exists();
+            let disabled = if has_worker {
+                let d = systemctl(c, &["disable", "--now", WORKER_UNIT]);
+                let _ = std::fs::remove_file(&worker_unit);
+                Some(d)
+            } else {
+                None
+            };
+            if has_worker || had_legacy_worker {
+                let _ = systemctl(c, &["daemon-reload"]);
+            }
             let mut out = Vec::new();
             let mut err = Vec::new();
-            if disabled.status == Some(0) {
-                out.push(format!("removed {WORKER_UNIT}"));
-            } else {
-                err.push(failed(&format!("disable --now {WORKER_UNIT}"), &disabled));
+            if had_legacy_worker {
+                out.push(format!("removed {LEGACY_WORKER_UNIT}"));
             }
-            out.push(format!("worker unit: {worker_unit} (deleted)"));
+            if let Some(d) = disabled {
+                if d.status == Some(0) || is_unit_missing_or_unloaded(&d) {
+                    out.push(format!("removed {WORKER_UNIT}"));
+                } else {
+                    err.push(failed(&format!("disable --now {WORKER_UNIT}"), &d));
+                }
+                out.push(format!("worker unit: {worker_unit} (deleted)"));
+            }
+            if out.is_empty() && err.is_empty() {
+                out.push(format!("{WORKER_UNIT} is not installed"));
+            }
             res(u32::from(!err.is_empty()), out, err)
         }
         Some("restart") => {
@@ -1303,6 +1364,69 @@ mod tests {
             "{:?}",
             ok.out
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn uninstall_cleans_legacy_unit_without_failing_when_current_unit_is_absent() {
+        let root = std::env::temp_dir().join(format!("bfm-unit-legacy-{}", uuid::Uuid::new_v4()));
+        let home = root.join("home").to_string_lossy().into_owned();
+        let legacy = systemd_user_dir(&home, None)
+            .join(LEGACY_UNIT)
+            .to_string_lossy()
+            .into_owned();
+        if let Some(parent) = Path::new(&legacy).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(&legacy, "[Unit]\n").unwrap_or_else(|e| panic!("{e}"));
+
+        let fake = |_p: &str, a: &[&str]| {
+            if a.contains(&UNIT) {
+                Exec {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: format!("Unit file {UNIT} does not exist."),
+                }
+            } else {
+                Exec {
+                    status: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            }
+        };
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+
+        let res = super::run(&test_cfg(), Some("uninstall"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("uninstall"));
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(!Path::new(&legacy).exists());
+        assert!(
+            res.out.iter().any(|l| l.contains(LEGACY_UNIT)),
+            "{:?}",
+            res.out
+        );
+
+        let missing_unit = unit_path(&home);
+        std::fs::write(&missing_unit, "[Unit]\n").unwrap_or_else(|e| panic!("{e}"));
+        let unloaded = super::run(&test_cfg(), Some("uninstall"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("uninstall"));
+        assert_eq!(unloaded.exit_code, 0, "{:?}", unloaded.err);
+        assert!(!Path::new(&missing_unit).exists());
+
+        let cloud_missing = run_cloud_worker(Some("uninstall"), "https://app.example", &c);
+        assert_eq!(cloud_missing.exit_code, 0, "{:?}", cloud_missing.err);
 
         let _ = std::fs::remove_dir_all(&root);
     }

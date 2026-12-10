@@ -1646,7 +1646,28 @@ fn run_toggle(
                         .map(str::trim)
                         .unwrap_or("off");
                     if cur_mode == "off" || cur_mode.is_empty() {
+                        let had_api_key = tbl.get("api_key").is_some();
+                        let stale_openai_url =
+                            tbl.get("base_url").and_then(Item::as_str).is_some_and(|u| {
+                                let trimmed = u.trim();
+                                trimmed.contains("openai.com")
+                                    || trimmed.ends_with("/v1")
+                                    || had_api_key
+                            });
+                        let stale_openai_model =
+                            tbl.get("model").and_then(Item::as_str).is_some_and(|m| {
+                                let trimmed = m.trim();
+                                trimmed.starts_with("text-embedding-") || had_api_key
+                            });
                         tbl.insert("mode", toml_edit::value("ollama"));
+                        tbl.remove("api_key");
+                        if stale_openai_url || had_api_key {
+                            tbl.remove("base_url");
+                            tbl.remove("dimensions");
+                        }
+                        if stale_openai_model || had_api_key {
+                            tbl.remove("model");
+                        }
                     }
                     if tbl.get("base_url").is_none()
                         && tbl.get("mode").and_then(Item::as_str) == Some("ollama")

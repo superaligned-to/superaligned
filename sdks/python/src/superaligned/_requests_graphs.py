@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, field_validator
 
 from ._base import GraphModel
 from ._models_graphs import (
@@ -13,7 +13,16 @@ from ._models_graphs import (
 
 class CreateGraphRequest(GraphModel):
     name: str
-    ontology: Literal["default", "none", "metamodel"] | GraphOntologyRef | None = None
+    ontology: Annotated[str, Field(min_length=1)] | GraphOntologyRef | None = None
+
+    @field_validator("ontology")
+    @classmethod
+    def _non_empty_ontology(
+        cls, value: str | GraphOntologyRef | None
+    ) -> str | GraphOntologyRef | None:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("ontology must not be empty")
+        return value
 
 
 class BindGraphOntologyRequest(GraphModel):

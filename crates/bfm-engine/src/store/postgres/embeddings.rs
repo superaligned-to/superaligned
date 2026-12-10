@@ -1,9 +1,11 @@
-use crate::store::port::{EmbeddingStoreStats, MemoryEmbeddingRow, PendingEmbeddingRow};
+use crate::store::port::{
+    EmbeddingStoreStats, EmbeddingWatermark, MemoryEmbeddingRow, PendingEmbeddingRow,
+};
 
 use super::*;
 
 const UPSERT_EMBEDDINGS: &str = "insert into memory_embeddings (node_id, content_hash, model_id, dims, vec, updated_at) \
-select t.node_id, t.content_hash, t.model_id, t.dims, t.vec, now() \
+select t.node_id, t.content_hash, t.model_id, t.dims, t.vec, clock_timestamp() \
 from unnest($1::text[], $2::text[], $3::text[], $4::int4[], $5::bytea[]) \
 as t(node_id, content_hash, model_id, dims, vec) \
 join node_ids n on n.id = t.node_id \
@@ -12,12 +14,14 @@ content_hash = excluded.content_hash, \
 model_id = excluded.model_id, \
 dims = excluded.dims, \
 vec = excluded.vec, \
-updated_at = now()";
+updated_at = clock_timestamp()";
 
 const LOAD_EMBEDDINGS: &str = "select e.node_id, e.content_hash, e.model_id, e.dims, e.vec \
 from memory_embeddings e \
 join nodes n on n.id = e.node_id and n.revision_to is null and n.content is not null \
 where e.model_id = $1 \
+and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
+and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
 and e.content_hash = coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) \
 order by e.node_id asc";
 
@@ -29,6 +33,8 @@ left join memory_embeddings e on e.node_id = n.id \
 where n.revision_to is null \
 and n.content is not null \
 and length(trim(n.content)) > 0 \
+and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
+and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
 and ( \
   e.node_id is null \
   or e.model_id <> $1 \
@@ -47,7 +53,20 @@ count(*) filter ( \
 count(*) filter (where e.node_id is not null and e.model_id <> $1)::bigint as stale_models \
 from nodes n \
 left join memory_embeddings e on e.node_id = n.id \
-where n.revision_to is null and n.content is not null and length(trim(n.content)) > 0";
+where n.revision_to is null and n.content is not null and length(trim(n.content)) > 0 \
+and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
+and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null)";
+
+const EMBEDDING_WATERMARK: &str = "select \
+count(*)::bigint, \
+coalesce(to_char(max(e.updated_at) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), ''), \
+coalesce(sum(hashtext(e.node_id || ':' || e.content_hash))::bigint, 0) \
+from memory_embeddings e \
+join nodes n on n.id = e.node_id and n.revision_to is null and n.content is not null \
+where e.model_id = $1 \
+and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
+and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
+and e.content_hash = coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex'))";
 
 const CLEAR_EMBEDDINGS: &str = "delete from memory_embeddings";
 
@@ -159,6 +178,23 @@ impl Backend {
         })
     }
 
+    pub(super) async fn embedding_watermark(
+        &self,
+        model_id: &str,
+    ) -> Result<EmbeddingWatermark, StoreError> {
+        let work = self.work_client().await?;
+        let row = work
+            .client()
+            .query_one(EMBEDDING_WATERMARK, &[&model_id])
+            .await
+            .map_err(store_error)?;
+        Ok(EmbeddingWatermark {
+            count: u64::try_from(row.get::<_, i64>(0)).unwrap_or(0),
+            max_updated_at: row.get(1),
+            digest: row.get(2),
+        })
+    }
+
     pub(super) async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {
         let work = self.work_client().await?;
         work.client()
@@ -193,6 +229,13 @@ impl PostgresStorage {
 
     pub async fn embedding_stats(&self, model_id: &str) -> Result<EmbeddingStoreStats, StoreError> {
         self.backend.embedding_stats(model_id).await
+    }
+
+    pub async fn embedding_watermark(
+        &self,
+        model_id: &str,
+    ) -> Result<EmbeddingWatermark, StoreError> {
+        self.backend.embedding_watermark(model_id).await
     }
 
     pub async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {

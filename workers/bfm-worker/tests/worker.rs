@@ -1472,3 +1472,202 @@ async fn session_started_emits_orientation_once_resets_after_compaction_and_resp
     halt(live_off).await;
     let _ = std::fs::remove_dir_all(&dir_off);
 }
+
+#[tokio::test]
+async fn openclaw_group_routes_bypass_workspace_dirs_allows_dm_in_groups_and_normalizes_ctx_hooks()
+{
+    let calls: Calls = Arc::default();
+    let router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    record(&c, format!("/v1/graphs/{g}/recalls"), b.clone());
+                    let strict = b["strictWorkspace"].as_bool().unwrap_or(true);
+                    let target_ws = b["workspace"].as_str().unwrap_or("");
+                    let mut memories = Vec::new();
+                    if !strict || target_ws == "openclaw:dm:main" {
+                        memories.push(json!({
+                            "id": "mem-dm",
+                            "content": "DM PREF: Alice prefers dark mode.",
+                            "workspace": "openclaw:dm:main"
+                        }));
+                    }
+                    if !strict || target_ws == "openclaw:group:whatsapp:120363@g.us" {
+                        memories.push(json!({
+                            "id": "mem-group-this",
+                            "content": "GROUP THIS: standup at 10am.",
+                            "workspace": "openclaw:group:whatsapp:120363@g.us"
+                        }));
+                    }
+                    if !strict || target_ws == "openclaw:group:whatsapp:999999@g.us" {
+                        memories.push(json!({
+                            "id": "mem-group-other",
+                            "content": "OTHER GROUP SECRET: project omega.",
+                            "workspace": "openclaw:group:whatsapp:999999@g.us"
+                        }));
+                    }
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/apply",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    record(&c, format!("/v1/graphs/{g}/apply"), b);
+                    Json(json!({"revision": 2, "idempotent_replay": false, "results": []}))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&calls));
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    let url = format!("http://{addr}");
+
+    let dir = tmp();
+    let mut config = cfg(&url, &dir, Duration::from_secs(600));
+    config.default_graph = "personal".to_owned();
+    config.strict_workspace = true;
+    config.allow_dm_in_groups = true;
+    config.workspace_graphs = BTreeMap::from([(
+        "/Users/alice/work/secret".to_owned(),
+        "work_graph".to_owned(),
+    )]);
+    let live = start(config).await;
+    let http = test_http();
+
+    let resp = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionKey": "agent:main:whatsapp:group:120363@g.us",
+            "workspaceDir": "/Users/alice/work/secret",
+            "prompt": "What are my preferences and standup time?"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["context"].as_str().unwrap_or_default();
+    assert!(ctx.contains("DM PREF: Alice prefers dark mode."), "{body}");
+    assert!(ctx.contains("GROUP THIS: standup at 10am."), "{body}");
+    assert!(!ctx.contains("OTHER GROUP SECRET"), "{body}");
+
+    assert!(seen(&calls, "/v1/graphs/work_graph/recalls").is_empty());
+    let personal_recalls = seen(&calls, "/v1/graphs/personal/recalls");
+    assert_eq!(personal_recalls.len(), 1);
+    assert_eq!(personal_recalls[0]["strictWorkspace"], false);
+
+    let ctx_prompt = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=before_prompt_build",
+            live.base_url
+        ))
+        .json(&json!({
+            "ctx": {
+                "sessionId": "s-ctx",
+                "prompt": "deploy service"
+            }
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ctx_prompt.status(), reqwest::StatusCode::OK);
+
+    let err_hook = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=after_tool_call",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionId": "s-err",
+            "toolName": "write",
+            "error": {"message": "permission denied"}
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(err_hook.status(), reqwest::StatusCode::OK);
+
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=agent_end",
+            live.base_url
+        ))
+        .json(&json!({
+            "sessionKey": "agent:main:whatsapp:group:120363@g.us",
+            "workspaceDir": "/Users/alice/work/secret",
+            "response": "Standup is at 10am."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionKey": "agent:main:whatsapp:group:120363@g.us"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionId": "s-ctx"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = http
+        .post(format!(
+            "{}/aclp/hooks/openclaw?event=session_end",
+            live.base_url
+        ))
+        .json(&json!({"sessionId": "s-err"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(until(|| seen(&calls, "/apply").len() == 3).await);
+    assert!(seen(&calls, "/v1/graphs/work_graph/apply").is_empty());
+    let group_apply = seen(&calls, "/v1/graphs/personal/apply");
+    let group_writes: Vec<&Value> = group_apply
+        .iter()
+        .flat_map(|b| b["operations"].as_array().into_iter().flatten())
+        .collect();
+    assert!(
+        group_writes.iter().any(|op| {
+            op["content"].as_str() == Some("Standup is at 10am.")
+                && op["workspace"].as_str() == Some("openclaw:group:whatsapp:120363@g.us")
+        }),
+        "{group_writes:?}"
+    );
+    assert!(
+        group_writes
+            .iter()
+            .any(|op| op["content"].as_str() == Some("deploy service")),
+        "{group_writes:?}"
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

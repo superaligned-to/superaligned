@@ -64,7 +64,6 @@
     }
   },
   "contracts": {
-    "tools": ["superaligned_recall", "superaligned_search", "superaligned_traverse", "superaligned_apply"],
-    "conversationAccess": ["read"]
+    "tools": ["superaligned_recall", "superaligned_search", "superaligned_traverse", "superaligned_apply"]
   }
 }

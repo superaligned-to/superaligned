@@ -62,6 +62,22 @@ describe('graphs API', () => {
     expect(m.calls[2]?.url.pathname).toBe('/v1/graphs/team%2Fa')
   })
 
+  it('accepts profile and profile@rev ontology strings when creating graphs', async () => {
+    const info = {
+      name: 'team',
+      ontology: { mode: 'pinned', graph: 'founder', revision: 2 },
+      revision: 0,
+    }
+    const m = mockFetch(() => json(info, { status: 201 }))
+    const c = await clientOf(m.fetch)
+
+    await Effect.runPromise(c.graphs.create({ name: 'team-profile', ontology: 'founder' }))
+    await Effect.runPromise(c.graphs.create({ name: 'team-pinned', ontology: 'onto_team@2' }))
+
+    expect(m.calls[0]?.body).toEqual({ name: 'team-profile', ontology: 'founder' })
+    expect(m.calls[1]?.body).toEqual({ name: 'team-pinned', ontology: 'onto_team@2' })
+  })
+
   it('covers nodes, edges, apply, search, and query with as_of and revision', async () => {
     const node = { id: 'n1', type: 'person', properties: { name: 'Ada' }, provenance: {} }
     const edge = { id: 'e1', type: 'knows', from: 'n1', to: 'n2', properties: {}, provenance: {} }
@@ -253,7 +269,15 @@ describe('graphs API', () => {
     )
     const c = await clientOf(m.fetch)
     const res = await Effect.runPromise(
-      c.graphs.recall('team/a', { prompt: 'Which datastore?', withMemories: true, limit: 5 }),
+      c.graphs.recall('team/a', {
+        prompt: 'Which datastore?',
+        withMemories: true,
+        limit: 5,
+        principal: 'entity:person:alice',
+        includeCandidates: true,
+        minRelevance: 0.25,
+        strictWorkspace: false,
+      }),
     )
     expect(res.includedMemories[0]?.id).toBe('mem-1')
     expect(m.calls[0]?.method).toBe('POST')
@@ -262,6 +286,10 @@ describe('graphs API', () => {
       prompt: 'Which datastore?',
       withMemories: true,
       limit: 5,
+      principal: 'entity:person:alice',
+      includeCandidates: true,
+      minRelevance: 0.25,
+      strictWorkspace: false,
     })
   })
 

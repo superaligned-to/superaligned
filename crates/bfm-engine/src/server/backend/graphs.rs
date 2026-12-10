@@ -114,6 +114,9 @@ pub(super) fn parse_as_of_param(raw: Option<&str>) -> Result<Option<f64>, Fail> 
     Ok(Some(ms))
 }
 
+const MAX_LIST_LIMIT: usize = 1000;
+const MAX_LIST_OFFSET: usize = 1_000_000;
+
 fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -121,8 +124,10 @@ fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
     let limit = raw
         .parse::<usize>()
         .map_err(|_| Fail::range(format!("invalid limit: {raw}")))?;
-    if limit == 0 {
-        return Err(Fail::range("limit must be greater than 0"));
+    if limit == 0 || limit > MAX_LIST_LIMIT {
+        return Err(Fail::range(format!(
+            "limit must be between 1 and {MAX_LIST_LIMIT}"
+        )));
     }
     Ok(Some(limit))
 }
@@ -131,8 +136,15 @@ fn parse_offset_param(raw: Option<&str>) -> Result<usize, Fail> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(0);
     };
-    raw.parse::<usize>()
-        .map_err(|_| Fail::range(format!("invalid offset: {raw}")))
+    let offset = raw
+        .parse::<usize>()
+        .map_err(|_| Fail::range(format!("invalid offset: {raw}")))?;
+    if offset > MAX_LIST_OFFSET {
+        return Err(Fail::range(format!(
+            "offset must be between 0 and {MAX_LIST_OFFSET}"
+        )));
+    }
+    Ok(offset)
 }
 
 fn parse_ontology_value(val: &Value, allow_metamodel: bool) -> Result<CreateGraphOntology, Fail> {
@@ -284,6 +296,79 @@ fn parse_write_condition(val: Option<&Value>) -> Result<WriteCondition, Fail> {
     }
 }
 
+fn parse_batch_relations(
+    obj: &Map<String, Value>,
+    ctx: &str,
+) -> Result<Vec<(String, String)>, Fail> {
+    let Some(raw) = obj.get("relations").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let arr = raw
+        .as_array()
+        .ok_or_else(|| Fail::range(format!("{ctx}: relations must be an array")))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (i, item) in arr.iter().enumerate() {
+        match item {
+            Value::Object(map) => {
+                let label = map
+                    .get("label")
+                    .or_else(|| map.get("type"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: relations[{i}] requires non-empty \"label\" or \"type\""
+                        ))
+                    })?;
+                let target = map
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: relations[{i}].target must be a non-empty string"
+                        ))
+                    })?;
+                out.push((label.to_owned(), target.to_owned()));
+            }
+            Value::Array(pair) => {
+                if pair.len() != 2 {
+                    return Err(Fail::range(format!(
+                        "{ctx}: relations[{i}] tuple must have exactly 2 strings"
+                    )));
+                }
+                let label = pair[0]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: relations[{i}][0] must be a non-empty string"
+                        ))
+                    })?;
+                let target = pair[1]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: relations[{i}][1] must be a non-empty string"
+                        ))
+                    })?;
+                out.push((label.to_owned(), target.to_owned()));
+            }
+            _ => {
+                return Err(Fail::range(format!(
+                    "{ctx}: relations[{i}] must be an object or [label, target] pair"
+                )));
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
     let ctx = format!("operations[{index}]");
     let obj = item
@@ -368,6 +453,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             w.chunk_hash = opt_str(obj, "chunk_hash")?;
             w.sources = obj.get("sources").cloned().filter(|v| !v.is_null());
             w.links = obj.get("links").cloned().filter(|v| !v.is_null());
+            w.relations = parse_batch_relations(obj, &ctx)?;
             w.condition = parse_write_condition(obj.get("condition"))?;
             if let Some(raw_origin) = opt_str(obj, "origin")? {
                 w.origin = Some(MemoryOrigin::parse(&raw_origin).ok_or_else(|| {
@@ -391,6 +477,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             }
             w.supersession_cause =
                 parse_cause(obj.get("supersession_cause").and_then(Value::as_str))?;
+            w.retraction_reason = opt_str(obj, "retraction_reason")?;
             Ok(BatchOp::Write(w))
         }
         "update_lifecycle" => {
@@ -959,4 +1046,58 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         _ => return None,
     };
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_limit_and_offset_enforce_schema_bounds() {
+        assert_eq!(parse_limit_param(None).ok(), Some(None));
+        assert_eq!(parse_limit_param(Some("1")).ok(), Some(Some(1)));
+        assert_eq!(parse_limit_param(Some("1000")).ok(), Some(Some(1000)));
+        assert!(parse_limit_param(Some("0")).is_err());
+        assert!(parse_limit_param(Some("1001")).is_err());
+
+        assert_eq!(parse_offset_param(None).ok(), Some(0));
+        assert_eq!(parse_offset_param(Some("1000000")).ok(), Some(1_000_000));
+        assert!(parse_offset_param(Some("1000001")).is_err());
+    }
+
+    #[test]
+    fn parse_batch_write_accepts_object_and_tuple_relations_and_retraction_reason() {
+        let val = json!({
+            "op": "write",
+            "content": "Alice works at Acme.",
+            "category": "fact",
+            "entity_ref": "person:alice",
+            "retraction_reason": "updated role",
+            "relations": [
+                {"label": "works_at", "target": "company:acme"},
+                {"type": "cofounder_of", "target": "company:acme"},
+                ["advises", "company:beta"]
+            ]
+        });
+        let BatchOp::Write(w) = parse_batch_op(&val, 0).unwrap_or_else(|e| panic!("{e:?}")) else {
+            panic!("expected Write");
+        };
+        assert_eq!(w.retraction_reason.as_deref(), Some("updated role"));
+        assert_eq!(
+            w.relations,
+            vec![
+                ("works_at".to_owned(), "company:acme".to_owned()),
+                ("cofounder_of".to_owned(), "company:acme".to_owned()),
+                ("advises".to_owned(), "company:beta".to_owned()),
+            ]
+        );
+
+        let bad_tuple = json!({
+            "op": "write",
+            "content": "Bad tuple",
+            "category": "fact",
+            "relations": [["only_one"]]
+        });
+        assert!(parse_batch_op(&bad_tuple, 0).is_err());
+    }
 }

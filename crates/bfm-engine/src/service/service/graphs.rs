@@ -223,6 +223,9 @@ impl GraphServices {
                 Fault::from(err)
             }
         })?;
+        if dropped {
+            self.embeddings.drop_memory_index(name);
+        }
         Ok(dropped)
     }
 

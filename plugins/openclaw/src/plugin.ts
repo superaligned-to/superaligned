@@ -1,10 +1,13 @@
 import {
+  type ApplyBatchRequest,
   type GraphDirection,
+  type GraphSearchResponse,
   type GraphTraverseRequest,
   type LexicalSearchRequest,
   makeSuperalignedClient,
   type RecalledMemory,
   type RecallRequest,
+  type RecallResult,
   runPromise,
   type SuperalignedClient,
 } from "@superaligned/sdk";
@@ -20,20 +23,25 @@ import { buildFlushPlan } from "./flush-plan.ts";
 import type {
   OpenClawAfterToolCallEvent,
   OpenClawAgentEndEvent,
+  OpenClawAgentToolResult,
   OpenClawCompactionEvent,
   OpenClawHookContext,
   OpenClawLlmOutputEvent,
   OpenClawMemoryCapability,
+  OpenClawMemoryCorpusGetResult,
+  OpenClawMemoryCorpusSearchResult,
   OpenClawMemoryCorpusSupplement,
   OpenClawMemoryFlushPlan,
   OpenClawMemoryFlushPlanInput,
   OpenClawMemoryItem,
   OpenClawMemoryPromptBuilder,
-  OpenClawMemoryPromptBuilderInput,
+  OpenClawMemoryPromptSectionParams,
   OpenClawMessage,
   OpenClawPluginApi,
   OpenClawPluginEntry,
+  OpenClawPluginToolContext,
   OpenClawPromptBuildEvent,
+  OpenClawRuntimeConfig,
   OpenClawScopeFields,
   OpenClawSessionEndEvent,
   OpenClawToolDefinition,
@@ -44,7 +52,14 @@ import type {
 export const PLUGIN_ID = "superaligned" as const;
 export const PLUGIN_NAME = "Superaligned Memory" as const;
 export const PLUGIN_KIND = "memory" as const;
-export const PLUGIN_VERSION = "0.2.0" as const;
+export const PLUGIN_VERSION = "0.3.0" as const;
+
+const TOOL_NAMES = [
+  "superaligned_recall",
+  "superaligned_search",
+  "superaligned_traverse",
+  "superaligned_apply",
+] as const;
 
 export interface CreateSuperalignedPluginOptions {
   readonly config?: SuperalignedPluginConfig;
@@ -71,9 +86,6 @@ const trimmed = (value: unknown): string | undefined => {
   const text = value.trim();
   return text.length > 0 ? text : undefined;
 };
-
-const optionalInt = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isInteger(value) ? value : undefined;
 
 const optionalStringArray = (value: unknown): string[] | undefined => {
   if (!Array.isArray(value)) {
@@ -141,7 +153,7 @@ const lastMessageText = (messages: readonly OpenClawMessage[] | undefined, role:
 
 const sessionIdOf = (
   eventSessionId: string | undefined,
-  ctx: OpenClawHookContext | undefined,
+  ctx: OpenClawScopeFields | undefined,
   eventSessionKey?: string,
 ): string | undefined =>
   trimmed(eventSessionId) ?? trimmed(ctx?.sessionId) ?? trimmed(eventSessionKey) ?? trimmed(ctx?.sessionKey);
@@ -161,12 +173,17 @@ const peerOf = (source: OpenClawScopeFields | undefined): string | undefined => 
       return nested;
     }
   }
-  return trimmed(source.peerId) ?? trimmed(source.groupId) ?? trimmed(source.conversationId);
+  return (
+    trimmed(source.peerId) ??
+    trimmed(source.groupId) ??
+    trimmed(source.conversationId) ??
+    trimmed(source.nativeChannelId)
+  );
 };
 
 const resolveScope = (
   event: OpenClawScopeFields,
-  ctx: OpenClawHookContext | undefined,
+  ctx: OpenClawScopeFields | undefined,
   fallbackSessionId: string,
   allowDmInGroups: boolean,
 ): ResolvedOpenClawScope => {
@@ -178,7 +195,9 @@ const resolveScope = (
     trimmed(event.channelId) ??
     trimmed(ctx?.channelId) ??
     trimmed(event.messageProvider) ??
-    trimmed(ctx?.messageProvider);
+    trimmed(ctx?.messageProvider) ??
+    trimmed(event.messageChannel) ??
+    trimmed(ctx?.messageChannel);
   const chatType = trimmed(event.chatType) ?? trimmed(ctx?.chatType);
   const explicitPeer = peerOf(event) ?? peerOf(ctx);
 
@@ -204,7 +223,7 @@ const resolveScope = (
     trimmed(event.workspace) ?? trimmed(event.repo) ?? trimmed(ctx?.workspace) ?? trimmed(ctx?.repo) ?? basename(cwd);
   const workspace =
     isGroupChat && !allowDmInGroups
-      ? `openclaw:group:${channel ?? "unknown"}:${peer ?? sessionKey ?? fallbackSessionId}`
+      ? `openclaw:group:${channel ?? "default"}:${peer ?? fallbackSessionId}`
       : baseWorkspace;
 
   const captureFields: Record<string, unknown> = {
@@ -223,6 +242,17 @@ const resolveScope = (
     ...(workspace === undefined ? {} : { workspace }),
     captureFields,
   };
+};
+
+const pluginConfigFromRoot = (config: OpenClawRuntimeConfig | undefined): SuperalignedPluginConfig | undefined => {
+  if (!isRecord(config) || !isRecord(config.plugins) || !isRecord(config.plugins.entries)) {
+    return undefined;
+  }
+  const entry = config.plugins.entries[PLUGIN_ID];
+  if (!isRecord(entry) || !isRecord(entry.config)) {
+    return undefined;
+  }
+  return entry.config as SuperalignedPluginConfig;
 };
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -291,19 +321,362 @@ const formatMemoryBlock = (graph: string, items: readonly ContextItem[]): string
   return `<superaligned-memory graph="${graph}">\n${lines.join("\n")}\n\n${LIVE_LOOP_GUIDANCE}\n</superaligned-memory>`;
 };
 
-const systemGuidanceFor = (cfg: ResolvedSuperalignedConfig): string =>
-  [
-    `Superaligned persistent knowledge graph memory is active on graph "${cfg.graph}" (${cfg.mode} mode).`,
-    "Use superaligned_recall before answering questions about prior decisions, user preferences, or project history.",
-    "Use superaligned_search for exact entity names or identifiers and superaligned_traverse to inspect connected nodes.",
-    "Use superaligned_apply to record durable decisions, facts, preferences, or corrections without duplicating existing facts.",
-  ].join(" ");
-
-const parseDirection = (value: unknown): GraphDirection | undefined => {
-  if (value === "outgoing" || value === "incoming" || value === "both") {
-    return value;
+const buildPromptSectionLines = (
+  cfg: ResolvedSuperalignedConfig,
+  params?: OpenClawMemoryPromptSectionParams,
+): string[] => {
+  const available = params?.availableTools;
+  const hasTool = (name: string): boolean => available === undefined || available.has(name);
+  const toolLines: string[] = [];
+  if (hasTool("superaligned_recall")) {
+    toolLines.push(
+      "Use superaligned_recall before answering questions about prior decisions, user preferences, or project history.",
+    );
   }
-  return undefined;
+  if (hasTool("superaligned_search")) {
+    toolLines.push("Use superaligned_search for exact entity names, identifiers, error strings, or specific keywords.");
+  }
+  if (hasTool("superaligned_traverse")) {
+    toolLines.push(
+      "Use superaligned_traverse to inspect connected entities, decisions, and supporting or contradicting edges.",
+    );
+  }
+  if (hasTool("superaligned_apply")) {
+    toolLines.push(
+      "Use superaligned_apply to record durable decisions, facts, preferences, or corrections without duplicating existing facts.",
+    );
+  }
+  if (toolLines.length === 0) {
+    return [];
+  }
+  return [
+    `Superaligned persistent knowledge graph memory is active on graph "${cfg.graph}" (${cfg.mode} mode).`,
+    ...toolLines,
+  ];
+};
+
+const isAbortSignal = (value: unknown): value is AbortSignal =>
+  value instanceof AbortSignal ||
+  (isRecord(value) && typeof value.aborted === "boolean" && typeof value.addEventListener === "function");
+
+const isCancelledError = (error: unknown, signal?: AbortSignal): boolean =>
+  signal?.aborted === true || (isRecord(error) && error._tag === "CancelledError");
+
+const textToolResult = <TDetails>(text: string, details: TDetails): OpenClawAgentToolResult<TDetails> => ({
+  content: [{ type: "text", text }],
+  details,
+});
+
+const jsonToolResult = <TDetails>(details: TDetails): OpenClawAgentToolResult<TDetails> =>
+  textToolResult(JSON.stringify(details, null, 2), details);
+
+const unavailableToolResult = (
+  toolName: string,
+  error: unknown,
+): OpenClawAgentToolResult<{ readonly unavailable: true; readonly error: string }> => {
+  const message = errorText(error);
+  return textToolResult(`${toolName} is unavailable: ${message}`, {
+    unavailable: true,
+    error: message,
+  });
+};
+
+const requireParams = (toolName: string, raw: unknown): Record<string, unknown> => {
+  if (!isRecord(raw)) {
+    throw new Error(`${toolName} requires a parameters object`);
+  }
+  return raw;
+};
+
+const requireNonEmptyString = (toolName: string, field: string, raw: unknown): string => {
+  const value = trimmed(raw);
+  if (value === undefined) {
+    throw new Error(`${toolName} requires a non-empty ${field}`);
+  }
+  return value;
+};
+
+const optionalString = (toolName: string, field: string, raw: unknown): string | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== "string") {
+    throw new Error(`${toolName} ${field} must be a string`);
+  }
+  return trimmed(raw);
+};
+
+const optionalNonEmptyString = (toolName: string, field: string, raw: unknown): string | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const value = trimmed(raw);
+  if (value === undefined) {
+    throw new Error(`${toolName} ${field} must be a non-empty string`);
+  }
+  return value;
+};
+
+const optionalIntRange = (
+  toolName: string,
+  field: string,
+  raw: unknown,
+  min: number,
+  max?: number,
+): number | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < min || (max !== undefined && raw > max)) {
+    const bound = max === undefined ? `>= ${min}` : `between ${min} and ${max}`;
+    throw new Error(`${toolName} ${field} must be an integer ${bound}`);
+  }
+  return raw;
+};
+
+const optionalNumberRange = (
+  toolName: string,
+  field: string,
+  raw: unknown,
+  min: number,
+  max: number,
+): number | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < min || raw > max) {
+    throw new Error(`${toolName} ${field} must be a number between ${min} and ${max}`);
+  }
+  return raw;
+};
+
+const optionalBoolean = (toolName: string, field: string, raw: unknown): boolean | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== "boolean") {
+    throw new Error(`${toolName} ${field} must be a boolean`);
+  }
+  return raw;
+};
+
+const optionalNonEmptyStringArray = (toolName: string, field: string, raw: unknown): string[] | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(raw)) {
+    throw new Error(`${toolName} ${field} must be an array of non-empty strings`);
+  }
+  const out: string[] = [];
+  for (const item of raw) {
+    const value = trimmed(item);
+    if (value === undefined) {
+      throw new Error(`${toolName} ${field} items must be non-empty strings`);
+    }
+    out.push(value);
+  }
+  return out;
+};
+
+const optionalDirection = (toolName: string, raw: unknown): GraphDirection | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === "outgoing" || raw === "incoming" || raw === "both") {
+    return raw;
+  }
+  throw new Error(`${toolName} direction must be "outgoing", "incoming", or "both"`);
+};
+
+const unpackToolArgs = (
+  first: unknown,
+  second?: unknown,
+  third?: unknown,
+): {
+  readonly params: unknown;
+  readonly signal?: AbortSignal;
+  readonly legacyCtx?: OpenClawHookContext;
+} => {
+  if (typeof first === "string") {
+    return {
+      params: second,
+      ...(isAbortSignal(third) ? { signal: third } : {}),
+    };
+  }
+  return {
+    params: first,
+    ...(isRecord(second) ? { legacyCtx: second as OpenClawHookContext } : {}),
+    ...(isAbortSignal(third) ? { signal: third } : {}),
+  };
+};
+
+const mergeTrustedContext = (
+  toolCtx: OpenClawPluginToolContext | undefined,
+  legacyCtx: OpenClawHookContext | undefined,
+  allowDmInGroups: boolean,
+): OpenClawScopeFields | undefined => {
+  if (toolCtx === undefined) {
+    return legacyCtx;
+  }
+  if (legacyCtx === undefined) {
+    return toolCtx;
+  }
+  const toolScope = resolveScope({}, toolCtx, "openclaw-tool", allowDmInGroups);
+  if (toolScope.isGroupChat) {
+    return toolCtx;
+  }
+  const merged: Record<string, unknown> = { ...legacyCtx, ...toolCtx };
+  if (trimmed(toolCtx.sessionKey) !== undefined || trimmed(toolCtx.sessionId) !== undefined) {
+    if (trimmed(toolCtx.sessionKey) === undefined) {
+      delete merged.sessionKey;
+    }
+    if (trimmed(toolCtx.sessionId) === undefined) {
+      delete merged.sessionId;
+    }
+  }
+  return merged as OpenClawScopeFields;
+};
+
+const filterMemoriesByWorkspace = async (
+  client: SuperalignedClient,
+  graph: string,
+  memories: readonly RecalledMemory[],
+  requiredWorkspace: string,
+  reqOpts?: { readonly signal?: AbortSignal },
+): Promise<readonly RecalledMemory[]> => {
+  if (memories.length === 0) {
+    return [];
+  }
+  const checked = await Promise.all(
+    memories.map(async (mem): Promise<RecalledMemory | undefined> => {
+      if (mem.workspace !== undefined) {
+        return mem.workspace.trim() === requiredWorkspace ? mem : undefined;
+      }
+      if (mem.id.trim().length === 0) {
+        return undefined;
+      }
+      try {
+        const node = await runPromise(client.graphs.nodes.get(graph, mem.id, reqOpts), reqOpts);
+        const ws = typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
+        return ws === requiredWorkspace ? mem : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  return checked.filter((mem): mem is RecalledMemory => mem !== undefined);
+};
+
+const filterRecallResultByWorkspace = async (
+  client: SuperalignedClient,
+  graph: string,
+  result: RecallResult,
+  requiredWorkspace: string,
+  reqOpts?: { readonly signal?: AbortSignal },
+): Promise<RecallResult> => {
+  if (result.memories === undefined) {
+    return {
+      ...result,
+      context: "",
+      includedMemories: [],
+      memories: [],
+    };
+  }
+  const filteredMemories = await filterMemoriesByWorkspace(client, graph, result.memories, requiredWorkspace, reqOpts);
+  if (filteredMemories.length === result.memories.length) {
+    return result;
+  }
+  const allowedIds = new Set(filteredMemories.map((mem) => mem.id));
+  const includedMemories = result.includedMemories.filter((item) => allowedIds.has(item.id));
+  const context = filteredMemories.map(formatRecalledMemory).join("\n");
+  const filterScored = <T extends { readonly id: string }>(entries: readonly T[]): T[] =>
+    entries.filter((entry) => allowedIds.has(entry.id));
+  const trace =
+    result.trace === undefined
+      ? undefined
+      : {
+          ...(result.trace.lexical === undefined ? {} : { lexical: filterScored(result.trace.lexical) }),
+          ...(result.trace.merged === undefined ? {} : { merged: filterScored(result.trace.merged) }),
+          ...(result.trace.walk === undefined ? {} : { walk: filterScored(result.trace.walk) }),
+          ...(result.trace.dropped === undefined ? {} : { dropped: result.trace.dropped }),
+          ...(result.trace.ranked === undefined ? {} : { ranked: filterScored(result.trace.ranked) }),
+          ...(result.trace.selected === undefined ? {} : { selected: filterScored(result.trace.selected) }),
+        };
+  return {
+    ...result,
+    context,
+    includedMemories,
+    memories: [...filteredMemories],
+    ...(trace === undefined ? {} : { trace }),
+  };
+};
+
+const filterSearchResultByWorkspace = (result: GraphSearchResponse, requiredWorkspace: string): GraphSearchResponse => {
+  const filteredHits = result.hits.filter((hit) => {
+    const ws = hit.node.properties?.workspace;
+    return typeof ws !== "string" || ws.trim() === requiredWorkspace;
+  });
+  if (filteredHits.length === result.hits.length) {
+    return result;
+  }
+  return {
+    ...result,
+    hits: filteredHits,
+  };
+};
+
+const assertSameGroupWorkspace = (label: string, value: unknown, requiredWorkspace: string): void => {
+  if (value === undefined || value === null) {
+    return;
+  }
+  if (typeof value !== "string" || value.trim() !== requiredWorkspace) {
+    throw new Error(`superaligned_apply cannot target another workspace (${label}) from an isolated group chat`);
+  }
+};
+
+const sanitizeBatchOperationsForGroup = (
+  rawOperations: readonly unknown[],
+  requiredWorkspace: string,
+  trustedSessionKey: string | undefined,
+): Record<string, unknown>[] => {
+  const sanitized: Record<string, unknown>[] = [];
+  for (let idx = 0; idx < rawOperations.length; idx += 1) {
+    const entry = rawOperations[idx];
+    if (!isRecord(entry)) {
+      throw new Error("superaligned_apply operations entries must be objects");
+    }
+    const opName = trimmed(entry.op);
+    if (opName === "write") {
+      if (isRecord(entry.structured_attributes)) {
+        assertSameGroupWorkspace(
+          `operations[${idx}].structured_attributes.workspace`,
+          entry.structured_attributes.workspace,
+          requiredWorkspace,
+        );
+      }
+      const next: Record<string, unknown> = { ...entry, workspace: requiredWorkspace };
+      if (trustedSessionKey !== undefined) {
+        next.session_key = trustedSessionKey;
+      } else {
+        delete next.session_key;
+      }
+      sanitized.push(next);
+      continue;
+    }
+    assertSameGroupWorkspace(`operations[${idx}].workspace`, entry.workspace, requiredWorkspace);
+    if (isRecord(entry.properties)) {
+      assertSameGroupWorkspace(
+        `operations[${idx}].properties.workspace`,
+        entry.properties.workspace,
+        requiredWorkspace,
+      );
+    }
+    if (isRecord(entry.patch)) {
+      assertSameGroupWorkspace(`operations[${idx}].patch.workspace`, entry.patch.workspace, requiredWorkspace);
+    }
+    sanitized.push(entry);
+  }
+  return sanitized;
 };
 
 export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptions): OpenClawPluginEntry => ({
@@ -311,7 +684,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
   name: PLUGIN_NAME,
   kind: PLUGIN_KIND,
   register(api: OpenClawPluginApi): void {
-    const cfg = resolveConfig(api.pluginConfig ?? api.config ?? options?.config, options?.env);
+    const cfg = resolveConfig(api.pluginConfig ?? pluginConfigFromRoot(api.config) ?? options?.config, options?.env);
     const fetchImpl = options?.fetch ?? globalThis.fetch;
     const hookToken = cfg.aclpToken ?? cfg.token;
 
@@ -369,6 +742,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         readonly limit?: number;
         readonly workspace?: string;
         readonly requireWorkspace?: string;
+        readonly strictWorkspace?: boolean;
         readonly skipFiller?: boolean;
       },
     ): Promise<readonly OpenClawMemoryItem[]> => {
@@ -381,6 +755,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         const targetGraph = opts?.graph ?? cfg.graph;
         const limit = opts?.limit ?? cfg.recallLimit;
         const workspace = trimmed(opts?.workspace);
+        const strictWorkspace = opts?.strictWorkspace ?? (opts?.requireWorkspace === undefined ? undefined : true);
         const request: RecallRequest = {
           prompt,
           sessionKey: sessionId,
@@ -388,6 +763,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           withMemories: true,
           includeSource: false,
           ...(workspace === undefined ? {} : { workspace }),
+          ...(strictWorkspace === undefined ? {} : { strictWorkspace }),
         };
         const result = await runPromise(client.graphs.recall(targetGraph, request));
         const required = opts?.requireWorkspace;
@@ -400,28 +776,10 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             maxBytes: DEFAULT_MAX_BYTES,
           });
         }
-        let memories: readonly RecalledMemory[] = result.memories;
-        if (required !== undefined && memories.length > 0) {
-          const checked = await Promise.all(
-            memories.map(async (mem): Promise<RecalledMemory | undefined> => {
-              if (mem.workspace !== undefined) {
-                return mem.workspace.trim() === required ? mem : undefined;
-              }
-              if (mem.id.trim().length === 0) {
-                return undefined;
-              }
-              try {
-                const node = await runPromise(client.graphs.nodes.get(targetGraph, mem.id));
-                const ws =
-                  typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
-                return ws === required ? mem : undefined;
-              } catch {
-                return undefined;
-              }
-            }),
-          );
-          memories = checked.filter((mem): mem is RecalledMemory => mem !== undefined);
-        }
+        const memories =
+          required === undefined
+            ? result.memories
+            : await filterMemoriesByWorkspace(client, targetGraph, result.memories, required);
         const rawItems: ContextItem[] = memories.map((mem) => {
           const content = formatRecalledMemory(mem);
           return mem.id.length > 0 ? { id: mem.id, content } : { content };
@@ -460,97 +818,143 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       });
     };
 
-    const promptBuilder: OpenClawMemoryPromptBuilder = async (input?: OpenClawMemoryPromptBuilderInput) => {
-      const query = trimmed(input?.query ?? input?.prompt);
-      if (query === undefined) {
-        return systemGuidanceFor(cfg);
-      }
-      const items = await safeRecall(query, trimmed(input?.sessionId) ?? "openclaw-prompt", {
-        ...(input?.workspace === undefined ? {} : { workspace: input.workspace }),
-      });
-      return formatMemoryBlock(cfg.graph, items);
-    };
+    const promptBuilder: OpenClawMemoryPromptBuilder = (params?: OpenClawMemoryPromptSectionParams): string[] =>
+      buildPromptSectionLines(cfg, params);
 
     if (cfg.mode === "exclusive") {
       const capability: OpenClawMemoryCapability = {
         id: PLUGIN_ID,
+        recallToolNames: ["superaligned_recall", "superaligned_search", "superaligned_traverse"],
+        deterministicRecallToolName: "superaligned_search",
         promptBuilder,
         flushPlanResolver: (input: OpenClawMemoryFlushPlanInput): OpenClawMemoryFlushPlan | null =>
           cfg.flush === "off" ? null : buildFlushPlan(input),
         runtime: {
-          recall: async (query, recallOpts) =>
-            safeRecall(query, trimmed(recallOpts?.sessionId) ?? "openclaw-runtime", {
-              skipFiller: false,
-              ...(recallOpts?.graph === undefined ? {} : { graph: recallOpts.graph }),
-              ...(recallOpts?.limit === undefined ? {} : { limit: recallOpts.limit }),
-              ...(recallOpts?.workspace === undefined ? {} : { workspace: recallOpts.workspace }),
-            }),
-          search: async (text, searchOpts) => {
-            try {
-              const client = await getClient();
-              const request: LexicalSearchRequest = {
-                text,
-                ...(searchOpts?.limit === undefined ? {} : { limit: searchOpts.limit }),
-              };
-              return await runPromise(client.graphs.search.lexical(searchOpts?.graph ?? cfg.graph, request));
-            } catch (error) {
-              warn(api, "search failed", error);
-              return { graph: searchOpts?.graph ?? cfg.graph, revision: 0, hits: [] };
-            }
-          },
-          flush: async (sessionId, reason) => emitCompactionFlush(sessionId, reason ?? "manual"),
-          health: async () => {
-            try {
-              const client = await getClient();
-              const status = await runPromise(client.health());
-              return status.ok;
-            } catch {
-              return false;
-            }
-          },
-        },
-        publicArtifacts: {
-          provider: PLUGIN_ID,
-          graph: cfg.graph,
-          url: cfg.url,
-          aclpUrl: cfg.aclpUrl,
-          mode: cfg.mode,
-          listArtifacts: async () => [
-            {
-              name: cfg.graph,
-              kind: "knowledge-graph",
-              uri: `${cfg.url}/v1/graphs/${encodeURIComponent(cfg.graph)}`,
-            },
-          ],
+          resolveMemoryBackendConfig: () => ({ backend: "builtin" as const }),
+          getMemorySearchManager: async () => ({
+            manager: null,
+            error: "Superaligned manages memory via hooks and superaligned_* tools.",
+          }),
+          closeMemorySearchManager: async () => {},
+          closeAllMemorySearchManagers: async () => {},
         },
       };
       api.registerMemoryCapability?.(capability);
     } else {
       api.registerMemoryPromptSupplement?.(promptBuilder);
       const corpusSupplement: OpenClawMemoryCorpusSupplement = {
-        id: PLUGIN_ID,
-        search: async (query, searchOpts) => {
-          const items = await safeRecall(query, trimmed(searchOpts?.sessionId) ?? "openclaw-corpus", {
+        search: async (params): Promise<OpenClawMemoryCorpusSearchResult[]> => {
+          if (!isRecord(params)) {
+            return [];
+          }
+          const query = trimmed(params.query);
+          if (query === undefined) {
+            return [];
+          }
+          const maxResults =
+            typeof params.maxResults === "number" && Number.isInteger(params.maxResults) && params.maxResults >= 1
+              ? Math.min(params.maxResults, 50)
+              : cfg.recallLimit;
+          const agentSessionKey = trimmed(params.agentSessionKey);
+          const agentId = trimmed(params.agentId);
+          const scope = resolveScope(
+            {
+              ...(agentSessionKey === undefined ? {} : { sessionKey: agentSessionKey }),
+              ...(agentId === undefined ? {} : { agentId }),
+            },
+            undefined,
+            agentSessionKey ?? "openclaw-corpus",
+            cfg.allowDmInGroups,
+          );
+          const items = await safeRecall(query, agentSessionKey ?? "openclaw-corpus", {
+            limit: maxResults,
             skipFiller: false,
-            ...(searchOpts?.limit === undefined ? {} : { limit: searchOpts.limit }),
-            ...(searchOpts?.workspace === undefined ? {} : { workspace: searchOpts.workspace }),
+            ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
+            ...(scope.isGroupChat && !cfg.allowDmInGroups && scope.workspace !== undefined
+              ? { requireWorkspace: scope.workspace, strictWorkspace: true }
+              : {}),
           });
-          return items.map((item) => ({
+          return items.map((item, idx) => ({
+            corpus: PLUGIN_ID,
+            path: item.id !== undefined ? `superaligned:${cfg.graph}/${item.id}` : `superaligned:${cfg.graph}/${idx}`,
+            score: Number((1 / (idx + 1)).toFixed(4)),
+            snippet: item.content,
             ...(item.id === undefined ? {} : { id: item.id }),
-            content: item.content,
             source: `superaligned:${cfg.graph}`,
           }));
         },
-        write: async (content, writeOpts) => {
-          const client = await getClient();
-          return applyFact(client, {
-            graph: cfg.graph,
-            content,
-            ...(writeOpts?.category === undefined ? {} : { category: writeOpts.category }),
-            ...(writeOpts?.sessionId === undefined ? {} : { sessionKey: writeOpts.sessionId }),
-            ...(writeOpts?.workspace === undefined ? {} : { workspace: writeOpts.workspace }),
-            ...(writeOpts?.entityRef === undefined ? {} : { entityRef: writeOpts.entityRef }),
-          });
+        get: async (params): Promise<OpenClawMemoryCorpusGetResult | null> => {
+          if (!isRecord(params)) {
+            return null;
+          }
+          const lookup = trimmed(params.lookup);
+          if (lookup === undefined) {
+            return null;
+          }
+          let nodeId = lookup;
+          if (lookup.startsWith("superaligned:")) {
+            const prefix = `superaligned:${cfg.graph}/`;
+            if (!lookup.startsWith(prefix)) {
+              return null;
+            }
+            const rest = lookup.slice(prefix.length).trim();
+            if (rest.length === 0) {
+              return null;
+            }
+            nodeId = rest;
+          }
+          const agentSessionKey = trimmed(params.agentSessionKey);
+          const agentId = trimmed(params.agentId);
+          const scope = resolveScope(
+            {
+              ...(agentSessionKey === undefined ? {} : { sessionKey: agentSessionKey }),
+              ...(agentId === undefined ? {} : { agentId }),
+            },
+            undefined,
+            agentSessionKey ?? "openclaw-corpus",
+            cfg.allowDmInGroups,
+          );
+          try {
+            const client = await getClient();
+            const node = await runPromise(client.graphs.nodes.get(cfg.graph, nodeId));
+            if (scope.isGroupChat && !cfg.allowDmInGroups && scope.workspace !== undefined) {
+              const ws = typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
+              if (ws !== scope.workspace) {
+                return null;
+              }
+            }
+            const fullText =
+              node.content ??
+              (typeof node.properties?.content === "string"
+                ? node.properties.content
+                : JSON.stringify(node.properties));
+            const lines = fullText.split("\n");
+            const fromLine =
+              typeof params.fromLine === "number" && Number.isInteger(params.fromLine) && params.fromLine >= 1
+                ? params.fromLine
+                : 1;
+            const lineCountLimit =
+              typeof params.lineCount === "number" && Number.isInteger(params.lineCount) && params.lineCount >= 1
+                ? params.lineCount
+                : undefined;
+            const startIdx = fromLine - 1;
+            const sliced =
+              lineCountLimit === undefined ? lines.slice(startIdx) : lines.slice(startIdx, startIdx + lineCountLimit);
+            return {
+              corpus: PLUGIN_ID,
+              path: `superaligned:${cfg.graph}/${node.id}`,
+              kind: node.type,
+              content: sliced.join("\n"),
+              fromLine,
+              lineCount: sliced.length,
+              id: node.id,
+            };
+          } catch (error) {
+            if (!isRecord(error) || error._tag !== "NotFound") {
+              warn(api, "corpus get failed", error);
+            }
+            return null;
+          }
         },
       };
       api.registerMemoryCorpusSupplement?.(corpusSupplement);
@@ -567,7 +971,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         safeRecall(prompt, sessionId, {
           ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
           ...(scope.isGroupChat && !cfg.allowDmInGroups && scope.workspace !== undefined
-            ? { requireWorkspace: scope.workspace }
+            ? { requireWorkspace: scope.workspace, strictWorkspace: true }
             : {}),
         }),
         postCaptureHook("before_prompt_build", {
@@ -668,198 +1072,353 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
       await emitSessionEnded(sessionId, trimmed(event.reason), scope.captureFields);
     });
 
-    const tools: readonly OpenClawToolDefinition[] = [
-      {
-        name: "superaligned_recall",
-        description: "Recall token-budgeted memories from the Superaligned knowledge graph for a prompt.",
-        promptGuidance:
-          "Call before answering questions about past decisions, preferences, project conventions, or historical context.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["prompt"],
-          properties: {
-            prompt: { type: "string", minLength: 1 },
-            graph: { type: "string", minLength: 1 },
-            limit: { type: "integer", minimum: 1, maximum: 50 },
-            workspace: { type: "string" },
-            sessionKey: { type: "string" },
-          },
-        },
-        execute: async (args, ctx) => {
-          const prompt = trimmed(args.prompt);
-          if (prompt === undefined) {
-            throw new Error("superaligned_recall requires a non-empty prompt");
-          }
-          const graph = trimmed(args.graph) ?? cfg.graph;
-          const limit = optionalInt(args.limit) ?? cfg.recallLimit;
-          const sessionKey = trimmed(args.sessionKey) ?? sessionIdOf(undefined, ctx);
-          const scope = resolveScope({}, ctx, sessionKey ?? "openclaw-tool", cfg.allowDmInGroups);
-          const workspace =
-            scope.isGroupChat && !cfg.allowDmInGroups ? scope.workspace : (trimmed(args.workspace) ?? scope.workspace);
-          const request: RecallRequest = {
-            prompt,
-            limit,
-            withMemories: true,
-            ...(sessionKey === undefined ? {} : { sessionKey }),
-            ...(workspace === undefined ? {} : { workspace }),
-          };
-          const client = await getClient();
-          return runPromise(client.graphs.recall(graph, request));
-        },
-      },
-      {
-        name: "superaligned_search",
-        description: "Run BM25 lexical search over nodes in a Superaligned graph.",
-        promptGuidance:
-          "Use when looking up exact entity names, identifiers, error strings, or specific keywords in the graph.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["text"],
-          properties: {
-            text: { type: "string", minLength: 1 },
-            graph: { type: "string", minLength: 1 },
-            limit: { type: "integer", minimum: 1, maximum: 1000 },
-            asOf: { type: "string" },
-            revision: { type: "integer", minimum: 0 },
-          },
-        },
-        execute: async (args) => {
-          const text = trimmed(args.text);
-          if (text === undefined) {
-            throw new Error("superaligned_search requires a non-empty text query");
-          }
-          const graph = trimmed(args.graph) ?? cfg.graph;
-          const limit = optionalInt(args.limit);
-          const asOf = trimmed(args.asOf);
-          const revision = optionalInt(args.revision);
-          const request: LexicalSearchRequest = {
-            text,
-            ...(limit === undefined ? {} : { limit }),
-            ...(asOf === undefined ? {} : { as_of: asOf }),
-            ...(revision === undefined ? {} : { revision }),
-          };
-          const client = await getClient();
-          return runPromise(client.graphs.search.lexical(graph, request));
-        },
-      },
-      {
-        name: "superaligned_traverse",
-        description: "Walk edges from one or more seed node IDs in a Superaligned graph.",
-        promptGuidance:
-          "Use after recall or lexical search to inspect connected entities, decisions, and supporting or contradicting edges.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          required: ["seeds"],
-          properties: {
-            seeds: {
-              type: "array",
-              minItems: 1,
-              items: { type: "string", minLength: 1 },
-            },
-            graph: { type: "string", minLength: 1 },
-            edgeTypes: { type: "array", items: { type: "string", minLength: 1 } },
-            direction: { type: "string", enum: ["outgoing", "incoming", "both"] },
-            maxHops: { type: "integer", minimum: 0 },
-            maxNodes: { type: "integer", minimum: 1 },
-          },
-        },
-        execute: async (args) => {
-          const seeds = optionalStringArray(args.seeds);
-          if (seeds === undefined || seeds.length === 0) {
-            throw new Error("superaligned_traverse requires at least one seed node ID");
-          }
-          const graph = trimmed(args.graph) ?? cfg.graph;
-          const edgeTypes = optionalStringArray(args.edgeTypes);
-          const direction = parseDirection(args.direction);
-          const maxHops = optionalInt(args.maxHops);
-          const maxNodes = optionalInt(args.maxNodes);
-          const request: GraphTraverseRequest = {
-            seeds,
-            ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
-            ...(direction === undefined ? {} : { direction }),
-            ...(maxHops === undefined ? {} : { max_hops: maxHops }),
-            ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
-          };
-          const client = await getClient();
-          return runPromise(client.graphs.traverse(graph, request));
-        },
-      },
-      {
-        name: "superaligned_apply",
-        description: "Apply an atomic batch of graph operations or write a durable memory fact to Superaligned.",
-        promptGuidance:
-          "Use to persist durable decisions, facts, preferences, commitments, or corrections. Search first and supersede or update instead of duplicating.",
-        inputSchema: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            graph: { type: "string", minLength: 1 },
-            operations: {
-              type: "array",
-              minItems: 1,
-              items: { type: "object" },
-            },
-            content: { type: "string", minLength: 1 },
-            category: { type: "string", minLength: 1 },
-            sessionKey: { type: "string" },
-            workspace: { type: "string" },
-            entityRef: { type: "string" },
-            idempotencyKey: { type: "string" },
-          },
-        },
-        execute: async (args, ctx) => {
-          const graph = trimmed(args.graph) ?? cfg.graph;
-          const sessionKey = trimmed(args.sessionKey) ?? sessionIdOf(undefined, ctx);
-          const idempotencyKey = trimmed(args.idempotencyKey);
-          const client = await getClient();
+    const createTools = (toolCtx?: OpenClawPluginToolContext): readonly OpenClawToolDefinition[] => {
+      const resolveEffectiveScope = (legacyCtx?: OpenClawHookContext, paramSessionKey?: string) => {
+        const effectiveCtx = mergeTrustedContext(toolCtx, legacyCtx, cfg.allowDmInGroups);
+        const ctxFallbackSessionId = sessionIdOf(undefined, effectiveCtx);
+        const ctxSessionKey = trimmed(effectiveCtx?.sessionKey) ?? trimmed(effectiveCtx?.sessionId);
+        let scope = resolveScope({}, effectiveCtx, ctxFallbackSessionId ?? "openclaw-tool", cfg.allowDmInGroups);
+        if (!scope.isGroupChat && ctxSessionKey === undefined && paramSessionKey !== undefined) {
+          scope = resolveScope({ sessionKey: paramSessionKey }, effectiveCtx, paramSessionKey, cfg.allowDmInGroups);
+        }
+        return { scope, ctxSessionKey };
+      };
 
-          if (Array.isArray(args.operations)) {
-            const operations: Record<string, unknown>[] = [];
-            for (const entry of args.operations) {
-              if (!isRecord(entry)) {
-                throw new Error("superaligned_apply operations entries must be objects");
+      const factoryScope = resolveScope(
+        {},
+        toolCtx,
+        sessionIdOf(undefined, toolCtx) ?? "openclaw-tool",
+        cfg.allowDmInGroups,
+      );
+
+      return [
+        {
+          name: "superaligned_recall",
+          label: "Superaligned Recall",
+          description:
+            "Recall token-budgeted memories from the Superaligned knowledge graph for a prompt. Call before answering questions about past decisions, preferences, project conventions, or historical context.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["prompt"],
+            properties: {
+              prompt: { type: "string", minLength: 1 },
+              graph: { type: "string", minLength: 1 },
+              limit: { type: "integer", minimum: 1, maximum: 50 },
+              workspace: { type: "string" },
+              sessionKey: { type: "string" },
+              principal: { type: "string" },
+              minRelevance: { type: "number", minimum: 0, maximum: 1 },
+              strictWorkspace: { type: "boolean" },
+              asOf: { type: "string" },
+              budgetTokens: { type: "integer", minimum: 1 },
+              includeArchived: { type: "boolean" },
+              includeCandidates: { type: "boolean" },
+              includeSource: { type: "boolean" },
+              trace: { type: "boolean" },
+            },
+          },
+          execute: async (first: unknown, second?: unknown, third?: unknown, _fourth?: unknown) => {
+            const { params: rawParams, signal, legacyCtx } = unpackToolArgs(first, second, third);
+            const params = requireParams("superaligned_recall", rawParams);
+            const prompt = requireNonEmptyString("superaligned_recall", "prompt", params.prompt);
+            const paramGraph = optionalNonEmptyString("superaligned_recall", "graph", params.graph);
+            const limit = optionalIntRange("superaligned_recall", "limit", params.limit, 1, 50) ?? cfg.recallLimit;
+            const paramWorkspace = optionalString("superaligned_recall", "workspace", params.workspace);
+            const paramSessionKey = optionalString("superaligned_recall", "sessionKey", params.sessionKey);
+            const principal = optionalString("superaligned_recall", "principal", params.principal);
+            const minRelevance = optionalNumberRange("superaligned_recall", "minRelevance", params.minRelevance, 0, 1);
+            const paramStrictWorkspace = optionalBoolean(
+              "superaligned_recall",
+              "strictWorkspace",
+              params.strictWorkspace,
+            );
+            const asOf = optionalString("superaligned_recall", "asOf", params.asOf);
+            const budgetTokens = optionalIntRange("superaligned_recall", "budgetTokens", params.budgetTokens, 1);
+            const includeArchived = optionalBoolean("superaligned_recall", "includeArchived", params.includeArchived);
+            const includeCandidates = optionalBoolean(
+              "superaligned_recall",
+              "includeCandidates",
+              params.includeCandidates,
+            );
+            const paramIncludeSource = optionalBoolean("superaligned_recall", "includeSource", params.includeSource);
+            const trace = optionalBoolean("superaligned_recall", "trace", params.trace);
+
+            const { scope, ctxSessionKey } = resolveEffectiveScope(legacyCtx, paramSessionKey);
+            const isolated = scope.isGroupChat && !cfg.allowDmInGroups;
+            const graph = isolated ? cfg.graph : (paramGraph ?? cfg.graph);
+            const sessionKey = isolated ? ctxSessionKey : (paramSessionKey ?? ctxSessionKey);
+            const workspace = isolated ? scope.workspace : (paramWorkspace ?? scope.workspace);
+            const strictWorkspace = isolated ? true : paramStrictWorkspace;
+            const includeSource = isolated ? false : paramIncludeSource;
+
+            const request: RecallRequest = {
+              prompt,
+              limit,
+              withMemories: true,
+              ...(sessionKey === undefined ? {} : { sessionKey }),
+              ...(workspace === undefined ? {} : { workspace }),
+              ...(principal === undefined ? {} : { principal }),
+              ...(minRelevance === undefined ? {} : { minRelevance }),
+              ...(strictWorkspace === undefined ? {} : { strictWorkspace }),
+              ...(asOf === undefined ? {} : { asOf }),
+              ...(budgetTokens === undefined ? {} : { budgetTokens }),
+              ...(includeArchived === undefined ? {} : { includeArchived }),
+              ...(includeCandidates === undefined ? {} : { includeCandidates }),
+              ...(includeSource === undefined ? {} : { includeSource }),
+              ...(trace === undefined ? {} : { trace }),
+            };
+
+            const reqOpts = signal === undefined ? undefined : { signal };
+            try {
+              const client = await getClient();
+              const rawResult = await runPromise(client.graphs.recall(graph, request, reqOpts), reqOpts);
+              const result =
+                isolated && scope.workspace !== undefined
+                  ? await filterRecallResultByWorkspace(client, graph, rawResult, scope.workspace, reqOpts)
+                  : rawResult;
+              return jsonToolResult(result);
+            } catch (error) {
+              if (isCancelledError(error, signal)) {
+                throw error;
               }
-              operations.push(entry);
+              warn(api, "superaligned_recall failed", error);
+              return unavailableToolResult("superaligned_recall", error);
             }
-            if (operations.length === 0) {
-              throw new Error("superaligned_apply operations must be non-empty");
+          },
+        },
+        {
+          name: "superaligned_search",
+          label: "Superaligned Search",
+          description:
+            "Run BM25 lexical search over nodes in a Superaligned graph. Use when looking up exact entity names, identifiers, error strings, or specific keywords in the graph.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["text"],
+            properties: {
+              text: { type: "string", minLength: 1 },
+              graph: { type: "string", minLength: 1 },
+              limit: { type: "integer", minimum: 1, maximum: 1000 },
+              asOf: { type: "string" },
+              revision: { type: "integer", minimum: 0 },
+            },
+          },
+          execute: async (first: unknown, second?: unknown, third?: unknown, _fourth?: unknown) => {
+            const { params: rawParams, signal, legacyCtx } = unpackToolArgs(first, second, third);
+            const params = requireParams("superaligned_search", rawParams);
+            const text = requireNonEmptyString("superaligned_search", "text", params.text);
+            const paramGraph = optionalNonEmptyString("superaligned_search", "graph", params.graph);
+            const limit = optionalIntRange("superaligned_search", "limit", params.limit, 1, 1000);
+            const asOf = optionalString("superaligned_search", "asOf", params.asOf);
+            const revision = optionalIntRange("superaligned_search", "revision", params.revision, 0);
+
+            const scope =
+              factoryScope.isGroupChat || legacyCtx === undefined
+                ? factoryScope
+                : resolveEffectiveScope(legacyCtx).scope;
+            const isolated = scope.isGroupChat && !cfg.allowDmInGroups;
+            const graph = isolated ? cfg.graph : (paramGraph ?? cfg.graph);
+
+            const request: LexicalSearchRequest = {
+              text,
+              ...(limit === undefined ? {} : { limit }),
+              ...(asOf === undefined ? {} : { as_of: asOf }),
+              ...(revision === undefined ? {} : { revision }),
+            };
+
+            const reqOpts = signal === undefined ? undefined : { signal };
+            try {
+              const client = await getClient();
+              const rawResult = await runPromise(client.graphs.search.lexical(graph, request, reqOpts), reqOpts);
+              const result =
+                isolated && scope.workspace !== undefined
+                  ? filterSearchResultByWorkspace(rawResult, scope.workspace)
+                  : rawResult;
+              return jsonToolResult(result);
+            } catch (error) {
+              if (isCancelledError(error, signal)) {
+                throw error;
+              }
+              warn(api, "superaligned_search failed", error);
+              return unavailableToolResult("superaligned_search", error);
             }
-            return runPromise(
-              client.graphs.apply(graph, {
+          },
+        },
+        {
+          name: "superaligned_traverse",
+          label: "Superaligned Traverse",
+          description:
+            "Walk edges from one or more seed node IDs in a Superaligned graph. Use after recall or lexical search to inspect connected entities, decisions, and supporting or contradicting edges.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            required: ["seeds"],
+            properties: {
+              seeds: {
+                type: "array",
+                minItems: 1,
+                items: { type: "string", minLength: 1 },
+              },
+              graph: { type: "string", minLength: 1 },
+              edgeTypes: { type: "array", items: { type: "string", minLength: 1 } },
+              direction: { type: "string", enum: ["outgoing", "incoming", "both"] },
+              maxHops: { type: "integer", minimum: 0 },
+              maxNodes: { type: "integer", minimum: 1 },
+            },
+          },
+          execute: async (first: unknown, second?: unknown, third?: unknown, _fourth?: unknown) => {
+            const { params: rawParams, signal, legacyCtx } = unpackToolArgs(first, second, third);
+            const params = requireParams("superaligned_traverse", rawParams);
+            const seeds = optionalNonEmptyStringArray("superaligned_traverse", "seeds", params.seeds);
+            if (seeds === undefined || seeds.length === 0) {
+              throw new Error("superaligned_traverse requires at least one seed node ID");
+            }
+            const paramGraph = optionalNonEmptyString("superaligned_traverse", "graph", params.graph);
+            const edgeTypes = optionalNonEmptyStringArray("superaligned_traverse", "edgeTypes", params.edgeTypes);
+            const direction = optionalDirection("superaligned_traverse", params.direction);
+            const maxHops = optionalIntRange("superaligned_traverse", "maxHops", params.maxHops, 0);
+            const maxNodes = optionalIntRange("superaligned_traverse", "maxNodes", params.maxNodes, 1);
+
+            const scope =
+              factoryScope.isGroupChat || legacyCtx === undefined
+                ? factoryScope
+                : resolveEffectiveScope(legacyCtx).scope;
+            const isolated = scope.isGroupChat && !cfg.allowDmInGroups;
+            const graph = isolated ? cfg.graph : (paramGraph ?? cfg.graph);
+
+            const request: GraphTraverseRequest = {
+              seeds,
+              ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
+              ...(direction === undefined ? {} : { direction }),
+              ...(maxHops === undefined ? {} : { max_hops: maxHops }),
+              ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
+            };
+
+            const reqOpts = signal === undefined ? undefined : { signal };
+            try {
+              const client = await getClient();
+              const result = await runPromise(client.graphs.traverse(graph, request, reqOpts), reqOpts);
+              return jsonToolResult(result);
+            } catch (error) {
+              if (isCancelledError(error, signal)) {
+                throw error;
+              }
+              warn(api, "superaligned_traverse failed", error);
+              return unavailableToolResult("superaligned_traverse", error);
+            }
+          },
+        },
+        {
+          name: "superaligned_apply",
+          label: "Superaligned Apply",
+          description:
+            "Apply an atomic batch of graph operations or write a durable memory fact to Superaligned. Use to persist durable decisions, facts, preferences, commitments, or corrections. Search first and supersede or update instead of duplicating.",
+          parameters: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              graph: { type: "string", minLength: 1 },
+              operations: {
+                type: "array",
+                minItems: 1,
+                items: { type: "object" },
+              },
+              content: { type: "string", minLength: 1 },
+              category: { type: "string", minLength: 1 },
+              sessionKey: { type: "string" },
+              workspace: { type: "string" },
+              entityRef: { type: "string" },
+              idempotencyKey: { type: "string" },
+            },
+          },
+          execute: async (first: unknown, second?: unknown, third?: unknown, _fourth?: unknown) => {
+            const { params: rawParams, signal, legacyCtx } = unpackToolArgs(first, second, third);
+            const params = requireParams("superaligned_apply", rawParams);
+            const paramGraph = optionalNonEmptyString("superaligned_apply", "graph", params.graph);
+            const paramSessionKey = optionalString("superaligned_apply", "sessionKey", params.sessionKey);
+            const paramWorkspace = optionalString("superaligned_apply", "workspace", params.workspace);
+            const idempotencyKey = optionalString("superaligned_apply", "idempotencyKey", params.idempotencyKey);
+
+            const { scope, ctxSessionKey } = resolveEffectiveScope(legacyCtx, paramSessionKey);
+            const isolated = scope.isGroupChat && !cfg.allowDmInGroups;
+            const graph = isolated ? cfg.graph : (paramGraph ?? cfg.graph);
+            const sessionKey = isolated ? ctxSessionKey : (paramSessionKey ?? ctxSessionKey);
+            const reqOpts = signal === undefined ? undefined : { signal };
+
+            if (params.operations !== undefined) {
+              if (!Array.isArray(params.operations)) {
+                throw new Error("superaligned_apply operations must be a non-empty array of objects");
+              }
+              if (params.operations.length === 0) {
+                throw new Error("superaligned_apply operations must be non-empty");
+              }
+              const operations: Record<string, unknown>[] = [];
+              if (isolated && scope.workspace !== undefined) {
+                operations.push(...sanitizeBatchOperationsForGroup(params.operations, scope.workspace, sessionKey));
+              } else {
+                for (const entry of params.operations) {
+                  if (!isRecord(entry)) {
+                    throw new Error("superaligned_apply operations entries must be objects");
+                  }
+                  operations.push(entry);
+                }
+              }
+
+              const batch: ApplyBatchRequest = {
                 operations,
                 ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
                 ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
-              }),
-            );
-          }
+              };
+              try {
+                const client = await getClient();
+                const result = await runPromise(client.graphs.apply(graph, batch, reqOpts), reqOpts);
+                return jsonToolResult(result);
+              } catch (error) {
+                if (isCancelledError(error, signal)) {
+                  throw error;
+                }
+                warn(api, "superaligned_apply failed", error);
+                throw new Error(`superaligned_apply failed: ${errorText(error)}`, { cause: error });
+              }
+            }
 
-          const content = trimmed(args.content);
-          if (content === undefined) {
-            throw new Error("superaligned_apply requires either operations or content");
-          }
-          const category = trimmed(args.category);
-          const scope = resolveScope({}, ctx, sessionKey ?? "openclaw-tool", cfg.allowDmInGroups);
-          const workspace =
-            scope.isGroupChat && !cfg.allowDmInGroups ? scope.workspace : (trimmed(args.workspace) ?? scope.workspace);
-          const entityRef = trimmed(args.entityRef);
-          return applyFact(client, {
-            graph,
-            content,
-            ...(category === undefined ? {} : { category }),
-            ...(sessionKey === undefined ? {} : { sessionKey }),
-            ...(workspace === undefined ? {} : { workspace }),
-            ...(entityRef === undefined ? {} : { entityRef }),
-            ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
-          });
+            if (params.content === undefined) {
+              throw new Error("superaligned_apply requires either operations or content");
+            }
+            const content = requireNonEmptyString("superaligned_apply", "content", params.content);
+            const category = optionalNonEmptyString("superaligned_apply", "category", params.category);
+            const entityRef = optionalString("superaligned_apply", "entityRef", params.entityRef);
+            const workspace = isolated ? scope.workspace : (paramWorkspace ?? scope.workspace);
+
+            try {
+              const client = await getClient();
+              const result = await applyFact(
+                client,
+                {
+                  graph,
+                  content,
+                  ...(category === undefined ? {} : { category }),
+                  ...(sessionKey === undefined ? {} : { sessionKey }),
+                  ...(workspace === undefined ? {} : { workspace }),
+                  ...(entityRef === undefined ? {} : { entityRef }),
+                  ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+                },
+                reqOpts,
+              );
+              return jsonToolResult(result);
+            } catch (error) {
+              if (isCancelledError(error, signal)) {
+                throw error;
+              }
+              warn(api, "superaligned_apply failed", error);
+              throw new Error(`superaligned_apply failed: ${errorText(error)}`, { cause: error });
+            }
+          },
         },
-      },
-    ];
+      ];
+    };
 
-    for (const tool of tools) {
-      api.registerTool?.(tool);
-    }
+    api.registerTool?.((toolCtx) => createTools(toolCtx), { names: TOOL_NAMES });
   },
 });

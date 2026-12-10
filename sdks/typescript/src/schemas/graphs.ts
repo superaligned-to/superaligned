@@ -18,7 +18,7 @@ const jsonObject = Schema.Record(Schema.String, Schema.Unknown)
 const countMap = Schema.Record(Schema.String, nonNegative)
 
 export const GraphOntologyInit = Schema.Union([
-  Schema.Literals(['default', 'none', 'metamodel']),
+  Schema.String,
   Schema.Struct({
     graph: Schema.String,
     revision: Schema.optionalKey(nonNegative),

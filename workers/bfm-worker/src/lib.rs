@@ -13,7 +13,7 @@ pub mod install;
 pub mod mcp;
 pub mod scrub;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
@@ -189,9 +189,14 @@ impl Worker {
 }
 
 fn session_scope(turns: &[Turn]) -> (Option<&str>, Option<&str>, Option<&str>) {
+    let has_group = turns.iter().any(|t| t.is_group);
     let mut agent_id = None;
     let mut path = None;
-    let mut name = None;
+    let mut name = if has_group {
+        session_group_workspace(turns)
+    } else {
+        None
+    };
     for turn in turns.iter().rev() {
         if agent_id.is_none() {
             agent_id = turn
@@ -200,7 +205,7 @@ fn session_scope(turns: &[Turn]) -> (Option<&str>, Option<&str>, Option<&str>) {
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
         }
-        if path.is_none() {
+        if !has_group && path.is_none() {
             path = turn
                 .workspace_path
                 .as_deref()
@@ -214,7 +219,7 @@ fn session_scope(turns: &[Turn]) -> (Option<&str>, Option<&str>, Option<&str>) {
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
         }
-        if agent_id.is_some() && path.is_some() && name.is_some() {
+        if agent_id.is_some() && (has_group || path.is_some()) && name.is_some() {
             break;
         }
     }
@@ -436,6 +441,173 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
     serve(cfg, listener, shutdown).await
 }
 
+const MAX_CONSOLIDATION_ERROR_BYTES: usize = 8 * 1024;
+const MAX_CONSOLIDATION_ERROR_CHARS: usize = 240;
+
+fn initial_consolidation_graphs(cfg: &WorkerConfig) -> Vec<String> {
+    let mut graphs: Vec<String> = vec![cfg.default_graph.clone()];
+    for g in cfg
+        .workspace_graphs
+        .values()
+        .chain(cfg.agent_graphs.values())
+        .chain(cfg.graph_instructions.keys())
+    {
+        if !graphs.iter().any(|x| x == g) {
+            graphs.push(g.clone());
+        }
+    }
+    graphs
+}
+
+fn is_cloud_server_url(server_url: &str) -> bool {
+    url::Url::parse(server_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| host == "superaligned.to" || host.ends_with(".superaligned.to"))
+}
+
+async fn read_bounded_error_body(mut resp: reqwest::Response) -> String {
+    let mut buf = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if buf.len().saturating_add(chunk.len()) > MAX_CONSOLIDATION_ERROR_BYTES {
+            let take = MAX_CONSOLIDATION_ERROR_BYTES.saturating_sub(buf.len());
+            buf.extend_from_slice(&chunk[..take]);
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn format_consolidation_detail(raw: &str, token: Option<&str>) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(raw).ok();
+    let extracted = parsed
+        .as_ref()
+        .and_then(|doc| {
+            doc.pointer("/error/message")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    doc.pointer("/error/code")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+        })
+        .map_or_else(|| raw.trim().to_owned(), str::to_owned);
+    let redacted = crate::agent::redact_secrets(&crate::scrub::scrub_text(&extracted), token);
+    let collapsed = normalize_log_field(&redacted);
+    crate::hook::truncate_chars(&collapsed, MAX_CONSOLIDATION_ERROR_CHARS)
+}
+
+fn format_consolidation_failure(
+    graph: &str,
+    server_url: &str,
+    status: reqwest::StatusCode,
+    detail: &str,
+) -> String {
+    let suffix = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(": {detail}")
+    };
+    match status.as_u16() {
+        401 => {
+            if is_cloud_server_url(server_url) {
+                format!(
+                    "superaligned-worker: consolidation on graph {graph} unauthorized (HTTP 401{suffix}); run `superaligned login` to refresh credentials"
+                )
+            } else {
+                format!(
+                    "superaligned-worker: consolidation on graph {graph} unauthorized (HTTP 401{suffix}); check worker token credentials"
+                )
+            }
+        }
+        403 => format!(
+            "superaligned-worker: consolidation on graph {graph} forbidden (HTTP 403{suffix}); token lacks write scope on graph {graph}"
+        ),
+        code => format!(
+            "superaligned-worker: consolidation on graph {graph} failed: HTTP {code}{suffix}"
+        ),
+    }
+}
+
+async fn discover_graphs(
+    http: &reqwest::Client,
+    server_url: &str,
+    token: Option<&str>,
+) -> Option<Vec<String>> {
+    let url = format!("{server_url}/v1/graphs");
+    let mut req = http.get(&url);
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let doc = resp.json::<serde_json::Value>().await.ok()?;
+    let items = doc.get("graphs")?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| item.get("name").and_then(serde_json::Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+async fn consolidate_once(
+    http: &reqwest::Client,
+    server_url: &str,
+    token: Option<&str>,
+    graphs: &mut Vec<String>,
+    missing_graphs: &mut HashSet<String>,
+    limit: usize,
+) -> Vec<String> {
+    if let Some(discovered) = discover_graphs(http, server_url, token).await {
+        for g in discovered {
+            missing_graphs.remove(&g);
+            if !graphs.iter().any(|existing| existing == &g) {
+                graphs.push(g);
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    for g in graphs.iter() {
+        if missing_graphs.contains(g) {
+            continue;
+        }
+        let url = format!("{server_url}/v1/internal/graphs/{g}/consolidate");
+        let mut req = http.post(&url).json(&serde_json::json!({ "limit": limit }));
+        if let Some(tok) = token {
+            req = req.bearer_auth(tok);
+        }
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                if status.as_u16() == 404 {
+                    missing_graphs.insert(g.clone());
+                }
+                let raw = read_bounded_error_body(resp).await;
+                let detail = format_consolidation_detail(&raw, token);
+                warnings.push(format_consolidation_failure(g, server_url, status, &detail));
+            }
+            Err(err) => {
+                let safe = crate::agent::redact_secrets(&err.to_string(), token);
+                warnings.push(format!(
+                    "superaligned-worker: consolidation on graph {g} failed: {safe}"
+                ));
+            }
+        }
+    }
+    warnings
+}
+
 pub async fn serve(
     cfg: WorkerConfig,
     listener: TcpListener,
@@ -462,16 +634,7 @@ pub async fn serve(
         let token = cfg.token.clone();
         let interval = Duration::from_secs(cfg.learning.consolidation_interval_secs.max(60));
         let limit = cfg.learning.consolidation_batch_limit;
-        let mut graphs: Vec<String> = vec![cfg.default_graph.clone()];
-        for g in cfg
-            .workspace_graphs
-            .values()
-            .chain(cfg.agent_graphs.values())
-        {
-            if !graphs.iter().any(|x| x == g) {
-                graphs.push(g.clone());
-            }
-        }
+        let mut graphs = initial_consolidation_graphs(&cfg);
         Some(tokio::spawn(async move {
             let Ok(http) = reqwest::Client::builder()
                 .tls_backend_preconfigured(crate::tls_config())
@@ -480,36 +643,20 @@ pub async fn serve(
             else {
                 return;
             };
+            let mut missing_graphs = HashSet::new();
             tokio::time::sleep(Duration::from_secs(60)).await;
             loop {
-                for g in &graphs {
-                    let url = format!("{server_url}/v1/internal/graphs/{g}/consolidate");
-                    let mut req = http.post(&url).json(&serde_json::json!({ "limit": limit }));
-                    if let Some(tok) = &token {
-                        req = req.bearer_auth(tok);
-                    }
-                    match req.send().await {
-                        Ok(resp) if resp.status().is_success() => {}
-                        Ok(resp)
-                            if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 =>
-                        {
-                            eprintln!(
-                                "superaligned-worker: consolidation on graph {g} unauthorized (HTTP {}); run `superaligned login` to refresh credentials",
-                                resp.status().as_u16()
-                            );
-                        }
-                        Ok(resp) => {
-                            eprintln!(
-                                "superaligned-worker: consolidation on graph {g} failed: HTTP {}",
-                                resp.status().as_u16()
-                            );
-                        }
-                        Err(err) => {
-                            eprintln!(
-                                "superaligned-worker: consolidation on graph {g} failed: {err}"
-                            );
-                        }
-                    }
+                for warning in consolidate_once(
+                    &http,
+                    &server_url,
+                    token.as_deref(),
+                    &mut graphs,
+                    &mut missing_graphs,
+                    limit,
+                )
+                .await
+                {
+                    eprintln!("{warning}");
                 }
                 tokio::time::sleep(interval).await;
             }
@@ -834,5 +981,158 @@ mod workspace_hint_tests {
             ),
             "{src}"
         );
+    }
+
+    #[test]
+    fn session_scope_omits_workspace_path_whenever_any_turn_is_group() {
+        let turns = vec![
+            make_turn(
+                "t1",
+                Some("secret"),
+                Some("/Users/alice/work/secret"),
+                false,
+            ),
+            make_turn(
+                "t2",
+                Some("openclaw:group:whatsapp:120363@g.us"),
+                Some("/Users/alice/work/secret"),
+                true,
+            ),
+        ];
+        assert_eq!(
+            session_scope(&turns),
+            (None, None, Some("openclaw:group:whatsapp:120363@g.us"))
+        );
+    }
+
+    #[tokio::test]
+    async fn consolidation_includes_instruction_graphs_reads_error_bodies_and_distinguishes_401_vs_403()
+     {
+        use axum::extract::{Path, State};
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::json;
+        use std::collections::{BTreeMap, HashSet};
+        use std::sync::{Arc, Mutex};
+        use tokio::net::TcpListener;
+
+        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let router = Router::new()
+            .route(
+                "/v1/graphs",
+                get(|| async {
+                    Json(json!({
+                        "graphs": [
+                            {"name": "default"},
+                            {"name": "extra"},
+                            {"name": "dynamic"}
+                        ]
+                    }))
+                }),
+            )
+            .route(
+                "/v1/internal/graphs/{graph}/consolidate",
+                post(
+                    |State(c): State<Arc<Mutex<Vec<String>>>>, Path(g): Path<String>| async move {
+                        if let Ok(mut list) = c.lock() {
+                            list.push(g.clone());
+                        }
+                        match g.as_str() {
+                            "default" => (
+                                StatusCode::FORBIDDEN,
+                                Json(json!({"error": {"code": "forbidden", "message": "missing write scope"}})),
+                            ),
+                            "extra" => (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({"error": {"message": "db locked with tok-secret"}})),
+                            ),
+                            "dynamic" => (
+                                StatusCode::UNAUTHORIZED,
+                                Json(json!({"error": {"message": "invalid bearer token"}})),
+                            ),
+                            _ => (StatusCode::OK, Json(json!({"consolidated": 0}))),
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&calls));
+        let l = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(l, router).await;
+        });
+
+        let mut cfg = crate::config::WorkerConfig {
+            server_url: format!("http://{addr}"),
+            token: Some("tok-secret".to_owned()),
+            provider: crate::config::InferenceProvider::Passthrough,
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::new(),
+            agent_graphs: BTreeMap::new(),
+            graph_instructions: BTreeMap::from([(
+                "extra".to_owned(),
+                "keep architecture facts".to_owned(),
+            )]),
+            aclp_listen_address: crate::config::DEFAULT_LISTEN_ADDRESS.to_owned(),
+            aclp_port: 0,
+            aclp_token: None,
+            allow_dm_in_groups: false,
+            capture_tools: Vec::new(),
+            state_dir: std::env::temp_dir().join("bfm-worker-consolidation-ut"),
+            idle_flush: std::time::Duration::from_secs(1),
+            max_concurrency: None,
+            inject_max_items: 4,
+            inject_max_tokens: 600,
+            mid_turn_injection: true,
+            session_dedup: true,
+            session_instructions: true,
+            strict_workspace: true,
+            min_relevance: None,
+            curator: crate::config::CuratorConfig::default(),
+            learning: crate::config::LearningConfig::default(),
+        };
+        let mut graphs = super::initial_consolidation_graphs(&cfg);
+        assert_eq!(graphs, vec!["default".to_owned(), "extra".to_owned()]);
+
+        let http = reqwest::Client::new();
+        let mut missing = HashSet::new();
+        let warnings = super::consolidate_once(
+            &http,
+            &cfg.server_url,
+            cfg.token.as_deref(),
+            &mut graphs,
+            &mut missing,
+            50,
+        )
+        .await;
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(
+            warnings[0].contains("HTTP 403: missing write scope"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[0].contains("superaligned login"), "{warnings:?}");
+        assert!(
+            warnings[1].contains("HTTP 500: db locked with ***"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[1].contains("tok-secret"), "{warnings:?}");
+        assert!(
+            warnings[2].contains("HTTP 401: invalid bearer ***"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[2].contains("superaligned login"), "{warnings:?}");
+
+        cfg.server_url = "https://app.superaligned.to".to_owned();
+        let cloud_401 = super::format_consolidation_failure(
+            "default",
+            &cfg.server_url,
+            StatusCode::UNAUTHORIZED,
+            "expired token",
+        );
+        assert!(cloud_401.contains("HTTP 401: expired token"), "{cloud_401}");
+        assert!(cloud_401.contains("superaligned login"), "{cloud_401}");
     }
 }

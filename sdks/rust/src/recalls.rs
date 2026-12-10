@@ -50,6 +50,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     include_archived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    include_candidates: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     include_source: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_context: Option<bool>,
@@ -59,6 +61,8 @@ pub struct Recall {
     workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     strict_workspace: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    principal: Option<String>,
 }
 
 impl Recall {
@@ -79,11 +83,13 @@ impl Recall {
             trace: None,
             include_derived: None,
             include_archived: None,
+            include_candidates: None,
             include_source: None,
             include_context: None,
             with_memories: None,
             workspace: None,
             strict_workspace: None,
+            principal: None,
         }
     }
 
@@ -172,6 +178,12 @@ impl Recall {
     }
 
     #[must_use]
+    pub fn include_candidates(mut self, on: bool) -> Self {
+        self.include_candidates = Some(on);
+        self
+    }
+
+    #[must_use]
     pub fn include_source(mut self, on: bool) -> Self {
         self.include_source = Some(on);
         self
@@ -198,6 +210,12 @@ impl Recall {
     #[must_use]
     pub fn strict_workspace(mut self, on: bool) -> Self {
         self.strict_workspace = Some(on);
+        self
+    }
+
+    #[must_use]
+    pub fn principal(mut self, principal: impl Into<String>) -> Self {
+        self.principal = Some(principal.into());
         self
     }
 }

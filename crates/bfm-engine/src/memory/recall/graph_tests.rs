@@ -1348,3 +1348,345 @@ fn first_person_principal_anchoring_resolves_cofounders_without_naming_them_and_
         ids(&group_got)
     );
 }
+
+#[test]
+fn unrelated_first_person_query_returns_zero_memories_under_default_min_relevance() {
+    let files = vec![
+        mem(
+            "m-alice",
+            "Alice prefers black coffee and lives in Berlin.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "openclaw:dm:main".into()),
+            ],
+        ),
+        mem(
+            "m-global",
+            "Alice keeps notes in markdown.",
+            "team",
+            &[("entityRef", "person:alice".into())],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+
+    let csv_ask = RecallRequest::new("How do I sort a CSV in bash?", "team")
+        .with_workspace("openclaw:dm:main")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_principal("person:alice")
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let csv_got = run_full(&source, &csv_ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        csv_got.included_memories.is_empty(),
+        "unrelated first-person prompt must return 0 memories: {:?}",
+        ids(&csv_got)
+    );
+
+    let unmatched_role_ask = RecallRequest::new("who are my co-founders", "team")
+        .with_workspace("openclaw:dm:main")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_principal("person:alice")
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let unmatched_role_got = run_full(
+        &source,
+        &unmatched_role_ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        unmatched_role_got.included_memories.is_empty(),
+        "unmatched role query must not dump principal memories: {:?}",
+        ids(&unmatched_role_got)
+    );
+}
+
+#[test]
+fn principal_cofounders_survive_raw_seed_hub_damping_affiliation_bridge_and_candidate_filtering() {
+    let mut files = vec![
+        mem(
+            "m-alice-works",
+            "Alice is an engineer on the platform team.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "works_at", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-bob",
+            "Bob leads backend infrastructure.",
+            "team",
+            &[
+                ("entityRef", "person:bob".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-mallory-cand",
+            "Mallory is rumored to be co-founder.",
+            "team",
+            &[
+                ("entityRef", "person:mallory".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                ("status", "candidate".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-mallory-bio",
+            "Mallory manages compliance.",
+            "team",
+            &[
+                ("entityRef", "person:mallory".into()),
+                ("workspace", "openclaw:dm:main".into()),
+            ],
+        ),
+        mem(
+            "m-agenda",
+            "Co-founders agenda weekly sync notes.",
+            "team",
+            &[
+                ("workspace", "openclaw:dm:main".into()),
+                ("importance", serde_json::json!({"score": 0.9})),
+            ],
+        ),
+    ];
+    for idx in 0..13 {
+        files.push(mem(
+            &format!("m-bob-extra-{idx:02}"),
+            &format!("Bob wrote design note {idx}."),
+            "team",
+            &[
+                ("entityRef", "person:bob".into()),
+                ("workspace", "openclaw:dm:main".into()),
+            ],
+        ));
+    }
+    for idx in 0..16 {
+        files.push(mem(
+            &format!("m-acme-noise-{idx:02}"),
+            &format!("Acme quarterly operational metric {idx}."),
+            "team",
+            &[
+                ("entityRef", "company:acme".into()),
+                ("workspace", "openclaw:dm:main".into()),
+            ],
+        ));
+    }
+
+    let aliases =
+        crate::core::entity_alias::build_alias_table(&[crate::core::entity_alias::AliasEntry {
+            from: "person:ali".to_owned(),
+            to: "person:alice".to_owned(),
+            verdict: crate::core::entity_alias::Verdict::Same,
+            at: MAR.to_owned(),
+            reason: None,
+        }]);
+    let source = source_of(&files);
+    let view = crate::core::graph::store::build_view(
+        &crate::core::graph::store::live_corpus(&source, "team"),
+        Some(&aliases),
+        &crate::memory::FIXTURE,
+    );
+
+    let prod_graph = GraphRecallOptions {
+        max_hops: 2,
+        beam_width: 16,
+        min_score: 0.08,
+        max_nodes: 200,
+        hop_decay: 0.75,
+        as_of_ms: JUL_MS,
+    };
+
+    for principal in ["Entity:person:Alice", "person:ali"] {
+        let ask = RecallRequest::new("who are my co-founders", "team")
+            .with_workspace("openclaw:dm:main")
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+            .with_principal(principal)
+            .with_limit(6)
+            .with_budget(6000, 1500);
+        let got = run_full(
+            &source,
+            &ask,
+            Some(&view),
+            Some(&prod_graph),
+            Some(&aliases),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let included = ids(&got);
+        assert!(
+            included.contains(&"m-bob".to_owned()),
+            "principal={principal}: expected co-founder Bob even with raw_seed & bridge company & hub damping: {included:?}"
+        );
+        assert!(
+            !included.contains(&"m-mallory-cand".to_owned()),
+            "principal={principal}: candidate edge must be excluded: {included:?}"
+        );
+        assert!(
+            !included.contains(&"m-mallory-bio".to_owned()),
+            "principal={principal}: candidate role edge must not surface Mallory's active bio: {included:?}"
+        );
+    }
+}
+
+#[test]
+fn relations_and_openclaw_group_scoping_exclude_candidate_and_untagged_leaks() {
+    let files = vec![
+        mem(
+            "m-active",
+            "Alice leads platform architecture.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                (
+                    "links",
+                    serde_json::json!([{"kind": "supports", "targetId": "m-cand"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-cand",
+            "Alice plans major reorganization.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("status", "candidate".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "plans", "target": "topic:layoffs"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-group",
+            "Alice prefers dark mode in the group project.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "openclaw:group:whatsapp:999".into()),
+            ],
+        ),
+        mem(
+            "m-untagged",
+            "Alice global preference for espresso.",
+            "team",
+            &[
+                ("category", "preference".into()),
+                ("entityRef", "person:alice".into()),
+            ],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+
+    let ask = RecallRequest::new("platform architecture", "team")
+        .with_limit(5)
+        .with_budget(6000, 1500);
+    let with_ctx = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ids(&with_ctx).contains(&"m-active".to_owned()));
+    assert!(!ids(&with_ctx).contains(&"m-cand".to_owned()));
+    let all_targets: Vec<&str> = with_ctx
+        .relations
+        .values()
+        .flatten()
+        .map(|r| r.target.as_str())
+        .collect();
+    assert!(
+        !all_targets.contains(&"m-cand") && !all_targets.contains(&"entity:topic:layoffs"),
+        "candidate relation leaked: {:?}",
+        with_ctx.relations
+    );
+    assert!(!with_ctx.context.contains("topic:layoffs"));
+
+    let scope_index =
+        crate::core::rank::ScopeIndex::from_corpus(&source, "team", Some(&view), None);
+    let mut search = crate::core::search::local::LocalSearchBackend::new(&source);
+    let ranking = crate::core::rank::rank(
+        crate::core::rank::RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: Some(&view),
+            aliases: None,
+            scope_index: Some(&scope_index),
+        },
+        &crate::core::rank::RankRequest {
+            prompt: ask.prompt.clone(),
+            namespace: ask.namespace.clone(),
+            as_of_ms: ask.as_of_ms,
+            width: 10,
+            depth: 5,
+            include_derived: false,
+            include_archived: false,
+            filter_candidates: true,
+            suppress_contradictions: false,
+            workspace: None,
+            strict_workspace: true,
+            min_relevance: 0.0,
+            principal: None,
+            graph: Some(graph_options()),
+            weights: crate::memory::recall::weights(0.7, None),
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let no_ctx = pack_without_context(
+        &PackDeps {
+            source: &source,
+            graph: Some(&view),
+            aliases: None,
+            entities: None,
+            scope_index: Some(&scope_index),
+            vocab: &crate::memory::FIXTURE,
+        },
+        &ask,
+        ranking,
+    );
+    let no_ctx_targets: Vec<&str> = no_ctx
+        .relations
+        .values()
+        .flatten()
+        .map(|r| r.target.as_str())
+        .collect();
+    assert!(
+        !no_ctx_targets.contains(&"m-cand") && !no_ctx_targets.contains(&"entity:topic:layoffs"),
+        "pack_without_context leaked candidate relation: {:?}",
+        no_ctx.relations
+    );
+
+    let group_ask = RecallRequest::new("Alice preference espresso", "team")
+        .with_workspace("openclaw:group:whatsapp:999")
+        .with_strict_workspace(true)
+        .with_limit(5)
+        .with_budget(6000, 1500);
+    let group_got = run_full(
+        &source,
+        &group_ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !ids(&group_got).contains(&"m-untagged".to_owned()),
+        "untagged personal preference leaked into openclaw:group: {:?}",
+        ids(&group_got)
+    );
+}

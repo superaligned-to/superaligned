@@ -40,10 +40,19 @@ pub enum Scope {
     Project,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenclawPluginConfig {
+    pub url: Option<String>,
+    pub aclp_url: Option<String>,
+    pub token: Option<String>,
+    pub aclp_token: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookRuntime {
     pub hook_argv: Vec<String>,
     pub mcp_argv: Vec<String>,
+    pub openclaw_config: OpenclawPluginConfig,
 }
 
 impl HookRuntime {
@@ -53,6 +62,7 @@ impl HookRuntime {
         Self {
             hook_argv: vec![bin.clone(), "hook".to_owned()],
             mcp_argv: vec![bin, "mcp".to_owned()],
+            openclaw_config: OpenclawPluginConfig::default(),
         }
     }
 
@@ -61,7 +71,14 @@ impl HookRuntime {
         Self {
             hook_argv: vec![hook_bin.into()],
             mcp_argv: vec![mcp_bin.into(), "mcp".to_owned()],
+            openclaw_config: OpenclawPluginConfig::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_openclaw_config(mut self, config: OpenclawPluginConfig) -> Self {
+        self.openclaw_config = config;
+        self
     }
 
     #[must_use]

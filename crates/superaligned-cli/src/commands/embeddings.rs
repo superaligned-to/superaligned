@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::{
     Config, DEFAULT_MIN_COSINE, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, EmbeddingMode,
     load_config_file, read_config_path,
@@ -11,7 +12,9 @@ use toml_edit::{DocumentMut, Item, Table};
 use crate::args::{has, last_of, parse_long};
 use crate::commands::init::listen_port_from_config;
 use crate::commands::{service, systemd};
+use crate::harness::settings::read_settings;
 use crate::http::client as http_client;
+use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -191,6 +194,10 @@ pub fn apply_embeddings_to_doc(
         EmbeddingsChoice::Off => {
             tbl.insert("enabled", toml_edit::value(false));
             tbl.insert("mode", toml_edit::value("off"));
+            tbl.remove("api_key");
+            tbl.remove("dimensions");
+            tbl.remove("base_url");
+            tbl.remove("model");
         }
         EmbeddingsChoice::Ollama {
             base_url,
@@ -201,11 +208,14 @@ pub fn apply_embeddings_to_doc(
             tbl.insert("mode", toml_edit::value("ollama"));
             tbl.insert("base_url", toml_edit::value(base_url.as_str()));
             tbl.insert("model", toml_edit::value(model.as_str()));
+            tbl.remove("api_key");
             if let Some(d) = dimensions {
                 tbl.insert(
                     "dimensions",
                     toml_edit::value(i64::try_from(*d).unwrap_or(512)),
                 );
+            } else {
+                tbl.remove("dimensions");
             }
         }
         EmbeddingsChoice::OpenAi {
@@ -223,9 +233,13 @@ pub fn apply_embeddings_to_doc(
                     "dimensions",
                     toml_edit::value(i64::try_from(*d).unwrap_or(512)),
                 );
+            } else {
+                tbl.remove("dimensions");
             }
             if let Some(k) = api_key {
                 tbl.insert("api_key", toml_edit::value(k.as_str()));
+            } else {
+                tbl.remove("api_key");
             }
         }
     }
@@ -324,11 +338,22 @@ fn resolve_server_url(
     sys: &Sys,
 ) -> String {
     if let Some(u) = explicit_url.map(str::trim).filter(|s| !s.is_empty()) {
-        return u.trim_end_matches('/').to_owned();
+        return normalize_server_url(u).unwrap_or_else(|_| u.trim_end_matches('/').to_owned());
+    }
+    if let Some(u) = read_settings(&sys.env).url {
+        return normalize_server_url(&u).unwrap_or_else(|_| u.trim_end_matches('/').to_owned());
     }
     let cfg_path = resolve_server_config_path(explicit_config, sys);
+    if let Ok(cfg) = load_config_file(&cfg_path, &sys.env, false) {
+        return default_url(&cfg);
+    }
     let port = listen_port_from_config(Path::new(&cfg_path));
     format!("http://127.0.0.1:{port}")
+}
+
+fn resolve_server_token(base_url: &str, sys: &Sys) -> Option<String> {
+    crate::cloud::token_for_url(&sys.home, &sys.env, base_url)
+        .or_else(|| read_settings(&sys.env).token)
 }
 
 fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> String {
@@ -348,15 +373,21 @@ fn restart_server_process(sys: &Sys) -> Result<(), String> {
     }
 }
 
-async fn api_get_status(base_url: &str, graph: Option<&str>) -> Result<Value, String> {
+async fn api_get_status(
+    base_url: &str,
+    graph: Option<&str>,
+    token: Option<&str>,
+) -> Result<Value, String> {
     let client = http_client()?;
     let url = match graph {
         Some(g) => format!("{base_url}/v1/internal/embeddings/status?graph={g}"),
         None => format!("{base_url}/v1/internal/embeddings/status"),
     };
-    let resp = client
-        .get(&url)
-        .timeout(API_TIMEOUT)
+    let mut req = client.get(&url).timeout(API_TIMEOUT);
+    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
@@ -371,13 +402,19 @@ async fn api_get_status(base_url: &str, graph: Option<&str>) -> Result<Value, St
     Ok(val)
 }
 
-async fn api_post(base_url: &str, path: &str, body: &Value) -> Result<Value, String> {
+async fn api_post(
+    base_url: &str,
+    path: &str,
+    body: &Value,
+    token: Option<&str>,
+) -> Result<Value, String> {
     let client = http_client()?;
     let url = format!("{base_url}{path}");
-    let resp = client
-        .post(&url)
-        .timeout(API_TIMEOUT)
-        .json(body)
+    let mut req = client.post(&url).timeout(API_TIMEOUT).json(body);
+    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
@@ -450,7 +487,8 @@ async fn run_status(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
-    match api_get_status(&base_url, graph).await {
+    let token = resolve_server_token(&base_url, sys);
+    match api_get_status(&base_url, graph, token.as_deref()).await {
         Ok(val) => {
             if as_json {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
@@ -519,11 +557,19 @@ async fn run_backfill(
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
+    let token = resolve_server_token(&base_url, sys);
     let mut payload = json!({ "rebuild": rebuild });
     if let Some(g) = graph {
         payload["graph"] = Value::String(g.to_owned());
     }
-    match api_post(&base_url, "/v1/internal/embeddings/backfill", &payload).await {
+    match api_post(
+        &base_url,
+        "/v1/internal/embeddings/backfill",
+        &payload,
+        token.as_deref(),
+    )
+    .await
+    {
         Ok(val) => {
             if as_json {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
@@ -557,11 +603,19 @@ async fn run_clear(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
+    let token = resolve_server_token(&base_url, sys);
     let mut payload = json!({});
     if let Some(g) = graph {
         payload["graph"] = Value::String(g.to_owned());
     }
-    match api_post(&base_url, "/v1/internal/embeddings/clear", &payload).await {
+    match api_post(
+        &base_url,
+        "/v1/internal/embeddings/clear",
+        &payload,
+        token.as_deref(),
+    )
+    .await
+    {
         Ok(val) => {
             if as_json {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
@@ -728,6 +782,15 @@ pub async fn run_embeddings(
 }
 
 pub async fn doctor_report(cfg: &Config) -> Vec<String> {
+    let sys = Sys {
+        home: String::new(),
+        cwd: String::new(),
+        env: Env::new(),
+    };
+    doctor_report_in(cfg, &sys).await
+}
+
+pub async fn doctor_report_in(cfg: &Config, sys: &Sys) -> Vec<String> {
     if !cfg.embeddings.enabled || cfg.embeddings.mode == EmbeddingMode::Off {
         return vec!["embeddings: off (BM25-only)".to_owned()];
     }
@@ -761,8 +824,12 @@ pub async fn doctor_report(cfg: &Config) -> Vec<String> {
         lines.push(format!("embeddings: enabled (openai {model} at {base})"));
     }
 
-    let local_url = format!("http://127.0.0.1:{}", cfg.listen_port);
-    if let Ok(val) = api_get_status(&local_url, None).await {
+    let local_url = read_settings(&sys.env)
+        .url
+        .and_then(|u| normalize_server_url(&u).ok())
+        .unwrap_or_else(|| default_url(cfg));
+    let token = resolve_server_token(&local_url, sys);
+    if let Ok(val) = api_get_status(&local_url, None, token.as_deref()).await {
         let embedded = val.get("embedded").and_then(Value::as_u64).unwrap_or(0);
         let total = val.get("total").and_then(Value::as_u64).unwrap_or(0);
         let pending = val.get("pending").and_then(Value::as_u64).unwrap_or(0);
@@ -772,4 +839,139 @@ pub async fn doctor_report(cfg: &Config) -> Vec<String> {
         ));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::strs;
+    use crate::commands::test_http;
+    use crate::dispatch;
+
+    #[tokio::test]
+    async fn mode_switches_clear_stale_openai_fields_and_http_calls_send_bearer_auth() {
+        let dir = std::env::temp_dir().join(format!("sa-emb-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let cfg_path = dir.join("config.toml");
+        let cfg_str = cfg_path.to_string_lossy().into_owned();
+        let mut sys = Sys {
+            home: dir.to_string_lossy().into_owned(),
+            cwd: dir.to_string_lossy().into_owned(),
+            env: Env::new(),
+        };
+
+        let init = dispatch::main_fn(
+            &strs(&[
+                "--config",
+                &cfg_str,
+                "init",
+                "--database-url",
+                "postgres://u@127.0.0.1:5432/bfm",
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(init.exit_code, 0, "{:?}", init.err);
+
+        let openai_setup = run_embeddings(
+            &strs(&[
+                "setup",
+                "--mode",
+                "openai",
+                "--base-url",
+                "https://api.openai.com/v1",
+                "--model",
+                "text-embedding-3-small",
+                "--dimensions",
+                "1536",
+                "--api-key",
+                "sk-emb-secret",
+            ]),
+            Some(&cfg_str),
+            &sys,
+        )
+        .await;
+        assert_eq!(openai_setup.exit_code, 0, "{:?}", openai_setup.err);
+
+        let off_setup =
+            run_embeddings(&strs(&["setup", "--mode", "off"]), Some(&cfg_str), &sys).await;
+        assert_eq!(off_setup.exit_code, 0, "{:?}", off_setup.err);
+
+        let re_enable = dispatch::main_fn(
+            &strs(&["--config", &cfg_str, "config", "enable", "embeddings"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(re_enable.exit_code, 0, "{:?}", re_enable.err);
+        let raw_after = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+        assert!(!raw_after.contains("sk-emb-secret"), "{raw_after}");
+        assert!(!raw_after.contains("api.openai.com"), "{raw_after}");
+        assert!(!raw_after.contains("text-embedding-3-small"), "{raw_after}");
+        assert!(!raw_after.contains("dimensions"), "{raw_after}");
+        let loaded =
+            load_config_file(&cfg_str, &Env::new(), false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(loaded.embeddings.enabled);
+        assert_eq!(loaded.embeddings.mode, EmbeddingMode::Ollama);
+        assert_eq!(
+            loaded.embeddings.effective_base_url().as_deref(),
+            Some(DEFAULT_OLLAMA_BASE_URL)
+        );
+        assert_eq!(loaded.embeddings.effective_model(), DEFAULT_OLLAMA_MODEL);
+
+        let srv = test_http::serve(|req| {
+            let authed = req
+                .to_ascii_lowercase()
+                .contains("authorization: bearer emb-tok-42");
+            if !authed {
+                return (401, r#"{"error":"unauthorized"}"#.to_owned());
+            }
+            if req.starts_with("GET /v1/internal/embeddings/status")
+                || req.starts_with("POST /v1/internal/embeddings/backfill")
+            {
+                (
+                    200,
+                    json!({
+                        "enabled": true,
+                        "mode": "ollama",
+                        "model": "nomic-embed-text",
+                        "ready": true,
+                        "dims": 768,
+                        "embedded": 4,
+                        "total": 4,
+                        "pending": 0,
+                        "errors": 0
+                    })
+                    .to_string(),
+                )
+            } else {
+                (404, "{}".to_owned())
+            }
+        })
+        .await;
+        sys.env
+            .insert("SUPERALIGNED_URL".to_owned(), srv.url.clone());
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "emb-tok-42".to_owned());
+
+        let status_res = run_embeddings(&strs(&["status"]), Some(&cfg_str), &sys).await;
+        assert_eq!(status_res.exit_code, 0, "{:?}", status_res.err);
+        assert!(
+            status_res.out.join("\n").contains("4/4"),
+            "{:?}",
+            status_res.out
+        );
+
+        let backfill_res = run_embeddings(&strs(&["backfill"]), Some(&cfg_str), &sys).await;
+        assert_eq!(backfill_res.exit_code, 0, "{:?}", backfill_res.err);
+        assert!(
+            backfill_res
+                .out
+                .join("\n")
+                .contains("triggered async embeddings backfill"),
+            "{:?}",
+            backfill_res.out
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

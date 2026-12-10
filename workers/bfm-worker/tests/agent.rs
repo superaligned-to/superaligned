@@ -691,3 +691,165 @@ async fn import_with_runs_files_concurrently_preserving_output_and_chunk_order()
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_shapes() {
+    use bfm_worker::agent::{MAX_ROUNDS, chat_with_prompt};
+
+    let m = Mock::default();
+    let answers: Vec<(StatusCode, Value)> = (0..=MAX_ROUNDS)
+        .map(|i| {
+            (
+                StatusCode::OK,
+                use_tool(
+                    &format!("c{i}"),
+                    "search",
+                    &json!({"graph": "default", "query": "loop"}),
+                ),
+            )
+        })
+        .collect();
+    let url = spawn(&m, answers).await;
+    let dir = tmp();
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    buf.push("s-loop", turn("t1", "user", "Important durable fact."))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let w = Worker::new(&cfg(&url, openai(&url), dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    flush(&w, &buf, Duration::from_millis(1)).await;
+    assert_eq!(buf.pending(), 1);
+    let spooled = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
+    assert!(spooled.contains("Important durable fact."), "{spooled}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let bad_probe_mock = Mock::default();
+    let bad_probe_url = spawn(
+        &bad_probe_mock,
+        vec![
+            (
+                StatusCode::OK,
+                json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "c1", "type": "function", "function": {"name": "ontology_get", "arguments": "{"}}
+                ]}}]}),
+            ),
+            (StatusCode::OK, say("done")),
+        ],
+    )
+    .await;
+    let probe_err = probe(&cfg(&bad_probe_url, openai(&bad_probe_url), tmp()))
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected invalid ontology_get probe failure"));
+    assert!(
+        probe_err.contains("without calling ontology_get"),
+        "{probe_err}"
+    );
+    assert!(lock(&bad_probe_mock.calls).is_empty());
+
+    let arg_mock = Mock::default();
+    let arg_url = spawn(
+        &arg_mock,
+        vec![
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                json!({"error": {"message": format!("rate limit with {KEY}")}}),
+            ),
+            (
+                StatusCode::OK,
+                json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "c1", "type": "function", "function": {"name": "ontology_get", "arguments": ""}},
+                    {"id": "c2", "type": "function", "function": {"name": "ontology_get"}},
+                    {"id": "c3", "type": "function", "function": {"name": "search", "arguments": {"graph": "default", "query": "ok"}}},
+                    {"id": "c4", "type": "function", "function": {"name": "get", "arguments": "not-json"}}
+                ]}}]}),
+            ),
+            (StatusCode::OK, say("done")),
+        ],
+    )
+    .await;
+    let w_args =
+        Worker::new(&cfg(&arg_url, openai(&arg_url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    let http = reqwest::Client::new();
+    let log = chat_with_prompt(
+        &http,
+        &format!("{arg_url}/v1"),
+        "m1",
+        Some(KEY),
+        &w_args.agent.mcp,
+        "default",
+        "sys",
+        "task",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("expected retry + object/empty args success: {e}"));
+    assert_eq!(log, "ontology_get\nontology_get\nsearch\n");
+    assert!(!log.lines().any(|line| line == "get"), "{log}");
+    assert_eq!(
+        lock(&arg_mock.calls),
+        vec![
+            ("ontology_get".to_owned(), json!({})),
+            ("ontology_get".to_owned(), json!({})),
+            (
+                "search".to_owned(),
+                json!({"graph": "default", "query": "ok"})
+            ),
+        ]
+    );
+
+    let fatal_router = Router::new()
+        .route(
+            "/mcp",
+            post(|Json(req): Json<Value>| async move {
+                let id = req["id"].clone();
+                if req["method"].as_str() == Some("tools/list") {
+                    let tools: Vec<Value> = TOOLS
+                        .iter()
+                        .map(|n| json!({"name": n, "description": n, "inputSchema": {"type": "object"}}))
+                        .collect();
+                    return Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}));
+                }
+                if req.pointer("/params/name").and_then(Value::as_str) == Some("batch") {
+                    return Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {"code": -32000, "message": "write scope denied", "data": {"code": "forbidden"}}
+                    }));
+                }
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"content": [{"type": "text", "text": "{}"}], "isError": false}
+                }))
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(|| async {
+                Json(use_tool(
+                    "c1",
+                    "batch",
+                    &json!({"graph": "default", "operations": []}),
+                ))
+            }),
+        );
+    let fl = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let faddr = fl.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(fl, fatal_router).await;
+    });
+    let fdir = tmp();
+    let fbuf = Buffer::open(&fdir).unwrap_or_else(|e| panic!("{e}"));
+    fbuf.push("s-fatal", turn("t1", "user", "Never drop this turn."))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let furl = format!("http://{faddr}");
+    let fw =
+        Worker::new(&cfg(&furl, openai(&furl), fdir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    flush(&fw, &fbuf, Duration::from_millis(1)).await;
+    assert_eq!(fbuf.pending(), 1);
+    let fspool = std::fs::read_to_string(fdir.join(SPOOL)).unwrap_or_default();
+    assert!(fspool.contains("Never drop this turn."), "{fspool}");
+    let _ = std::fs::remove_dir_all(&fdir);
+}

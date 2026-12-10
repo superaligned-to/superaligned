@@ -18,13 +18,19 @@ import {
   DEFAULT_TIMEOUT_MS,
   DEFAULT_URL,
   default as defaultPlugin,
+  type OpenClawAgentToolResult,
   type OpenClawHookEventMap,
   type OpenClawMemoryCapability,
   type OpenClawMemoryCorpusSupplement,
   type OpenClawMemoryFlushPlanResolver,
   type OpenClawMemoryPromptBuilder,
   type OpenClawPluginApi,
+  type OpenClawPluginToolContext,
+  type OpenClawPluginToolFactory,
+  type OpenClawPluginToolOptions,
+  type OpenClawRuntimeConfig,
   type OpenClawToolDefinition,
+  PLUGIN_VERSION,
   resolveConfig,
   type SuperalignedPluginConfig,
 } from "./index.ts";
@@ -44,6 +50,12 @@ interface RecordedHookCapture {
   readonly body: Record<string, unknown>;
 }
 
+interface RegisteredToolEntry {
+  readonly factory: OpenClawPluginToolFactory;
+  readonly names: readonly string[];
+  readonly opts: OpenClawPluginToolOptions | undefined;
+}
+
 interface MockApiHarness {
   readonly api: OpenClawPluginApi;
   readonly hooks: {
@@ -54,22 +66,51 @@ interface MockApiHarness {
     before_compaction?: OpenClawHookEventMap["before_compaction"];
     session_end?: OpenClawHookEventMap["session_end"];
   };
-  readonly tools: Map<string, OpenClawToolDefinition>;
+  readonly toolEntries: RegisteredToolEntry[];
+  readonly resolveTools: (ctx?: OpenClawPluginToolContext) => Map<string, OpenClawToolDefinition>;
   readonly capabilities: OpenClawMemoryCapability[];
   readonly promptSupplements: OpenClawMemoryPromptBuilder[];
   readonly corpusSupplements: OpenClawMemoryCorpusSupplement[];
   readonly warnings: string[];
 }
 
-const createMockApi = (pluginConfig?: SuperalignedPluginConfig): MockApiHarness => {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const assertValidOpenClawTool = (tool: OpenClawToolDefinition): void => {
+  assert.equal(typeof tool.name, "string");
+  assert.ok(tool.name.trim().length > 0);
+  assert.equal(typeof tool.label, "string");
+  assert.ok(tool.label.trim().length > 0);
+  assert.equal(typeof tool.description, "string");
+  assert.ok(tool.description.trim().length > 0);
+  assert.equal(typeof tool.execute, "function");
+  assert.ok(isRecord(tool.parameters));
+  assert.equal(tool.parameters.type, "object");
+  assert.equal("inputSchema" in tool, false);
+  assert.equal("promptGuidance" in tool, false);
+};
+
+const assertAgentToolResult = <TDetails>(res: OpenClawAgentToolResult<TDetails>): TDetails => {
+  assert.ok(isRecord(res));
+  assert.ok(Array.isArray(res.content));
+  assert.ok(res.content.length > 0);
+  assert.equal(res.content[0]?.type, "text");
+  assert.equal(typeof res.content[0]?.text, "string");
+  assert.ok((res.content[0]?.text.length ?? 0) > 0);
+  return res.details;
+};
+
+const createMockApi = (pluginConfig?: SuperalignedPluginConfig, rootConfig?: OpenClawRuntimeConfig): MockApiHarness => {
   const hooks: MockApiHarness["hooks"] = {};
-  const tools = new Map<string, OpenClawToolDefinition>();
+  const toolEntries: RegisteredToolEntry[] = [];
   const capabilities: OpenClawMemoryCapability[] = [];
   const promptSupplements: OpenClawMemoryPromptBuilder[] = [];
   const corpusSupplements: OpenClawMemoryCorpusSupplement[] = [];
   const warnings: string[] = [];
 
   const api: OpenClawPluginApi = {
+    ...(rootConfig === undefined ? {} : { config: rootConfig }),
     ...(pluginConfig === undefined ? {} : { pluginConfig }),
     logger: {
       warn: (message: string) => {
@@ -91,8 +132,14 @@ const createMockApi = (pluginConfig?: SuperalignedPluginConfig): MockApiHarness 
         hooks.session_end = handler as OpenClawHookEventMap["session_end"];
       }
     },
-    registerTool(tool) {
-      tools.set(tool.name, tool);
+    registerTool(toolOrFactory, opts) {
+      const names = [...(opts?.names ?? []), ...(opts?.name ? [opts.name] : [])];
+      if (typeof toolOrFactory === "function") {
+        toolEntries.push({ factory: toolOrFactory, names, opts });
+      } else {
+        names.push(toolOrFactory.name);
+        toolEntries.push({ factory: () => toolOrFactory, names, opts });
+      }
     },
     registerMemoryCapability(capability) {
       capabilities.push(capability);
@@ -105,7 +152,32 @@ const createMockApi = (pluginConfig?: SuperalignedPluginConfig): MockApiHarness 
     },
   };
 
-  return { api, hooks, tools, capabilities, promptSupplements, corpusSupplements, warnings };
+  const resolveTools = (ctx: OpenClawPluginToolContext = {}): Map<string, OpenClawToolDefinition> => {
+    const resolved = new Map<string, OpenClawToolDefinition>();
+    for (const entry of toolEntries) {
+      const result = entry.factory(ctx);
+      if (!result) {
+        continue;
+      }
+      const list = Array.isArray(result) ? result : [result];
+      for (const tool of list) {
+        assertValidOpenClawTool(tool);
+        resolved.set(tool.name, tool);
+      }
+    }
+    return resolved;
+  };
+
+  return {
+    api,
+    hooks,
+    toolEntries,
+    resolveTools,
+    capabilities,
+    promptSupplements,
+    corpusSupplements,
+    warnings,
+  };
 };
 
 const readJsonBody = async (req: IncomingMessage): Promise<unknown> => {
@@ -131,7 +203,11 @@ const sendJson = (res: ServerResponse, status: number, payload: unknown): void =
 const startMockSuperalignedServer = async (options?: {
   readonly emptyRecall?: boolean;
   readonly nodeWorkspaces?: Readonly<Record<string, string>>;
+  readonly nodeContents?: Readonly<Record<string, string>>;
+  readonly missingNodes?: ReadonlySet<string>;
   readonly recallMemories?: readonly Record<string, unknown>[];
+  readonly searchHits?: readonly Record<string, unknown>[];
+  readonly recallDelayMs?: number;
 }) => {
   const calls: RecordedHttpCall[] = [];
   const server = createHttpServer(async (req, res) => {
@@ -151,6 +227,12 @@ const startMockSuperalignedServer = async (options?: {
     }
 
     if (method === "POST" && /^\/v1\/graphs\/[^/]+\/recalls$/.test(path)) {
+      if (options?.recallDelayMs !== undefined && options.recallDelayMs > 0) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, options.recallDelayMs));
+        if (res.writableEnded || req.destroyed) {
+          return;
+        }
+      }
       const memories = options?.emptyRecall
         ? []
         : (options?.recallMemories ?? [
@@ -170,24 +252,25 @@ const startMockSuperalignedServer = async (options?: {
 
     if (method === "POST" && /^\/v1\/graphs\/[^/]+\/search\/lexical$/.test(path)) {
       const graph = decodeURIComponent(path.split("/")[3] ?? "default");
+      const hits = options?.searchHits ?? [
+        {
+          id: "node-1",
+          type: "fact",
+          score: 0.92,
+          lexical_rank: 1,
+          node: {
+            id: "node-1",
+            type: "fact",
+            properties: { category: "fact" },
+            content: "Orbit deploys via Coolify.",
+            provenance: {},
+          },
+        },
+      ];
       sendJson(res, 200, {
         graph,
         revision: 3,
-        hits: [
-          {
-            id: "node-1",
-            type: "fact",
-            score: 0.92,
-            lexical_rank: 1,
-            node: {
-              id: "node-1",
-              type: "fact",
-              properties: { category: "fact" },
-              content: "Orbit deploys via Coolify.",
-              provenance: {},
-            },
-          },
-        ],
+        hits,
       });
       return;
     }
@@ -216,7 +299,12 @@ const startMockSuperalignedServer = async (options?: {
 
     if (method === "GET" && /^\/v1\/graphs\/[^/]+\/nodes\/[^/]+$/.test(path)) {
       const id = decodeURIComponent(path.split("/")[5] ?? "");
+      if (options?.missingNodes?.has(id)) {
+        sendJson(res, 404, { error: { code: "not_found", message: `node ${id} not found` } });
+        return;
+      }
       const workspace = options?.nodeWorkspaces?.[id];
+      const content = options?.nodeContents?.[id] ?? id;
       sendJson(res, 200, {
         id,
         type: "fact",
@@ -224,7 +312,7 @@ const startMockSuperalignedServer = async (options?: {
           category: "fact",
           ...(workspace === undefined ? {} : { workspace }),
         },
-        content: id,
+        content,
         provenance: {},
       });
       return;
@@ -405,17 +493,55 @@ describe("@superaligned/openclaw config and manifest", () => {
     assert.throws(() => resolveConfig(undefined, { SUPERALIGNED_ALLOW_DM_IN_GROUPS: "maybe" }), /boolean/);
   });
 
-  it("ships a valid openclaw.plugin.json manifest and default entry", () => {
+  it("extracts plugin config from api.pluginConfig or root api.config without shadowing options.config", () => {
+    const harnessFallback = createMockApi(undefined, { plugins: { entries: {} } });
+    createSuperalignedPlugin({ config: { graph: "override" }, env: {} }).register(harnessFallback.api);
+    const fallbackLines = harnessFallback.capabilities[0]?.promptBuilder({
+      availableTools: new Set(["superaligned_recall"]),
+    });
+    assert.ok(fallbackLines?.some((line) => line.includes('graph "override"')));
+
+    const harnessRootEntry = createMockApi(undefined, {
+      plugins: {
+        entries: {
+          superaligned: {
+            config: { graph: "from-root" },
+          },
+        },
+      },
+    });
+    createSuperalignedPlugin({ config: { graph: "override" }, env: {} }).register(harnessRootEntry.api);
+    const rootLines = harnessRootEntry.capabilities[0]?.promptBuilder({
+      availableTools: new Set(["superaligned_recall"]),
+    });
+    assert.ok(rootLines?.some((line) => line.includes('graph "from-root"')));
+
+    const harnessDirect = createMockApi(
+      { graph: "from-plugin-config" },
+      { plugins: { entries: { superaligned: { config: { graph: "from-root" } } } } },
+    );
+    createSuperalignedPlugin({ config: { graph: "override" }, env: {} }).register(harnessDirect.api);
+    const directLines = harnessDirect.capabilities[0]?.promptBuilder({
+      availableTools: new Set(["superaligned_recall"]),
+    });
+    assert.ok(directLines?.some((line) => line.includes('graph "from-plugin-config"')));
+  });
+
+  it("ships a valid openclaw.plugin.json manifest, package version parity, and default entry", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const manifestPath = resolve(here, "..", "openclaw.plugin.json");
+    const packagePath = resolve(here, "..", "package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       id: string;
       name: string;
       kind: string;
       configSchema: { properties: Record<string, unknown> };
-      contracts: { tools: string[]; conversationAccess: string[] };
+      contracts: Record<string, unknown>;
     };
+    const pkg = JSON.parse(readFileSync(packagePath, "utf8")) as { version: string };
 
+    assert.equal(pkg.version, "0.3.0");
+    assert.equal(PLUGIN_VERSION, "0.3.0");
     assert.equal(manifest.id, "superaligned");
     assert.equal(manifest.name, "Superaligned Memory");
     assert.equal(manifest.kind, "memory");
@@ -437,14 +563,15 @@ describe("@superaligned/openclaw config and manifest", () => {
       "superaligned_traverse",
       "superaligned_apply",
     ]);
-    assert.deepEqual(manifest.contracts.conversationAccess, ["read"]);
+    assert.equal(Object.hasOwn(manifest.contracts, "conversationAccess"), false);
+    assert.deepEqual(Object.keys(manifest.contracts), ["tools"]);
     assert.equal(defaultPlugin.id, "superaligned");
     assert.equal(defaultPlugin.kind, "memory");
   });
 });
 
 describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
-  it("registers exclusive memory capability and executes recall, capture hooks without duplicate recall, and tools", async () => {
+  it("registers exclusive memory capability, doctor runtime, sync promptBuilder, hooks, and factory tools", async () => {
     const token = "secret-token-1";
     const aclpToken = "aclp-hook-secret-2";
     const engine = await startMockSuperalignedServer();
@@ -472,47 +599,59 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       const capability = harness.capabilities[0];
       assert.ok(capability !== undefined);
       assert.equal(capability.id, "superaligned");
-      assert.equal(capability.publicArtifacts.graph, "engineering");
-      assert.equal(capability.publicArtifacts.mode, "exclusive");
+      assert.deepEqual(capability.recallToolNames, [
+        "superaligned_recall",
+        "superaligned_search",
+        "superaligned_traverse",
+      ]);
+      assert.equal(capability.deterministicRecallToolName, "superaligned_search");
+      assert.equal("publicArtifacts" in capability, false);
 
-      const artifacts = await capability.publicArtifacts.listArtifacts();
-      assert.equal(artifacts.length, 1);
-      assert.equal(artifacts[0]?.uri, `${engine.url}/v1/graphs/engineering`);
-
-      const systemPrompt = await capability.promptBuilder();
-      assert.ok(systemPrompt?.includes('graph "engineering"'));
-
-      const expectedGuidance =
-        "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
-      const queryContext = await capability.promptBuilder({
-        query: "How does Orbit deploy?",
-        sessionId: "sess-cap",
-        workspace: "orbit",
+      const fullPromptLines = capability.promptBuilder({
+        availableTools: new Set([
+          "superaligned_recall",
+          "superaligned_search",
+          "superaligned_traverse",
+          "superaligned_apply",
+        ]),
       });
-      assert.equal(
-        queryContext,
-        [
-          '<superaligned-memory graph="engineering">',
-          "- Orbit deploys via Coolify on PostgreSQL 18.",
-          "- Use strict TypeScript with zero comments.",
-          "",
-          expectedGuidance,
-          "</superaligned-memory>",
-        ].join("\n"),
-      );
+      assert.ok(Array.isArray(fullPromptLines));
+      assert.equal(fullPromptLines.length, 5);
+      assert.ok(fullPromptLines.every((line) => typeof line === "string" && line.length > 0));
+      assert.ok(fullPromptLines[0]?.includes('graph "engineering"'));
 
-      assert.equal(await capability.runtime.health(), true);
-      const runtimeRecall = await capability.runtime.recall("Orbit deploy", { sessionId: "sess-cap" });
-      assert.equal(runtimeRecall.length, 2);
+      const filteredPromptLines = capability.promptBuilder({
+        availableTools: new Set(["superaligned_recall"]),
+      });
+      assert.equal(filteredPromptLines.length, 2);
+      assert.ok(filteredPromptLines.some((line) => line.includes("superaligned_recall")));
+      assert.ok(!filteredPromptLines.some((line) => line.includes("superaligned_search")));
+      assert.ok(!filteredPromptLines.some((line) => line.includes("superaligned_traverse")));
+      assert.ok(!filteredPromptLines.some((line) => line.includes("superaligned_apply")));
 
-      const runtimeSearch = (await capability.runtime.search("Orbit")) as { hits: unknown[] };
-      assert.equal(runtimeSearch.hits.length, 1);
+      assert.deepEqual(capability.promptBuilder({ availableTools: new Set() }), []);
+
+      assert.deepEqual(capability.runtime.resolveMemoryBackendConfig({ cfg: {}, agentId: "main" }), {
+        backend: "builtin",
+      });
+      const searchManagerRes = await capability.runtime.getMemorySearchManager({
+        cfg: {},
+        agentId: "main",
+        purpose: "status",
+      });
+      assert.equal(searchManagerRes.manager, null);
+      assert.equal(typeof searchManagerRes.error, "string");
+      assert.ok((searchManagerRes.error?.length ?? 0) > 0);
+      await capability.runtime.closeMemorySearchManager?.({ cfg: {}, agentId: "main" });
+      await capability.runtime.closeAllMemorySearchManagers?.();
 
       const flushPlan = capability.flushPlanResolver({ cfg: {}, nowMs: Date.UTC(2026, 11, 6, 12, 0) });
       assert.ok(flushPlan !== null);
       assert.match(flushPlan.relativePath, /^memory\/\d{4}-\d{2}-\d{2}\.md$/);
 
       const recallCallsBeforeHooks = engine.calls.filter((c) => c.path.endsWith("/recalls")).length;
+      const expectedGuidance =
+        "Use superaligned_recall, superaligned_search, or superaligned_traverse for deeper context, and superaligned_apply to record durable decisions, preferences, facts, or corrections as you work.";
 
       assert.ok(harness.hooks.before_prompt_build !== undefined);
       const recalled = await harness.hooks.before_prompt_build(
@@ -614,7 +753,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.equal(
         recallCallsAfterHooks - recallCallsBeforeHooks,
         1,
-        "only the non-filler before_prompt_build should call /recalls (no duplicate recalls from capture hooks)",
+        "only the non-filler before_prompt_build should call /recalls",
       );
 
       assert.deepEqual(
@@ -632,66 +771,109 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.ok(aclp.captures.every((c) => c.captureOnly === "1"));
       assert.ok(aclp.captures.every((c) => c.authorization === `Bearer ${aclpToken}`));
 
-      const toolCapture = aclp.captures[2];
-      assert.equal(toolCapture?.body.toolName, "Write");
-      assert.equal(toolCapture?.body.toolCallId, "call-1");
-      assert.equal(toolCapture?.body.agentId, "main");
-      assert.equal(toolCapture?.body.channel, "whatsapp");
-      assert.equal(toolCapture?.body.peer, "+15550001");
-      assert.equal(toolCapture?.body.workspace, "orbit");
+      assert.equal(harness.toolEntries.length, 1);
+      assert.deepEqual(harness.toolEntries[0]?.names, [
+        "superaligned_recall",
+        "superaligned_search",
+        "superaligned_traverse",
+        "superaligned_apply",
+      ]);
 
-      const llmCapture = aclp.captures[3];
-      assert.deepEqual(llmCapture?.body.assistantTexts, ["Orbit deploys via Coolify."]);
-      assert.equal(llmCapture?.body.agentId, "main");
-      assert.equal(llmCapture?.body.model, "claude-sonnet-4");
-
-      const agentEndCapture = aclp.captures[4];
-      assert.equal(agentEndCapture?.body.response, "Orbit deploys through Coolify.");
-      assert.equal(agentEndCapture?.body.channel, "whatsapp");
-      assert.equal(agentEndCapture?.body.sessionKey, "agent:main:whatsapp:direct:+15550001");
-
+      const tools = harness.resolveTools({
+        sessionKey: "agent:main:whatsapp:direct:+15550001",
+        sessionId: "sess-1",
+        agentId: "main",
+        workspaceDir: "/tmp/orbit",
+        messageChannel: "whatsapp",
+      });
       assert.deepEqual(
-        [...harness.tools.keys()],
+        [...tools.keys()],
         ["superaligned_recall", "superaligned_search", "superaligned_traverse", "superaligned_apply"],
       );
-      for (const tool of harness.tools.values()) {
-        assert.ok(tool.promptGuidance.length > 0);
-      }
 
-      const recallTool = harness.tools.get("superaligned_recall");
-      const searchTool = harness.tools.get("superaligned_search");
-      const traverseTool = harness.tools.get("superaligned_traverse");
-      const applyTool = harness.tools.get("superaligned_apply");
+      const recallTool = tools.get("superaligned_recall");
+      const searchTool = tools.get("superaligned_search");
+      const traverseTool = tools.get("superaligned_traverse");
+      const applyTool = tools.get("superaligned_apply");
       assert.ok(recallTool && searchTool && traverseTool && applyTool);
 
-      const recallToolRes = (await recallTool.execute(
-        { prompt: "Orbit deploy", limit: 3 },
-        { sessionId: "sess-1" },
-      )) as { memories: unknown[] };
-      assert.equal(recallToolRes.memories.length, 2);
+      assert.equal(recallTool.label, "Superaligned Recall");
+      assert.equal(searchTool.label, "Superaligned Search");
+      assert.equal(traverseTool.label, "Superaligned Traverse");
+      assert.equal(applyTool.label, "Superaligned Apply");
+      assert.ok(applyTool.description.includes("Search first and supersede or update"));
 
-      const searchToolRes = (await searchTool.execute({ text: "Coolify", limit: 5 })) as { hits: unknown[] };
-      assert.equal(searchToolRes.hits.length, 1);
+      const recallEnvelope = await recallTool.execute("call-1", {
+        prompt: "Orbit deploy",
+        limit: 3,
+        principal: "person:alice",
+        minRelevance: 0.15,
+        strictWorkspace: false,
+        asOf: "2026-11-01T00:00:00Z",
+        includeCandidates: true,
+      });
+      const recallDetails = assertAgentToolResult(recallEnvelope) as { memories: unknown[] };
+      assert.equal(recallDetails.memories.length, 2);
 
-      const traverseToolRes = (await traverseTool.execute({
+      const recallReqBody = engine.calls.filter((c) => c.path === "/v1/graphs/engineering/recalls").at(-1)
+        ?.body as Record<string, unknown>;
+      assert.equal(recallReqBody.sessionKey, "agent:main:whatsapp:direct:+15550001");
+      assert.equal(recallReqBody.workspace, "orbit");
+      assert.equal(recallReqBody.principal, "person:alice");
+      assert.equal(recallReqBody.minRelevance, 0.15);
+      assert.equal(recallReqBody.strictWorkspace, false);
+      assert.equal(recallReqBody.asOf, "2026-11-01T00:00:00Z");
+      assert.equal(recallReqBody.includeCandidates, true);
+
+      const searchEnvelope = await searchTool.execute("call-2", { text: "Coolify", limit: 5 });
+      const searchDetails = assertAgentToolResult(searchEnvelope) as { hits: unknown[] };
+      assert.equal(searchDetails.hits.length, 1);
+
+      const traverseEnvelope = await traverseTool.execute("call-3", {
         seeds: ["node-1"],
         edgeTypes: ["about"],
         direction: "outgoing",
         maxHops: 2,
-      })) as { hits: unknown[] };
-      assert.equal(traverseToolRes.hits.length, 1);
+      });
+      const traverseDetails = assertAgentToolResult(traverseEnvelope) as { hits: unknown[] };
+      assert.equal(traverseDetails.hits.length, 1);
 
-      const applyShorthandRes = (await applyTool.execute(
-        { content: "Stay on PostgreSQL 18.", category: "decision", entityRef: "project:orbit" },
-        { sessionId: "sess-1" },
-      )) as { revision: number };
-      assert.equal(applyShorthandRes.revision, 4);
+      const applyShorthandEnvelope = await applyTool.execute("call-4", {
+        content: "Stay on PostgreSQL 18.",
+        category: "decision",
+        entityRef: "project:orbit",
+      });
+      const applyShorthandDetails = assertAgentToolResult(applyShorthandEnvelope) as { revision: number };
+      assert.equal(applyShorthandDetails.revision, 4);
 
-      const applyBatchRes = (await applyTool.execute({
+      const applyReqBody = engine.calls.filter((c) => c.path === "/v1/graphs/engineering/apply").at(-1)?.body as {
+        session_key?: string;
+        operations?: Array<{ workspace?: string; session_key?: string }>;
+      };
+      assert.equal(applyReqBody.session_key, "agent:main:whatsapp:direct:+15550001");
+      assert.equal(applyReqBody.operations?.[0]?.workspace, "orbit");
+
+      const applyBatchEnvelope = await applyTool.execute("call-5", {
         operations: [{ op: "write", content: "Batch fact", category: "fact" }],
         idempotencyKey: "batch-1",
-      })) as { revision: number };
-      assert.equal(applyBatchRes.revision, 4);
+      });
+      const applyBatchDetails = assertAgentToolResult(applyBatchEnvelope) as { revision: number };
+      assert.equal(applyBatchDetails.revision, 4);
+
+      const legacyTools = harness.resolveTools({});
+      const legacyRecall = legacyTools.get("superaligned_recall");
+      assert.ok(legacyRecall);
+      const legacyExecute = legacyRecall.execute as unknown as (
+        args: Record<string, unknown>,
+        ctx: Record<string, unknown>,
+      ) => Promise<OpenClawAgentToolResult<{ memories: unknown[] }>>;
+      const legacyRes = await legacyExecute({ prompt: "Orbit deploy", limit: 2 }, { sessionId: "legacy-sess" });
+      assert.equal(assertAgentToolResult(legacyRes).memories.length, 2);
+      const legacyReq = engine.calls.filter((c) => c.path === "/v1/graphs/engineering/recalls").at(-1)?.body as Record<
+        string,
+        unknown
+      >;
+      assert.equal(legacyReq.sessionKey, "legacy-sess");
 
       const authHeaders = engine.calls.map((call) => call.authorization);
       assert.ok(authHeaders.every((header) => header === `Bearer ${token}`));
@@ -706,12 +888,32 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
     }
   });
 
-  it("isolates group and channel recalls from DM memories unless allowDmInGroups is enabled", async () => {
+  it("isolates group and channel recalls from DM memories, aligns fallback workspace, and locks all 4 tools", async () => {
+    const groupWorkspace = "openclaw:group:whatsapp:120363999@g.us";
     const engine = await startMockSuperalignedServer({
+      recallMemories: [
+        { id: "mem-1", content: "Group note inline.", workspace: groupWorkspace },
+        { id: "mem-2", content: "DM secret.", workspace: "personal-dm" },
+        { id: "mem-3", content: "Unscoped DM note." },
+      ],
       nodeWorkspaces: {
-        "mem-1": "openclaw:group:whatsapp:120363999@g.us",
+        "mem-1": groupWorkspace,
         "mem-2": "personal-dm",
       },
+      searchHits: [
+        {
+          id: "node-group",
+          type: "fact",
+          score: 0.9,
+          node: { id: "node-group", type: "fact", properties: { workspace: groupWorkspace }, provenance: {} },
+        },
+        {
+          id: "node-dm",
+          type: "fact",
+          score: 0.8,
+          node: { id: "node-dm", type: "fact", properties: { workspace: "personal-dm" }, provenance: {} },
+        },
+      ],
     });
     const aclp = await startMockAclpHookServer();
 
@@ -735,8 +937,9 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         },
         { sessionId: "sess-g1" },
       );
-      assert.ok(groupReply?.prependContext?.includes("Orbit deploys via Coolify on PostgreSQL 18."));
-      assert.ok(!groupReply?.prependContext?.includes("Use strict TypeScript with zero comments."));
+      assert.ok(groupReply?.prependContext?.includes("Group note inline."));
+      assert.ok(!groupReply?.prependContext?.includes("DM secret."));
+      assert.ok(!groupReply?.prependContext?.includes("Unscoped DM note."));
 
       await isolated.hooks.before_prompt_build?.(
         {
@@ -760,6 +963,16 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
 
       await isolated.hooks.before_prompt_build?.(
         {
+          prompt: "Fallback group without channel or peer.",
+          sessionId: "sess-g",
+          sessionKey: "custom-key",
+          isGroup: true,
+        },
+        { sessionId: "sess-g" },
+      );
+
+      await isolated.hooks.before_prompt_build?.(
+        {
           prompt: "What are my private preferences for Orbit?",
           sessionId: "sess-dm",
           chatType: "direct",
@@ -777,16 +990,145 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.deepEqual(
         recallBodies.map((b) => b.workspace),
         [
-          "openclaw:group:whatsapp:120363999@g.us",
+          groupWorkspace,
           "openclaw:group:slack:C042ENG",
           "openclaw:group:telegram:-1008877",
+          "openclaw:group:default:sess-g",
           "personal-dm",
         ],
       );
 
-      assert.equal(aclp.captures[0]?.body.workspace, "openclaw:group:whatsapp:120363999@g.us");
+      assert.equal(aclp.captures[0]?.body.workspace, groupWorkspace);
       assert.equal(aclp.captures[2]?.body.workspace, "openclaw:group:telegram:-1008877");
-      assert.equal(aclp.captures[3]?.body.workspace, "personal-dm");
+      assert.equal(aclp.captures[3]?.body.workspace, "openclaw:group:default:sess-g");
+      assert.equal(aclp.captures[4]?.body.workspace, "personal-dm");
+
+      const groupTools = isolated.resolveTools({
+        sessionKey: "agent:main:whatsapp:group:120363999@g.us",
+      });
+      const groupRecall = groupTools.get("superaligned_recall");
+      const groupSearch = groupTools.get("superaligned_search");
+      const groupTraverse = groupTools.get("superaligned_traverse");
+      const groupApply = groupTools.get("superaligned_apply");
+      assert.ok(groupRecall && groupSearch && groupTraverse && groupApply);
+
+      const recallToolRes = await groupRecall.execute("call-g-recall", {
+        prompt: "secret?",
+        graph: "private-graph",
+        workspace: "personal-dm",
+        sessionKey: "agent:main:whatsapp:direct:+15551234",
+        strictWorkspace: false,
+        includeSource: true,
+      });
+      const filteredRecall = assertAgentToolResult(recallToolRes) as {
+        context: string;
+        includedMemories: Array<{ id: string }>;
+        memories: Array<{ id: string }>;
+      };
+      assert.deepEqual(
+        filteredRecall.memories.map((m) => m.id),
+        ["mem-1"],
+      );
+      assert.deepEqual(
+        filteredRecall.includedMemories.map((m) => m.id),
+        ["mem-1"],
+      );
+      assert.ok(!filteredRecall.context.includes("DM secret."));
+      assert.ok(!filteredRecall.context.includes("Unscoped DM note."));
+      assert.ok(!recallToolRes.content[0]?.text.includes("DM secret."));
+
+      const groupRecallHttp = engine.calls.at(-2);
+      assert.equal(groupRecallHttp?.path, "/v1/graphs/default/recalls");
+      assert.deepEqual(groupRecallHttp?.body, {
+        prompt: "secret?",
+        limit: 8,
+        withMemories: true,
+        sessionKey: "agent:main:whatsapp:group:120363999@g.us",
+        workspace: groupWorkspace,
+        strictWorkspace: true,
+        includeSource: false,
+      });
+
+      const searchToolRes = await groupSearch.execute("call-g-search", {
+        text: "secret",
+        graph: "private-graph",
+      });
+      const searchDetails = assertAgentToolResult(searchToolRes) as { hits: Array<{ id: string }> };
+      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/search/lexical");
+      assert.deepEqual(
+        searchDetails.hits.map((h) => h.id),
+        ["node-group"],
+      );
+
+      await groupTraverse.execute("call-g-traverse", {
+        seeds: ["node-group"],
+        graph: "private-graph",
+      });
+      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/traverse");
+
+      await groupApply.execute("call-g-apply-short", {
+        content: "Group decision",
+        graph: "private-graph",
+        workspace: "personal-dm",
+        sessionKey: "dm-session",
+      });
+      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/apply");
+      const applyShortBody = engine.calls.at(-1)?.body as {
+        session_key?: string;
+        operations: Array<{ workspace?: string; session_key?: string }>;
+      };
+      assert.equal(applyShortBody.session_key, "agent:main:whatsapp:group:120363999@g.us");
+      assert.equal(applyShortBody.operations[0]?.workspace, groupWorkspace);
+      assert.equal(applyShortBody.operations[0]?.session_key, "agent:main:whatsapp:group:120363999@g.us");
+
+      await groupApply.execute("call-g-apply-batch", {
+        graph: "private-graph",
+        sessionKey: "dm-session",
+        operations: [
+          {
+            op: "write",
+            content: "Group batch note",
+            category: "fact",
+            workspace: "personal-dm",
+            session_key: "dm-session",
+          },
+        ],
+      });
+      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/apply");
+      const applyBatchBody = engine.calls.at(-1)?.body as {
+        session_key?: string;
+        operations: Array<{ workspace?: string; session_key?: string }>;
+      };
+      assert.equal(applyBatchBody.session_key, "agent:main:whatsapp:group:120363999@g.us");
+      assert.equal(applyBatchBody.operations[0]?.workspace, groupWorkspace);
+      assert.equal(applyBatchBody.operations[0]?.session_key, "agent:main:whatsapp:group:120363999@g.us");
+
+      await assert.rejects(
+        () =>
+          groupApply.execute("call-g-apply-cross-node", {
+            operations: [
+              {
+                op: "add_node",
+                type: "fact",
+                properties: { content: "cross", workspace: "personal-dm" },
+              },
+            ],
+          }),
+        /isolated group chat/,
+      );
+      await assert.rejects(
+        () =>
+          groupApply.execute("call-g-apply-cross-patch", {
+            operations: [
+              {
+                op: "update_attributes",
+                target_id: "mem-1",
+                patch: { workspace: "personal-dm" },
+              },
+            ],
+          }),
+        /isolated group chat/,
+      );
 
       const allowed = createMockApi({
         url: engine.url,
@@ -849,8 +1191,23 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
     assert.equal(harness.warnings.length, 0);
   });
 
-  it("registers companion mode supplements alongside memory-core", async () => {
-    const engine = await startMockSuperalignedServer();
+  it("registers companion mode supplements with OpenClaw MemoryCorpusSupplement search/get contracts", async () => {
+    const groupWorkspace = "openclaw:group:whatsapp:120363999@g.us";
+    const engine = await startMockSuperalignedServer({
+      recallMemories: [
+        { id: "mem-1", content: "Orbit deploys via Coolify.", workspace: groupWorkspace },
+        { id: "mem-2", content: "Private DM note.", workspace: "personal-dm" },
+      ],
+      nodeWorkspaces: {
+        "mem-1": groupWorkspace,
+        "mem-2": "personal-dm",
+      },
+      nodeContents: {
+        "mem-1": "line one\nline two\nline three",
+        "mem-2": "private line",
+      },
+      missingNodes: new Set(["mem-missing"]),
+    });
     const aclp = await startMockAclpHookServer();
 
     try {
@@ -871,27 +1228,79 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       const corpusSupplement = harness.corpusSupplements[0];
       assert.ok(promptSupplement !== undefined && corpusSupplement !== undefined);
 
-      const guidance = await promptSupplement();
-      assert.ok(guidance?.includes("companion mode"));
+      const guidance = promptSupplement({ availableTools: new Set(["superaligned_recall"]) });
+      assert.ok(Array.isArray(guidance));
+      assert.ok(guidance.some((line) => line.includes("companion mode")));
+      assert.ok(guidance.some((line) => line.includes("superaligned_recall")));
+      assert.ok(!guidance.some((line) => line.includes("superaligned_apply")));
 
-      const hits = await corpusSupplement.search("Orbit deploy", { sessionId: "sess-c", limit: 4 });
+      const hits = await corpusSupplement.search({
+        query: "Orbit deploy",
+        maxResults: 4,
+        agentSessionKey: "sess-c",
+      });
       assert.equal(hits.length, 2);
+      assert.equal(hits[0]?.corpus, "superaligned");
+      assert.equal(hits[0]?.path, "superaligned:companion_graph/mem-1");
+      assert.equal(typeof hits[0]?.score, "number");
+      assert.ok(Number.isFinite(hits[0]?.score));
+      assert.equal(hits[0]?.snippet, "Orbit deploys via Coolify.");
       assert.equal(hits[0]?.source, "superaligned:companion_graph");
+      assert.equal(harness.warnings.length, 0);
 
-      const writeRes = (await corpusSupplement.write("Companion note", {
-        category: "fact",
-        sessionId: "sess-c",
-      })) as { revision: number };
-      assert.equal(writeRes.revision, 4);
-      assert.equal(harness.tools.size, 4);
+      const doc = await corpusSupplement.get({
+        lookup: "mem-1",
+        fromLine: 2,
+        lineCount: 2,
+        agentSessionKey: "sess-c",
+      });
+      assert.deepEqual(doc, {
+        corpus: "superaligned",
+        path: "superaligned:companion_graph/mem-1",
+        kind: "fact",
+        content: "line two\nline three",
+        fromLine: 2,
+        lineCount: 2,
+        id: "mem-1",
+      });
+
+      const docByPath = await corpusSupplement.get({
+        lookup: "superaligned:companion_graph/mem-1",
+        fromLine: 1,
+        lineCount: 1,
+      });
+      assert.equal(docByPath?.content, "line one");
+
+      const missing = await corpusSupplement.get({ lookup: "mem-missing" });
+      assert.equal(missing, null);
+
+      const groupHits = await corpusSupplement.search({
+        query: "Orbit",
+        agentSessionKey: "agent:main:whatsapp:group:120363999@g.us",
+      });
+      assert.deepEqual(
+        groupHits.map((h) => h.id),
+        ["mem-1"],
+      );
+      assert.equal(
+        await corpusSupplement.get({
+          lookup: "mem-2",
+          agentSessionKey: "agent:main:whatsapp:group:120363999@g.us",
+        }),
+        null,
+      );
+
+      const tools = harness.resolveTools({});
+      assert.equal(tools.size, 4);
     } finally {
       await aclp.close();
       await engine.close();
     }
   });
 
-  it("returns undefined on empty recall and degrades gracefully when servers are unreachable", async () => {
+  it("validates tool parameters, handles abort signals, and degrades gracefully on unreachable servers", async () => {
     const emptyEngine = await startMockSuperalignedServer({ emptyRecall: true });
+    const slowEngine = await startMockSuperalignedServer({ recallDelayMs: 250 });
     const deadUrl = await getClosedPortUrl();
 
     try {
@@ -908,6 +1317,21 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         sessionId: "sess-empty",
       });
       assert.equal(emptyReply, undefined);
+
+      const slowHarness = createMockApi({
+        url: slowEngine.url,
+        aclpUrl: `${deadUrl}/aclp`,
+        graph: "default",
+        mode: "exclusive",
+        timeoutMs: 2000,
+      });
+      createSuperalignedPlugin({ env: {} }).register(slowHarness.api);
+      const slowTools = slowHarness.resolveTools({ sessionId: "sess-slow" });
+      const slowRecall = slowTools.get("superaligned_recall");
+      assert.ok(slowRecall);
+      const abortController = new AbortController();
+      setTimeout(() => abortController.abort(), 20);
+      await assert.rejects(() => slowRecall.execute("call-abort", { prompt: "slow query" }, abortController.signal));
 
       const deadHarness = createMockApi({
         url: deadUrl,
@@ -943,11 +1367,54 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       await deadHarness.hooks.before_compaction?.({ sessionId: "sess-dead", reason: "window_full" });
       await deadHarness.hooks.session_end?.({ sessionId: "sess-dead", reason: "closed" });
 
-      const capability = deadHarness.capabilities[0];
-      assert.ok(capability !== undefined);
-      assert.equal(await capability.runtime.health(), false);
+      const deadTools = deadHarness.resolveTools({ sessionId: "sess-dead" });
+      const recallTool = deadTools.get("superaligned_recall");
+      const searchTool = deadTools.get("superaligned_search");
+      const traverseTool = deadTools.get("superaligned_traverse");
+      const applyTool = deadTools.get("superaligned_apply");
+      assert.ok(recallTool && searchTool && traverseTool && applyTool);
+
+      await assert.rejects(
+        () => recallTool.execute("c1", undefined as unknown as Record<string, unknown>),
+        /requires a parameters object/,
+      );
+      await assert.rejects(() => recallTool.execute("c2", { prompt: "x", limit: 0 }), /between 1 and 50/);
+      await assert.rejects(() => recallTool.execute("c3", { prompt: "x", limit: 51 }), /between 1 and 50/);
+      await assert.rejects(() => recallTool.execute("c4", { prompt: "x", minRelevance: 1.5 }), /between 0 and 1/);
+      await assert.rejects(
+        () => traverseTool.execute("c5", { seeds: ["n1"], direction: "sideways" }),
+        /outgoing.*incoming.*both/,
+      );
+      await assert.rejects(() => traverseTool.execute("c6", { seeds: ["n1"], edgeTypes: [""] }), /non-empty strings/);
+      await assert.rejects(
+        () => applyTool.execute("c7", { operations: "bad", content: "ignored" }),
+        /operations must be/,
+      );
+
+      const recallUnavail = assertAgentToolResult(await recallTool.execute("c8", { prompt: "Orbit" })) as {
+        unavailable?: boolean;
+        error?: string;
+      };
+      assert.equal(recallUnavail.unavailable, true);
+      assert.equal(typeof recallUnavail.error, "string");
+
+      const searchUnavail = assertAgentToolResult(await searchTool.execute("c9", { text: "Orbit" })) as {
+        unavailable?: boolean;
+      };
+      assert.equal(searchUnavail.unavailable, true);
+
+      const traverseUnavail = assertAgentToolResult(await traverseTool.execute("c10", { seeds: ["n1"] })) as {
+        unavailable?: boolean;
+      };
+      assert.equal(traverseUnavail.unavailable, true);
+
+      await assert.rejects(
+        () => applyTool.execute("c11", { content: "Will fail cleanly" }),
+        /superaligned_apply failed/,
+      );
       assert.ok(deadHarness.warnings.length > 0);
     } finally {
+      await slowEngine.close();
       await emptyEngine.close();
     }
   });
@@ -1044,10 +1511,12 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         includeSource?: boolean;
         withMemories?: boolean;
         workspace?: string;
+        strictWorkspace?: boolean;
       };
       assert.equal(recallReq?.includeSource, false);
       assert.equal(recallReq?.withMemories, true);
       assert.equal(recallReq?.workspace, groupWorkspace);
+      assert.equal(recallReq?.strictWorkspace, true);
 
       const fallbackHarness = createMockApi({
         url: fallbackEngine.url,

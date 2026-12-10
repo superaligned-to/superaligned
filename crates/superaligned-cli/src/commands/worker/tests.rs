@@ -994,3 +994,142 @@ async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_ze
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn check_accepts_chatgpt_honors_worker_config_env_empty_path_and_404_models() {
+    let mut sys = temp_sys("check-env");
+    let server = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (
+                200,
+                r#"{"status":"ok","product":"superaligned"}"#.to_owned(),
+            )
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let worker = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") {
+            (200, r#"{"ok":true,"provider":"chatgpt"}"#.to_owned())
+        } else if req.starts_with("GET /readyz ") {
+            (200, r#"{"ok":true}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+
+    let custom_cfg = Path::new(&sys.home).join("custom-worker.toml");
+    std::fs::write(
+        &custom_cfg,
+        format!(
+            "server_url = \"{}\"\naclp_port = {}\nprovider = \"chatgpt\"\ndefault_graph = \"default\"\n",
+            server.url,
+            port_of(&worker.url),
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    sys.env.insert(
+        "SUPERALIGNED_WORKER_CONFIG".to_owned(),
+        custom_cfg.to_string_lossy().into_owned(),
+    );
+    let chatgpt_res = run_worker(&strs(&["check"]), None, &sys).await;
+    let chatgpt_err = chatgpt_res.err.join("\n");
+    assert!(!chatgpt_err.contains("unknown provider"), "{chatgpt_err}");
+    assert!(!chatgpt_err.contains("missing"), "{chatgpt_err}");
+    assert!(
+        chatgpt_res
+            .out
+            .join("\n")
+            .contains(&custom_cfg.to_string_lossy().into_owned()),
+        "{:?}",
+        chatgpt_res.out
+    );
+
+    let llm_no_models = test_http::serve(|req| {
+        if req.starts_with("GET /v1/models ") {
+            (403, r#"{"error":"forbidden"}"#.to_owned())
+        } else if req.starts_with("POST /v1/chat/completions ") {
+            (200, r#"{"choices":[]}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let env_only_sys = {
+        let mut s = temp_sys("check-env-only");
+        s.env.insert("PATH".to_owned(), String::new());
+        s.env
+            .insert("SUPERALIGNED_URL".to_owned(), server.url.clone());
+        s.env
+            .insert("SUPERALIGNED_PROVIDER".to_owned(), "openai".to_owned());
+        s.env.insert(
+            "SUPERALIGNED_LLM_BASE_URL".to_owned(),
+            format!("{}/v1", llm_no_models.url),
+        );
+        s.env.insert(
+            "SUPERALIGNED_LLM_MODEL".to_owned(),
+            "gpt-4.1-mini".to_owned(),
+        );
+        s
+    };
+    let loaded_env_only = load_worker_config_summary_for(&env_only_sys)
+        .unwrap_or_else(|e| panic!("summary failed: {e}"));
+    assert_eq!(loaded_env_only.provider, "openai");
+    assert_eq!(
+        loaded_env_only.llm_base_url.as_deref(),
+        Some(format!("{}/v1", llm_no_models.url).as_str())
+    );
+    assert_eq!(loaded_env_only.llm_model.as_deref(), Some("gpt-4.1-mini"));
+
+    let mut direct_out = Vec::new();
+    let mut direct_err = Vec::new();
+    check_provider_directly(
+        &loaded_env_only,
+        &env_only_sys,
+        &mut direct_out,
+        &mut direct_err,
+    )
+    .await;
+    assert!(direct_err.is_empty(), "{direct_err:?}");
+    assert!(
+        direct_out
+            .iter()
+            .any(|l| l.contains("provider: openai reachable")),
+        "{direct_out:?}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let local_bin = Path::new(&env_only_sys.home).join(".local").join("bin");
+        std::fs::create_dir_all(&local_bin).unwrap_or_else(|e| panic!("{e}"));
+        let stub = local_bin.join("superaligned-worker");
+        std::fs::write(&stub, "#!/bin/sh\necho 'stub-worker check ok'\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let found = find_worker_binary(
+            "/nonexistent/superaligned",
+            &platform::cli_search_path(&env_only_sys.home, &env_only_sys.env),
+        );
+        assert_eq!(
+            found.as_deref(),
+            Some(stub.to_string_lossy().into_owned().as_str())
+        );
+        let env_check = run_worker(&strs(&["check"]), None, &env_only_sys).await;
+        assert!(
+            env_check
+                .out
+                .iter()
+                .any(|l| l.contains("stub-worker check ok")),
+            "out={:?} err={:?}",
+            env_check.out,
+            env_check.err
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+    let _ = std::fs::remove_dir_all(&env_only_sys.home);
+}

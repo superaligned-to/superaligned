@@ -255,6 +255,18 @@ pub fn uninstall(plan: &Plan) -> Result<Vec<Change>, HookError> {
     Ok(changes)
 }
 
+fn redacted_json_preview(value: &Map<String, Value>) -> Value {
+    let mut preview = value.clone();
+    if let Some(Value::Object(cfg)) = preview.get_mut("config") {
+        for secret_key in ["token", "aclpToken"] {
+            if cfg.contains_key(secret_key) {
+                cfg.insert(secret_key.to_owned(), Value::String("***".to_owned()));
+            }
+        }
+    }
+    Value::Object(preview)
+}
+
 #[must_use]
 pub fn describe(plan: &Plan) -> Vec<String> {
     plan.edits
@@ -279,7 +291,7 @@ pub fn describe(plan: &Plan) -> Vec<String> {
                 e.section,
                 e.key,
                 e.path.display(),
-                Value::Object(e.value.clone())
+                redacted_json_preview(&e.value)
             ),
             Edit::Toml(e) => format!(
                 "set [{}] in {} to {} {:?}",

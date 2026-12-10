@@ -48,7 +48,9 @@ def test_the_sync_and_async_clients_expose_the_same_methods():
     session_key=st.none() | st.text(min_size=1),
     min_relevance=st.none() | st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
     include_archived=st.none() | st.booleans(),
+    include_candidates=st.none() | st.booleans(),
     strict_workspace=st.none() | st.booleans(),
+    principal=st.none() | st.text(min_size=1),
 )
 def test_recall_bodies_round_trip_and_leave_unset_fields_out(
     prompt,
@@ -58,7 +60,9 @@ def test_recall_bodies_round_trip_and_leave_unset_fields_out(
     session_key,
     min_relevance,
     include_archived,
+    include_candidates,
     strict_workspace,
+    principal,
 ):
     model = body(
         RecallRequest,
@@ -69,7 +73,9 @@ def test_recall_bodies_round_trip_and_leave_unset_fields_out(
         session_key=session_key,
         min_relevance=min_relevance,
         include_archived=include_archived,
+        include_candidates=include_candidates,
         strict_workspace=strict_workspace,
+        principal=principal,
     )
     wire = model.model_dump(by_alias=True, exclude_none=True)
     assert wire["prompt"] == prompt
@@ -81,10 +87,14 @@ def test_recall_bodies_round_trip_and_leave_unset_fields_out(
         "sessionKey",
         "minRelevance",
         "includeArchived",
+        "includeCandidates",
         "strictWorkspace",
+        "principal",
     }
     assert ("limit" in wire) is (limit is not None)
     assert ("minRelevance" in wire) is (min_relevance is not None)
     assert ("includeArchived" in wire) is (include_archived is not None)
+    assert ("includeCandidates" in wire) is (include_candidates is not None)
     assert ("strictWorkspace" in wire) is (strict_workspace is not None)
+    assert ("principal" in wire) is (principal is not None)
     assert RecallRequest.model_validate(wire) == model

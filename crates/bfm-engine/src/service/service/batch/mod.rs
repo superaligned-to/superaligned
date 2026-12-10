@@ -65,6 +65,7 @@ pub struct BatchWriteOp {
     pub consolidated: bool,
     pub supersedes: Vec<String>,
     pub supersession_cause: Option<SupersessionCause>,
+    pub retraction_reason: Option<String>,
 }
 
 impl BatchWriteOp {
@@ -96,6 +97,7 @@ impl BatchWriteOp {
             consolidated: false,
             supersedes: Vec::new(),
             supersession_cause: None,
+            retraction_reason: None,
         }
     }
 }
@@ -353,6 +355,29 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         if changed {
+            for res in &outcome.results {
+                match res {
+                    BatchOpResult::Retracted { id, .. } => {
+                        self.embeddings.remove_id(&namespace, id);
+                    }
+                    BatchOpResult::LifecycleUpdated {
+                        id,
+                        status,
+                        changed: true,
+                        ..
+                    } if matches!(status.as_str(), "retired" | "archived" | "forgotten") => {
+                        self.embeddings.remove_id(&namespace, id);
+                    }
+                    BatchOpResult::LifecycleUpdated {
+                        status,
+                        changed: true,
+                        ..
+                    } if status == "active" => {
+                        self.embeddings.invalidate_loaded(&namespace);
+                    }
+                    _ => {}
+                }
+            }
             self.reindex(&namespace);
         }
 
@@ -432,6 +457,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .exec_batch_write(
                             write_op,
                             req.session_key.as_deref(),
+                            &ref_map,
                             namespace,
                             actor,
                             policy,
@@ -448,7 +474,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         _ => None,
                     };
                     if let (Some(ref_id), Some(id)) = (&write_op.ref_id, id) {
-                        ref_map.insert(ref_id.clone(), id.clone());
+                        let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                        if !bare.is_empty() {
+                            ref_map.insert(bare.to_owned(), id.clone());
+                        }
                     }
                     results.push(res);
                 }
@@ -557,7 +586,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .await?;
                     live_nodes.insert(added.id.clone(), added.kind.clone());
                     if let Some(ref_id) = &node_op.ref_id {
-                        ref_map.insert(ref_id.clone(), added.id.clone());
+                        let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                        if !bare.is_empty() {
+                            ref_map.insert(bare.to_owned(), added.id.clone());
+                        }
                     }
                     any_changed = true;
                     results.push(BatchOpResult::NodeAdded {
@@ -773,10 +805,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn exec_batch_write(
         &self,
         op: &BatchWriteOp,
         batch_session: Option<&str>,
+        ref_map: &BTreeMap<String, String>,
         namespace: &str,
         actor: &Actor,
         policy: &WritePolicy,
@@ -959,6 +993,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut already_superseded: std::collections::HashSet<String> =
             std::collections::HashSet::new();
 
+        let retraction_reason = op
+            .retraction_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
         for plan in plans {
             let Some(predecessor_id) = plan.predecessor.frontmatter.id().map(str::to_owned) else {
                 continue;
@@ -971,6 +1011,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             for (k, v) in sp.fields() {
                 patch.set(k, v);
             }
+            if let Some(reason) = retraction_reason {
+                patch.set("retractionReason", reason.to_owned());
+            }
             patch.set("updated", at.clone());
             self.storage
                 .update_memory(&predecessor_id, &patch, &[])
@@ -981,7 +1024,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let explicit_invalid_at = op.valid_at.clone().unwrap_or_else(|| at.clone());
         for raw_target in &op.supersedes {
-            let target_id = raw_target.trim();
+            let resolved_target = resolve_ref(ref_map, raw_target.trim());
+            let target_id = resolved_target.as_str();
             if target_id.is_empty()
                 || target_id == new_id
                 || !already_superseded.insert(target_id.to_owned())
@@ -1005,6 +1049,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let mut patch = MemoryPatch::new();
             for (k, v) in sp.fields() {
                 patch.set(k, v);
+            }
+            if let Some(reason) = retraction_reason {
+                patch.set("retractionReason", reason.to_owned());
             }
             patch.set("updated", at.clone());
             self.storage.update_memory(target_id, &patch, &[]).await?;
@@ -1308,7 +1355,11 @@ fn resolve_permits(
 }
 
 fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {
-    ref_map.get(id).cloned().unwrap_or_else(|| id.to_owned())
+    ref_map
+        .get(id)
+        .or_else(|| id.strip_prefix('$').and_then(|bare| ref_map.get(bare)))
+        .cloned()
+        .unwrap_or_else(|| id.to_owned())
 }
 
 fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map<String, Value>) {
@@ -1416,7 +1467,7 @@ fn validate_batch(
     for op in &req.operations {
         match op {
             BatchOp::AddEdge(e) if e.kind == "source" => {
-                cited_turn_refs.insert(e.to.as_str());
+                cited_turn_refs.insert(e.to.strip_prefix('$').unwrap_or(e.to.as_str()));
             }
             BatchOp::AddNode(n) if n.kind == "turn" => {
                 has_added_turns = true;
@@ -1431,7 +1482,7 @@ fn validate_batch(
                 && n.kind == "turn"
                 && n.ref_id
                     .as_deref()
-                    .is_some_and(|r| cited_turn_refs.contains(r))
+                    .is_some_and(|r| cited_turn_refs.contains(r.strip_prefix('$').unwrap_or(r)))
                 && let Some(session) = n
                     .properties
                     .get("session")
@@ -1449,7 +1500,7 @@ fn validate_batch(
                 let directly_cited = n
                     .ref_id
                     .as_deref()
-                    .is_some_and(|r| cited_turn_refs.contains(r));
+                    .is_some_and(|r| cited_turn_refs.contains(r.strip_prefix('$').unwrap_or(r)));
                 let same_cited_session = n
                     .properties
                     .get("session")

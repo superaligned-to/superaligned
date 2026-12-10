@@ -1,38 +1,101 @@
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::store::port::StorageLike;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::agent_conv::{bflag, bnum, braw, bstr};
+use super::agent_conv::{bflag, bstr};
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
-pub(super) fn recall_in(body: &Value) -> RecallIn {
-    RecallIn {
-        workspace: bstr(body, "workspace"),
-        principal: bstr(body, "principal"),
-        prompt: braw(body, "prompt"),
-        session_key: braw(body, "sessionKey"),
-        overrides: RecallOverrides {
-            limit: bnum(body, "limit"),
-            budget_tokens: bnum(body, "budgetTokens"),
-            max_hops: bnum(body, "maxHops"),
-            beam_width: bnum(body, "beamWidth"),
-            max_nodes: bnum(body, "maxNodes"),
-            min_score: bnum(body, "minScore"),
-            hop_decay: bnum(body, "hopDecay"),
-            mmr_lambda: bnum(body, "mmrLambda"),
-            min_relevance: bnum(body, "minRelevance"),
-            trace: bflag(body, "trace"),
-            include_derived: bflag(body, "includeDerived"),
-            include_archived: bflag(body, "includeArchived"),
-            include_candidates: bflag(body, "includeCandidates"),
-            strict_workspace: body.get("strictWorkspace").and_then(Value::as_bool),
-            include_source: body.get("includeSource").and_then(Value::as_bool),
-            include_context: body.get("includeContext").and_then(Value::as_bool),
-        },
-        as_of: bstr(body, "asOf"),
-        with_memories: bflag(body, "withMemories"),
+fn opt_str_field(obj: &Map<String, Value>, field: &str) -> Result<Option<String>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(Fail::range(format!("{field} must be a string"))),
     }
+}
+
+fn opt_bool_field(obj: &Map<String, Value>, field: &str) -> Result<Option<bool>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        Some(_) => Err(Fail::range(format!("{field} must be a boolean"))),
+    }
+}
+
+fn opt_int_min(obj: &Map<String, Value>, field: &str, min: i64) -> Result<Option<f64>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .ok_or_else(|| Fail::range(format!("{field} must be an integer")))?;
+            if n < min {
+                return Err(Fail::range(format!(
+                    "{field} must be at least {min}, got {n}"
+                )));
+            }
+            Ok(Some(n as f64))
+        }
+    }
+}
+
+fn opt_finite_num(obj: &Map<String, Value>, field: &str) -> Result<Option<f64>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| Fail::range(format!("{field} must be a finite number")))?;
+            Ok(Some(n))
+        }
+    }
+}
+
+pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
+    let obj = body
+        .as_object()
+        .ok_or_else(|| Fail::range("request body must be a JSON object"))?;
+    let session_key = match obj.get("sessionKey") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(Value::String(s.clone())),
+        Some(_) => return Err(Fail::range("sessionKey must be a string")),
+    };
+    let min_relevance = match opt_finite_num(obj, "minRelevance")? {
+        None => None,
+        Some(n) if (0.0..=1.0).contains(&n) => Some(n),
+        Some(n) => {
+            return Err(Fail::range(format!(
+                "minRelevance must be between 0 and 1, got {n}"
+            )));
+        }
+    };
+    Ok(RecallIn {
+        workspace: opt_str_field(obj, "workspace")?,
+        principal: opt_str_field(obj, "principal")?,
+        prompt: obj.get("prompt").cloned(),
+        session_key,
+        overrides: RecallOverrides {
+            limit: opt_int_min(obj, "limit", 0)?,
+            budget_tokens: opt_int_min(obj, "budgetTokens", 1)?,
+            max_hops: opt_int_min(obj, "maxHops", 0)?,
+            beam_width: opt_int_min(obj, "beamWidth", 0)?,
+            max_nodes: opt_int_min(obj, "maxNodes", 1)?,
+            min_score: opt_finite_num(obj, "minScore")?,
+            hop_decay: opt_finite_num(obj, "hopDecay")?,
+            mmr_lambda: opt_finite_num(obj, "mmrLambda")?,
+            min_relevance,
+            trace: opt_bool_field(obj, "trace")?.unwrap_or(false),
+            include_derived: opt_bool_field(obj, "includeDerived")?.unwrap_or(false),
+            include_archived: opt_bool_field(obj, "includeArchived")?.unwrap_or(false),
+            include_candidates: opt_bool_field(obj, "includeCandidates")?.unwrap_or(false),
+            strict_workspace: opt_bool_field(obj, "strictWorkspace")?,
+            include_source: opt_bool_field(obj, "includeSource")?,
+            include_context: opt_bool_field(obj, "includeContext")?,
+        },
+        as_of: opt_str_field(obj, "asOf")?,
+        with_memories: opt_bool_field(obj, "withMemories")?.unwrap_or(false),
+    })
 }
 
 pub(super) async fn handle<S: StorageLike + 'static>(
@@ -44,7 +107,8 @@ pub(super) async fn handle<S: StorageLike + 'static>(
     let out: Result<Out, Fail> = match c.key {
         "POST /v1/recalls" => {
             async {
-                recall(svc, c.permit()?, &recall_in(body))
+                let req = recall_in(body)?;
+                recall(svc, c.permit()?, &req)
                     .await
                     .map(|o| Out::Json(o.to_json()))
                     .map_err(|f| fail_of(&f))
@@ -54,12 +118,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "POST /v1/graphs/{graph}/recalls" => {
             async {
                 let permit = c.permit()?;
+                let req = recall_in(body)?;
                 let graph_svc = b
                     .graphs
                     .get(c.graph.as_str())
                     .await
                     .map_err(|f| fail_of(&f))?;
-                recall(&*graph_svc, permit, &recall_in(body))
+                recall(&*graph_svc, permit, &req)
                     .await
                     .map(|o| Out::Json(o.to_json()))
                     .map_err(|f| fail_of(&f))
@@ -232,7 +297,7 @@ mod tests {
             r#"{"prompt":"a question","abstain":true,"abstainFloor":12,"withMemories":true}"#,
         )
         .unwrap_or(Value::Null);
-        let parsed = recall_in(&body);
+        let parsed = recall_in(&body).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(parsed.prompt, Some(Value::String("a question".to_owned())));
         assert!(parsed.with_memories);
         assert_eq!(parsed.overrides.include_context, None);
@@ -244,11 +309,23 @@ mod tests {
             r#"{"prompt":"a question","withMemories":true,"includeContext":false}"#,
         )
         .unwrap_or(Value::Null);
-        assert_eq!(recall_in(&off).overrides.include_context, Some(false));
+        assert_eq!(
+            recall_in(&off)
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .include_context,
+            Some(false)
+        );
 
         let on: Value = serde_json::from_str(r#"{"prompt":"a question","includeContext":true}"#)
             .unwrap_or(Value::Null);
-        assert_eq!(recall_in(&on).overrides.include_context, Some(true));
+        assert_eq!(
+            recall_in(&on)
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .include_context,
+            Some(true)
+        );
     }
 
     #[test]
@@ -257,10 +334,39 @@ mod tests {
             r#"{"prompt":"a question","minRelevance":0.25,"includeArchived":true,"strictWorkspace":false,"principal":"person:alice"}"#,
         )
         .unwrap_or(Value::Null);
-        let parsed = recall_in(&body);
+        let parsed = recall_in(&body).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(parsed.overrides.min_relevance, Some(0.25));
         assert!(parsed.overrides.include_archived);
         assert_eq!(parsed.overrides.strict_workspace, Some(false));
         assert_eq!(parsed.principal.as_deref(), Some("person:alice"));
+    }
+
+    #[test]
+    fn recall_in_rejects_invalid_types_and_out_of_range_bounds() {
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!("not an object"),
+            serde_json::json!({"prompt": "hi", "minRelevance": -0.1}),
+            serde_json::json!({"prompt": "hi", "minRelevance": 1.1}),
+            serde_json::json!({"prompt": "hi", "minRelevance": "0.5"}),
+            serde_json::json!({"prompt": "hi", "limit": -1}),
+            serde_json::json!({"prompt": "hi", "limit": 1.5}),
+            serde_json::json!({"prompt": "hi", "limit": "5"}),
+            serde_json::json!({"prompt": "hi", "principal": 123}),
+            serde_json::json!({"prompt": "hi", "workspace": 123}),
+            serde_json::json!({"prompt": "hi", "asOf": 123}),
+            serde_json::json!({"prompt": "hi", "sessionKey": 123}),
+            serde_json::json!({"prompt": "hi", "strictWorkspace": "false"}),
+            serde_json::json!({"prompt": "hi", "includeArchived": "true"}),
+            serde_json::json!({"prompt": "hi", "budgetTokens": 0}),
+            serde_json::json!({"prompt": "hi", "maxNodes": 0}),
+        ] {
+            let err = recall_in(&bad)
+                .err()
+                .unwrap_or_else(|| panic!("expected range failure for {bad}"));
+            assert_eq!(err.status, 400, "{bad}: {err:?}");
+        }
+        assert!(recall_in(&serde_json::json!({"prompt": "hi", "limit": 0})).is_ok());
+        assert!(recall_in(&serde_json::json!({"prompt": "hi", "sessionKey": null})).is_ok());
     }
 }

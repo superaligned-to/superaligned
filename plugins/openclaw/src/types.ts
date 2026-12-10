@@ -34,6 +34,7 @@ export interface OpenClawScopeFields {
   readonly agentId?: string;
   readonly channel?: string;
   readonly channelId?: string;
+  readonly messageChannel?: string;
   readonly messageProvider?: string;
   readonly chatType?: string;
   readonly isGroup?: boolean;
@@ -41,10 +42,17 @@ export interface OpenClawScopeFields {
   readonly peerId?: string;
   readonly groupId?: string;
   readonly conversationId?: string;
+  readonly nativeChannelId?: string;
   readonly workspace?: string;
   readonly workspaceDir?: string;
   readonly repo?: string;
   readonly cwd?: string;
+}
+
+export interface OpenClawPluginToolContext extends OpenClawScopeFields {
+  readonly sandboxed?: boolean;
+  readonly agentAccountId?: string;
+  readonly requesterSenderId?: string;
 }
 
 export interface OpenClawHookContext extends OpenClawScopeFields {}
@@ -122,16 +130,18 @@ export interface OpenClawHookEventMap {
   readonly session_end: (event: OpenClawSessionEndEvent, ctx?: OpenClawHookContext) => Promise<void> | void;
 }
 
-export interface OpenClawMemoryPromptBuilderInput {
-  readonly query?: string;
-  readonly prompt?: string;
-  readonly sessionId?: string;
-  readonly workspace?: string;
+export type OpenClawMemoryCitationsMode = "auto" | "on" | "off";
+
+export interface OpenClawMemoryPromptSectionParams {
+  readonly availableTools: ReadonlySet<string>;
+  readonly citationsMode?: OpenClawMemoryCitationsMode;
+  readonly agentId?: string;
+  readonly agentSessionKey?: string;
+  readonly sandboxed?: boolean;
+  readonly projectKey?: string;
 }
 
-export type OpenClawMemoryPromptBuilder = (
-  input?: OpenClawMemoryPromptBuilderInput,
-) => Promise<string | undefined> | string | undefined;
+export type OpenClawMemoryPromptBuilder = (params?: OpenClawMemoryPromptSectionParams) => string[];
 
 export interface OpenClawMemoryFlushSettings {
   readonly enabled?: boolean;
@@ -152,9 +162,21 @@ export interface OpenClawAgentDefaults {
   readonly compaction?: OpenClawCompactionSettings;
 }
 
+export interface OpenClawPluginEntryConfig {
+  readonly enabled?: boolean;
+  readonly config?: SuperalignedPluginConfig;
+}
+
 export interface OpenClawRuntimeConfig {
   readonly agents?: {
     readonly defaults?: OpenClawAgentDefaults;
+  };
+  readonly plugins?: {
+    readonly enabled?: boolean;
+    readonly slots?: {
+      readonly memory?: string;
+    };
+    readonly entries?: Readonly<Record<string, OpenClawPluginEntryConfig>>;
   };
 }
 
@@ -180,83 +202,113 @@ export interface OpenClawMemoryItem {
   readonly content: string;
 }
 
+export interface OpenClawMemoryBackendConfig {
+  readonly backend: "builtin";
+}
+
+export interface OpenClawMemorySearchManagerResult {
+  readonly manager: null;
+  readonly error?: string;
+}
+
 export interface OpenClawMemoryRuntime {
-  readonly recall: (
-    query: string,
-    opts?: {
-      readonly sessionId?: string;
-      readonly limit?: number;
-      readonly graph?: string;
-      readonly workspace?: string;
-    },
-  ) => Promise<readonly OpenClawMemoryItem[]>;
-  readonly search: (
-    text: string,
-    opts?: {
-      readonly limit?: number;
-      readonly graph?: string;
-    },
-  ) => Promise<unknown>;
-  readonly flush: (sessionId: string, reason?: string) => Promise<void>;
-  readonly health: () => Promise<boolean>;
-}
-
-export interface OpenClawMemoryArtifact {
-  readonly name: string;
-  readonly kind: string;
-  readonly uri: string;
-}
-
-export interface OpenClawMemoryPublicArtifacts {
-  readonly provider: string;
-  readonly graph: string;
-  readonly url: string;
-  readonly aclpUrl: string;
-  readonly mode: OpenClawMemoryMode;
-  readonly listArtifacts: () => Promise<readonly OpenClawMemoryArtifact[]>;
+  readonly getMemorySearchManager: (params: {
+    readonly cfg: OpenClawRuntimeConfig;
+    readonly agentId: string;
+    readonly purpose?: "default" | "status" | "cli";
+    readonly inspectSources?: boolean;
+  }) => Promise<OpenClawMemorySearchManagerResult>;
+  readonly resolveMemoryBackendConfig: (params: {
+    readonly cfg: OpenClawRuntimeConfig;
+    readonly agentId: string;
+  }) => OpenClawMemoryBackendConfig;
+  readonly closeMemorySearchManager?: (params: {
+    readonly cfg: OpenClawRuntimeConfig;
+    readonly agentId: string;
+  }) => Promise<void>;
+  readonly closeAllMemorySearchManagers?: () => Promise<void>;
 }
 
 export interface OpenClawMemoryCapability {
-  readonly id: string;
+  readonly id?: string;
   readonly promptBuilder: OpenClawMemoryPromptBuilder;
   readonly flushPlanResolver: OpenClawMemoryFlushPlanResolver;
   readonly runtime: OpenClawMemoryRuntime;
-  readonly publicArtifacts: OpenClawMemoryPublicArtifacts;
+  readonly recallToolNames?: readonly string[];
+  readonly deterministicRecallToolName?: string;
 }
 
-export interface OpenClawMemoryCorpusHit {
+export interface OpenClawMemoryCorpusSearchResult {
+  readonly corpus: string;
+  readonly path: string;
+  readonly title?: string;
+  readonly kind?: string;
+  readonly score: number;
+  readonly snippet: string;
   readonly id?: string;
+  readonly source?: string;
+}
+
+export interface OpenClawMemoryCorpusGetResult {
+  readonly corpus: string;
+  readonly path: string;
+  readonly title?: string;
+  readonly kind?: string;
   readonly content: string;
-  readonly source: string;
+  readonly fromLine: number;
+  readonly lineCount: number;
+  readonly id?: string;
 }
 
 export interface OpenClawMemoryCorpusSupplement {
-  readonly id: string;
-  readonly search: (
-    query: string,
-    opts?: {
-      readonly limit?: number;
-      readonly sessionId?: string;
-      readonly workspace?: string;
-    },
-  ) => Promise<readonly OpenClawMemoryCorpusHit[]>;
-  readonly write: (
-    content: string,
-    opts?: {
-      readonly category?: string;
-      readonly sessionId?: string;
-      readonly workspace?: string;
-      readonly entityRef?: string;
-    },
-  ) => Promise<unknown>;
+  readonly search: (params: {
+    readonly query: string;
+    readonly maxResults?: number;
+    readonly agentId?: string;
+    readonly agentSessionKey?: string;
+    readonly sandboxed?: boolean;
+  }) => Promise<OpenClawMemoryCorpusSearchResult[]>;
+  readonly get: (params: {
+    readonly lookup: string;
+    readonly fromLine?: number;
+    readonly lineCount?: number;
+    readonly agentId?: string;
+    readonly agentSessionKey?: string;
+    readonly sandboxed?: boolean;
+  }) => Promise<OpenClawMemoryCorpusGetResult | null>;
 }
 
-export interface OpenClawToolDefinition {
+export interface OpenClawAgentToolTextBlock {
+  readonly type: "text";
+  readonly text: string;
+}
+
+export interface OpenClawAgentToolResult<TDetails = unknown> {
+  readonly content: readonly OpenClawAgentToolTextBlock[];
+  readonly details: TDetails;
+}
+
+export interface OpenClawToolDefinition<TDetails = unknown> {
   readonly name: string;
+  readonly label: string;
   readonly description: string;
-  readonly promptGuidance: string;
-  readonly inputSchema: Readonly<Record<string, unknown>>;
-  readonly execute: (args: Readonly<Record<string, unknown>>, ctx?: OpenClawHookContext) => Promise<unknown>;
+  readonly parameters: Readonly<Record<string, unknown>>;
+  readonly execute: (
+    toolCallId: string,
+    params: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+    onUpdate?: unknown,
+  ) => Promise<OpenClawAgentToolResult<TDetails>>;
+}
+
+export type OpenClawPluginToolFactory = (
+  ctx: OpenClawPluginToolContext,
+) => OpenClawToolDefinition | readonly OpenClawToolDefinition[] | null | undefined;
+
+export interface OpenClawPluginToolOptions {
+  readonly name?: string;
+  readonly names?: readonly string[];
+  readonly optional?: boolean;
 }
 
 export interface OpenClawLogger {
@@ -267,11 +319,11 @@ export interface OpenClawLogger {
 }
 
 export interface OpenClawPluginApi {
-  readonly config?: SuperalignedPluginConfig;
+  readonly config?: OpenClawRuntimeConfig;
   readonly pluginConfig?: SuperalignedPluginConfig;
   readonly logger?: OpenClawLogger;
   on<K extends keyof OpenClawHookEventMap>(event: K, handler: OpenClawHookEventMap[K]): void;
-  registerTool?(tool: OpenClawToolDefinition): void;
+  registerTool?(tool: OpenClawToolDefinition | OpenClawPluginToolFactory, opts?: OpenClawPluginToolOptions): void;
   registerMemoryCapability?(capability: OpenClawMemoryCapability): void;
   registerMemoryPromptSupplement?(builder: OpenClawMemoryPromptBuilder): void;
   registerMemoryCorpusSupplement?(adapter: OpenClawMemoryCorpusSupplement): void;

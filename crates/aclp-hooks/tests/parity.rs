@@ -11,9 +11,10 @@ use aclp::events::{
 };
 use aclp::{Callbacks, Client, ClientOptions, Server, ServerOptions};
 use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, MAX_OUTPUT_BYTES, format_context};
+use aclp_hooks::adapters::plugins::hermes_python_module;
 use aclp_hooks::{
-    ALL_HARNESSES, AclpEvent, HarnessId, HookEnv, HookOutput, Outcome, Support, adapter_for,
-    all_adapters,
+    ALL_HARNESSES, AclpEvent, HarnessId, HookEnv, HookOutput, HookRuntime, Outcome, Support,
+    adapter_for, all_adapters,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -958,4 +959,36 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
             "{harness} PostToolUse must be guarded"
         );
     }
+
+    for (harness, event) in [
+        (HarnessId::GeminiCli, "AfterTool"),
+        (HarnessId::Codex, "PostToolUse"),
+        (HarnessId::Hermes, "post_tool_call"),
+    ] {
+        let msgs = adapter_for(harness).map_event(
+            event,
+            &json!({ "session_id": "s-err", "tool_name": "Bash", "error": "exit 1" }),
+            None,
+        );
+        assert_eq!(msgs.len(), 1, "{harness} {event}");
+        match &msgs[0].event {
+            AclpEvent::ToolFinished(p) => match &p.outcome {
+                aclp::events::ToolCompletion::Failed {
+                    error: Some(err), ..
+                } => {
+                    assert_eq!(err.message, "exit 1", "{harness} {event}");
+                }
+                other => panic!("{harness} {event} expected Failed, got {other:?}"),
+            },
+            other => panic!("{harness} {event} expected ToolFinished, got {other:?}"),
+        }
+    }
+
+    let hermes_py = hermes_python_module(&HookRuntime::default());
+    assert!(
+        hermes_py.contains(
+            "\"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\")"
+        ),
+        "hermes _subagent_stop must check child_subagent_id"
+    );
 }

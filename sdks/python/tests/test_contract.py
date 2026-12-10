@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import re
 
@@ -299,3 +300,16 @@ def test_recalled_memory_decodes_minimal_and_enriched_fields():
     assert enriched.relations == [
         superaligned.RecalledRelation(edge="depends_on", target="m1", target_label="storage layer")
     ]
+
+
+def test_recall_request_covers_all_openapi_properties(openapi):
+    props = openapi["components"]["schemas"]["RecallRequest"]["properties"]
+    expected_snake = {re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower() for key in props}
+    client = superaligned.Client("http://bfm.test")
+    try:
+        recalls_params = set(inspect.signature(client.recalls.run).parameters)
+        graphs_params = set(inspect.signature(client.graphs.recall).parameters)
+    finally:
+        client.close()
+    assert expected_snake <= recalls_params
+    assert expected_snake <= graphs_params

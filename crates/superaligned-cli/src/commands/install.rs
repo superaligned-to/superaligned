@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 
-use aclp_hooks::HarnessId;
+use aclp_hooks::{HarnessId, OpenclawPluginConfig};
 use bfm_engine::core::compat::env_value;
 use bfm_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
-    DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_hook_installed,
-    is_supported_harness, kind_of, preview_connect, resolve_aclp_url_with_env,
-    validate_server_name,
+    DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
+    is_hook_installed, is_supported_harness, kind_of, preview_connect_with_openclaw,
+    read_worker_aclp_token, resolve_aclp_url_with_env, validate_server_name,
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
 use crate::harness::install::{apply, is_registered_in_raw};
@@ -278,14 +278,32 @@ fn connect_one(
     if !args.mcp_only
         && let Some(hid) = HarnessId::parse(harness)
     {
+        let openclaw_cfg = (hid == HarnessId::Openclaw).then(|| OpenclawPluginConfig {
+            url: args.server.clone(),
+            aclp_url: Some(args.aclp_url.clone()),
+            token: args.token.clone(),
+            aclp_token: read_worker_aclp_token(&sys.home, &sys.env),
+        });
         if args.dry {
-            let (lines, hook_notes) = preview_connect(hid, &args.server_name, &args.aclp_url, sys);
+            let (lines, hook_notes) = preview_connect_with_openclaw(
+                hid,
+                &args.server_name,
+                &args.aclp_url,
+                openclaw_cfg,
+                sys,
+            );
             for line in lines {
                 out.push(format!("  {line}"));
             }
             push_unique_notes(notes, &hook_notes);
         } else {
-            let (lines, hook_notes) = apply_connect(hid, &args.server_name, &args.aclp_url, sys)?;
+            let (lines, hook_notes) = apply_connect_with_openclaw(
+                hid,
+                &args.server_name,
+                &args.aclp_url,
+                openclaw_cfg,
+                sys,
+            )?;
             for line in lines {
                 out.push(format!("  {line}"));
             }
@@ -1149,5 +1167,104 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_openclaw_persists_plugin_config_with_0600_and_preserves_native_superaligned() {
+        let mut sys = home("openclaw-cfg");
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "api-tok-1".to_owned());
+        sys.env.insert(
+            "SUPERALIGNED_ACLP_TOKEN".to_owned(),
+            "aclp-tok-2".to_owned(),
+        );
+        let res = run_install(
+            None,
+            &args(&[
+                "openclaw",
+                "--url",
+                "https://remote.example:8787",
+                "--aclp-url",
+                "http://127.0.0.1:9788/aclp",
+            ]),
+            &sys,
+        );
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let cfg_path = Path::new(&sys.home).join(".openclaw").join("openclaw.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            parsed["plugins"]["entries"]["aclp"]["config"]["url"],
+            serde_json::json!("https://remote.example:8787")
+        );
+        assert_eq!(
+            parsed["plugins"]["entries"]["aclp"]["config"]["aclpUrl"],
+            serde_json::json!("http://127.0.0.1:9788/aclp")
+        );
+        assert_eq!(
+            parsed["plugins"]["entries"]["aclp"]["config"]["token"],
+            serde_json::json!("api-tok-1")
+        );
+        assert_eq!(
+            parsed["plugins"]["entries"]["aclp"]["config"]["aclpToken"],
+            serde_json::json!("aclp-tok-2")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&cfg_path)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let native_sys = home("openclaw-native");
+        let native_oc = Path::new(&native_sys.home).join(".openclaw");
+        std::fs::create_dir_all(&native_oc).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            native_oc.join("openclaw.json"),
+            r#"{
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "superaligned": { "enabled": true, "config": { "mode": "exclusive" } }
+    }
+  }
+}
+"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let native_res = run_install(
+            None,
+            &args(&[
+                "openclaw",
+                "--url",
+                "https://remote.example:8787",
+                "--aclp-url",
+                "http://127.0.0.1:9788/aclp",
+            ]),
+            &native_sys,
+        );
+        assert_eq!(native_res.exit_code, 0, "{:?}", native_res.err);
+        let native_doc: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(native_oc.join("openclaw.json")).unwrap_or_default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(native_doc["plugins"]["entries"].get("aclp").is_none());
+        assert_eq!(
+            native_doc["plugins"]["entries"]["superaligned"]["config"]["url"],
+            serde_json::json!("https://remote.example:8787")
+        );
+        assert_eq!(
+            native_doc["plugins"]["entries"]["superaligned"]["config"]["mode"],
+            serde_json::json!("exclusive")
+        );
+        assert!(!native_oc.join("extensions").join("aclp").exists());
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+        let _ = std::fs::remove_dir_all(&native_sys.home);
     }
 }

@@ -9,6 +9,9 @@ interface Spec {
     string,
     Record<string, { operationId?: string; requestBody?: Body; responses: Record<string, Body> }>
   >
+  readonly components?: {
+    readonly schemas?: Record<string, { readonly properties?: Record<string, unknown> }>
+  }
 }
 interface Body {
   readonly content?: Record<string, { example?: unknown }>
@@ -95,6 +98,35 @@ describe('documented examples', () => {
       entityRef: 'repository:orbit',
       workspace: 'chat:ops',
       relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+    })
+  })
+
+  it('RecallRequest matches OpenAPI properties and preserves principal and includeCandidates', () => {
+    const openapiProps = Object.keys(
+      spec.components?.schemas?.RecallRequest?.properties ?? {},
+    ).sort()
+    expect(openapiProps.length).toBeGreaterThan(0)
+    expect(Object.keys(S.RecallRequest.fields).sort()).toEqual(openapiProps)
+
+    const payload = {
+      prompt: 'who am I?',
+      principal: 'person:alice',
+      includeCandidates: true,
+      minRelevance: 0.3,
+      strictWorkspace: false,
+    }
+    expect(Schema.decodeUnknownSync(S.RecallRequest)(payload)).toEqual(payload)
+  })
+
+  it('CreateGraphRequest accepts <profile> and <profile>@<rev> ontology strings', () => {
+    const decode = Schema.decodeUnknownSync(S.CreateGraphRequest)
+    expect(decode({ name: 'team', ontology: 'founder' })).toEqual({
+      name: 'team',
+      ontology: 'founder',
+    })
+    expect(decode({ name: 'team-rev', ontology: 'onto_team@2' })).toEqual({
+      name: 'team-rev',
+      ontology: 'onto_team@2',
     })
   })
 })

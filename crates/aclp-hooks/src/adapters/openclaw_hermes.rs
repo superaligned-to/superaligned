@@ -7,16 +7,17 @@ use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, claude_input, extract_assistant_text, extract_content_text,
     extract_workspace_structured, format_context, merge_structured_content, non_empty_str,
-    plugin_render, to_messages, trimmed_str,
+    path_basename, plugin_render, to_messages, trimmed_str,
 };
 use crate::adapters::plugins::{hermes_python_module, hermes_yaml, openclaw_plugin_file};
 use crate::edits::MANAGED;
+use crate::files::read_json_object;
 use crate::paths::HookEnv;
 use crate::run::VERSION;
 use crate::transcript::{UsageRecord, non_neg_u64, usage_messages};
 use crate::types::{
-    AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, JsonEdit, Outcome, Plan,
-    PlanOptions, Scope, Support, YamlListEdit,
+    AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, JsonEdit, OpenclawPluginConfig,
+    Outcome, Plan, PlanOptions, Scope, Support, YamlListEdit,
 };
 
 const OPENCLAW_EVENTS: &[&str] = &[
@@ -134,6 +135,10 @@ fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
         }
     }
 
+    if repo.is_none() {
+        repo = cwd.as_deref().and_then(path_basename);
+    }
+
     if let Some(v) = agent_id {
         map.insert("agentId".to_owned(), Value::String(v));
     }
@@ -162,19 +167,47 @@ fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
     (!map.is_empty()).then_some(Value::Object(map))
 }
 
+fn openclaw_error_text(value: Option<&Value>) -> Option<String> {
+    let val = value?;
+    match val {
+        Value::Null | Value::Bool(_) => None,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Value::Object(map) => {
+            if let Some(msg) = trimmed_str(map.get("message")) {
+                return Some(msg);
+            }
+            if map.is_empty() {
+                return None;
+            }
+            serde_json::to_string(val).ok().filter(|s| !s.is_empty())
+        }
+        _ => serde_json::to_string(val).ok().filter(|s| !s.is_empty()),
+    }
+}
+
 fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
     };
     HookInput {
         session_id: openclaw_session_id(obj),
-        prompt: non_empty_str(obj.get("prompt")),
-        tool: non_empty_str(obj.get("toolName")),
-        call_id: non_empty_str(obj.get("toolCallId")),
-        input: obj.get("params").filter(|v| !v.is_null()).cloned(),
-        output: obj.get("result").filter(|v| !v.is_null()).cloned(),
-        error: non_empty_str(obj.get("error")),
-        reason: non_empty_str(obj.get("reason")).or_else(|| non_empty_str(obj.get("trigger"))),
+        prompt: non_empty_str(openclaw_field(obj, "prompt")),
+        tool: non_empty_str(openclaw_field(obj, "toolName"))
+            .or_else(|| non_empty_str(openclaw_field(obj, "tool_name")))
+            .or_else(|| non_empty_str(openclaw_field(obj, "tool"))),
+        call_id: non_empty_str(openclaw_field(obj, "toolCallId"))
+            .or_else(|| non_empty_str(openclaw_field(obj, "tool_call_id"))),
+        input: openclaw_field(obj, "params")
+            .or_else(|| openclaw_field(obj, "tool_input"))
+            .or_else(|| openclaw_field(obj, "arguments"))
+            .cloned(),
+        output: openclaw_field(obj, "result").cloned(),
+        error: openclaw_error_text(openclaw_field(obj, "error")),
+        reason: non_empty_str(openclaw_field(obj, "reason"))
+            .or_else(|| non_empty_str(openclaw_field(obj, "trigger"))),
         agent_id: openclaw_agent_id(obj),
         agent_type: None,
         transcript: None,
@@ -243,14 +276,41 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
     ))
 }
 
-fn openclaw_plugin_entry() -> Map<String, Value> {
+fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
     let mut hooks = Map::new();
     hooks.insert("allowConversationAccess".to_owned(), Value::Bool(true));
     hooks.insert("allowPromptInjection".to_owned(), Value::Bool(true));
     let mut entry = Map::new();
     entry.insert("enabled".to_owned(), Value::Bool(true));
     entry.insert("hooks".to_owned(), Value::Object(hooks));
+    let mut plugin_cfg = Map::new();
+    for (k, v) in [
+        ("url", cfg.url.as_deref()),
+        ("aclpUrl", cfg.aclp_url.as_deref()),
+        ("token", cfg.token.as_deref()),
+        ("aclpToken", cfg.aclp_token.as_deref()),
+    ] {
+        if let Some(val) = v.map(str::trim).filter(|s| !s.is_empty()) {
+            plugin_cfg.insert(k.to_owned(), Value::String(val.to_owned()));
+        }
+    }
+    if !plugin_cfg.is_empty() {
+        entry.insert("config".to_owned(), Value::Object(plugin_cfg));
+    }
     entry
+}
+
+fn openclaw_has_native_superaligned(env: &HookEnv) -> bool {
+    let cfg_path = env.home.join(".openclaw").join("openclaw.json");
+    let Ok(Some(doc)) = read_json_object(&cfg_path) else {
+        return false;
+    };
+    let root = Value::Object(doc);
+    root.pointer("/plugins/entries/superaligned").is_some()
+        || root
+            .pointer("/plugins/slots/memory")
+            .and_then(Value::as_str)
+            == Some("superaligned")
 }
 
 impl Adapter for OpenclawAdapter {
@@ -275,6 +335,25 @@ impl Adapter for OpenclawAdapter {
     }
 
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
+        let openclaw_json = env.home.join(".openclaw").join("openclaw.json");
+        let entry = openclaw_plugin_entry(&opts.runtime.openclaw_config);
+        if openclaw_has_native_superaligned(env) {
+            return Plan {
+                harness: HarnessId::Openclaw,
+                scope: Scope::User,
+                edits: vec![Edit::Json(JsonEdit {
+                    path: openclaw_json,
+                    section: "plugins.entries".to_owned(),
+                    key: "superaligned".to_owned(),
+                    value: entry,
+                })],
+                notes: vec![
+                    "Detected @superaligned/openclaw; updated plugins.entries.superaligned instead of installing the standalone aclp extension.".to_owned(),
+                    "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
+                    "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
+                ],
+            };
+        }
         let dir = env.home.join(".openclaw").join("extensions").join("aclp");
         let pkg = serde_json::to_string_pretty(&json!({
             "name": "aclp-openclaw",
@@ -298,6 +377,9 @@ impl Adapter for OpenclawAdapter {
                     "token": { "type": "string" },
                     "aclpToken": { "type": "string" },
                     "graph": { "type": "string" },
+                    "allowDmInGroups": { "type": "boolean" },
+                    "recallLimit": { "type": "integer", "minimum": 1, "maximum": 50 },
+                    "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
                 },
             },
         }))
@@ -322,10 +404,10 @@ impl Adapter for OpenclawAdapter {
                     executable: false,
                 }),
                 Edit::Json(JsonEdit {
-                    path: env.home.join(".openclaw").join("openclaw.json"),
+                    path: openclaw_json,
                     section: "plugins.entries".to_owned(),
                     key: "aclp".to_owned(),
-                    value: openclaw_plugin_entry(),
+                    value: entry,
                 }),
             ],
             notes: vec![
@@ -343,11 +425,13 @@ impl Adapter for OpenclawAdapter {
             }
             return msgs;
         }
+        let error_val = payload
+            .as_object()
+            .and_then(|obj| openclaw_field(obj, "error"));
         let failed = event == "after_tool_call"
-            && payload
-                .as_object()
-                .and_then(|obj| obj.get("error"))
-                .is_some_and(|v| !v.is_null());
+            && error_val.is_some_and(|v| {
+                matches!(v, Value::Bool(true)) || openclaw_error_text(Some(v)).is_some()
+            });
         let canonical = if failed {
             Canonical::PostToolUseFailure
         } else {
@@ -476,7 +560,7 @@ impl Adapter for HermesAdapter {
     }
 
     fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
-        let canonical = match event {
+        let mut canonical = match event {
             "on_session_start" => Canonical::SessionStart,
             "pre_llm_call" => Canonical::UserPromptSubmit,
             "pre_tool_call" => Canonical::PreToolUse,
@@ -488,6 +572,9 @@ impl Adapter for HermesAdapter {
             _ => return Vec::new(),
         };
         let mut input = claude_input(payload);
+        if canonical == Canonical::PostToolUse && input.error.is_some() {
+            canonical = Canonical::PostToolUseFailure;
+        }
         if input.prompt.is_none() {
             input.prompt = hermes_last_user_prompt(payload);
         }

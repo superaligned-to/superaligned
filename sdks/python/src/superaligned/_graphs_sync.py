@@ -74,14 +74,15 @@ class Graphs:
         self,
         name: str,
         *,
-        ontology: Literal["default", "none", "metamodel"]
-        | GraphOntologyRef
-        | Mapping[str, JsonValue]
-        | None = None,
+        ontology: str | GraphOntologyRef | Mapping[str, JsonValue] | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> GraphInfo:
-        payload = body(CreateGraphRequest, name=name, ontology=ontology)
+        payload = body(
+            CreateGraphRequest,
+            name=name,
+            ontology=dict(ontology) if isinstance(ontology, Mapping) else ontology,
+        )
         call = build_call(
             "POST",
             "/v1/graphs",
@@ -478,11 +479,13 @@ class Graphs:
         trace: bool | None = None,
         include_derived: bool | None = None,
         include_archived: bool | None = None,
+        include_candidates: bool | None = None,
         include_source: bool | None = None,
         include_context: bool | None = None,
         with_memories: bool | None = None,
         workspace: str | None = None,
         strict_workspace: bool | None = None,
+        principal: str | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
@@ -503,11 +506,13 @@ class Graphs:
             trace=trace,
             include_derived=include_derived,
             include_archived=include_archived,
+            include_candidates=include_candidates,
             include_source=include_source,
             include_context=include_context,
             with_memories=with_memories,
             workspace=workspace,
             strict_workspace=strict_workspace,
+            principal=principal,
         )
         call = build_call(
             "POST",

@@ -338,6 +338,43 @@ pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
     format!("{}...", &s[..end])
 }
 
+pub(crate) fn apply_recall_workspace_scope(
+    mut req: Recall,
+    workspace: Option<&str>,
+    isolated_group_ws: Option<&str>,
+    allow_group_dm: bool,
+    strict_workspace: bool,
+) -> Recall {
+    if let Some(group_ws) = isolated_group_ws {
+        req = req.workspace(group_ws).strict_workspace(true);
+    } else if allow_group_dm {
+        req = req.strict_workspace(false);
+        if let Some(w) = workspace {
+            req = req.workspace(w);
+        }
+    } else {
+        req = req.strict_workspace(strict_workspace);
+        if let Some(w) = workspace {
+            req = req.workspace(w);
+        }
+    }
+    req
+}
+
+pub(crate) fn filter_other_group_memories(
+    memories: Vec<bfm::RecalledMemory>,
+    current_group_ws: Option<&str>,
+) -> Vec<bfm::RecalledMemory> {
+    memories
+        .into_iter()
+        .filter(|m| {
+            !m.workspace
+                .as_deref()
+                .is_some_and(|w| w.starts_with("openclaw:group:") && Some(w) != current_group_ws)
+        })
+        .collect()
+}
+
 pub(crate) async fn filter_group_memories(
     client: &Client,
     graph: &str,
@@ -2645,6 +2682,13 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+struct RecallScope {
+    graph: String,
+    workspace: Option<String>,
+    isolated_group_ws: Option<String>,
+    is_group: bool,
+}
+
 impl Hooks {
     fn capture(&self, session: &str, role: &str, content: String) {
         if role == "user" && is_synthetic_harness_payload(&content) {
@@ -2687,11 +2731,11 @@ impl Hooks {
     }
 
     fn current_curator_scope(&self, session: &str) -> CuratorScope {
-        let (graph, workspace, isolated_group_ws) = self.resolve_recall_scope(session);
+        let scope = self.resolve_recall_scope(session);
         CuratorScope {
-            graph,
-            workspace,
-            isolated_group_ws,
+            graph: scope.graph,
+            workspace: scope.workspace,
+            isolated_group_ws: scope.isolated_group_ws,
         }
     }
 
@@ -2718,16 +2762,17 @@ impl Hooks {
         (items, sources)
     }
 
-    fn resolve_recall_scope(&self, session: &str) -> (String, Option<String>, Option<String>) {
+    fn resolve_recall_scope(&self, session: &str) -> RecallScope {
         let agent_id = self.sessions.agent_id(session);
         let workspace_name = self.sessions.effective_workspace(session);
         let workspace_path = self.sessions.workspace_path(session);
         let is_group = self.sessions.is_group(session);
+        let route_ws_path = (!is_group).then_some(workspace_path.as_deref()).flatten();
         let graph = self
             .routes
             .graph_for_scoped(
                 agent_id.as_deref(),
-                workspace_path.as_deref(),
+                route_ws_path,
                 workspace_name.as_deref(),
             )
             .to_owned();
@@ -2740,7 +2785,12 @@ impl Hooks {
         } else {
             None
         };
-        (graph, workspace_name, isolated_group_ws)
+        RecallScope {
+            graph,
+            workspace: workspace_name,
+            isolated_group_ws,
+            is_group,
+        }
     }
 
     fn build_curator_trigger(
@@ -2749,13 +2799,13 @@ impl Hooks {
         kind: CuratorTriggerKind,
         query: String,
     ) -> CuratorTrigger {
-        let (graph, workspace, isolated_group_ws) = self.resolve_recall_scope(session);
+        let scope = self.resolve_recall_scope(session);
         CuratorTrigger {
             session_id: session.to_owned(),
             kind,
-            graph,
-            workspace,
-            isolated_group_ws,
+            graph: scope.graph,
+            workspace: scope.workspace,
+            isolated_group_ws: scope.isolated_group_ws,
             query,
             recent_context: self.sessions.recent_context_snapshot(session),
             already_injected: self.effective_injected_ids(session),
@@ -2774,7 +2824,8 @@ impl Hooks {
         if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
             return Ok(Vec::new());
         }
-        let (graph, workspace_name, isolated_group_ws) = self.resolve_recall_scope(session);
+        let scope = self.resolve_recall_scope(session);
+        let allow_group_dm = scope.is_group && self.meta.allow_dm_in_groups;
         let fetch_limit =
             u32::try_from(self.meta.inject_max_items.saturating_mul(2).max(8)).unwrap_or(u32::MAX);
         let budget_tokens = u32::try_from(self.meta.inject_max_tokens).unwrap_or(u32::MAX);
@@ -2788,23 +2839,24 @@ impl Hooks {
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
         }
-        if let Some(group_ws) = &isolated_group_ws {
-            req = req.workspace(group_ws.clone()).strict_workspace(true);
-        } else {
-            req = req.strict_workspace(self.meta.strict_workspace);
-            if let Some(w) = workspace_name {
-                req = req.workspace(w);
-            }
-        }
+        req = apply_recall_workspace_scope(
+            req,
+            scope.workspace.as_deref(),
+            scope.isolated_group_ws.as_deref(),
+            allow_group_dm,
+            self.meta.strict_workspace,
+        );
         let res = self
             .client
             .graphs()
-            .recall(&graph, &req)
+            .recall(&scope.graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
         let mut memories = res.memories.unwrap_or_default();
-        if let Some(group_ws) = isolated_group_ws.as_deref() {
-            memories = filter_group_memories(&self.client, &graph, group_ws, memories).await;
+        if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
+            memories = filter_group_memories(&self.client, &scope.graph, group_ws, memories).await;
+        } else if allow_group_dm {
+            memories = filter_other_group_memories(memories, scope.workspace.as_deref());
         }
         let items = memories
             .into_iter()
@@ -3299,11 +3351,12 @@ pub async fn serve(
     }
     let schema = context_schema()?;
     let tool_schema = tool_guard_schema()?;
-    let curator = Curator::new_with_recall_options(
+    let curator = Curator::new_with_options(
         meta.curator.clone(),
         client.clone(),
         meta.strict_workspace,
         meta.min_relevance,
+        meta.allow_dm_in_groups,
     )?;
     let hooks = Arc::new(Hooks {
         client,

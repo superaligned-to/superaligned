@@ -38,8 +38,8 @@ pub use run::{
 };
 pub use types::{
     ALL_HARNESSES, AclpEvent, BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput,
-    HookRuntime, HooksEdit, JsonEdit, Outcome, Plan, PlanOptions, Scope, Support, TomlEdit,
-    YamlListEdit,
+    HookRuntime, HooksEdit, JsonEdit, OpenclawPluginConfig, Outcome, Plan, PlanOptions, Scope,
+    Support, TomlEdit, YamlListEdit,
 };
 
 #[must_use]

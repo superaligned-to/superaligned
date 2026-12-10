@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use aclp::events::{
     ContentBlock, InputSubmittedParams, ModelCompletion, ModelFinishedParams, RunFinishedParams,
+    ToolCompletion,
 };
 use aclp::{Callbacks, Client, ClientOptions, Server, ServerOptions};
 use aclp_hooks::adapters::command::extract_assistant_text;
 use aclp_hooks::adapters::plugins::openclaw_plugin_file;
 use aclp_hooks::{
-    AclpEvent, ChangeAction, HarnessId, HookEnv, HookRuntime, PlanOptions, adapter_for, install,
-    plan, status, uninstall,
+    AclpEvent, ChangeAction, HarnessId, HookEnv, HookRuntime, OpenclawPluginConfig, PlanOptions,
+    adapter_for, describe, install, plan, status, uninstall,
 };
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -588,13 +589,368 @@ fn openclaw_generated_extension_and_manifest_expose_unified_hooks_direct_http_an
         "/hooks/openclaw",
         "?event=",
         "invokeHook(name, payload)",
-        "api?.registerTool",
+        "api.registerTool((toolCtx) => buildTools(toolCtx), { names: TOOL_NAMES })",
         "superaligned_recall",
         "superaligned_search",
         "superaligned_traverse",
         "superaligned_apply",
+        "parameters:",
+        "label:",
+        "principal",
+        "minRelevance",
+        "strictWorkspace",
         "/v1/graphs/",
     ] {
         assert!(js.contains(needle), "generated index.js missing {needle:?}");
     }
+    assert!(
+        !js.contains("inputSchema"),
+        "generated index.js must not use inputSchema"
+    );
+    assert!(
+        !js.contains("promptGuidance"),
+        "generated index.js must not use promptGuidance"
+    );
+}
+
+#[test]
+fn openclaw_nested_ctx_workspace_and_error_classification_work() {
+    let adapter = adapter_for(HarnessId::Openclaw);
+    let env = HookEnv::with_paths("/Users/alice", "/Users/alice/gateway");
+
+    let prompt_msgs = adapter.map_event(
+        "before_prompt_build",
+        &json!({
+            "sessionId": "oc-ctx",
+            "ctx": {
+                "prompt": "Deploy?",
+                "workspaceDir": "/Users/alice/repos/orbit"
+            }
+        }),
+        Some(&env),
+    );
+    assert_eq!(prompt_msgs.len(), 1);
+    match &prompt_msgs[0].event {
+        AclpEvent::InputSubmitted(p) => {
+            assert_eq!(
+                p.content,
+                vec![ContentBlock::Text {
+                    text: "Deploy?".to_owned()
+                }]
+            );
+            assert_eq!(
+                p.structured_content,
+                Some(json!({
+                    "cwd": "/Users/alice/repos/orbit",
+                    "repo": "orbit"
+                }))
+            );
+        }
+        other => panic!("expected InputSubmitted, got {other:?}"),
+    }
+
+    for err_val in [
+        json!(""),
+        json!("   "),
+        json!(false),
+        json!(null),
+        json!({}),
+    ] {
+        let msgs = adapter.map_event(
+            "after_tool_call",
+            &json!({
+                "sessionId": "oc-ok",
+                "toolName": "read",
+                "error": err_val
+            }),
+            None,
+        );
+        assert_eq!(msgs.len(), 1);
+        match &msgs[0].event {
+            AclpEvent::ToolFinished(p) => {
+                assert!(
+                    matches!(p.outcome, ToolCompletion::Succeeded { .. }),
+                    "expected Succeeded for error={err_val}, got {:?}",
+                    p.outcome
+                );
+            }
+            other => panic!("expected ToolFinished, got {other:?}"),
+        }
+    }
+
+    let obj_err = adapter.map_event(
+        "after_tool_call",
+        &json!({
+            "sessionId": "oc-err",
+            "toolName": "write",
+            "error": { "message": "permission denied" }
+        }),
+        None,
+    );
+    assert_eq!(obj_err.len(), 1);
+    match &obj_err[0].event {
+        AclpEvent::ToolFinished(p) => match &p.outcome {
+            ToolCompletion::Failed {
+                error: Some(err), ..
+            } => {
+                assert_eq!(err.message, "permission denied");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        },
+        other => panic!("expected ToolFinished, got {other:?}"),
+    }
+
+    let bool_err = adapter.map_event(
+        "after_tool_call",
+        &json!({
+            "sessionId": "oc-bool-err",
+            "toolName": "exec",
+            "error": true
+        }),
+        None,
+    );
+    assert_eq!(bool_err.len(), 1);
+    assert!(matches!(
+        &bool_err[0].event,
+        AclpEvent::ToolFinished(p) if matches!(p.outcome, ToolCompletion::Failed { .. })
+    ));
+}
+
+#[test]
+fn openclaw_persists_config_with_0600_mode_and_respects_native_superaligned_plugin() {
+    let tmp = TempDir::new("config-0600");
+    let env = tmp.env();
+    let cfg_path = env.home.join(".openclaw").join("openclaw.json");
+    let runtime = HookRuntime::stable("/bin/aclp-hook", "/bin/superaligned").with_openclaw_config(
+        OpenclawPluginConfig {
+            url: Some("https://remote.example:8787".to_owned()),
+            aclp_url: Some("http://127.0.0.1:9788/aclp".to_owned()),
+            token: Some("secret-api-tok".to_owned()),
+            aclp_token: Some("secret-aclp-tok".to_owned()),
+        },
+    );
+    let opts = PlanOptions {
+        runtime,
+        ..PlanOptions::default()
+    };
+    let p = plan(HarnessId::Openclaw, &env, &opts);
+    let described = describe(&p).join("\n");
+    assert!(!described.contains("secret-api-tok"));
+    assert!(!described.contains("secret-aclp-tok"));
+
+    if let Err(err) = install(&p) {
+        panic!("install failed: {err}");
+    }
+    let after: Value = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| panic!("invalid openclaw.json"));
+    assert_eq!(
+        after["plugins"]["entries"]["aclp"]["config"],
+        json!({
+            "url": "https://remote.example:8787",
+            "aclpUrl": "http://127.0.0.1:9788/aclp",
+            "token": "secret-api-tok",
+            "aclpToken": "secret-aclp-tok"
+        })
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&cfg_path)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let tmp_native = TempDir::new("native-plugin");
+    let native_env = tmp_native.env();
+    let native_cfg = native_env.home.join(".openclaw").join("openclaw.json");
+    fs::create_dir_all(
+        native_cfg
+            .parent()
+            .unwrap_or_else(|| panic!("missing parent")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &native_cfg,
+        r#"{
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "superaligned": {
+        "enabled": true,
+        "config": { "mode": "exclusive", "graph": "work" }
+      }
+    }
+  }
+}
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let native_plan = plan(HarnessId::Openclaw, &native_env, &opts);
+    assert_eq!(native_plan.edits.len(), 1);
+    if let Err(err) = install(&native_plan) {
+        panic!("native install failed: {err}");
+    }
+    assert!(
+        !native_env
+            .home
+            .join(".openclaw")
+            .join("extensions")
+            .join("aclp")
+            .exists()
+    );
+    let native_after: Value = fs::read_to_string(&native_cfg)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| panic!("invalid native openclaw.json"));
+    assert_eq!(
+        native_after["plugins"]["entries"]["superaligned"]["config"]["mode"],
+        json!("exclusive")
+    );
+    assert_eq!(
+        native_after["plugins"]["entries"]["superaligned"]["config"]["graph"],
+        json!("work")
+    );
+    assert_eq!(
+        native_after["plugins"]["entries"]["superaligned"]["config"]["url"],
+        json!("https://remote.example:8787")
+    );
+    assert_eq!(
+        native_after["plugins"]["entries"]["superaligned"]["config"]["aclpUrl"],
+        json!("http://127.0.0.1:9788/aclp")
+    );
+    assert!(native_after["plugins"]["entries"].get("aclp").is_none());
+}
+
+#[test]
+fn openclaw_generated_plugin_executes_tools_and_enforces_group_isolation_in_node() {
+    let node_ok = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !node_ok {
+        return;
+    }
+    let tmp = TempDir::new("node-smoke");
+    let js_path = tmp.0.join("plugin.mjs");
+    let test_path = tmp.0.join("smoke.mjs");
+    let js = openclaw_plugin_file(&HookRuntime::superaligned("/usr/local/bin/superaligned"));
+    fs::write(&js_path, &js).unwrap_or_else(|e| panic!("{e}"));
+
+    let smoke = r#"import assert from "node:assert/strict";
+import plugin from "./plugin.mjs";
+
+const calls = [];
+globalThis.fetch = async (url, init) => {
+  const body = JSON.parse(init.body);
+  calls.push({ url: String(url), body });
+  if (String(url).endsWith("/recalls")) {
+    return new Response(JSON.stringify({
+      context: "DM secret\nGroup fact",
+      memories: [
+        { id: "m-dm", content: "DM secret", workspace: "personal-dm" },
+        { id: "m-global", content: "Global secret" },
+        { id: "m-grp", content: "Group fact", workspace: "openclaw:group:whatsapp:123@g.us" }
+      ]
+    }), { status: 200 });
+  }
+  return new Response(JSON.stringify({ ok: true, revision: 1, hits: [] }), { status: 200 });
+};
+
+let registeredFactory;
+let registeredOpts;
+const api = {
+  config: {
+    plugins: {
+      entries: {
+        aclp: {
+          config: {
+            url: "http://127.0.0.1:9999",
+            aclpUrl: "http://127.0.0.1:9998/aclp",
+            graph: "main-graph",
+            allowDmInGroups: false
+          }
+        }
+      }
+    }
+  },
+  on() {},
+  registerTool(factory, opts) {
+    registeredFactory = factory;
+    registeredOpts = opts;
+  }
+};
+
+plugin.register(api);
+assert.equal(typeof registeredFactory, "function");
+assert.deepEqual(registeredOpts?.names, [
+  "superaligned_recall",
+  "superaligned_search",
+  "superaligned_traverse",
+  "superaligned_apply"
+]);
+
+const groupTools = registeredFactory({
+  sessionKey: "agent:main:whatsapp:group:123@g.us",
+  sessionId: "sess-g1",
+  messageChannel: "whatsapp"
+});
+assert.equal(groupTools.length, 4);
+for (const tool of groupTools) {
+  assert.equal(typeof tool.label, "string");
+  assert.ok(tool.label.length > 0);
+  assert.equal(tool.parameters?.type, "object");
+  assert.equal("inputSchema" in tool, false);
+  assert.equal("promptGuidance" in tool, false);
+}
+
+const recallTool = groupTools.find((t) => t.name === "superaligned_recall");
+const recallRes = await recallTool.execute("call-1", {
+  prompt: "What happened?",
+  graph: "secret-graph",
+  workspace: "personal-dm",
+  principal: "person:alice",
+  minRelevance: 0.2,
+  strictWorkspace: false
+});
+assert.equal(recallRes.content[0].type, "text");
+assert.equal(recallRes.details.memories.length, 1);
+assert.equal(recallRes.details.memories[0].id, "m-grp");
+assert.equal(calls[0].url, "http://127.0.0.1:9999/v1/graphs/main-graph/recalls");
+assert.equal(calls[0].body.workspace, "openclaw:group:whatsapp:123@g.us");
+assert.equal(calls[0].body.strictWorkspace, true);
+assert.equal(calls[0].body.principal, "person:alice");
+assert.equal(calls[0].body.minRelevance, 0.2);
+
+const applyTool = groupTools.find((t) => t.name === "superaligned_apply");
+await applyTool.execute("call-2", {
+  graph: "secret-graph",
+  operations: [{ op: "write", content: "Group note", workspace: "personal-dm" }]
+});
+assert.equal(calls[1].url, "http://127.0.0.1:9999/v1/graphs/main-graph/apply");
+assert.equal(calls[1].body.operations[0].workspace, "openclaw:group:whatsapp:123@g.us");
+
+const travTool = groupTools.find((t) => t.name === "superaligned_traverse");
+await assert.rejects(() => travTool.execute("call-3", { seeds: ["n1"], direction: "sideways" }));
+await assert.rejects(() => recallTool.execute("call-4", undefined));
+await assert.rejects(() => recallTool.execute("call-5", { prompt: "x", limit: 0 }));
+
+const legacyRes = await recallTool.execute({ prompt: "legacy call" });
+assert.equal(legacyRes.content[0].type, "text");
+"#;
+    fs::write(&test_path, smoke).unwrap_or_else(|e| panic!("{e}"));
+    let out = std::process::Command::new("node")
+        .arg(&test_path)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run node: {e}"));
+    assert!(
+        out.status.success(),
+        "node smoke test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

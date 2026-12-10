@@ -6,7 +6,7 @@ Native OpenClaw memory plugin backed by the Superaligned deterministic, bitempor
 
 The plugin supports both OpenClaw memory integration modes in a single package:
 
-- **`exclusive` (default)**: occupies `plugins.slots.memory: "superaligned"` via `api.registerMemoryCapability(...)` (`promptBuilder`, `flushPlanResolver`, `runtime`, `publicArtifacts`).
+- **`exclusive` (default)**: occupies `plugins.slots.memory: "superaligned"` via `api.registerMemoryCapability(...)` (`promptBuilder`, `flushPlanResolver`, `runtime`, `recallToolNames`).
 - **`companion`**: runs alongside `memory-core` (`MEMORY.md`) via `api.registerMemoryPromptSupplement(...)` and `api.registerMemoryCorpusSupplement(...)`.
 
 Both modes wire:
@@ -18,7 +18,7 @@ Both modes wire:
   - `agent_end`: forwards turn completion and assistant responses to ACLP capture with `capture_only=1`.
   - `before_compaction`: flushes spooled turns before compaction via `capture_only=1`.
   - `session_end`: closes the session and flushes buffered turns via `capture_only=1`.
-- Native tools (`api.registerTool(...)` with `promptGuidance`):
+- Native tools (`api.registerTool(...)` with tool factory context and `parameters` JSON Schema):
   - `superaligned_recall`
   - `superaligned_search`
   - `superaligned_traverse`

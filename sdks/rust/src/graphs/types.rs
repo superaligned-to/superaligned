@@ -17,6 +17,7 @@ pub enum GraphOntologyInit {
     Default,
     None,
     Metamodel,
+    Profile(String),
     Pinned {
         graph: String,
         revision: Option<u64>,
@@ -29,6 +30,7 @@ impl Serialize for GraphOntologyInit {
             Self::Default => serializer.serialize_str("default"),
             Self::None => serializer.serialize_str("none"),
             Self::Metamodel => serializer.serialize_str("metamodel"),
+            Self::Profile(spec) => serializer.serialize_str(spec),
             Self::Pinned { graph, revision } => PinnedRef {
                 graph,
                 revision: *revision,

@@ -11,7 +11,8 @@ const SELECT_ALIASES: &str = "select properties::text from nodes where type = 'a
 order by revision_from, (properties->>'seq')::bigint, id collate \"C\"";
 
 const SELECT_PRINCIPAL: &str = "select id, type, properties->>'name' from nodes where content is null and revision_to is null \
-and properties->>'principal' = 'true' order by revision_from, id collate \"C\" limit 1";
+and type not in ('alias', 'turn') and properties->>'principal' = 'true' \
+order by case when type = 'person' then 0 else 1 end, revision_from desc, id collate \"C\" limit 1";
 
 impl Backend {
     pub(super) async fn principal_entity(&self) -> Result<Option<String>, StoreError> {
@@ -31,11 +32,12 @@ impl Backend {
         if id.contains(':') {
             return Ok(Some(id));
         }
-        if let (Some(k), Some(n)) = (
-            kind.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        ) {
-            return Ok(Some(format!("{k}:{n}")));
+        let kind = kind.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        match (kind, name) {
+            (Some(k), Some(n)) => return Ok(Some(format!("{k}:{n}"))),
+            (None, Some(n)) => return Ok(Some(n.to_owned())),
+            _ => {}
         }
         Ok(Some(id))
     }

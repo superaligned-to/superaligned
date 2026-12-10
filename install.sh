@@ -101,6 +101,9 @@ if [ -f "${tmp}/superaligned-worker" ]; then
   install_bin "${tmp}/superaligned-worker" "superaligned-worker"
   worker_installed=1
 fi
+if [ -f "${tmp}/aclp-hook" ]; then
+  install_bin "${tmp}/aclp-hook" "aclp-hook"
+fi
 
 if [ "${worker_installed}" = "1" ]; then
   echo "installed ${INSTALL_DIR}/superaligned and ${INSTALL_DIR}/superaligned-worker"

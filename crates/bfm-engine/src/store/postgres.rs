@@ -1203,6 +1203,13 @@ impl StorageLike for PostgresStorage {
         self.embedding_stats(model_id).await
     }
 
+    async fn embedding_watermark(
+        &self,
+        model_id: &str,
+    ) -> Result<crate::store::port::EmbeddingWatermark, StoreError> {
+        self.embedding_watermark(model_id).await
+    }
+
     async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {
         self.clear_memory_embeddings().await
     }

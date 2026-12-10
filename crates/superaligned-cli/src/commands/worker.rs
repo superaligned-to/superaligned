@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::{Env, env_value, state_dir};
+use bfm_engine::core::compat::{Env, state_dir};
 use bfm_engine::service::config::read_config_path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,8 +14,8 @@ use tokio::process::Command;
 use crate::args::{has, last_of, parse_long};
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
-    parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize, str_field,
-    validate_curator_base_url,
+    parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
+    resolve_worker_config_path, str_field, validate_curator_base_url,
 };
 use crate::commands::doctor::harness::missing_aclp_hooks;
 use crate::commands::init::{
@@ -28,7 +28,7 @@ use crate::commands::init_wizard::is_interactive;
 use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, prompt_worker_provider};
 use crate::commands::service::find_worker_binary;
 use crate::daemon::worker_log_path;
-use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint, worker_config_path};
+use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint};
 use crate::harness::settings::{env_trimmed, read_settings, read_worker_token};
 use crate::http::{client, failure_text};
 use crate::install_paths::hook_binary_path;
@@ -228,7 +228,27 @@ pub fn load_worker_config_summary(home: &str) -> Result<WorkerConfigSummary, Str
 }
 
 pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConfigSummary, String> {
-    let path = worker_config_path(home);
+    let sys = Sys {
+        home: home.to_owned(),
+        cwd: home.to_owned(),
+        env: env.clone(),
+    };
+    load_worker_config_summary_for(&sys)
+}
+
+fn normalize_worker_provider(raw: String) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower == "claude" {
+        "claude-code".to_owned()
+    } else {
+        lower
+    }
+}
+
+pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, String> {
+    let home = sys.home.as_str();
+    let env = &sys.env;
+    let path = resolve_worker_config_path(None, sys);
     let default_state = Path::new(&state_dir(home)).join("worker");
     let settings = read_settings(env);
     let cloud_profile = crate::cloud::load(home);
@@ -239,6 +259,14 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
     let env_aclp_token = read_worker_token(env);
     let env_default_graph =
         env_trimmed(env, "SUPERALIGNED_GRAPH").or_else(|| env_trimmed(env, "BFM_DEFAULT_GRAPH"));
+    let env_provider =
+        env_trimmed(env, "SUPERALIGNED_PROVIDER").or_else(|| env_trimmed(env, "BFM_PROVIDER"));
+    let env_llm_base_url = env_trimmed(env, "SUPERALIGNED_LLM_BASE_URL")
+        .or_else(|| env_trimmed(env, "BFM_LLM_BASE_URL"));
+    let env_llm_model =
+        env_trimmed(env, "SUPERALIGNED_LLM_MODEL").or_else(|| env_trimmed(env, "BFM_LLM_MODEL"));
+    let env_llm_api_key = env_trimmed(env, "SUPERALIGNED_LLM_API_KEY")
+        .or_else(|| env_trimmed(env, "BFM_LLM_API_KEY"));
     if !path.exists() {
         let server_url = env_server_url
             .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
@@ -249,15 +277,20 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
                 .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
                 .map(|p| p.token.clone())
         });
+        let provider = match env_provider {
+            Some(p) => normalize_worker_provider(p),
+            None if env_llm_base_url.is_some() && env_llm_model.is_some() => "openai".to_owned(),
+            None => "passthrough".to_owned(),
+        };
         return Ok(WorkerConfigSummary {
             path,
             exists: false,
             server_url,
             token,
-            provider: "passthrough".to_owned(),
-            llm_base_url: None,
-            llm_model: None,
-            llm_api_key: None,
+            provider,
+            llm_base_url: env_llm_base_url,
+            llm_model: env_llm_model,
+            llm_api_key: env_llm_api_key,
             harness_bin: None,
             aclp_port: DEFAULT_ACLP_PORT,
             aclp_listen_address: DEFAULT_ACLP_LISTEN.to_owned(),
@@ -288,19 +321,12 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
             .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
             .map(|p| p.token.clone())
     });
-    let llm_base_url = str_field(&doc, "llm_base_url");
-    let llm_model = str_field(&doc, "llm_model");
-    let llm_api_key = str_field(&doc, "llm_api_key");
+    let llm_base_url = env_llm_base_url.or_else(|| str_field(&doc, "llm_base_url"));
+    let llm_model = env_llm_model.or_else(|| str_field(&doc, "llm_model"));
+    let llm_api_key = env_llm_api_key.or_else(|| str_field(&doc, "llm_api_key"));
     let harness_bin = str_field(&doc, "harness_bin");
-    let provider = match str_field(&doc, "provider") {
-        Some(p) => {
-            let lower = p.to_ascii_lowercase();
-            if lower == "claude" {
-                "claude-code".to_owned()
-            } else {
-                lower
-            }
-        }
+    let provider = match env_provider.or_else(|| str_field(&doc, "provider")) {
+        Some(p) => normalize_worker_provider(p),
         None => {
             if llm_base_url.is_some() && llm_model.is_some() {
                 "openai".to_owned()
@@ -620,7 +646,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         }
     };
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
-    let cfg = match load_worker_config_summary_in(&sys.home, &sys.env) {
+    let cfg = match load_worker_config_summary_for(sys) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1281,6 +1307,40 @@ async fn check_provider_directly(
                         "provider: openai reachable at {base} (model: {model})"
                     ));
                 }
+                Ok(res) if matches!(res.status().as_u16(), 403..=405) => {
+                    let models_status = res.status().as_u16();
+                    let chat_url = format!("{}/chat/completions", base.trim_end_matches('/'));
+                    let mut chat_req = http.post(&chat_url).timeout(CHECK_TIMEOUT).json(&json!({
+                        "model": model,
+                        "max_tokens": 1,
+                        "messages": [{ "role": "user", "content": "ping" }]
+                    }));
+                    if let Some(ref key) = cfg.llm_api_key {
+                        chat_req = chat_req.bearer_auth(key);
+                    }
+                    match chat_req.send().await {
+                        Ok(chat_res)
+                            if chat_res.status().is_success()
+                                || matches!(chat_res.status().as_u16(), 400 | 422) =>
+                        {
+                            out.push(format!(
+                                "provider: openai reachable at {base} (model: {model})"
+                            ));
+                        }
+                        Ok(chat_res) => {
+                            err.push(format!(
+                                "provider: {url} returned HTTP {models_status}; {chat_url} returned HTTP {}",
+                                chat_res.status().as_u16()
+                            ));
+                        }
+                        Err(e) => {
+                            err.push(format!(
+                                "provider: openai endpoint {base} unreachable: {}",
+                                failure_text(&e)
+                            ));
+                        }
+                    }
+                }
                 Ok(res) => {
                     err.push(format!(
                         "provider: {url} returned HTTP {}",
@@ -1344,6 +1404,46 @@ fn format_worker_check_failure(
     format!("superaligned-worker check failed: exited with {status}")
 }
 
+fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<String>) -> bool {
+    let mut cfg_ok = true;
+    if url::Url::parse(&cfg.server_url).is_err() {
+        err.push(format!("config: invalid server_url {:?}", cfg.server_url));
+        cfg_ok = false;
+    }
+    if GraphName::parse(&cfg.default_graph).is_none() {
+        err.push(format!(
+            "config: invalid default_graph {:?}",
+            cfg.default_graph
+        ));
+        cfg_ok = false;
+    }
+    if cfg.provider == "openai" {
+        match cfg.llm_base_url.as_deref() {
+            Some(u) => {
+                if let Err(e) = validate_llm_base_url(u) {
+                    err.push(format!("config: {e}"));
+                    cfg_ok = false;
+                }
+            }
+            None => {
+                err.push("config: provider openai requires llm_base_url".to_owned());
+                cfg_ok = false;
+            }
+        }
+        if cfg.llm_model.is_none() {
+            err.push("config: provider openai requires llm_model".to_owned());
+            cfg_ok = false;
+        }
+    } else if cfg.provider != "passthrough"
+        && cfg.provider != "chatgpt"
+        && parse_worker_harness_provider(&cfg.provider).is_none()
+    {
+        err.push(format!("config: unknown provider {:?}", cfg.provider));
+        cfg_ok = false;
+    }
+    cfg_ok
+}
+
 async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_check_usage());
@@ -1356,56 +1456,30 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
 
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let cfg = match load_worker_config_summary_in(&sys.home, &sys.env) {
+    let cfg = match load_worker_config_summary_for(sys) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
 
-    if !cfg.exists {
+    let env_configured = env_trimmed(&sys.env, "SUPERALIGNED_PROVIDER").is_some()
+        || env_trimmed(&sys.env, "BFM_PROVIDER").is_some()
+        || (cfg.llm_base_url.is_some() && cfg.llm_model.is_some());
+
+    if !cfg.exists && !env_configured {
         err.push(format!(
             "config: missing {}; run `superaligned worker setup`",
             cfg.path.display()
         ));
-    } else {
-        let mut cfg_ok = true;
-        if url::Url::parse(&cfg.server_url).is_err() {
-            err.push(format!("config: invalid server_url {:?}", cfg.server_url));
-            cfg_ok = false;
-        }
-        if GraphName::parse(&cfg.default_graph).is_none() {
-            err.push(format!(
-                "config: invalid default_graph {:?}",
-                cfg.default_graph
-            ));
-            cfg_ok = false;
-        }
-        if cfg.provider == "openai" {
-            match cfg.llm_base_url.as_deref() {
-                Some(u) => {
-                    if let Err(e) = validate_llm_base_url(u) {
-                        err.push(format!("config: {e}"));
-                        cfg_ok = false;
-                    }
-                }
-                None => {
-                    err.push("config: provider openai requires llm_base_url".to_owned());
-                    cfg_ok = false;
-                }
-            }
-            if cfg.llm_model.is_none() {
-                err.push("config: provider openai requires llm_model".to_owned());
-                cfg_ok = false;
-            }
-        } else if cfg.provider != "passthrough"
-            && parse_worker_harness_provider(&cfg.provider).is_none()
-        {
-            err.push(format!("config: unknown provider {:?}", cfg.provider));
-            cfg_ok = false;
-        }
-        if cfg_ok {
+    } else if validate_worker_summary_config(&cfg, &mut err) {
+        if cfg.exists {
             out.push(format!(
                 "config: valid ({}, provider: {})",
                 cfg.path.display(),
+                cfg.provider_display()
+            ));
+        } else {
+            out.push(format!(
+                "config: valid (env-only, provider: {})",
                 cfg.provider_display()
             ));
         }
@@ -1434,20 +1508,19 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
         Err(e) => err.push(format!("worker readyz: not ready ({endpoint}): {e}")),
     }
 
-    let env_path = env_value(&sys.env, "PATH").unwrap_or_default();
-    let worker_bin = if env_path.is_empty() {
-        None
-    } else {
-        find_worker_binary(&hook_binary_path(), &env_path)
-    };
+    let search_path = platform::cli_search_path(&sys.home, &sys.env);
+    let worker_bin = find_worker_binary(&hook_binary_path(), &search_path);
     if let Some(bin) = worker_bin
-        && cfg.exists
+        && (cfg.exists || env_configured)
     {
-        match Command::new(&bin)
-            .args(["--check", "--config", &cfg.path.to_string_lossy()])
-            .output()
-            .await
-        {
+        let mut cmd = Command::new(&bin);
+        if cfg.exists {
+            cmd.args(["--check", "--config", &cfg.path.to_string_lossy()]);
+        } else {
+            cmd.arg("--check");
+        }
+        cmd.envs(&sys.env);
+        match cmd.output().await {
             Ok(output) if output.status.success() => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -1544,7 +1617,7 @@ fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         return CommandResult::fail(err);
     }
 
-    let cfg = match load_worker_config_summary_in(&sys.home, &sys.env) {
+    let cfg = match load_worker_config_summary_for(sys) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };

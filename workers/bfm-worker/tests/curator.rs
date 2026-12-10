@@ -1598,3 +1598,168 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         curator_cd.metrics_snapshot()
     );
 }
+
+#[tokio::test]
+async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_allow_dm_in_groups() {
+    use std::collections::VecDeque;
+
+    let engine = mock_engine(vec![
+        json!({"id": "m1", "content": "Keep Postgres 18 on 54329.", "workspace": "openclaw:dm:main"}),
+        json!({"id": "m2", "content": "Run clippy with -D warnings.", "workspace": "openclaw:group:whatsapp:120363@g.us"}),
+        json!({"id": "m3", "content": "Other group secret.", "workspace": "openclaw:group:whatsapp:999999@g.us"}),
+    ])
+    .await;
+
+    let replies = Arc::new(Mutex::new(VecDeque::from([
+        (
+            StatusCode::OK,
+            json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "<think>reasoning {\"items\": []}</think>\n{\"items\":[{\"text\":\"Keep Postgres\",\"source_ids\":[\"m1\"]}]}"
+                    }
+                }]
+            }),
+        ),
+        (
+            StatusCode::OK,
+            json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "Here is the JSON:\n```json\n{\"items\":[{\"text\":\"Use strict clippy\",\"source_ids\":[\"m2\"]}]}\n```\nDone."
+                    }
+                }]
+            }),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {"message": "temperature unsupported"}}),
+        ),
+    ])));
+
+    let llm_router = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post({
+                let replies = Arc::clone(&replies);
+                move |_body: Json<Value>| {
+                    let replies = Arc::clone(&replies);
+                    async move {
+                        let next = replies.lock().ok().and_then(|mut q| q.pop_front());
+                        let (status, body) = next.unwrap_or_else(|| {
+                            (
+                                StatusCode::OK,
+                                json!({"choices": [{"message": {"role": "assistant", "content": "{\"items\":[]}"}}]}),
+                            )
+                        });
+                        (status, Json(body))
+                    }
+                }
+            }),
+        );
+    let ll = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind llm: {e}"));
+    let llm_addr = ll.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(ll, llm_router).await;
+    });
+
+    let bfm_client = bfm::Client::builder(&engine.url)
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let curator = Curator::new_with_options(
+        CuratorConfig {
+            mode: CuratorMode::Async,
+            base_url: Some(format!("http://{llm_addr}/v1")),
+            model: Some("reasoning-model".to_owned()),
+            api_key: None,
+            timeout_ms: 4_000,
+            max_items: 3,
+            max_tokens: 450,
+            ttl_secs: 300,
+            min_interval_ms: 0,
+            candidate_limit: 16,
+        },
+        bfm_client,
+        true,
+        None,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let group_scope = CuratorScope {
+        graph: "default".to_owned(),
+        workspace: Some("openclaw:group:whatsapp:120363@g.us".to_owned()),
+        isolated_group_ws: None,
+    };
+
+    curator.trigger(CuratorTrigger {
+        session_id: "s-think".to_owned(),
+        kind: CuratorTriggerKind::Prompt,
+        graph: "default".to_owned(),
+        workspace: Some("openclaw:group:whatsapp:120363@g.us".to_owned()),
+        isolated_group_ws: None,
+        query: "Postgres setup".to_owned(),
+        recent_context: Vec::new(),
+        already_injected: std::collections::HashSet::new(),
+    });
+    assert!(wait_until(|| async { curator.outbox().len_for("s-think") == 1 }).await);
+    assert_eq!(curator.metrics_snapshot().errors, 0);
+
+    let recalls = engine
+        .calls
+        .lock()
+        .map(|c| {
+            c.iter()
+                .filter(|(p, _)| p.ends_with("/recalls"))
+                .map(|(_, b)| b.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    assert_eq!(recalls.len(), 1);
+    assert_eq!(recalls[0]["strictWorkspace"], false);
+
+    let (items_think, _) = curator.drain(
+        "s-think",
+        DrainBudget {
+            max_items: 3,
+            max_tokens: 450,
+            max_bytes: 8192,
+        },
+        &std::collections::HashSet::new(),
+        &group_scope,
+    );
+    assert_eq!(items_think.len(), 1);
+    assert!(
+        items_think[0].content.contains("Keep Postgres"),
+        "{items_think:?}"
+    );
+
+    curator.trigger(CuratorTrigger {
+        session_id: "s-fenced".to_owned(),
+        kind: CuratorTriggerKind::Prompt,
+        graph: "default".to_owned(),
+        workspace: Some("openclaw:group:whatsapp:120363@g.us".to_owned()),
+        isolated_group_ws: None,
+        query: "clippy rules".to_owned(),
+        recent_context: Vec::new(),
+        already_injected: std::collections::HashSet::new(),
+    });
+    assert!(wait_until(|| async { curator.outbox().len_for("s-fenced") == 1 }).await);
+    assert_eq!(curator.metrics_snapshot().errors, 0);
+
+    curator.trigger(CuratorTrigger {
+        session_id: "s-err".to_owned(),
+        kind: CuratorTriggerKind::Prompt,
+        graph: "default".to_owned(),
+        workspace: None,
+        isolated_group_ws: None,
+        query: "trigger 400 error".to_owned(),
+        recent_context: Vec::new(),
+        already_injected: std::collections::HashSet::new(),
+    });
+    assert!(wait_until(|| async { curator.metrics_snapshot().errors == 1 }).await);
+}

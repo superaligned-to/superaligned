@@ -1068,6 +1068,41 @@
                     "type": "string",
                     "enum": ["direct", "correction", "dependency"]
                   },
+                  "retraction_reason": {
+                    "type": "string",
+                    "description": "optional retraction reason recorded on superseded memories"
+                  },
+                  "relations": {
+                    "type": "array",
+                    "description": "optional typed entity relations attached to this memory",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": ["target"],
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 2,
+                          "maxItems": 2,
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    }
+                  },
                   "document_ref": {
                     "type": "string"
                   },

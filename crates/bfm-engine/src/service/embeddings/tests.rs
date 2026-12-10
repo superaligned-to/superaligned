@@ -11,17 +11,21 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use crate::core::access::{Access, Erase, GraphName, Read, Write};
+use crate::core::access::{Access, Erase, GraphName, Lifecycle, Read, Write};
 use crate::core::compat::Env;
+use crate::core::ontology::CreateGraphOntology;
 use crate::core::search::vector::encode_f16_le;
+use crate::core::types::{MemoryStatus, SupersessionCause};
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::service::config::parse_config;
+use crate::service::embeddings::EmbeddingRuntime;
 use crate::service::embeddings::indexer::DEFAULT_BACKFILL_BATCH_SIZE;
 use crate::service::service::{
-    ApplyRequest, BatchOp, BatchOpResult, BatchWriteOp, MemoryService, ServiceDeps, WriteCondition,
+    ApplyRequest, BatchOp, BatchOpResult, BatchRetractOp, BatchUpdateLifecycleOp, BatchWriteOp,
+    GraphServices, MemoryService, ServiceDeps, WriteCondition,
 };
 use crate::store::port::{MemoryEmbeddingRow, StorageLike};
-use crate::store::postgres::{PostgresOptions, open_postgres_storage};
+use crate::store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
 use crate::store::schema::{BASELINE_STATEMENTS, CREATE_SCHEMA_VERSION_TABLE, CURRENT_VERSION};
 use crate::store::testing::temp_dir;
 
@@ -495,4 +499,345 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(cleared, 2);
+}
+
+#[tokio::test]
+async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_vectors() {
+    let dir = temp_dir("memory-embeddings-cache-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = parse_config(
+        &json!({
+            "database_url": dir.database_url(),
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": embedder.base_url(),
+                "model": "mock-embed-v1",
+                "timeout_ms": 200,
+                "min_cosine": 0.45
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let svc_reader = MemoryService::open(ServiceDeps::new(cfg.clone(), Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let external_runtime = EmbeddingRuntime::new(cfg.embeddings.clone());
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut write_fly = BatchWriteOp::new(
+        "Production services run on Fly.io in Frankfurt.",
+        "decision",
+    );
+    write_fly.workspace = Some("superaligned".to_owned());
+    let mut write_other = BatchWriteOp::new("Release artifacts ship as tarballs.", "fact");
+    write_other.workspace = Some("superaligned".to_owned());
+    let applied = svc_reader
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(write_fly), BatchOp::Write(write_other)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written { id: fly_id, .. } = applied.results[0].clone() else {
+        panic!("expected written fly_id");
+    };
+    let BatchOpResult::Written { id: other_id, .. } = applied.results[1].clone() else {
+        panic!("expected written other_id");
+    };
+
+    let before = recall(
+        &svc_reader,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Which hosting platform do we ship production to?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!before.result.telemetry.vector_used);
+    assert!(before.result.telemetry.vector_degraded);
+
+    let backfilled = external_runtime
+        .backfill_once("default", svc_reader.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(backfilled, 2);
+
+    let after = recall(
+        &svc_reader,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Which hosting platform do we ship production to?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(after.result.telemetry.vector_used);
+    assert!(!after.result.telemetry.vector_degraded);
+    assert!(
+        after
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == fly_id),
+        "reader service must reload embeddings added by external backfill"
+    );
+
+    svc_reader
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![
+                    BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                        target_id: fly_id.clone(),
+                        status: Some(MemoryStatus::Retired),
+                        ..Default::default()
+                    }),
+                    BatchOp::Retract(BatchRetractOp::new(
+                        other_id.clone(),
+                        SupersessionCause::Direct,
+                    )),
+                ],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        svc_reader
+            .embeddings()
+            .index_for("default")
+            .read()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty(),
+        "retired and retracted memories must be removed from VectorIndex"
+    );
+
+    let calls_before = embedder.calls();
+    let after_evict = recall(
+        &svc_reader,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Which hosting platform do we ship production to?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        embedder.calls(),
+        calls_before,
+        "empty VectorIndex after eviction must not call embed_query"
+    );
+    assert!(after_evict.result.included_memories.is_empty());
+
+    let mut archive_op = BatchWriteOp::new("Temporary archived note.", "fact");
+    archive_op.workspace = Some("superaligned".to_owned());
+    let archived_write = svc_reader
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(archive_op)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written { id: arch_id, .. } = archived_write.results[0].clone() else {
+        panic!("expected written arch_id");
+    };
+    assert_eq!(
+        svc_reader
+            .embeddings()
+            .backfill_once("default", svc_reader.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        1
+    );
+    svc_reader
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                    target_id: arch_id,
+                    status: Some(MemoryStatus::Archived),
+                    ..Default::default()
+                })],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        svc_reader
+            .embeddings()
+            .index_for("default")
+            .read()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
+    assert_eq!(
+        svc_reader
+            .embeddings()
+            .ensure_loaded("default", svc_reader.storage())
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        0
+    );
+}
+
+#[tokio::test]
+async fn drop_graph_clears_vector_index_across_recreate() {
+    let dir = temp_dir("memory-embeddings-drop-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = parse_config(
+        &json!({
+            "database_url": dir.database_url(),
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": embedder.base_url(),
+                "model": "mock-embed-v1",
+                "timeout_ms": 200,
+                "min_cosine": 0.45
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let graphs = Arc::new(Graphs::new(dir.store().clone()));
+    let services = GraphServices::new(
+        Arc::clone(&graphs),
+        ServiceDeps::new(cfg, Arc::new(dir.storage())),
+    );
+    let gname = format!("gd{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    services
+        .create_graph(&gname, CreateGraphOntology::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let g_svc = services.get(&gname).await.unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let g_id = GraphName::parse(&gname).unwrap_or_else(|| panic!("valid graph"));
+
+    let write_op = BatchWriteOp::new("Production services run on Fly.io in Frankfurt.", "fact");
+    g_svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&g_id)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(write_op)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        services
+            .embeddings()
+            .backfill_once(&gname, g_svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        1
+    );
+    assert!(services.embeddings().has_graph_index(&gname));
+
+    assert!(
+        services
+            .drop_graph(&gname)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
+    assert!(!services.embeddings().has_graph_index(&gname));
+
+    services
+        .create_graph(&gname, CreateGraphOntology::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let recreated = services.get(&gname).await.unwrap_or_else(|e| panic!("{e}"));
+    let loaded = services
+        .embeddings()
+        .ensure_loaded(&gname, recreated.storage())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded, 0);
+    assert!(
+        services
+            .embeddings()
+            .index_for(&gname)
+            .read()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_empty()
+    );
 }

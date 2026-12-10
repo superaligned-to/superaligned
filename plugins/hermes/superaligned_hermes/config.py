@@ -33,6 +33,7 @@ _ENV_SIGNAL_KEYS = (
     "BFM_GRAPH",
     "BFM_TOKEN",
     "BFM_ACLP_TOKEN",
+    "BFM_WORKER_AUTH_TOKEN",
 )
 
 
@@ -153,6 +154,7 @@ def resolve_config(
         _non_empty_str(source_env.get("SUPERALIGNED_ACLP_TOKEN"))
         or _non_empty_str(source_env.get("SUPERALIGNED_WORKER_TOKEN"))
         or _non_empty_str(source_env.get("BFM_ACLP_TOKEN"))
+        or _non_empty_str(source_env.get("BFM_WORKER_AUTH_TOKEN"))
     )
 
     url = _validate_http_url(raw_url or env_url or DEFAULT_URL, "url")
@@ -228,7 +230,13 @@ def has_local_config(
         return True
 
     home = _home_dir(source_env)
-    if (home / ".superaligned" / "config.toml").is_file() or (home / ".superaligned" / "bfm.toml").is_file():
+    sa_dir = home / ".superaligned"
+    if (
+        (sa_dir / "config.toml").is_file()
+        or (sa_dir / "bfm.toml").is_file()
+        or (sa_dir / "worker.toml").is_file()
+        or (sa_dir / "cloud.json").is_file()
+    ):
         return True
 
     servers_path = _aclp_config_dir(source_env) / "servers.json"

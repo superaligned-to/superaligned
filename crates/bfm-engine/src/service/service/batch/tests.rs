@@ -1174,3 +1174,133 @@ async fn add_node_and_set_node_reject_memory_categories_while_entities_and_write
         .unwrap_or_else(|e| panic!("schemaless add_node must succeed: {e}"));
     assert_eq!(free_ok.results.len(), 1);
 }
+
+#[tokio::test]
+async fn dollar_prefixed_ref_ids_resolve_and_write_supersession_sets_reason_with_write_scope() {
+    let dir = temp_dir("bfm-batch-dollar-ref-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut turn_props = Map::new();
+    turn_props.insert("session".to_owned(), Value::String("s-ref".to_owned()));
+    turn_props.insert(
+        "content".to_owned(),
+        Value::String("user mentioned rust".to_owned()),
+    );
+
+    let mut tool_props = Map::new();
+    tool_props.insert("name".to_owned(), Value::String("rust".to_owned()));
+
+    let mut m1 = BatchWriteOp::new("Project uses Rust 2024.", "fact");
+    m1.ref_id = Some("m1".to_owned());
+
+    let mut m2 = BatchWriteOp::new("Project uses Rust 2024 edition.", "correction");
+    m2.ref_id = Some("m2".to_owned());
+    m2.supersedes = vec!["$m1".to_owned()];
+    m2.supersession_cause = Some(SupersessionCause::Correction);
+    m2.retraction_reason = Some("clarified wording".to_owned());
+
+    let outcome = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                operations: vec![
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("turn1".to_owned()),
+                        kind: "turn".to_owned(),
+                        properties: turn_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("t1".to_owned()),
+                        kind: "tool".to_owned(),
+                        properties: tool_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::Write(m1),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "about".to_owned(),
+                        from: "$m1".to_owned(),
+                        to: "$t1".to_owned(),
+                        ..Default::default()
+                    }),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "source".to_owned(),
+                        from: "$m1".to_owned(),
+                        to: "$turn1".to_owned(),
+                        ..Default::default()
+                    }),
+                    BatchOp::Write(m2),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("$ref_id batch must succeed under write scope: {e}"));
+
+    let BatchOpResult::Written { id: m1_id, .. } = &outcome.results[2] else {
+        panic!("expected Written for m1");
+    };
+    let BatchOpResult::Written {
+        id: m2_id,
+        superseded_ids,
+    } = &outcome.results[5]
+    else {
+        panic!("expected Written for m2");
+    };
+    assert_eq!(superseded_ids, std::slice::from_ref(m1_id));
+
+    let old_file = svc
+        .storage()
+        .get_memory_by_id(m1_id, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("missing m1"));
+    assert_eq!(
+        old_file.frontmatter.get("status").and_then(Value::as_str),
+        Some("superseded")
+    );
+    assert_eq!(
+        old_file
+            .frontmatter
+            .get("supersededBy")
+            .and_then(Value::as_str),
+        Some(m2_id.as_str())
+    );
+    assert_eq!(
+        old_file
+            .frontmatter
+            .get("retractionReason")
+            .and_then(Value::as_str),
+        Some("clarified wording")
+    );
+
+    let mut m3 = BatchWriteOp::new("Candidate note.", "fact");
+    m3.ref_id = Some("$cand1".to_owned());
+    m3.status = Some(MemoryStatus::Candidate);
+    let lc_outcome = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            Some(lifecycle_permit(&access, &graph)),
+            &ApplyRequest {
+                operations: vec![
+                    BatchOp::Write(m3),
+                    BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                        target_id: "$cand1".to_owned(),
+                        status: Some(MemoryStatus::Superseded),
+                        superseded_by: Some("$m2".to_owned()),
+                        ..Default::default()
+                    }),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("$ref_id in update_lifecycle must succeed: {e}"));
+    assert!(matches!(
+        lc_outcome.results[1],
+        BatchOpResult::LifecycleUpdated { changed: true, .. }
+    ));
+}

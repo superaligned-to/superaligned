@@ -238,6 +238,112 @@ fn strip_transcript_paths(payload: &mut Value) {
     }
 }
 
+fn non_empty_trimmed_value(val: &Value) -> Option<Value> {
+    val.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| Value::String(s.to_owned()))
+}
+
+fn openclaw_lookup<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a Value> {
+    obj.get(key).filter(|v| !v.is_null()).or_else(|| {
+        obj.get("ctx")
+            .and_then(Value::as_object)
+            .and_then(|ctx| ctx.get(key))
+            .filter(|v| !v.is_null())
+    })
+}
+
+fn openclaw_promote_str(obj: &mut serde_json::Map<String, Value>, target: &str, keys: &[&str]) {
+    if obj.get(target).and_then(non_empty_trimmed_value).is_some() {
+        return;
+    }
+    let found = keys
+        .iter()
+        .find_map(|key| openclaw_lookup(obj, key).and_then(non_empty_trimmed_value));
+    if let Some(val) = found {
+        obj.insert(target.to_owned(), val);
+    }
+}
+
+fn openclaw_promote_val(obj: &mut serde_json::Map<String, Value>, target: &str, keys: &[&str]) {
+    if obj.get(target).is_some_and(|v| !v.is_null()) {
+        return;
+    }
+    let found = keys
+        .iter()
+        .find_map(|key| openclaw_lookup(obj, key).cloned());
+    if let Some(val) = found {
+        obj.insert(target.to_owned(), val);
+    }
+}
+
+fn extract_openclaw_error(val: &Value) -> Option<Value> {
+    match val {
+        Value::Null | Value::Bool(false) => None,
+        Value::Bool(true) => Some(Value::Bool(true)),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| Value::String(trimmed.to_owned()))
+        }
+        Value::Object(map) => {
+            if let Some(msg) = map
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(Value::String(msg.to_owned()));
+            }
+            if map.is_empty() {
+                return None;
+            }
+            serde_json::to_string(val)
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(Value::String)
+        }
+        other => serde_json::to_string(other)
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(Value::String),
+    }
+}
+
+fn normalize_openclaw_payload(obj: &mut serde_json::Map<String, Value>) {
+    openclaw_promote_str(
+        obj,
+        "sessionId",
+        &["sessionId", "sessionKey", "session_key", "session_id"],
+    );
+    openclaw_promote_str(obj, "prompt", &["prompt"]);
+    openclaw_promote_str(obj, "toolName", &["toolName", "tool_name", "tool"]);
+    openclaw_promote_str(obj, "toolCallId", &["toolCallId", "tool_call_id"]);
+    openclaw_promote_str(obj, "reason", &["reason", "trigger"]);
+    openclaw_promote_val(obj, "params", &["params", "tool_input", "arguments"]);
+    openclaw_promote_val(obj, "result", &["result"]);
+
+    let raw_error = obj
+        .get("error")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .or_else(|| {
+            obj.get("ctx")
+                .and_then(Value::as_object)
+                .and_then(|ctx| ctx.get("error"))
+                .filter(|v| !v.is_null())
+                .cloned()
+        });
+    match raw_error.as_ref().and_then(extract_openclaw_error) {
+        Some(normalized_err) => {
+            obj.insert("error".to_owned(), normalized_err);
+        }
+        None => {
+            obj.remove("error");
+        }
+    }
+}
+
 fn select_adapter_and_payload(
     harness_id: HarnessId,
     event: &str,
@@ -246,28 +352,7 @@ fn select_adapter_and_payload(
     if harness_id == HarnessId::Openclaw {
         let mut normalized = payload.clone();
         if let Some(obj) = normalized.as_object_mut() {
-            if !obj.contains_key("sessionId")
-                && let Some(sid) = obj
-                    .get("sessionKey")
-                    .or_else(|| obj.get("session_key"))
-                    .or_else(|| obj.get("session_id"))
-                    .cloned()
-            {
-                obj.insert("sessionId".to_owned(), sid);
-            }
-            if !obj.contains_key("toolName")
-                && let Some(name) = obj.get("tool_name").or_else(|| obj.get("tool")).cloned()
-            {
-                obj.insert("toolName".to_owned(), name);
-            }
-            if !obj.contains_key("params")
-                && let Some(args) = obj
-                    .get("tool_input")
-                    .or_else(|| obj.get("arguments"))
-                    .cloned()
-            {
-                obj.insert("params".to_owned(), args);
-            }
+            normalize_openclaw_payload(obj);
         }
         return (adapter_for(harness_id), normalized);
     }
@@ -1129,5 +1214,69 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn openclaw_http_hook_normalization_promotes_ctx_fields_and_structured_errors() {
+        let prompt_payload = json!({
+            "ctx": {
+                "sessionId": "s-ctx",
+                "prompt": "deploy service"
+            }
+        });
+        let (adapter, effective) =
+            select_adapter_and_payload(HarnessId::Openclaw, "before_prompt_build", &prompt_payload);
+        assert_eq!(effective["sessionId"], "s-ctx");
+        assert_eq!(effective["prompt"], "deploy service");
+        let msgs = adapter.map_event("before_prompt_build", &effective, None);
+        assert_eq!(msgs.len(), 1);
+        match &msgs[0].event {
+            AclpEvent::InputSubmitted(p) => {
+                assert_eq!(p.session_id, "s-ctx");
+                assert_eq!(
+                    p.content,
+                    vec![aclp::events::ContentBlock::Text {
+                        text: "deploy service".to_owned()
+                    }]
+                );
+            }
+            other => panic!("expected InputSubmitted, got {other:?}"),
+        }
+
+        let err_payload = json!({
+            "ctx": {
+                "sessionKey": "agent:main:whatsapp:dm:1",
+                "toolName": "write",
+                "toolCallId": "tc-9",
+                "params": {"path": "/etc/passwd"},
+                "result": {"ok": false},
+                "error": {"message": "permission denied"}
+            }
+        });
+        let (adapter, err_effective) =
+            select_adapter_and_payload(HarnessId::Openclaw, "after_tool_call", &err_payload);
+        assert_eq!(err_effective["toolName"], "write");
+        assert_eq!(err_effective["toolCallId"], "tc-9");
+        assert_eq!(err_effective["params"], json!({"path": "/etc/passwd"}));
+        assert_eq!(err_effective["result"], json!({"ok": false}));
+        assert_eq!(err_effective["error"], "permission denied");
+        let err_msgs = adapter.map_event("after_tool_call", &err_effective, None);
+        assert_eq!(err_msgs.len(), 1);
+        match &err_msgs[0].event {
+            AclpEvent::ToolFinished(p) => {
+                assert_eq!(p.call.id.as_deref(), Some("tc-9"));
+                assert_eq!(p.call.name, "write");
+                match &p.outcome {
+                    aclp::events::ToolCompletion::Failed { error, .. } => {
+                        assert_eq!(
+                            error.as_ref().map(|e| e.message.as_str()),
+                            Some("permission denied")
+                        );
+                    }
+                    other => panic!("expected Failed, got {other:?}"),
+                }
+            }
+            other => panic!("expected ToolFinished, got {other:?}"),
+        }
     }
 }

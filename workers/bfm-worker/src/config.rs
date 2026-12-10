@@ -357,8 +357,17 @@ struct WorkerFileConfig {
     learning: LearningFileConfig,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
+    workspace_graphs: BTreeMap<String, String>,
     agent_graphs: BTreeMap<String, String>,
     graphs: BTreeMap<String, GraphFileConfig>,
+    graph_instructions: BTreeMap<String, GraphInstructionEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum GraphInstructionEntry {
+    Text(String),
+    Table(GraphFileConfig),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -548,6 +557,46 @@ fn validate_curator_base_url(raw: &str) -> Result<String, String> {
         return Err("curator base_url must not include a URL fragment".to_owned());
     }
     Ok(trimmed.to_owned())
+}
+
+fn insert_workspace_route(
+    out: &mut BTreeMap<String, String>,
+    ws: String,
+    g: String,
+    env: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let ws_trimmed = ws.trim();
+    if ws_trimmed.is_empty() {
+        return Err("workspace routing key in worker config cannot be empty".to_owned());
+    }
+    let target = g.trim();
+    if !graph_name_is_valid(target) {
+        return Err(format!(
+            "invalid graph name for workspace {ws_trimmed:?} in worker config: {target}"
+        ));
+    }
+    let key = if ws_trimmed == "~" || ws_trimmed.starts_with("~/") || ws_trimmed.starts_with("~\\")
+    {
+        expand(ws_trimmed, env).to_string_lossy().into_owned()
+    } else {
+        ws_trimmed.to_owned()
+    };
+    out.insert(key, target.to_owned());
+    Ok(())
+}
+
+fn insert_graph_instruction(
+    out: &mut BTreeMap<String, String>,
+    graph: String,
+    instructions: Option<String>,
+) -> Result<(), String> {
+    if !graph_name_is_valid(&graph) {
+        return Err(format!("invalid graph name in worker config: {graph}"));
+    }
+    if let Some(instr) = non_empty(instructions) {
+        out.insert(graph, instr);
+    }
+    Ok(())
 }
 
 fn load_file_config(path: &Path) -> Result<WorkerFileConfig, String> {
@@ -831,24 +880,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     let mut dry = false;
 
     let mut workspace_graphs = BTreeMap::new();
-    for (ws, g) in file_cfg.workspaces {
-        let ws_trimmed = ws.trim();
-        if ws_trimmed.is_empty() {
-            return Err("workspace routing key in worker config cannot be empty".to_owned());
-        }
-        let target = g.trim();
-        if !graph_name_is_valid(target) {
-            return Err(format!(
-                "invalid graph name for workspace {ws_trimmed:?} in worker config: {target}"
-            ));
-        }
-        let key =
-            if ws_trimmed == "~" || ws_trimmed.starts_with("~/") || ws_trimmed.starts_with("~\\") {
-                expand(ws_trimmed, env).to_string_lossy().into_owned()
-            } else {
-                ws_trimmed.to_owned()
-            };
-        workspace_graphs.insert(key, target.to_owned());
+    for (ws, g) in file_cfg
+        .workspace_graphs
+        .into_iter()
+        .chain(file_cfg.workspaces)
+    {
+        insert_workspace_route(&mut workspace_graphs, ws, g, env)?;
     }
 
     let mut agent_graphs = BTreeMap::new();
@@ -874,13 +911,15 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .collect();
 
     let mut graph_instructions = BTreeMap::new();
+    for (g, entry) in file_cfg.graph_instructions {
+        let instr = match entry {
+            GraphInstructionEntry::Text(s) => Some(s),
+            GraphInstructionEntry::Table(cfg) => cfg.instructions,
+        };
+        insert_graph_instruction(&mut graph_instructions, g, instr)?;
+    }
     for (g, gcfg) in file_cfg.graphs {
-        if !graph_name_is_valid(&g) {
-            return Err(format!("invalid graph name in worker config: {g}"));
-        }
-        if let Some(instr) = non_empty(gcfg.instructions) {
-            graph_instructions.insert(g, instr);
-        }
+        insert_graph_instruction(&mut graph_instructions, g, gcfg.instructions)?;
     }
 
     let mut i = 0;
@@ -2333,6 +2372,61 @@ model = "local-curator"
         assert_eq!(local_cfg.server_url, "http://127.0.0.1:8787");
         assert_eq!(local_cfg.token, None);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_graphs_and_graph_instructions_aliases_parse_and_merge_with_canonical_tables() {
+        let (dir, args) = write_cfg(
+            r#"default_graph = "default"
+
+[workspace_graphs]
+"/tmp/a" = "work"
+"/tmp/shared" = "work"
+
+[workspaces]
+"/tmp/shared" = "ops"
+"/tmp/b" = "personal"
+
+[graph_instructions]
+work = "extract decisions"
+
+[graph_instructions.notes]
+instructions = "keep notes concise"
+
+[graphs.ops]
+instructions = "track deploys"
+"#,
+        );
+        let env = BTreeMap::new();
+        let ParseOutcome::Run(cfg) = parse_args(&args, &env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            cfg.workspace_graphs.get("/tmp/a").map(String::as_str),
+            Some("work")
+        );
+        assert_eq!(
+            cfg.workspace_graphs.get("/tmp/shared").map(String::as_str),
+            Some("ops")
+        );
+        assert_eq!(
+            cfg.workspace_graphs.get("/tmp/b").map(String::as_str),
+            Some("personal")
+        );
+        assert_eq!(
+            cfg.graph_instructions.get("work").map(String::as_str),
+            Some("extract decisions")
+        );
+        assert_eq!(
+            cfg.graph_instructions.get("notes").map(String::as_str),
+            Some("keep notes concise")
+        );
+        assert_eq!(
+            cfg.graph_instructions.get("ops").map(String::as_str),
+            Some("track deploys")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -76,7 +76,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         laps.lap("context");
         let proj = self.projections.get(&*self.storage, namespace).await?;
         laps.lap("projection");
-        let effective_principal = req.principal.clone().or_else(|| proj.principal.clone());
+        let in_openclaw_group = req
+            .workspace
+            .as_deref()
+            .is_some_and(|w| w.trim().to_ascii_lowercase().starts_with("openclaw:group:"));
+        let effective_principal = req
+            .principal
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                (!in_openclaw_group)
+                    .then(|| proj.principal.clone())
+                    .flatten()
+            });
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
             namespace: namespace.to_owned(),

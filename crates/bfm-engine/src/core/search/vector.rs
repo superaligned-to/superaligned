@@ -433,13 +433,17 @@ impl VectorIndex {
             }
             if cosine < min_cosine {
                 if scored.is_empty() && below_cap > 0 {
+                    let id = self.ids[slot].as_str();
                     if best_below.len() < below_cap {
-                        best_below.push((cosine, slot));
+                        if allow.is_none_or(|check| check(id)) {
+                            best_below.push((cosine, slot));
+                        }
                     } else if let Some((min_idx, &(min_cos, _))) = best_below
                         .iter()
                         .enumerate()
                         .min_by(|a, b| a.1.0.partial_cmp(&b.1.0).unwrap_or(Ordering::Equal))
                         && cosine > min_cos
+                        && allow.is_none_or(|check| check(id))
                     {
                         best_below[min_idx] = (cosine, slot);
                     }
@@ -455,11 +459,7 @@ impl VectorIndex {
             scored.push((cosine, slot));
         }
         if scored.is_empty() {
-            for (cosine, slot) in best_below {
-                if allow.is_none_or(|check| check(self.ids[slot].as_str())) {
-                    scored.push((cosine, slot));
-                }
-            }
+            scored = best_below;
         }
         scored.sort_by(|a, b| {
             b.0.partial_cmp(&a.0)
@@ -595,5 +595,28 @@ mod tests {
         assert!(idx.remove("mem-a"));
         assert!(!idx.contains("mem-a"));
         assert_eq!(idx.len(), 2);
+    }
+
+    #[test]
+    fn search_cosine_min_checks_allow_before_filling_best_below() {
+        let mut idx = VectorIndex::new("mock", 2);
+        let mk = |cos: f32| {
+            let sin = (1.0 - cos * cos).max(0.0).sqrt();
+            encode_f16_le(&[cos, sin]).unwrap_or_default()
+        };
+        for (id, cos) in [
+            ("deny-1", 0.55),
+            ("deny-2", 0.54),
+            ("deny-3", 0.53),
+            ("deny-4", 0.52),
+            ("allow-1", 0.50),
+        ] {
+            assert!(idx.upsert_bytes(id, "mock", 2, &mk(cos)));
+        }
+        let query = l2_normalize(&[1.0, 0.0]).unwrap_or_default();
+        let hits = idx.search_cosine_min(&query, 4, 0.60, Some(&|id| id.starts_with("allow-")));
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].id, "allow-1");
+        assert!((hits[0].cosine - 0.50).abs() < 0.02, "{hits:?}");
     }
 }

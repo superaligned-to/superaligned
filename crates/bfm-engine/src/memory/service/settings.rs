@@ -114,7 +114,10 @@ pub fn recall_settings(req: &RecallOverrides) -> ResolvedSettings {
     };
     ResolvedSettings {
         budget_tokens: one("budgetTokens", req.budget_tokens, base.budget_tokens),
-        limit: one("limit", req.limit, base.limit),
+        limit: match req.limit {
+            Some(0.0) => 0.0,
+            other => one("limit", other, base.limit),
+        },
         max_hops: one("maxHops", req.max_hops, base.max_hops),
         beam_width: one("beamWidth", req.beam_width, base.beam_width),
         min_score: one("minScore", req.min_score, base.min_score),
@@ -163,6 +166,16 @@ mod tests {
         assert!(!got.strict_workspace);
         assert_eq!(base.min_relevance, DEFAULT_MIN_RELEVANCE);
         assert!(base.strict_workspace);
+        let unlimited = recall_settings(&RecallOverrides {
+            limit: Some(0.0),
+            ..RecallOverrides::default()
+        });
+        assert_eq!(unlimited.limit, 0.0);
+        let clamped_low = recall_settings(&RecallOverrides {
+            limit: Some(-2.0),
+            ..RecallOverrides::default()
+        });
+        assert_eq!(clamped_low.limit, 1.0);
     }
 
     #[test]

@@ -59,7 +59,9 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
             limit=3,
             min_relevance=0.35,
             include_archived=True,
+            include_candidates=True,
             strict_workspace=False,
+            principal="entity:person:alice",
         ),
     )
     assert seen.last.method == "POST"
@@ -71,7 +73,9 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
         "limit": 3,
         "minRelevance": 0.35,
         "includeArchived": True,
+        "includeCandidates": True,
         "strictWorkspace": False,
+        "principal": "entity:person:alice",
     }
     assert result.context.startswith("## Relevant memories")
     assert [m.id for m in result.included_memories] == ["mem-1"]

@@ -940,9 +940,10 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
     if !keep_old {
         write_op.insert("supersedes".to_owned(), json!([old_id]));
         write_op.insert("supersession_cause".to_owned(), text("correction"));
+        write_op.insert("retraction_reason".to_owned(), Value::String(reason));
     }
 
-    let mut ops = vec![
+    let ops = vec![
         Value::Object(write_op),
         json!({
             "op": "add_edge",
@@ -951,16 +952,6 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
             "to": old_id,
         }),
     ];
-    if !keep_old {
-        ops.push(json!({
-            "op": "update_lifecycle",
-            "target_id": old_id,
-            "status": "superseded",
-            "superseded_by": "c1",
-            "cause": "correction",
-            "reason": reason,
-        }));
-    }
     apply_ops(
         backend,
         principal,
@@ -1343,7 +1334,6 @@ pub async fn dispatch_mcp<B: McpBackend>(
 
     let params_obj = params.filter(|p| matches!(p, Value::Object(_)));
     let name = params_obj.and_then(|p| p.get("name"));
-    let args = Args::of(params_obj.and_then(|p| p.get("arguments")));
     let canonical = name.and_then(Value::as_str);
     let tool = canonical.and_then(find_tool);
     let (Some(canonical), Some(tool)) = (canonical, tool) else {
@@ -1358,6 +1348,16 @@ pub async fn dispatch_mcp<B: McpBackend>(
             "not_found",
         );
     };
+    let raw_args = params_obj.and_then(|p| p.get("arguments"));
+    if !matches!(raw_args, None | Some(Value::Null) | Some(Value::Object(_))) {
+        return fail(
+            id,
+            INVALID_PARAMS,
+            "arguments must be an object",
+            "invalid_request",
+        );
+    }
+    let args = Args::of(raw_args);
 
     let unknown: Vec<String> = {
         let known = known_args(tool);
@@ -1980,18 +1980,30 @@ mod tests {
         let corr_calls = backend.take();
         assert_eq!(
             corr_calls[0].body["operations"].as_array().map(Vec::len),
-            Some(3)
+            Some(2)
+        );
+        assert_eq!(corr_calls[0].body["operations"][0]["op"], "write");
+        assert_eq!(
+            corr_calls[0].body["operations"][0]["supersedes"],
+            json!(["m1"])
         );
         assert_eq!(
-            corr_calls[0].body["operations"][2]["op"],
-            "update_lifecycle"
+            corr_calls[0].body["operations"][0]["supersession_cause"],
+            "correction"
         );
-        assert_eq!(corr_calls[0].body["operations"][2]["status"], "superseded");
-        assert_eq!(corr_calls[0].body["operations"][2]["superseded_by"], "c1");
-        assert_eq!(corr_calls[0].body["operations"][2]["cause"], "correction");
+        assert_eq!(
+            corr_calls[0].body["operations"][0]["retraction_reason"],
+            "migrated"
+        );
+        assert_eq!(corr_calls[0].body["operations"][1]["op"], "add_edge");
         assert_eq!(
             corr_calls[1].body["operations"].as_array().map(Vec::len),
             Some(2)
+        );
+        assert!(
+            corr_calls[1].body["operations"][0]
+                .get("supersedes")
+                .is_none()
         );
 
         assert!(
@@ -2171,5 +2183,36 @@ mod tests {
         assert_eq!(pong["jsonrpc"], "2.0");
         assert_eq!(pong["id"], 2);
         assert_eq!(pong["result"], obj(vec![]));
+    }
+
+    #[tokio::test]
+    async fn tools_call_rejects_non_object_arguments() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        for bad_args in [json!(42), json!([]), json!(""), json!(true)] {
+            let reply = dispatch_mcp(
+                &DummyBackend,
+                &ctx,
+                &Value::from(3),
+                "tools/call",
+                Some(&json!({"name": "graph_list", "arguments": bad_args})),
+            )
+            .await;
+            assert_eq!(reply["error"]["code"], INVALID_PARAMS, "{reply}");
+            assert_eq!(reply["error"]["data"]["code"], "invalid_request", "{reply}");
+        }
+        let ok_null = dispatch_mcp(
+            &DummyBackend,
+            &ctx,
+            &Value::from(4),
+            "tools/call",
+            Some(&json!({"name": "graph_list", "arguments": null})),
+        )
+        .await;
+        assert!(ok_null.get("error").is_none(), "{ok_null}");
     }
 }

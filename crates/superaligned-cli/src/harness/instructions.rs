@@ -177,22 +177,43 @@ fn antigravity_plugin_json() -> String {
     )
 }
 
+fn strip_stray_fence_markers(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed == FENCE_START || trimmed == FENCE_END {
+            continue;
+        }
+        let cleaned = line.replace(FENCE_START, "").replace(FENCE_END, "");
+        out.push_str(&cleaned);
+    }
+    out
+}
+
 #[must_use]
 pub fn merge_fenced_block(existing: &str, block: &str) -> String {
-    if let Some(start) = existing.find(FENCE_START)
-        && let Some(rel_end) = existing[start..].find(FENCE_END)
+    if let Some(first_start) = existing.find(FENCE_START)
+        && let Some(rel_end) = existing[first_start..].find(FENCE_END)
     {
-        let end = start + rel_end + FENCE_END.len();
-        let mut out = String::with_capacity(existing.len() + block.len());
-        out.push_str(&existing[..start]);
+        let end_idx = first_start + rel_end;
+        let start = first_start
+            + existing[first_start..end_idx]
+                .rfind(FENCE_START)
+                .unwrap_or(0);
+        let end = end_idx + FENCE_END.len();
+        let before = strip_stray_fence_markers(&existing[..start]);
+        let after = strip_stray_fence_markers(&existing[end..]);
+        let mut out = String::with_capacity(before.len() + block.len() + after.len() + 2);
+        out.push_str(&before);
         out.push_str(block);
-        out.push_str(&existing[end..]);
+        out.push_str(&after);
         if !out.ends_with('\n') {
             out.push('\n');
         }
         return out;
     }
-    let trimmed = existing.trim_end();
+    let cleaned = strip_stray_fence_markers(existing);
+    let trimmed = cleaned.trim_end();
     if trimmed.is_empty() {
         format!("{block}\n")
     } else {
@@ -202,9 +223,14 @@ pub fn merge_fenced_block(existing: &str, block: &str) -> String {
 
 #[must_use]
 pub fn strip_fenced_block(existing: &str) -> Option<String> {
-    let start = existing.find(FENCE_START)?;
-    let rel_end = existing[start..].find(FENCE_END)?;
-    let end = start + rel_end + FENCE_END.len();
+    let first_start = existing.find(FENCE_START)?;
+    let rel_end = existing[first_start..].find(FENCE_END)?;
+    let end_idx = first_start + rel_end;
+    let start = first_start
+        + existing[first_start..end_idx]
+            .rfind(FENCE_START)
+            .unwrap_or(0);
+    let end = end_idx + FENCE_END.len();
     let before = existing[..start].trim_end();
     let after = existing[end..].trim_start();
     Some(match (before.is_empty(), after.is_empty()) {
@@ -543,6 +569,14 @@ pub fn apply_uninstall(harness: &str, home: &str, env: &Env) -> Result<Vec<Strin
     Ok(out)
 }
 
+fn opencode_has_instruction(raw: &str, rule_path: &str) -> bool {
+    let cleaned = strip_jsonc(raw);
+    serde_json::from_str::<Value>(&cleaned)
+        .ok()
+        .and_then(|v| v.get("instructions")?.as_array().cloned())
+        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(rule_path)))
+}
+
 #[must_use]
 pub fn installed(
     home: &str,
@@ -560,13 +594,24 @@ pub fn installed(
                     out.push((harness, path));
                 }
             }
-            TargetSpec::AntigravityPlugin { rules_md, .. } => {
-                if read(&rules_md).is_some_and(|raw| raw.contains(MANAGED_HEADER)) {
+            TargetSpec::AntigravityPlugin {
+                plugin_json,
+                rules_md,
+            } => {
+                if read(&rules_md).is_some_and(|raw| raw.contains(MANAGED_HEADER))
+                    && read(&plugin_json).is_some_and(|raw| is_managed_antigravity_plugin(&raw))
+                {
                     out.push((harness, rules_md));
                 }
             }
-            TargetSpec::OpencodeRule { rule_md, .. } => {
-                if read(&rule_md).is_some_and(|raw| raw.contains(MANAGED_HEADER)) {
+            TargetSpec::OpencodeRule {
+                rule_md,
+                config_json,
+            } => {
+                if read(&rule_md).is_some_and(|raw| raw.contains(MANAGED_HEADER))
+                    && read(&config_json)
+                        .is_some_and(|raw| opencode_has_instruction(&raw, &rule_md))
+                {
                     out.push((harness, rule_md));
                 }
             }
@@ -747,6 +792,75 @@ mod tests {
             apply_uninstall("gemini-cli", &home, &env).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(removed_g.len(), 1);
         assert!(!Path::new(&gemini_path).exists());
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn orphaned_and_reversed_fences_preserve_user_rules_and_installed_verifies_registrations() {
+        let home = temp_dir("orphan");
+        let env = Env::default();
+        let codex_path = path_join(&[&home, ".codex", "AGENTS.md"]);
+
+        write_file(
+            &codex_path,
+            &format!("{FENCE_START}\n# keep me\nStay safe.\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let after_install = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert!(after_install.contains("# keep me"), "{after_install}");
+        apply_uninstall("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let after_uninstall = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert_eq!(after_uninstall, "# keep me\nStay safe.\n");
+
+        write_file(
+            &codex_path,
+            &format!("{FENCE_END}\n# reversed\n{FENCE_START}\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        apply_uninstall("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            fs::read_to_string(&codex_path).unwrap_or_default(),
+            "# reversed\n"
+        );
+
+        let read = |p: &str| fs::read_to_string(p).ok();
+        apply_install("antigravity", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            installed(&home, &env, &read)
+                .iter()
+                .any(|(h, _)| *h == "antigravity")
+        );
+        let ag_manifest = path_join(&[
+            &home,
+            ".gemini",
+            "config",
+            "plugins",
+            "superaligned",
+            "plugin.json",
+        ]);
+        let _ = fs::remove_file(&ag_manifest);
+        assert!(
+            !installed(&home, &env, &read)
+                .iter()
+                .any(|(h, _)| *h == "antigravity")
+        );
+
+        apply_install("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            installed(&home, &env, &read)
+                .iter()
+                .any(|(h, _)| *h == "opencode")
+        );
+        let oc_cfg = path_join(&[&home, ".config", "opencode", "opencode.json"]);
+        write_file(&oc_cfg, "{\"instructions\": []}\n").unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            !installed(&home, &env, &read)
+                .iter()
+                .any(|(h, _)| *h == "opencode")
+        );
 
         let _ = fs::remove_dir_all(&home);
     }

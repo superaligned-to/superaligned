@@ -79,10 +79,13 @@ impl Adapter for HookAdapter {
     }
 
     fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
-        let Some(canonical) = (self.alias)(event) else {
+        let Some(mut canonical) = (self.alias)(event) else {
             return Vec::new();
         };
         let mut input = (self.normalize)(payload);
+        if canonical == Canonical::PostToolUse && input.error.is_some() {
+            canonical = Canonical::PostToolUseFailure;
+        }
         input.structured_content = merge_structured_content(
             input.structured_content,
             extract_workspace_structured(payload, env),

@@ -20,7 +20,7 @@ Discard by default: routine coding, debugging steps, temporary branches or workt
 1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
 3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node only for entity nodes, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
-4. Write with batch in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
+4. Write with batch in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
@@ -325,7 +325,7 @@ pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
                 | HarnessKind::Copilot,
             ..
         } => matches_named_tool_event(out, tool),
-        _ => out.contains(&format!("{tool}\n")),
+        _ => out.lines().any(|line| line == tool),
     }
 }
 
@@ -1555,6 +1555,28 @@ pub async fn chat(
     chat_with_prompt(http, base_url, model, api_key, mcp, graph, PROMPT, task).await
 }
 
+pub(crate) fn parse_tool_arguments(raw: Option<&Value>) -> Option<Value> {
+    match raw {
+        None | Some(Value::Null) => Some(json!({})),
+        Some(Value::Object(_)) => raw.cloned(),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Some(json!({}))
+            } else {
+                serde_json::from_str::<Value>(trimmed)
+                    .ok()
+                    .filter(Value::is_object)
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+fn redact_tokens(text: &str, first: Option<&str>, second: Option<&str>) -> String {
+    redact_secrets(&redact_secrets(text, first), second)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_with_prompt(
     http: &reqwest::Client,
@@ -1590,22 +1612,45 @@ pub async fn chat_with_prompt(
     ];
     let mut log = String::new();
     for _ in 0..MAX_ROUNDS {
-        let mut req = http
-            .post(&url)
-            .json(&json!({"model": model, "messages": msgs, "tools": tools}));
-        if let Some(k) = api_key {
-            req = req.bearer_auth(k);
-        }
-        let res = req.send().await.map_err(|e| format!("llm request: {e}"))?;
-        let status = res.status();
-        if !status.is_success() {
+        let mut raw_res = None;
+        for attempt in 0u32..3 {
+            let mut req = http
+                .post(&url)
+                .json(&json!({"model": model, "messages": msgs, "tools": tools}));
+            if let Some(k) = api_key {
+                req = req.bearer_auth(k);
+            }
+            let res = req.send().await.map_err(|e| {
+                format!(
+                    "llm request: {}",
+                    redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                )
+            })?;
+            let status = res.status();
+            if status.is_success() {
+                raw_res = Some(res);
+                break;
+            }
             let text = res.text().await.unwrap_or_default();
-            return Err(format!("llm returned HTTP {status}: {text}"));
+            let safe = crate::hook::truncate_chars(
+                &redact_tokens(&text, api_key, mcp.token.as_deref()),
+                MAX_ERROR_CHARS,
+            );
+            if attempt < 2 && (status.as_u16() == 429 || status.is_server_error()) {
+                tokio::time::sleep(Duration::from_millis(100 * u64::from(attempt + 1))).await;
+                continue;
+            }
+            return Err(format!("llm returned HTTP {status}: {safe}"));
         }
-        let raw: Value = res
-            .json()
-            .await
-            .map_err(|e| format!("decode llm response: {e}"))?;
+        let Some(res) = raw_res else {
+            return Err("llm request exhausted retries".to_owned());
+        };
+        let raw: Value = res.json().await.map_err(|e| {
+            format!(
+                "decode llm response: {}",
+                redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+            )
+        })?;
         let msg = raw
             .pointer("/choices/0/message")
             .cloned()
@@ -1616,22 +1661,24 @@ pub async fn chat_with_prompt(
             return Ok(log);
         }
         for c in calls {
-            let name = c.pointer("/function/name").and_then(Value::as_str);
-            let name = name.unwrap_or_default();
-            let args = c
-                .pointer("/function/arguments")
+            let name = c
+                .pointer("/function/name")
                 .and_then(Value::as_str)
-                .and_then(|a| serde_json::from_str::<Value>(a).ok());
-            let out = match args {
-                Some(a) => mcp.call(name, a).await?,
-                None => "error: arguments are not a JSON object".to_owned(),
+                .unwrap_or_default();
+            let (out, ok) = match parse_tool_arguments(c.pointer("/function/arguments")) {
+                Some(a) => mcp.call_checked(name, a).await?,
+                None => ("error: arguments are not a JSON object".to_owned(), false),
             };
-            log.push_str(name);
-            log.push('\n');
+            if ok {
+                log.push_str(name);
+                log.push('\n');
+            }
             msgs.push(json!({"role": "tool", "tool_call_id": c["id"], "content": out}));
         }
     }
-    Ok(log)
+    Err(format!(
+        "llm exceeded {MAX_ROUNDS} tool rounds without finishing"
+    ))
 }
 
 #[derive(Clone)]
@@ -3006,5 +3053,35 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_tool_arguments_normalizes_missing_empty_and_object_values() {
+        assert_eq!(parse_tool_arguments(None), Some(json!({})));
+        assert_eq!(parse_tool_arguments(Some(&Value::Null)), Some(json!({})));
+        assert_eq!(parse_tool_arguments(Some(&json!(""))), Some(json!({})));
+        assert_eq!(
+            parse_tool_arguments(Some(&json!("   \n\t "))),
+            Some(json!({}))
+        );
+        assert_eq!(
+            parse_tool_arguments(Some(&json!({"graph": "default"}))),
+            Some(json!({"graph": "default"}))
+        );
+        assert_eq!(
+            parse_tool_arguments(Some(&json!("{\"graph\":\"default\"}"))),
+            Some(json!({"graph": "default"}))
+        );
+        for bad in [
+            json!("{"),
+            json!("[]"),
+            json!("null"),
+            json!("42"),
+            json!([1, 2]),
+            json!(42),
+            json!(true),
+        ] {
+            assert_eq!(parse_tool_arguments(Some(&bad)), None, "bad={bad}");
+        }
     }
 }

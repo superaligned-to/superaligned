@@ -303,7 +303,60 @@ fn section_segments(section: &str) -> Vec<&str> {
 }
 
 fn is_openclaw_plugin_entry(edit: &JsonEdit) -> bool {
-    edit.section == "plugins.entries" && edit.key == "aclp"
+    edit.section == "plugins.entries" && (edit.key == "aclp" || edit.key == "superaligned")
+}
+
+fn non_empty_str_field(map: &Map<String, Value>, key: &str) -> bool {
+    map.get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+fn entry_has_secret(entry: &Value) -> bool {
+    entry
+        .as_object()
+        .and_then(|obj| obj.get("config"))
+        .and_then(Value::as_object)
+        .is_some_and(|cfg| {
+            non_empty_str_field(cfg, "token") || non_empty_str_field(cfg, "aclpToken")
+        })
+}
+
+fn doc_has_openclaw_secret(doc: &Map<String, Value>) -> bool {
+    let plugin_secret = doc
+        .get("plugins")
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("entries"))
+        .and_then(Value::as_object)
+        .is_some_and(|entries| entries.values().any(entry_has_secret));
+    let mcp_secret = doc
+        .get("mcp")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("servers"))
+        .and_then(Value::as_object)
+        .is_some_and(|servers| {
+            servers.values().any(|s| {
+                s.as_object()
+                    .and_then(|o| o.get("headers"))
+                    .and_then(Value::as_object)
+                    .is_some_and(|h| !h.is_empty())
+            })
+        });
+    plugin_secret || mcp_secret
+}
+
+#[cfg(unix)]
+fn file_mode_is_private(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o077 == 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn file_mode_is_private(_path: &std::path::Path) -> bool {
+    true
 }
 
 fn json_section(
@@ -404,6 +457,9 @@ pub fn json_ready(edit: &JsonEdit) -> Result<bool, HookError> {
     let current = json_section(edit, &doc)?;
     let expected = Value::Object(edit.value.clone());
     if is_openclaw_plugin_entry(edit) {
+        if doc_has_openclaw_secret(&doc) && !file_mode_is_private(&edit.path) {
+            return Ok(false);
+        }
         Ok(current
             .get(&edit.key)
             .is_some_and(|existing| json_contains(existing, &expected)))
@@ -420,6 +476,7 @@ pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
         current
             .get(&edit.key)
             .is_some_and(|existing| json_contains(existing, &expected))
+            && (!doc_has_openclaw_secret(&doc) || file_mode_is_private(&edit.path))
     } else {
         current.get(&edit.key) == Some(&expected)
     };
@@ -448,7 +505,12 @@ pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
     current.insert(edit.key.clone(), next_value);
     let segments = section_segments(&edit.section);
     set_nested_section(&mut doc, &segments, current);
-    write_json(&edit.path, &doc, 0o644)?;
+    let mode = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
+        0o600
+    } else {
+        0o644
+    };
+    write_json(&edit.path, &doc, mode)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
 }
 
@@ -466,7 +528,12 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
     current.remove(&edit.key);
     let segments = section_segments(&edit.section);
     set_nested_section(&mut doc, &segments, current);
-    write_json(&edit.path, &doc, 0o644)?;
+    let mode = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
+        0o600
+    } else {
+        0o644
+    };
+    write_json(&edit.path, &doc, mode)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
 }
 

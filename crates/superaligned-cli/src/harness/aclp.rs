@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use aclp_hooks::{
-    ALL_HARNESSES, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime, Plan,
-    PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for, add_server,
-    delete_file_credential, describe, ensure_hook_binary, find_server, install, load_registry,
-    plan, remove_server, save_file_credential, status, uninstall, validate_endpoint, validate_name,
+    ALL_HARNESSES, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime,
+    OpenclawPluginConfig, Plan, PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for,
+    add_server, delete_file_credential, describe, ensure_hook_binary, find_server, install,
+    load_registry, plan, remove_server, save_file_credential, status, uninstall, validate_endpoint,
+    validate_name,
 };
 use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
@@ -89,6 +90,27 @@ pub fn read_worker_aclp_port(home: &str) -> u16 {
 }
 
 #[must_use]
+pub fn read_worker_aclp_listen_address(home: &str) -> String {
+    let path = worker_config_path(home);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return "127.0.0.1".to_owned();
+    };
+    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+        return "127.0.0.1".to_owned();
+    };
+    let addr = doc
+        .get("aclp_listen_address")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("127.0.0.1");
+    match addr {
+        "" | "0.0.0.0" => "127.0.0.1".to_owned(),
+        "::" | "::0" => "::1".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+#[must_use]
 pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
     if let Some(tok) = read_worker_token(env) {
         return Some(tok);
@@ -129,19 +151,44 @@ pub fn validate_server_name(raw: &str) -> Result<String, String> {
 
 #[must_use]
 pub fn plan_options(env: &HookEnv) -> PlanOptions {
+    plan_options_with_openclaw(env, None)
+}
+
+#[must_use]
+pub fn plan_options_with_openclaw(
+    env: &HookEnv,
+    openclaw_config: Option<OpenclawPluginConfig>,
+) -> PlanOptions {
+    let mut runtime = HookRuntime::stable(
+        env.hook_binary_path().to_string_lossy().into_owned(),
+        mcp_binary_path(),
+    );
+    if let Some(cfg) = openclaw_config {
+        runtime = runtime.with_openclaw_config(cfg);
+    }
     PlanOptions {
         scope: Scope::User,
-        runtime: HookRuntime::stable(
-            env.hook_binary_path().to_string_lossy().into_owned(),
-            mcp_binary_path(),
-        ),
+        runtime,
     }
 }
 
 #[must_use]
 pub fn plan_for_sys(harness: HarnessId, sys: &Sys) -> (HookEnv, Plan) {
+    plan_for_sys_with_openclaw(harness, None, sys)
+}
+
+#[must_use]
+pub fn plan_for_sys_with_openclaw(
+    harness: HarnessId,
+    openclaw_config: Option<OpenclawPluginConfig>,
+    sys: &Sys,
+) -> (HookEnv, Plan) {
     let env = hook_env_from_sys(sys);
-    let p = plan(harness, &env, &plan_options(&env));
+    let p = plan(
+        harness,
+        &env,
+        &plan_options_with_openclaw(&env, openclaw_config),
+    );
     (env, p)
 }
 
@@ -152,7 +199,18 @@ pub fn preview_connect(
     aclp_url: &str,
     sys: &Sys,
 ) -> (Vec<String>, Vec<String>) {
-    let (env, p) = plan_for_sys(harness, sys);
+    preview_connect_with_openclaw(harness, server_name, aclp_url, None, sys)
+}
+
+#[must_use]
+pub fn preview_connect_with_openclaw(
+    harness: HarnessId,
+    server_name: &str,
+    aclp_url: &str,
+    openclaw_config: Option<OpenclawPluginConfig>,
+    sys: &Sys,
+) -> (Vec<String>, Vec<String>) {
+    let (env, p) = plan_for_sys_with_openclaw(harness, openclaw_config, sys);
     let mut lines: Vec<String> = describe(&p)
         .into_iter()
         .map(|d| format!("aclp hook: {d}"))
@@ -170,7 +228,30 @@ pub fn apply_connect(
     aclp_url: &str,
     sys: &Sys,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    let (env, p) = plan_for_sys(harness, sys);
+    apply_connect_with_openclaw(harness, server_name, aclp_url, None, sys)
+}
+
+pub fn apply_connect_with_openclaw(
+    harness: HarnessId,
+    server_name: &str,
+    aclp_url: &str,
+    openclaw_config: Option<OpenclawPluginConfig>,
+    sys: &Sys,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let aclp_token = read_worker_aclp_token(&sys.home, &sys.env);
+    let effective_openclaw = if harness == HarnessId::Openclaw {
+        let mut cfg = openclaw_config.unwrap_or_default();
+        if cfg.aclp_url.is_none() {
+            cfg.aclp_url = Some(aclp_url.to_owned());
+        }
+        if cfg.aclp_token.is_none() {
+            cfg.aclp_token = aclp_token.clone();
+        }
+        Some(cfg)
+    } else {
+        openclaw_config
+    };
+    let (env, p) = plan_for_sys_with_openclaw(harness, effective_openclaw, sys);
     let mut notes = p.notes.clone();
     if let Err(e) = ensure_hook_binary(&env) {
         notes.push(format!(
@@ -179,7 +260,6 @@ pub fn apply_connect(
         ));
     }
     let changes = install(&p).map_err(|e| e.to_string())?;
-    let aclp_token = read_worker_aclp_token(&sys.home, &sys.env);
     register_worker_server_with_token(&env, server_name, aclp_url, harness, aclp_token.as_deref())?;
     let mut lines: Vec<String> = changes
         .into_iter()
