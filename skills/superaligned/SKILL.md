@@ -153,7 +153,7 @@ Add Superaligned to OpenHands `settings.json` MCP configuration, copy this skill
 
 ### Generic CLI Agents
 
-Any agent with shell access can call the `superaligned` CLI directly without MCP — using `remember`, `memory`, `entity`, and `config` for structured operations without hand-crafting raw JSON, or `graph` for low-level graph batches:
+Any agent with shell access can call the `superaligned` CLI directly without MCP: use `remember`, `memory`, `entity`, and `config` for structured operations without hand-crafting raw JSON, or `graph` for low-level graph batches:
 
 ```bash
 superaligned recall "How do we deploy Orbit?" --workspace orbit
