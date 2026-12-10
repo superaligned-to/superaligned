@@ -49,6 +49,9 @@ pub fn parse_worker_harness_provider(raw: &str) -> Option<(&'static str, &'stati
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerProviderChoice {
+    ChatGpt {
+        model: Option<String>,
+    },
     OpenAi {
         base_url: String,
         model: String,
@@ -96,6 +99,17 @@ impl WorkerProviderChoice {
                     }
                     Ok(Some(Self::Passthrough))
                 }
+                "chatgpt" => {
+                    if base_url.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url and --llm-api-key cannot be used with --provider chatgpt (use `superaligned inference connect chatgpt`)"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::ChatGpt {
+                        model: model.map(str::to_owned),
+                    }))
+                }
                 "openai" => {
                     let Some(u) = base_url else {
                         return Err("--provider openai requires --llm-base-url <url>".to_owned());
@@ -120,7 +134,7 @@ impl WorkerProviderChoice {
                         Ok(Some(Self::Harness(canonical.to_owned())))
                     }
                     None => Err(format!(
-                        "unknown --provider {other:?}: expected openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                        "unknown --provider {other:?}: expected chatgpt, openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
                     )),
                 },
             },
@@ -130,6 +144,7 @@ impl WorkerProviderChoice {
     #[must_use]
     pub fn provider_name(&self) -> &str {
         match self {
+            Self::ChatGpt { .. } => "chatgpt",
             Self::OpenAi { .. } => "openai",
             Self::Harness(name) => name.as_str(),
             Self::Passthrough => "passthrough",
@@ -310,6 +325,12 @@ pub fn render_worker_config_for_url(server_url: &str, provider: &WorkerProviderC
     match provider {
         WorkerProviderChoice::Passthrough => {
             out.push_str("provider = \"passthrough\"\n");
+        }
+        WorkerProviderChoice::ChatGpt { model } => {
+            out.push_str("provider = \"chatgpt\"\n");
+            if let Some(m) = model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                out.push_str(&format!("llm_model = {}\n", toml_str(m)));
+            }
         }
         WorkerProviderChoice::OpenAi {
             base_url,
@@ -657,6 +678,25 @@ pub fn write_worker_config_preserving_with_options(
                 doc.remove("llm_model");
                 doc.remove("llm_api_key");
                 doc.remove("harness_bin");
+            }
+            WorkerProviderChoice::ChatGpt { model } => {
+                doc["provider"] = toml_edit::value("chatgpt");
+                doc.remove("llm_base_url");
+                doc.remove("llm_api_key");
+                doc.remove("harness_bin");
+                match model
+                    .as_deref()
+                    .or(harness_model)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(m) => {
+                        doc["llm_model"] = toml_edit::value(m);
+                    }
+                    None => {
+                        doc.remove("llm_model");
+                    }
+                }
             }
             WorkerProviderChoice::OpenAi {
                 base_url,

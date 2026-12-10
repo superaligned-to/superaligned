@@ -93,6 +93,12 @@ impl HarnessKind {
 pub enum InferenceProvider {
     #[default]
     Passthrough,
+    ChatGpt {
+        model: Option<String>,
+        inference_path: PathBuf,
+        token_url: String,
+        api_base: String,
+    },
     OpenAi {
         base_url: String,
         model: String,
@@ -264,7 +270,9 @@ impl WorkerConfig {
             InferenceProvider::Harness { .. } => {
                 crate::concurrency::DEFAULT_HARNESS_MAX_CONCURRENCY
             }
-            InferenceProvider::OpenAi { .. } | InferenceProvider::Passthrough => {
+            InferenceProvider::ChatGpt { .. }
+            | InferenceProvider::OpenAi { .. }
+            | InferenceProvider::Passthrough => {
                 crate::concurrency::DEFAULT_API_MAX_CONCURRENCY
             }
         }
@@ -1066,6 +1074,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         llm_model,
         llm_api_key,
         harness_bin,
+        env,
     )?;
 
     let (fallback_base, fallback_model, fallback_key) = match &provider {
@@ -1074,7 +1083,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             model,
             api_key,
         } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
-        InferenceProvider::Passthrough | InferenceProvider::Harness { .. } => (None, None, None),
+        InferenceProvider::ChatGpt { .. }
+        | InferenceProvider::Passthrough
+        | InferenceProvider::Harness { .. } => (None, None, None),
     };
     let inherited_primary_url = curator_base_url.is_none();
     let resolved_curator_base = match curator_base_url.or(fallback_base) {
@@ -1205,6 +1216,7 @@ fn resolve_provider(
     llm_model: Option<String>,
     llm_api_key: Option<String>,
     harness_bin: Option<String>,
+    env: &BTreeMap<String, String>,
 ) -> Result<InferenceProvider, String> {
     match provider_name.map(|s| s.trim().to_ascii_lowercase()) {
         None => match (llm_base_url, llm_model) {
@@ -1216,6 +1228,30 @@ fn resolve_provider(
             _ => Ok(InferenceProvider::Passthrough),
         },
         Some(ref p) if p == "passthrough" => Ok(InferenceProvider::Passthrough),
+        Some(ref p) if p == "chatgpt" => {
+            let inference_path = expand(crate::chatgpt::DEFAULT_INFERENCE_STORE, env);
+            let token_url = match env_first(env, &["SUPERALIGNED_CHATGPT_ISSUER"]) {
+                Some(iss) => {
+                    let clean =
+                        crate::chatgpt::validate_endpoint_url("SUPERALIGNED_CHATGPT_ISSUER", &iss)?;
+                    format!("{clean}/api/accounts/oauth/token")
+                }
+                None => crate::chatgpt::DEFAULT_CHATGPT_TOKEN_URL.to_owned(),
+            };
+            let api_base = match env_first(env, &["SUPERALIGNED_CHATGPT_API_BASE"]) {
+                Some(base) => crate::chatgpt::validate_endpoint_url(
+                    "SUPERALIGNED_CHATGPT_API_BASE",
+                    &base,
+                )?,
+                None => crate::chatgpt::DEFAULT_CHATGPT_API_BASE.to_owned(),
+            };
+            Ok(InferenceProvider::ChatGpt {
+                model: llm_model,
+                inference_path,
+                token_url,
+                api_base,
+            })
+        }
         Some(ref p) if p == "openai" => {
             let base_url = llm_base_url.ok_or_else(|| {
                 "--provider openai requires --llm-base-url or SUPERALIGNED_LLM_BASE_URL".to_owned()
@@ -1232,7 +1268,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                    "unknown --provider {p:?}: expected passthrough, chatgpt, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -1265,7 +1301,7 @@ pub fn usage() -> &'static str {
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
-       --provider <NAME>                passthrough|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
+       --provider <NAME>                passthrough|chatgpt|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
        --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the openai or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \

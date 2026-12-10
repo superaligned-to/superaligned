@@ -1682,6 +1682,25 @@ impl Agent {
         let sys_prompt = prompt_for_learning(&self.learning);
         match &self.provider {
             InferenceProvider::Passthrough => Ok(String::new()),
+            InferenceProvider::ChatGpt {
+                model,
+                inference_path,
+                token_url,
+                api_base,
+            } => {
+                crate::chatgpt::run_responses_agent(
+                    &self.http,
+                    inference_path,
+                    token_url,
+                    api_base,
+                    model.as_deref(),
+                    &self.mcp,
+                    graph,
+                    &sys_prompt,
+                    &task,
+                )
+                .await
+            }
             InferenceProvider::OpenAi {
                 base_url,
                 model,

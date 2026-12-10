@@ -9,6 +9,10 @@ pub fn describe(provider: &InferenceProvider) -> String {
         InferenceProvider::Passthrough => {
             "passthrough (no model; turns are stored as written)".to_owned()
         }
+        InferenceProvider::ChatGpt { model, .. } => match model {
+            Some(m) => format!("ChatGPT (Sign in with ChatGPT), model {m}"),
+            None => "ChatGPT (Sign in with ChatGPT), auto-discovered model".to_owned(),
+        },
         InferenceProvider::OpenAi {
             base_url, model, ..
         } => format!("openai-compatible at {base_url}, model {model}"),

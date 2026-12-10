@@ -1,32 +1,13 @@
-# Security policy
+# Security Policy
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
-Please do not open a public issue for a suspected vulnerability.
+Please report security vulnerabilities privately to **security@superaligned.to**.
 
-Use GitHub's private vulnerability reporting form:
+Do not open public GitHub issues for suspected security vulnerabilities. Include reproduction steps, affected versions or commits, and any proof-of-concept details. We will acknowledge receipt and coordinate remediation and disclosure.
 
-<https://github.com/superaligned-to/superaligned/security/advisories/new>
+## Other Contacts
 
-Include the affected version or commit, reproduction steps, impact, and any
-suggested mitigation. Please allow time for investigation before publishing
-details.
-
-## Supported versions
-
-Superaligned is pre-1.0. Security fixes are applied to the latest code on `main`.
-
-## Local access
-
-With `auth_mode = "none"`, the default, the service has no authentication:
-every request to it is an administrator, so it listens on loopback only and
-refuses to start on another address. A non-loopback `listen_address` and the
-self-host image need `auth_mode = "tokens"`, where every request carries the
-bearer token of a declared account and the server stores only the token's
-SHA-256.
-
-## Secret handling
-
-Provider API keys live in the config file or the environment. They are never
-read back, and never logged or echoed in an error body. Log scrubbing redacts credential-shaped values before a line
-is written.
+- Product support: **support@superaligned.to**
+- Billing and subscriptions: **billing@superaligned.to**
+- General and Enterprise inquiries: **info@superaligned.to**
