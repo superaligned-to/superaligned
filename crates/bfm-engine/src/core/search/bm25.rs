@@ -520,6 +520,7 @@ impl Bm25Index {
         let mut total_query_idf = 0.0_f64;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut max_term_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
             let df = *self.df.get(term).unwrap_or(&0) as f64;
@@ -541,10 +542,14 @@ impl Bm25Index {
                 bm25[i] +=
                     idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
                 matched_idf[i] += idf;
+                if idf > max_term_idf[i] {
+                    max_term_idf[i] = idf;
+                }
             }
         }
         touched.sort_unstable();
         touched.dedup();
+        let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
         let mut scored: Vec<ScoredHit> = touched
             .into_iter()
             .filter_map(|i| {
@@ -566,11 +571,18 @@ impl Bm25Index {
                 } else {
                     0.0
                 };
-                let relevance = if terms.len() <= 2 || coverage >= 0.95 {
+                let relevance = if terms.len() <= 2 {
+                    let rarity = if idf_rare > 0.0 {
+                        (max_term_idf[i] / idf_rare).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let gated = coverage * rarity;
+                    ((1.0 - scale) * coverage + scale * gated).clamp(0.0, 1.0)
+                } else if coverage >= 0.95 {
                     coverage
                 } else {
                     let sat = score_units / (score_units + 1.8);
-                    let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
                     ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0)
                 };
                 Some(ScoredHit {
@@ -845,5 +857,39 @@ mod tests {
             shared_hits.iter().all(|h| h.relevance >= 0.42),
             "{shared_hits:?}"
         );
+    }
+
+    #[test]
+    fn short_generic_single_term_query_is_gated_by_term_rarity_on_large_corpus() {
+        let mut entries: Vec<(String, String)> = (0..60)
+            .map(|i| {
+                if i < 25 {
+                    (
+                        format!("generic-{i:02}"),
+                        format!("pipeline run {i} wrote results to output file"),
+                    )
+                } else {
+                    (
+                        format!("other-{i:02}"),
+                        format!("background worker job {i} processed queue batch"),
+                    )
+                }
+            })
+            .collect();
+        entries.push((
+            "rare-entity".to_owned(),
+            "Roger owns the staging cluster ingress certificates".to_owned(),
+        ));
+        let mut index = Bm25Index::new();
+        index.replace(&entries);
+
+        let generic = index.search_scored_where("So are the results good?", 5, None);
+        assert!(
+            generic.iter().all(|h| h.relevance < 0.42),
+            "generic single-word query must stay below threshold: {generic:?}"
+        );
+        let specific = index.search_scored_where("Who is Roger?", 5, None);
+        assert_eq!(specific[0].id, "rare-entity");
+        assert!(specific[0].relevance >= 0.42, "{:?}", specific[0]);
     }
 }
