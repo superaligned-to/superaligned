@@ -143,6 +143,10 @@
       "strictWorkspace": {
         "type": "boolean",
         "description": "Enforce hard workspace scoping when workspace is set (defaults to true). Set false to fall back to soft same-workspace ranking boost."
+      },
+      "principal": {
+        "type": "string",
+        "description": "Entity ID or name of the caller/user (for example entity:person:alice or alice). Anchors first-person references (I, me, my, we, our) to this node and traverses typed role relations; falls back to an entity node with properties.principal = true."
       }
     }
   },

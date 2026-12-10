@@ -1180,3 +1180,171 @@ fn graph_rescued_memory_is_not_reported_as_dropped_or_counted_in_threshold_telem
     }
     assert_eq!(res.telemetry.filtered_by_threshold, 0);
 }
+
+#[test]
+fn first_person_principal_anchoring_resolves_cofounders_without_naming_them_and_isolates_groups() {
+    let files = vec![
+        mem(
+            "m-alice",
+            "Alice leads product and strategy.",
+            "team",
+            &[
+                ("entityRef", "person:alice".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-bob",
+            "Bob leads backend infrastructure and systems architecture.",
+            "team",
+            &[
+                ("entityRef", "person:bob".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-carol",
+            "Carol runs design systems and growth experiments.",
+            "team",
+            &[
+                ("entityRef", "person:carol".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-former",
+            "Dan stepped down in February and no longer works on Acme.",
+            "team",
+            &[
+                ("entityRef", "person:dan".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                ("invalid_at", "2026-03-01T00:00:00.000Z".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:acme"}]),
+                ),
+            ],
+        ),
+        mem(
+            "m-acme",
+            "Acme builds local-first memory tools for engineering teams.",
+            "team",
+            &[
+                ("entityRef", "company:acme".into()),
+                ("workspace", "openclaw:dm:main".into()),
+            ],
+        ),
+        mem(
+            "m-stranger",
+            "Eve is an unrelated founder at Globex Corp.",
+            "team",
+            &[
+                ("entityRef", "person:eve".into()),
+                ("workspace", "openclaw:dm:main".into()),
+                (
+                    "relations",
+                    serde_json::json!([{"type": "cofounder_of", "target": "company:globex"}]),
+                ),
+            ],
+        ),
+    ];
+    let source = source_of(&files);
+    let view = graph_view_for(&source, "team");
+
+    let ask = RecallRequest::new("who are my co-founders", "team")
+        .with_workspace("openclaw:dm:main")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_principal("person:alice")
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let got = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let included = ids(&got);
+    assert!(
+        included.contains(&"m-bob".to_owned()),
+        "expected co-founder Bob: {included:?}"
+    );
+    assert!(
+        included.contains(&"m-carol".to_owned()),
+        "expected co-founder Carol: {included:?}"
+    );
+    assert!(
+        !included.contains(&"m-former".to_owned()),
+        "retired co-founder must not surface: {included:?}"
+    );
+    assert!(
+        !included.contains(&"m-stranger".to_owned()),
+        "unrelated founder must not surface: {included:?}"
+    );
+
+    let company_ask = RecallRequest::new("what is my company working on", "team")
+        .with_workspace("openclaw:dm:main")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_principal("alice")
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let company_got = run_full(
+        &source,
+        &company_ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        ids(&company_got).contains(&"m-acme".to_owned()),
+        "expected Acme from bare principal 'alice': {:?}",
+        ids(&company_got)
+    );
+
+    let no_principal = RecallRequest::new("who are my co-founders", "team")
+        .with_workspace("openclaw:dm:main")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let without = run_full(
+        &source,
+        &no_principal,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        without.included_memories.is_empty(),
+        "without principal configured, first-person seeding must not fire: {:?}",
+        ids(&without)
+    );
+
+    let group_ask = RecallRequest::new("who are my co-founders", "team")
+        .with_workspace("openclaw:group:whatsapp:999")
+        .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+        .with_principal("person:alice")
+        .with_limit(6)
+        .with_budget(6000, 1500);
+    let group_got = run_full(
+        &source,
+        &group_ask,
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        group_got.included_memories.is_empty(),
+        "DM memories must never leak into group scope via principal anchoring: {:?}",
+        ids(&group_got)
+    );
+}

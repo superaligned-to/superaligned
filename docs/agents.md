@@ -44,6 +44,7 @@ An agent with a shell and no MCP client gets the same capabilities from `superal
 
 ```bash
 superaligned recall "How do we ship Orbit?" --workspace orbit
+superaligned recall "Who are my co-founders?" --principal person:alice
 superaligned recall "How do we ship Orbit?" --min-relevance 0.3 --strict-workspace=false
 superaligned recall "How do we ship Orbit?" --json
 superaligned recall "How do we ship Orbit?" --trace          # seeds, graph walk, ranking, selection

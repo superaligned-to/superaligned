@@ -88,6 +88,7 @@ pub struct RecallRequest {
     pub workspace: Option<String>,
     pub strict_workspace: bool,
     pub min_relevance: f64,
+    pub principal: Option<String>,
 }
 
 impl RecallRequest {
@@ -106,6 +107,7 @@ impl RecallRequest {
             workspace: None,
             strict_workspace: true,
             min_relevance: 0.0,
+            principal: None,
         }
     }
 
@@ -143,6 +145,12 @@ impl RecallRequest {
     #[must_use]
     pub fn with_min_relevance(mut self, min_relevance: f64) -> Self {
         self.min_relevance = min_relevance;
+        self
+    }
+
+    #[must_use]
+    pub fn with_principal(mut self, principal: impl Into<String>) -> Self {
+        self.principal = Some(principal.into());
         self
     }
 }
@@ -712,6 +720,7 @@ pub fn recall(
             workspace: request.workspace.clone(),
             strict_workspace: request.strict_workspace,
             min_relevance: request.min_relevance,
+            principal: request.principal.clone(),
             graph: deps.graph_options,
             weights: weights(deps.mmr_lambda, request.workspace.as_deref()),
         },
@@ -1460,6 +1469,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
+            principal: req.principal.clone(),
             graph: None,
             weights: weights(0.7, None),
         },
@@ -1574,6 +1584,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
+            principal: req.principal.clone(),
             graph: None,
             weights: weights(0.7, None),
         },
@@ -1633,6 +1644,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
             workspace: None,
             strict_workspace: true,
             min_relevance: 0.0,
+            principal: None,
             graph: None,
             weights: weights(0.7, None),
         },

@@ -36,6 +36,7 @@ pub struct Projection {
     pub snap: MapSource,
     pub versions: Option<HashMap<String, String>>,
     pub aliases: AliasTable,
+    pub principal: Option<String>,
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
@@ -187,12 +188,16 @@ impl Projections {
     ) -> Result<Arc<Projection>, Fault> {
         held.tick += 1;
         let tick = held.tick;
-        let rev = storage.memory_revision().await?;
-        let aliases = read_alias_table(storage, ns).await?;
+        let (rev, aliases, principal) = tokio::try_join!(
+            storage.memory_revision(),
+            read_alias_table(storage, ns),
+            storage.principal_entity(),
+        )?;
         if let Some((used, p)) = held.sets.get_mut(ns)
             && rev.is_some()
             && p.rev == rev
             && p.aliases == aliases
+            && p.principal == principal
         {
             *used = tick;
             return Ok(p.clone());
@@ -208,6 +213,7 @@ impl Projections {
             (Some(prev), Some(ids)) => {
                 let mut p = patched(storage, ns, prev, &ids, self.vocab.clone()).await?;
                 p.rev = rev;
+                p.principal = principal;
                 p
             }
             (prev, _) => {
@@ -225,6 +231,7 @@ impl Projections {
                     snap,
                     versions,
                     aliases,
+                    principal,
                     bm25: Arc::new(bm25),
                     facts,
                     live,
@@ -385,6 +392,7 @@ async fn patched<S: StorageLike>(
         snap: shared.snap.clone(),
         versions: shared.versions.clone(),
         aliases: shared.aliases.clone(),
+        principal: shared.principal.clone(),
         bm25: Arc::new((*shared.bm25).clone()),
         facts: shared.facts.clone(),
         live: shared.live.clone(),

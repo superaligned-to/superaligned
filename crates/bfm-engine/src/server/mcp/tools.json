@@ -40,6 +40,10 @@
           "type": "string",
           "description": "the caller's repository or directory; when strictWorkspace is true (default), excludes memories scoped to other workspaces or projects while retaining global memories"
         },
+        "principal": {
+          "type": "string",
+          "description": "optional person entity reference (for example person:alice) anchoring first-person references (my, I, me) during recall"
+        },
         "strictWorkspace": {
           "type": "boolean",
           "description": "enforce hard workspace scoping when workspace is set (defaults to true); set false to fall back to soft same-workspace ranking boost"

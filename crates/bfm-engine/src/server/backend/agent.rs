@@ -9,6 +9,7 @@ use crate::server::seam::{Call, Fail, Out};
 pub(super) fn recall_in(body: &Value) -> RecallIn {
     RecallIn {
         workspace: bstr(body, "workspace"),
+        principal: bstr(body, "principal"),
         prompt: braw(body, "prompt"),
         session_key: braw(body, "sessionKey"),
         overrides: RecallOverrides {
@@ -253,12 +254,13 @@ mod tests {
     #[test]
     fn recall_in_reads_min_relevance_include_archived_and_strict_workspace() {
         let body: Value = serde_json::from_str(
-            r#"{"prompt":"a question","minRelevance":0.25,"includeArchived":true,"strictWorkspace":false}"#,
+            r#"{"prompt":"a question","minRelevance":0.25,"includeArchived":true,"strictWorkspace":false,"principal":"person:alice"}"#,
         )
         .unwrap_or(Value::Null);
         let parsed = recall_in(&body);
         assert_eq!(parsed.overrides.min_relevance, Some(0.25));
         assert!(parsed.overrides.include_archived);
         assert_eq!(parsed.overrides.strict_workspace, Some(false));
+        assert_eq!(parsed.principal.as_deref(), Some("person:alice"));
     }
 }

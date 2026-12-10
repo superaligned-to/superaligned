@@ -877,6 +877,10 @@ impl StorageLike for PostgresStorage {
             .collect())
     }
 
+    async fn principal_entity(&self) -> Result<Option<String>, StoreError> {
+        self.backend.principal_entity().await.map_err(persistence)
+    }
+
     async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
         self.backend.idem_get(fp).await.map_err(persistence)
     }

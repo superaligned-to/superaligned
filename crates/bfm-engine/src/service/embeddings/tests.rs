@@ -390,6 +390,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -419,6 +420,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -443,6 +445,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -470,6 +473,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await

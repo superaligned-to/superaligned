@@ -98,6 +98,10 @@ pub trait StorageLike: Send + Sync {
         namespace: &str,
     ) -> impl Future<Output = Result<Vec<AliasEntry>, StoreError>> + Send;
 
+    fn principal_entity(&self) -> impl Future<Output = Result<Option<String>, StoreError>> + Send {
+        std::future::ready(Ok(None))
+    }
+
     fn idem_get(&self, fp: &str)
     -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 

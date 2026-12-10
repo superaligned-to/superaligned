@@ -8,7 +8,8 @@ use crate::core::entity_alias::{AliasTable, normalize_entity};
 use crate::core::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, traverse,
 };
-use crate::core::graph::types::{ENTITY_PREFIX, NodeKind};
+use crate::core::graph::types::{ENTITY_PREFIX, GraphEdge, NodeInterval, NodeKind};
+use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms, words};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::core::search::vector::VectorHit;
@@ -491,6 +492,7 @@ pub struct RankRequest {
     pub workspace: Option<String>,
     pub strict_workspace: bool,
     pub min_relevance: f64,
+    pub principal: Option<String>,
     pub graph: Option<TraversalOptions>,
     pub weights: Weights,
 }
@@ -938,6 +940,343 @@ fn matched_entity_tokens(query: &[&str], name: &str) -> Option<Vec<String>> {
     best
 }
 
+const FIRST_PERSON_TOKENS: [&str; 9] = [
+    "i",
+    "me",
+    "my",
+    "mine",
+    "myself",
+    "we",
+    "our",
+    "ours",
+    "ourselves",
+];
+
+const AFFILIATION_ROLE_LABELS: [&str; 12] = [
+    "cofounder_of",
+    "co_founder_of",
+    "founder_of",
+    "founded",
+    "ceo_of",
+    "cto_of",
+    "coo_of",
+    "cfo_of",
+    "works_at",
+    "employed_at",
+    "member_of",
+    "leads",
+];
+
+fn has_first_person_reference(tokens: &[&str]) -> bool {
+    tokens.iter().any(|t| FIRST_PERSON_TOKENS.contains(t))
+}
+
+fn prompt_role_labels(tokens: &[&str]) -> HashSet<&'static str> {
+    let mut labels: HashSet<&'static str> = HashSet::new();
+    let has_any = |needles: &[&str]| tokens.iter().any(|t| needles.contains(t));
+    let has_cofounder_pair = tokens
+        .windows(2)
+        .any(|w| w[0] == "co" && matches!(w[1], "founder" | "founders"));
+    if has_cofounder_pair || has_any(&["cofounder", "cofounders", "founder", "founders"]) {
+        labels.extend([
+            "cofounder_of",
+            "co_founder_of",
+            "founder_of",
+            "founded",
+            "cofounder",
+            "founder",
+        ]);
+    }
+    if has_any(&[
+        "company",
+        "companies",
+        "startup",
+        "startups",
+        "org",
+        "organization",
+        "employer",
+    ]) {
+        labels.extend(AFFILIATION_ROLE_LABELS);
+        labels.insert("owns");
+    }
+    if has_any(&["ceo", "cto", "coo", "cfo", "exec", "executive"]) {
+        labels.extend([
+            "ceo_of",
+            "cto_of",
+            "coo_of",
+            "cfo_of",
+            "leads",
+            "cofounder_of",
+            "co_founder_of",
+            "founder_of",
+        ]);
+    }
+    if has_any(&[
+        "teammate",
+        "teammates",
+        "colleague",
+        "colleagues",
+        "coworker",
+        "coworkers",
+        "team",
+    ]) {
+        labels.extend([
+            "works_at",
+            "employed_at",
+            "member_of",
+            "cofounder_of",
+            "co_founder_of",
+            "founder_of",
+            "leads",
+            "manages",
+            "reports_to",
+        ]);
+    }
+    if has_any(&["advisor", "advisors"]) {
+        labels.extend(["advises", "advisor_of", "advisor_to", "advisor"]);
+    }
+    if has_any(&["investor", "investors"]) {
+        labels.extend(["invested_in", "investor_in", "investor"]);
+    }
+    if has_any(&["manager", "boss", "lead"]) {
+        labels.extend(["reports_to", "manages", "leads"]);
+    }
+    if has_any(&["report", "reports", "direct", "directs"]) {
+        labels.extend(["manages", "reports_to"]);
+    }
+    if has_any(&[
+        "project",
+        "projects",
+        "product",
+        "products",
+        "repo",
+        "repository",
+    ]) {
+        labels.extend([
+            "owns",
+            "owned_by",
+            "builds",
+            "works_on",
+            "leads",
+            "maintains",
+            "part_of",
+        ]);
+    }
+    labels
+}
+
+fn resolve_principal_entity_id(
+    graph: &GraphView,
+    raw_principal: &str,
+    aliases: Option<&AliasTable>,
+) -> Option<String> {
+    let trimmed = raw_principal.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let stripped = trimmed.strip_prefix(ENTITY_PREFIX).unwrap_or(trimmed);
+    let canon = resolve_entity_ref(stripped, aliases);
+    if canon.is_empty() {
+        return None;
+    }
+    let exact = format!("{ENTITY_PREFIX}{canon}");
+    if graph
+        .nodes
+        .get(&exact)
+        .is_some_and(|n| n.kind == NodeKind::Entity)
+    {
+        return Some(exact);
+    }
+    if !canon.contains(':') {
+        let as_person = format!("{ENTITY_PREFIX}person:{canon}");
+        if graph
+            .nodes
+            .get(&as_person)
+            .is_some_and(|n| n.kind == NodeKind::Entity)
+        {
+            return Some(as_person);
+        }
+    }
+    let bare = canon.rsplit_once(':').map_or(canon.as_str(), |(_, r)| r);
+    graph
+        .nodes
+        .values()
+        .filter(|n| n.kind == NodeKind::Entity)
+        .find_map(|n| {
+            let name = n.id.strip_prefix(ENTITY_PREFIX)?;
+            let node_bare = name.rsplit_once(':').map_or(name, |(_, r)| r);
+            (node_bare == bare).then(|| n.id.clone())
+        })
+}
+
+fn graph_node_interval(graph: &GraphView, id: &str) -> NodeInterval {
+    let Some(node) = graph.nodes.get(id) else {
+        return NodeInterval::default();
+    };
+    NodeInterval {
+        valid_at: node.valid_at.clone(),
+        invalid_at: node.invalid_at.clone(),
+    }
+}
+
+fn edge_role_label(edge: &GraphEdge) -> String {
+    edge.label
+        .as_deref()
+        .unwrap_or(edge.kind.as_str())
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn edge_matches_role_set(edge: &GraphEdge, labels: &HashSet<&str>) -> bool {
+    let norm = edge_role_label(edge);
+    labels.contains(norm.as_str()) || labels.contains(edge.kind.to_ascii_lowercase().as_str())
+}
+
+fn edge_is_affiliation(edge: &GraphEdge) -> bool {
+    let norm = edge_role_label(edge);
+    AFFILIATION_ROLE_LABELS.contains(&norm.as_str())
+        || AFFILIATION_ROLE_LABELS.contains(&edge.kind.to_ascii_lowercase().as_str())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn principal_seeds_scoped(
+    source: &dyn MemorySource,
+    graph: &GraphView,
+    namespace: &str,
+    prompt: &str,
+    principal: Option<&str>,
+    aliases: Option<&AliasTable>,
+    scope_index: &ScopeIndex,
+    workspace: Option<&str>,
+    strict_workspace: bool,
+    include_archived: bool,
+    as_of_ms: f64,
+) -> Vec<SearchHit> {
+    let Some(raw_principal) = principal.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let lowered = prompt.to_lowercase();
+    let tokens = words(&lowered);
+    if !has_first_person_reference(&tokens) {
+        return Vec::new();
+    }
+    let Some(principal_id) = resolve_principal_entity_id(graph, raw_principal, aliases) else {
+        return Vec::new();
+    };
+    let scoped_ws = strict_workspace.then_some(workspace).flatten();
+    let entity_ok = |entity_id: &str| {
+        graph
+            .nodes
+            .get(entity_id)
+            .is_some_and(|n| n.kind == NodeKind::Entity)
+            && entity_admitted_in_scope(
+                graph,
+                entity_id,
+                scope_index,
+                aliases,
+                scoped_ws,
+                strict_workspace,
+                include_archived,
+                as_of_ms,
+            )
+    };
+    if !entity_ok(&principal_id) {
+        return Vec::new();
+    }
+    let edge_ok = |edge: &GraphEdge| {
+        if !is_edge_valid_as_of(
+            edge,
+            &graph_node_interval(graph, &edge.from),
+            &graph_node_interval(graph, &edge.to),
+            as_of_ms,
+        ) {
+            return false;
+        }
+        if let Some(origin_id) = edge.origin.as_deref() {
+            let Some(file) = source.get_memory_by_id(origin_id) else {
+                return false;
+            };
+            if rejection_with_scope(
+                &file,
+                namespace,
+                as_of_ms,
+                false,
+                workspace,
+                strict_workspace,
+                include_archived,
+                Some(scope_index),
+                aliases,
+            )
+            .is_some()
+            {
+                return false;
+            }
+        }
+        true
+    };
+
+    let mut scores: BTreeMap<String, f64> = BTreeMap::new();
+    let record = |scores: &mut BTreeMap<String, f64>, id: String, score: f64| {
+        let entry = scores.entry(id).or_insert(0.0);
+        if score > *entry {
+            *entry = score;
+        }
+    };
+    record(&mut scores, principal_id.clone(), 0.9);
+
+    let wanted = prompt_role_labels(&tokens);
+    if !wanted.is_empty()
+        && let Some(adj) = graph.adjacency.get(&principal_id)
+    {
+        for edge in adj {
+            if !edge_ok(edge) {
+                continue;
+            }
+            let hop1 = if edge.from == principal_id {
+                edge.to.as_str()
+            } else {
+                edge.from.as_str()
+            };
+            if hop1 == principal_id || !entity_ok(hop1) {
+                continue;
+            }
+            let direct_match = edge_matches_role_set(edge, &wanted);
+            let affil_bridge = edge_is_affiliation(edge);
+            if !direct_match && !affil_bridge {
+                continue;
+            }
+            if direct_match {
+                record(&mut scores, hop1.to_owned(), 0.95);
+            }
+            if let Some(hop1_adj) = graph.adjacency.get(hop1) {
+                for peer_edge in hop1_adj {
+                    if !edge_ok(peer_edge) || !edge_matches_role_set(peer_edge, &wanted) {
+                        continue;
+                    }
+                    let hop2 = if peer_edge.from == hop1 {
+                        peer_edge.to.as_str()
+                    } else {
+                        peer_edge.from.as_str()
+                    };
+                    if hop2 == principal_id || hop2 == hop1 || !entity_ok(hop2) {
+                        continue;
+                    }
+                    record(&mut scores, hop1.to_owned(), 0.9);
+                    record(&mut scores, hop2.to_owned(), 1.0);
+                }
+            }
+        }
+    }
+
+    let mut out: Vec<SearchHit> = scores
+        .into_iter()
+        .map(|(id, score)| SearchHit::new(id, score))
+        .collect();
+    out.sort_by(by_score_then_id);
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn rejection_with_scope(
@@ -1260,7 +1599,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         .strict_workspace
         .then_some(request.workspace.as_deref())
         .flatten();
-    let named = deps
+    let mut named = deps
         .graph
         .map(|graph| {
             entity_seeds_scoped(
@@ -1276,6 +1615,37 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             )
         })
         .unwrap_or_default();
+    if let Some(graph) = deps.graph
+        && let Some(principal) = request.principal.as_deref()
+    {
+        let anchored = principal_seeds_scoped(
+            deps.source,
+            graph,
+            &request.namespace,
+            &request.prompt,
+            Some(principal),
+            deps.aliases,
+            &scope,
+            request.workspace.as_deref(),
+            request.strict_workspace,
+            request.include_archived,
+            as_of_ms,
+        );
+        if !anchored.is_empty() {
+            let mut merged: BTreeMap<String, f64> = BTreeMap::new();
+            for hit in named.into_iter().chain(anchored) {
+                let slot = merged.entry(hit.id).or_insert(0.0);
+                if hit.score > *slot {
+                    *slot = hit.score;
+                }
+            }
+            named = merged
+                .into_iter()
+                .map(|(id, score)| SearchHit::new(id, score))
+                .collect();
+            named.sort_by(by_score_then_id);
+        }
+    }
 
     if raw_seeds.is_empty() && named.is_empty() {
         return Ranking {
@@ -1533,6 +1903,7 @@ mod tests {
             workspace: None,
             strict_workspace: true,
             min_relevance: 0.0,
+            principal: None,
             graph: None,
             weights,
         }

@@ -25,6 +25,7 @@ pub struct RecallIn {
     pub as_of: Option<String>,
     pub with_memories: bool,
     pub workspace: Option<String>,
+    pub principal: Option<String>,
 }
 
 impl RecallIn {
@@ -38,6 +39,7 @@ impl RecallIn {
             as_of: None,
             with_memories: false,
             workspace: None,
+            principal: None,
         }
     }
 }
@@ -154,6 +156,7 @@ pub async fn recall<S: StorageLike + 'static>(
         workspace: req.workspace.clone(),
         strict_workspace: settings.strict_workspace,
         min_relevance: settings.min_relevance,
+        principal: req.principal.clone(),
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
     let RankOut {
@@ -174,6 +177,7 @@ pub async fn recall<S: StorageLike + 'static>(
                 workspace: rreq.workspace.clone(),
                 strict_workspace: rreq.strict_workspace,
                 min_relevance: rreq.min_relevance,
+                principal: rreq.principal.clone(),
                 graph: graph_options,
                 weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
             },

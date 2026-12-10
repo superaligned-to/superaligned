@@ -9,8 +9,8 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryOrigin, Supersessi
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::service::config::parse_config;
 use crate::service::service::{
-    ApplyRequest, BatchOp, BatchOpResult, BatchUpdateLifecycleOp, BatchWriteOp, Clock,
-    ConsolidateOptions, MemoryService, ServiceDeps, WriteCondition,
+    ApplyRequest, BatchAddNodeOp, BatchOp, BatchOpResult, BatchUpdateLifecycleOp, BatchWriteOp,
+    Clock, ConsolidateOptions, MemoryService, ServiceDeps, WriteCondition,
 };
 use crate::store::port::StorageLike;
 use crate::store::testing::temp_dir;
@@ -170,6 +170,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -196,6 +197,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -249,6 +251,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -315,6 +318,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -350,6 +354,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: Some("2026-03-01T00:00:00.000Z".to_owned()),
+            principal: None,
         },
     )
     .await
@@ -506,6 +511,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -530,6 +536,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -553,6 +560,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             overrides: RecallOverrides::default(),
             session_key: None,
             as_of: None,
+            principal: None,
         },
     )
     .await
@@ -580,4 +588,207 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
         second.ops_applied, 0,
         "consolidation must be idempotent: {second:?}"
     );
+}
+
+#[tokio::test]
+async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end() {
+    let dir = temp_dir("memory-issue9-principal-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let t1 = "2026-06-01T10:00:00.000Z";
+    let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
+    let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    deps.clock = fixed_clock(t1, t1_ms);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut alice_props = serde_json::Map::new();
+    alice_props.insert("name".to_owned(), json!("Alice"));
+    alice_props.insert("principal".to_owned(), json!(true));
+
+    let mut alice_mem = BatchWriteOp::new("Alice drives product roadmap and fundraising.", "fact");
+    alice_mem.entity_ref = Some("person:alice".to_owned());
+    alice_mem.workspace = Some("openclaw:dm:main".to_owned());
+    alice_mem.relations = vec![("cofounder_of".to_owned(), "company:acme".to_owned())];
+    alice_mem.condition = WriteCondition::Always;
+
+    let mut bob_mem =
+        BatchWriteOp::new("Bob builds distributed storage and Rust internals.", "fact");
+    bob_mem.entity_ref = Some("person:bob".to_owned());
+    bob_mem.workspace = Some("openclaw:dm:main".to_owned());
+    bob_mem.relations = vec![("cofounder_of".to_owned(), "company:acme".to_owned())];
+    bob_mem.condition = WriteCondition::Always;
+
+    let mut carol_mem = BatchWriteOp::new("Carol oversees visual design and onboarding.", "fact");
+    carol_mem.entity_ref = Some("person:carol".to_owned());
+    carol_mem.workspace = Some("openclaw:dm:main".to_owned());
+    carol_mem.relations = vec![("cofounder_of".to_owned(), "company:acme".to_owned())];
+    carol_mem.condition = WriteCondition::Always;
+
+    let req = ApplyRequest {
+        idempotency_key: None,
+        session_key: Some("sess-principal".to_owned()),
+        operations: vec![
+            BatchOp::AddNode(BatchAddNodeOp {
+                ref_id: Some("p-alice".to_owned()),
+                kind: "person".to_owned(),
+                properties: alice_props,
+                valid_at: None,
+                invalid_at: None,
+                provenance: serde_json::Map::new(),
+            }),
+            BatchOp::Write(alice_mem),
+            BatchOp::Write(bob_mem),
+            BatchOp::Write(carol_mem),
+        ],
+    };
+    let applied = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.results.len(), 4);
+
+    let dm_out = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String("who are my co-founders".to_owned())),
+            workspace: Some("openclaw:dm:main".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let contents: Vec<String> = dm_out
+        .memories
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.content)
+        .collect();
+    assert!(
+        contents.iter().any(|c| c.contains("Bob")),
+        "expected Bob from graph-stored principal: {contents:?}"
+    );
+    assert!(
+        contents.iter().any(|c| c.contains("Carol")),
+        "expected Carol from graph-stored principal: {contents:?}"
+    );
+
+    let group_out = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String("who are my co-founders".to_owned())),
+            workspace: Some("openclaw:group:whatsapp:777".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        group_out.result.included_memories.is_empty(),
+        "DM memories must not leak into group recall via graph principal: {:?}",
+        group_out.memories
+    );
+}
+
+#[tokio::test]
+async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
+    let dir = temp_dir("memory-consolidate-legacy-entity-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let now_iso = "2026-06-30T00:00:00.000Z";
+    let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
+
+    let mut legacy_deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
+    legacy_deps.clock = fixed_clock(now_iso, now_ms);
+    let legacy_svc = MemoryService::open(legacy_deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut m1 = BatchWriteOp::new(
+        "Deployments run via gitops reconciliation after CI finishes.",
+        "fact",
+    );
+    m1.entity_ref = Some("agent_deployments".to_owned());
+    m1.condition = WriteCondition::Always;
+    let mut m2 = BatchWriteOp::new(
+        "Deployments run via gitops reconciliation after CI finishes cleanly.",
+        "fact",
+    );
+    m2.entity_ref = Some("agent_deployments".to_owned());
+    m2.condition = WriteCondition::Always;
+
+    legacy_svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("legacy".to_owned()),
+                operations: vec![BatchOp::Write(m1), BatchOp::Write(m2)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let raw = include_str!("../../../../../docs/ontologies/founder.yaml");
+    let doc: crate::core::ontology::OntologyDocument =
+        serde_yaml_ng::from_str(raw).unwrap_or_else(|e| panic!("{e}"));
+    let compiled = Arc::new(
+        crate::service::ontology::compile_document(&doc).unwrap_or_else(|e| panic!("{e}")),
+    );
+    assert!(compiled.vocab.fallback_entity().is_none());
+
+    let mut strict_deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    strict_deps.clock = fixed_clock(now_iso, now_ms);
+    strict_deps.ontology = Some((compiled, crate::core::ontology::GraphOntology::Unset));
+    let strict_svc = MemoryService::open(strict_deps).unwrap_or_else(|e| panic!("{e}"));
+
+    let report = strict_svc
+        .consolidate(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            ConsolidateOptions {
+                dry_run: false,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.duplicate_clusters_merged, 1);
+    assert_eq!(report.duplicates_superseded, 2);
 }

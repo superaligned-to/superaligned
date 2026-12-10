@@ -272,9 +272,7 @@ impl WorkerConfig {
             }
             InferenceProvider::ChatGpt { .. }
             | InferenceProvider::OpenAi { .. }
-            | InferenceProvider::Passthrough => {
-                crate::concurrency::DEFAULT_API_MAX_CONCURRENCY
-            }
+            | InferenceProvider::Passthrough => crate::concurrency::DEFAULT_API_MAX_CONCURRENCY,
         }
     }
 }
@@ -1239,10 +1237,9 @@ fn resolve_provider(
                 None => crate::chatgpt::DEFAULT_CHATGPT_TOKEN_URL.to_owned(),
             };
             let api_base = match env_first(env, &["SUPERALIGNED_CHATGPT_API_BASE"]) {
-                Some(base) => crate::chatgpt::validate_endpoint_url(
-                    "SUPERALIGNED_CHATGPT_API_BASE",
-                    &base,
-                )?,
+                Some(base) => {
+                    crate::chatgpt::validate_endpoint_url("SUPERALIGNED_CHATGPT_API_BASE", &base)?
+                }
                 None => crate::chatgpt::DEFAULT_CHATGPT_API_BASE.to_owned(),
             };
             Ok(InferenceProvider::ChatGpt {

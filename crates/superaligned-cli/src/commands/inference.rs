@@ -346,7 +346,9 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             } else {
                 "not eligible for plan usage"
             };
-            out.push(format!("chatgpt: connected as {acct} (plan: {plan}, {elig})"));
+            out.push(format!(
+                "chatgpt: connected as {acct} (plan: {plan}, {elig})"
+            ));
             if let Some(reason) = p.eligibility_reason() {
                 out.push(format!("chatgpt warning: {reason}"));
             }
@@ -386,11 +388,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     CommandResult::ok(out)
 }
 
-async fn run_connect(
-    argv: &[String],
-    explicit_config: Option<&str>,
-    sys: &Sys,
-) -> CommandResult {
+async fn run_connect(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(inference_connect_usage());
     }
@@ -460,10 +458,10 @@ async fn run_connect(
         Vec::new()
     };
 
-    let selected_model = explicit_model
-        .or_else(|| discovered.first().map(|m| m.slug.clone()));
+    let selected_model = explicit_model.or_else(|| discovered.first().map(|m| m.slug.clone()));
 
-    let mut out = vec!["Connected ChatGPT inference account (credentials stored locally).".to_owned()];
+    let mut out =
+        vec!["Connected ChatGPT inference account (credentials stored locally).".to_owned()];
     if let Some(email) = &profile.email {
         out.push(format!("account: {email}"));
     }
@@ -472,7 +470,11 @@ async fn run_connect(
     }
     out.push(format!(
         "plan usage eligible: {}",
-        if profile.sharing_eligible { "yes" } else { "no" }
+        if profile.sharing_eligible {
+            "yes"
+        } else {
+            "no"
+        }
     ));
     if let Some(reason) = profile.eligibility_reason() {
         out.push(format!("warning: {reason}"));
@@ -682,10 +684,7 @@ async fn run_models(argv: &[String], sys: &Sys) -> CommandResult {
             "No eligible models returned for the connected ChatGPT account.".to_owned(),
         ]);
     }
-    let mut out = vec![format!(
-        "ChatGPT models ({} available):",
-        models.len()
-    )];
+    let mut out = vec![format!("ChatGPT models ({} available):", models.len())];
     for m in models {
         if m.display_name == m.slug {
             out.push(format!("  {}", m.slug));
@@ -986,20 +985,27 @@ mod tests {
 
         let pid = persist_issued_client_id(&sys.home, None, "oaiapp_dyn_99")
             .unwrap_or_else(|e| panic!("{e}"));
-        let tokens = exchange_authorization_code(
+        let tokens =
+            exchange_authorization_code(&eps, "oaiapp_dyn_99", &cb.code, &verifier, &redirect_uri)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        let id = verify_id_token(
             &eps,
+            tokens.id_token.as_deref().unwrap_or(""),
             "oaiapp_dyn_99",
-            &cb.code,
-            &verifier,
-            &redirect_uri,
+            &nonce,
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-        let id = verify_id_token(&eps, tokens.id_token.as_deref().unwrap_or(""), "oaiapp_dyn_99", &nonce)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let saved = save_verified_chatgpt_profile(&sys.home, &pid, "oaiapp_dyn_99", &eps.issuer, &id, &tokens)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let saved = save_verified_chatgpt_profile(
+            &sys.home,
+            &pid,
+            "oaiapp_dyn_99",
+            &eps.issuer,
+            &id,
+            &tokens,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(saved.sharing_eligible);
         assert_eq!(saved.plan.as_deref(), Some("pro"));
 
@@ -1024,7 +1030,8 @@ mod tests {
 
         let status_res = run_status(&strs(&["--json"]), &sys).await;
         assert_eq!(status_res.exit_code, 0);
-        let status_json: Value = serde_json::from_str(&status_res.out.join("\n")).unwrap_or_default();
+        let status_json: Value =
+            serde_json::from_str(&status_res.out.join("\n")).unwrap_or_default();
         assert_eq!(status_json["chatgpt"]["connected"], true);
         assert_eq!(status_json["chatgpt"]["email"], "alice@openai.test");
         assert!(!status_res.out.join("\n").contains("at_rotated_2"));

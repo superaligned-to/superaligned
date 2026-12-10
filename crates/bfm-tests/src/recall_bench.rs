@@ -82,6 +82,7 @@ impl Bench {
             workspace: req.workspace.clone(),
             strict_workspace: settings.strict_workspace,
             min_relevance: settings.min_relevance,
+            principal: req.principal.clone(),
         };
         let snap = snapshot(&*self.storage, &self.write_namespace)
             .await

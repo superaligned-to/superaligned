@@ -46,7 +46,12 @@ fn origin_of(raw: &str) -> Option<String> {
     let u = Url::parse(raw.trim()).ok()?;
     let host = u.host_str()?;
     let port = u.port().map_or_else(String::new, |p| format!(":{p}"));
-    Some(format!("{}://{}{}", u.scheme(), host.to_ascii_lowercase(), port))
+    Some(format!(
+        "{}://{}{}",
+        u.scheme(),
+        host.to_ascii_lowercase(),
+        port
+    ))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,8 +283,8 @@ pub async fn ensure_fresh_access_token(
         ));
     }
     let now_secs = now_unix_secs();
-    let token_matches_stale = stale_access_token
-        .is_some_and(|stale| current.access_token.as_deref() == Some(stale));
+    let token_matches_stale =
+        stale_access_token.is_some_and(|stale| current.access_token.as_deref() == Some(stale));
     if !token_matches_stale && !current.needs_refresh(now_secs) {
         return current
             .access_token
@@ -939,7 +944,11 @@ data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"fun
         assert_eq!(log.trim(), "ontology_get");
         assert_eq!(*state.refreshed.lock().unwrap_or_else(|e| panic!("{e}")), 1);
         assert_eq!(
-            state.mcp_calls.lock().unwrap_or_else(|e| panic!("{e}")).as_slice(),
+            state
+                .mcp_calls
+                .lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .as_slice(),
             &["ontology_get"]
         );
         let reloaded = read_store(&store_path).unwrap_or_else(|e| panic!("{e}"));

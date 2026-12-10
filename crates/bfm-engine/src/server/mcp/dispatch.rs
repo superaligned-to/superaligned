@@ -285,6 +285,7 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
             "limit",
             "withMemories",
             "workspace",
+            "principal",
             "strictWorkspace",
             "minRelevance",
             "includeArchived",

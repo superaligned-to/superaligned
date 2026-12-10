@@ -10,7 +10,36 @@ pub const ALIAS: &str = "alias";
 const SELECT_ALIASES: &str = "select properties::text from nodes where type = 'alias' and content is null and revision_to is null \
 order by revision_from, (properties->>'seq')::bigint, id collate \"C\"";
 
+const SELECT_PRINCIPAL: &str = "select id, type, properties->>'name' from nodes where content is null and revision_to is null \
+and properties->>'principal' = 'true' order by revision_from, id collate \"C\" limit 1";
+
 impl Backend {
+    pub(super) async fn principal_entity(&self) -> Result<Option<String>, StoreError> {
+        let rows = self
+            .work_client()
+            .await?
+            .client()
+            .query(SELECT_PRINCIPAL, &[])
+            .await
+            .map_err(store_error)?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let id: String = row.get(0);
+        let kind: Option<String> = row.get(1);
+        let name: Option<String> = row.get(2);
+        if id.contains(':') {
+            return Ok(Some(id));
+        }
+        if let (Some(k), Some(n)) = (
+            kind.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        ) {
+            return Ok(Some(format!("{k}:{n}")));
+        }
+        Ok(Some(id))
+    }
+
     pub(super) async fn aliases(&self) -> Result<Vec<(String, AliasEntry)>, StoreError> {
         let rows = self
             .work_client()

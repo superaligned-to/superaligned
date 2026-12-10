@@ -1236,11 +1236,9 @@ async fn check_provider_directly(
             match crate::inference::discover_chatgpt_models(&sys.home, &endpoints).await {
                 Ok((profile, models)) => {
                     if !profile.sharing_eligible {
-                        err.push(
-                            profile
-                                .eligibility_reason()
-                                .unwrap_or_else(|| "provider: chatgpt account is not eligible for plan usage".to_owned()),
-                        );
+                        err.push(profile.eligibility_reason().unwrap_or_else(|| {
+                            "provider: chatgpt account is not eligible for plan usage".to_owned()
+                        }));
                     } else {
                         let acct = profile.email.as_deref().unwrap_or("connected account");
                         let model_label = cfg

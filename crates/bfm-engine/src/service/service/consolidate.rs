@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 
 use crate::core::access::{Lifecycle, Permit, Write};
 use crate::core::entity_alias::normalize_entity;
+use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::search::bm25::words;
 use crate::core::search::vector::VectorIndex;
 use crate::core::temporal::{is_valid_as_of, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
-use crate::core::vocab::default_dormancy_days;
+use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
 use crate::store::port::StorageLike;
 
@@ -268,6 +269,7 @@ struct PlanInput {
     live: Vec<MemoryFile>,
     vec_index: Option<Arc<RwLock<VectorIndex>>>,
     proj: Option<Arc<Projection>>,
+    vocab: Arc<Vocabulary>,
     budget: usize,
     threshold: usize,
     has_lifecycle: bool,
@@ -282,6 +284,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         live,
         vec_index,
         proj,
+        vocab,
         budget,
         threshold,
         has_lifecycle,
@@ -527,7 +530,15 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 write_op.workspace = Some(ws.clone());
             }
             if !ent.is_empty() {
-                write_op.entity_ref = Some(ent.clone());
+                let candidate = proj
+                    .as_ref()
+                    .map(|p| p.aliases.resolve(ent))
+                    .unwrap_or_else(|| ent.clone());
+                if classify_entity_subtype_in(&vocab, &candidate).is_some()
+                    || vocab.fallback_entity().is_some()
+                {
+                    write_op.entity_ref = Some(candidate);
+                }
             }
             if let Some(scope) = canonical.frontmatter.scope() {
                 write_op.scope = Some(scope.to_owned());
@@ -700,6 +711,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             live,
             vec_index,
             proj,
+            vocab: Arc::clone(&self.vocab),
             budget,
             threshold,
             has_lifecycle: lifecycle.is_some(),

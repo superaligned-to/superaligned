@@ -53,6 +53,7 @@ pub struct RankIn {
     pub workspace: Option<String>,
     pub strict_workspace: bool,
     pub min_relevance: f64,
+    pub principal: Option<String>,
     pub graph: TraversalOptions,
     pub weights: Weights,
 }
@@ -72,6 +73,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let suppress_contradictions = self.learning.effective_contradiction_suppression();
         let mut weights = req.weights.clone();
         weights.type_decay = self.learning.effective_type_decay();
+        laps.lap("context");
+        let proj = self.projections.get(&*self.storage, namespace).await?;
+        laps.lap("projection");
+        let effective_principal = req.principal.clone().or_else(|| proj.principal.clone());
         let rreq = RankRequest {
             prompt: req.prompt.clone(),
             namespace: namespace.to_owned(),
@@ -85,12 +90,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             workspace: req.workspace.clone(),
             strict_workspace: req.strict_workspace,
             min_relevance: req.min_relevance,
+            principal: effective_principal,
             graph: Some(req.graph),
             weights,
         };
-        laps.lap("context");
-        let proj = self.projections.get(&*self.storage, namespace).await?;
-        laps.lap("projection");
         let now_ms = (self.clock.wall_ms)();
         let mut seeded = {
             let mut search =

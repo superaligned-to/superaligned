@@ -64,7 +64,12 @@ fn origin_of(raw: &str) -> Option<String> {
     let u = Url::parse(raw.trim()).ok()?;
     let host = u.host_str()?;
     let port = u.port().map_or_else(String::new, |p| format!(":{p}"));
-    Some(format!("{}://{}{}", u.scheme(), host.to_ascii_lowercase(), port))
+    Some(format!(
+        "{}://{}{}",
+        u.scheme(),
+        host.to_ascii_lowercase(),
+        port
+    ))
 }
 
 pub fn validate_issued_client_id(raw: &str) -> Result<String, String> {
@@ -401,9 +406,8 @@ pub fn base64url_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
     while i + 3 <= input.len() {
-        let n = (u32::from(input[i]) << 16)
-            | (u32::from(input[i + 1]) << 8)
-            | u32::from(input[i + 2]);
+        let n =
+            (u32::from(input[i]) << 16) | (u32::from(input[i + 1]) << 8) | u32::from(input[i + 2]);
         out.push(BASE64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
         out.push(BASE64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
         out.push(BASE64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
@@ -690,10 +694,14 @@ pub fn verify_id_token_with_jwks(
             let e = base64url_decode(e_str)
                 .map_err(|e| IdTokenVerifyError::Invalid(format!("invalid RSA e: {e}")))?;
             let key = signature::RsaPublicKeyComponents { n, e };
-            key.verify(&RSA_PKCS1_2048_8192_SHA256, signed_input.as_bytes(), &sig_bytes)
-                .map_err(|_| {
-                    IdTokenVerifyError::Invalid("RSA signature verification failed".to_owned())
-                })?;
+            key.verify(
+                &RSA_PKCS1_2048_8192_SHA256,
+                signed_input.as_bytes(),
+                &sig_bytes,
+            )
+            .map_err(|_| {
+                IdTokenVerifyError::Invalid("RSA signature verification failed".to_owned())
+            })?;
         }
         "ES256" => {
             if jwk.get("crv").and_then(Value::as_str) != Some("P-256") {
@@ -738,9 +746,7 @@ pub fn verify_id_token_with_jwks(
     let aud_ok = match claims.get("aud") {
         Some(Value::String(s)) => s == expected_audience,
         Some(Value::Array(arr)) => {
-            let present = arr
-                .iter()
-                .any(|v| v.as_str() == Some(expected_audience));
+            let present = arr.iter().any(|v| v.as_str() == Some(expected_audience));
             if !present {
                 false
             } else if arr.len() > 1 {
@@ -898,10 +904,7 @@ pub async fn exchange_authorization_code(
         .await
         .map_err(|e| format!("token exchange failed: {}", failure_text(&e)))?;
     let status = res.status();
-    let body: Value = res
-        .json()
-        .await
-        .unwrap_or(Value::Null);
+    let body: Value = res.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         let raw_detail = body
             .get("error_description")
@@ -1126,8 +1129,8 @@ pub async fn ensure_fresh_chatgpt_token(
         ));
     }
     let now_secs = now_unix_secs();
-    let token_matches_stale = stale_access_token
-        .is_some_and(|stale| current.access_token.as_deref() == Some(stale));
+    let token_matches_stale =
+        stale_access_token.is_some_and(|stale| current.access_token.as_deref() == Some(stale));
     if !token_matches_stale && !current.needs_refresh(now_secs) {
         return Ok(current);
     }
@@ -1557,14 +1560,7 @@ mod tests {
             .is_err()
         );
         assert_eq!(
-            verify_id_token_with_jwks(
-                &jwt,
-                &[],
-                OPENAI_ISSUER,
-                "oaiapp_test_1",
-                "nonce-abc",
-                now
-            ),
+            verify_id_token_with_jwks(&jwt, &[], OPENAI_ISSUER, "oaiapp_test_1", "nonce-abc", now),
             Err(IdTokenVerifyError::UnknownKid)
         );
     }
@@ -1631,8 +1627,8 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
-        let pid = persist_issued_client_id(&home, None, "oaiapp_dyn_1")
-            .unwrap_or_else(|e| panic!("{e}"));
+        let pid =
+            persist_issued_client_id(&home, None, "oaiapp_dyn_1").unwrap_or_else(|e| panic!("{e}"));
         let reused = persist_issued_client_id(&home, Some(&pid), "oaiapp_dyn_1")
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(pid, reused);
@@ -1667,7 +1663,9 @@ mod tests {
         assert!(validate_issued_client_id(DYNAMIC_AGENT_CLIENT_ID).is_err());
         assert!(validate_issued_client_id("bad id\n").is_err());
         assert_eq!(
-            validate_issued_client_id("oaiapp_valid_123").ok().as_deref(),
+            validate_issued_client_id("oaiapp_valid_123")
+                .ok()
+                .as_deref(),
             Some("oaiapp_valid_123")
         );
 

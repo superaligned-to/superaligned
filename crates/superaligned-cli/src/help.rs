@@ -1893,10 +1893,19 @@ pub fn page(topic: &str) -> Option<Page> {
                 (
                     "Commands",
                     &[
-                        ("status", "Show connected inference accounts and local API keys"),
-                        ("connect <provider>", "Connect an inference account (chatgpt)"),
+                        (
+                            "status",
+                            "Show connected inference accounts and local API keys",
+                        ),
+                        (
+                            "connect <provider>",
+                            "Connect an inference account (chatgpt)",
+                        ),
                         ("models", "List eligible models for a connected account"),
-                        ("disconnect <provider>", "Revoke and clear local inference tokens"),
+                        (
+                            "disconnect <provider>",
+                            "Revoke and clear local inference tokens",
+                        ),
                     ],
                 ),
                 ("Options", &[HELP_ROW]),
@@ -1922,8 +1931,14 @@ pub fn page(topic: &str) -> Option<Page> {
                 "Options",
                 &[
                     ("--model <slug>", "Model slug to set in worker.toml"),
-                    ("--new", "Register a new ChatGPT client instead of reauthorizing"),
-                    ("--no-browser", "Print the authorize URL without opening a browser"),
+                    (
+                        "--new",
+                        "Register a new ChatGPT client instead of reauthorizing",
+                    ),
+                    (
+                        "--no-browser",
+                        "Print the authorize URL without opening a browser",
+                    ),
                     ("--no-worker", "Do not update worker.toml after connecting"),
                     CONFIG_ROW,
                     HELP_ROW,

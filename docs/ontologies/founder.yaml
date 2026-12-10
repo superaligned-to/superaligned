@@ -194,7 +194,7 @@ edge_types:
     timeless: true
     role: thread
   - name: relation
-    description: A labelled relationship
+    description: "A labelled relationship (preferred role labels for person/company links: cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns)"
     weight: 0.5
     timeless: false
     role: link
