@@ -174,7 +174,7 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     if cfg!(unix) {
         assert!(res.out.join("\n").contains("superaligned service restart"));
     } else {
-        assert!(res.out.join("\n").contains("restart `bfm-worker`"));
+        assert!(res.out.join("\n").contains("restart `superaligned-worker`"));
     }
 
     let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
@@ -207,7 +207,10 @@ async fn check_verifies_server_worker_readyz_and_openai_provider() {
     let sys = temp_sys("check");
     let server = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {
-            (200, r#"{"status":"ok","product":"bfm"}"#.to_owned())
+            (
+                200,
+                r#"{"status":"ok","product":"superaligned"}"#.to_owned(),
+            )
         } else {
             (404, "{}".to_owned())
         }
@@ -672,15 +675,15 @@ fn worker_check_failure_strips_duplicate_prefix_and_falls_back_cleanly() {
             b"failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash\n",
             b"provider: opencode CLI, model varco/deepseek-v4.1-flash\n",
         ),
-        "bfm-worker check failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
+        "superaligned-worker check failed: opencode exited with exit status: 1: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
     );
     assert_eq!(
         format_worker_check_failure(test_exit_status(1), b"", b"provider failed on stdout\n"),
-        "bfm-worker check failed: provider failed on stdout"
+        "superaligned-worker check failed: provider failed on stdout"
     );
     let blank = format_worker_check_failure(test_exit_status(1), b"   \n", b"");
     assert!(
-        blank.starts_with("bfm-worker check failed: exited with "),
+        blank.starts_with("superaligned-worker check failed: exited with "),
         "{blank}"
     );
 }

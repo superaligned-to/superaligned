@@ -52,7 +52,7 @@ fn done(res: Result<Vec<String>, String>) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("bfm-worker: {e}");
+            eprintln!("superaligned-worker: {e}");
             1
         }
     }
@@ -100,7 +100,7 @@ async fn main() {
         Ok(ParseOutcome::Probe { url }) => match bfm_worker::probe_health(&url).await {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("bfm-worker: {e}");
+                eprintln!("superaligned-worker: {e}");
                 1
             }
         },
@@ -110,11 +110,11 @@ async fn main() {
             0
         }
         Ok(ParseOutcome::Version) => {
-            println!("bfm-worker {}", env!("CARGO_PKG_VERSION"));
+            println!("superaligned-worker {}", env!("CARGO_PKG_VERSION"));
             0
         }
         Err(e) => {
-            eprintln!("bfm-worker: {e}\n\n{}", usage());
+            eprintln!("superaligned-worker: {e}\n\n{}", usage());
             2
         }
     };

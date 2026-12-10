@@ -306,7 +306,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
 #[tokio::test]
 async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_as_worker_config() {
     let mut sys = temp_sys("bfm-guard");
-    let bfm_path = Path::new(&sys.home).join("bfm.toml");
+    let bfm_path = Path::new(&sys.home).join("config.toml");
     let bfm_original = "listen_address = \"127.0.0.1\"\nlisten_port = 9876\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
     std::fs::write(&bfm_path, bfm_original).unwrap_or_else(|e| panic!("{e}"));
     let bfm_str = bfm_path.to_string_lossy().into_owned();
@@ -345,7 +345,7 @@ async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_
     .await;
     assert_eq!(refused_show.exit_code, 1);
     assert!(
-        refused_show.err.join("\n").contains("bfm.toml"),
+        refused_show.err.join("\n").contains("config.toml"),
         "{:?}",
         refused_show.err
     );
@@ -975,7 +975,7 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
 #[tokio::test]
 async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_configs() {
     let sys = temp_sys("emb-learn");
-    let server_cfg = PathBuf::from(&sys.home).join("bfm.toml");
+    let server_cfg = PathBuf::from(&sys.home).join("config.toml");
     let server_cfg_str = server_cfg.to_string_lossy().into_owned();
     let worker_cfg = PathBuf::from(&sys.home).join("worker.toml");
     let worker_cfg_str = worker_cfg.to_string_lossy().into_owned();

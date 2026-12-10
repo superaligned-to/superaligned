@@ -224,11 +224,11 @@ def has_local_config(
     source_env = os.environ if env is None else env
     work_dir = Path.cwd() if cwd is None else cwd
 
-    if (work_dir / "bfm.toml").is_file():
+    if (work_dir / "config.toml").is_file() or (work_dir / "bfm.toml").is_file():
         return True
 
     home = _home_dir(source_env)
-    if (home / ".superaligned" / "bfm.toml").is_file():
+    if (home / ".superaligned" / "config.toml").is_file() or (home / ".superaligned" / "bfm.toml").is_file():
         return True
 
     servers_path = _aclp_config_dir(source_env) / "servers.json"

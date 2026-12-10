@@ -46,6 +46,11 @@ pub fn state_dir(home: &str) -> String {
 
 #[must_use]
 pub fn home_config(home: &str) -> String {
+    format!("{}/config.toml", state_dir(home))
+}
+
+#[must_use]
+pub fn legacy_home_config(home: &str) -> String {
     format!("{}/bfm.toml", state_dir(home))
 }
 
@@ -67,6 +72,7 @@ mod tests {
         assert_eq!(state_dir("/h"), "/h/.superaligned");
         assert_eq!(state_dir("/h/"), "/h/.superaligned");
         assert_eq!(state_dir("C:\\Users\\u\\"), "C:\\Users\\u/.superaligned");
-        assert_eq!(home_config("/h/"), "/h/.superaligned/bfm.toml");
+        assert_eq!(home_config("/h/"), "/h/.superaligned/config.toml");
+        assert_eq!(legacy_home_config("/h/"), "/h/.superaligned/bfm.toml");
     }
 }

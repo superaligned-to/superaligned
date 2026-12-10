@@ -584,7 +584,7 @@ fn reject_server_config_value(path: &Path, doc: &Value) -> Result<(), String> {
     };
     if let Some(found) = SERVER_CONFIG_KEYS.iter().find(|&&k| obj.contains_key(k)) {
         return Err(format!(
-            "{} appears to be a server config (bfm.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
+            "{} appears to be a server config (config.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
             path.display()
         ));
     }
@@ -594,7 +594,7 @@ fn reject_server_config_value(path: &Path, doc: &Value) -> Result<(), String> {
 pub(crate) fn reject_server_config_doc(path: &Path, doc: &DocumentMut) -> Result<(), String> {
     if let Some(found) = SERVER_CONFIG_KEYS.iter().find(|&&k| doc.get(k).is_some()) {
         return Err(format!(
-            "{} appears to be a server config (bfm.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
+            "{} appears to be a server config (config.toml) because it contains {found:?}; pass a worker.toml path via --worker-config or SUPERALIGNED_WORKER_CONFIG",
             path.display()
         ));
     }
@@ -997,11 +997,7 @@ fn resolve_server_config_path(server_config: Option<&str>, sys: &Sys) -> PathBuf
     }
     read_config_path(&[], &sys.cwd, &sys.home)
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(&sys.home)
-                .join(".superaligned")
-                .join("bfm.toml")
-        })
+        .unwrap_or_else(|_| PathBuf::from(bfm_engine::service::config::home_config_path(&sys.home)))
 }
 
 fn load_server_doc_for_edit(path: &Path) -> Result<DocumentMut, String> {
@@ -1150,7 +1146,7 @@ fn restart_worker_process(sys: &Sys) -> Result<(), String> {
     } else if cfg!(target_os = "linux") {
         systemd::restart_worker_only(&systemd::real_ctx(sys))
     } else {
-        Err("background service management is not supported on this platform; restart `bfm-worker` manually".to_owned())
+        Err("background service management is not supported on this platform; restart `superaligned-worker` manually".to_owned())
     }
 }
 
@@ -1181,7 +1177,7 @@ fn finish_mutation(
             if cfg!(unix) {
                 "next: run superaligned service restart to apply changes"
             } else {
-                "next: restart bfm-worker to apply changes"
+                "next: restart superaligned-worker to apply changes"
             }
             .to_owned(),
         );
@@ -1606,7 +1602,7 @@ fn run_toggle(
         };
         let detail = match feature {
             Feature::Embeddings => {
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1639,7 +1635,7 @@ fn run_toggle(
                 }
             }
             Feature::LearningDecay => {
-                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "learning", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1724,7 +1720,7 @@ fn run_toggle(
             tbl.insert("enabled", toml_edit::value(on));
             if server_path.exists()
                 && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
-                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "config.toml")
             {
                 stbl.insert("enabled", toml_edit::value(on));
                 if let Ok(sp) = save_doc(server_path, &sdoc) {
@@ -1749,7 +1745,7 @@ fn run_toggle(
             tbl.insert("inferred_corroboration", toml_edit::value(on));
             if server_path.exists()
                 && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
-                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+                && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "config.toml")
             {
                 stbl.insert("candidate_filtering", toml_edit::value(on));
                 if let Ok(sp) = save_doc(server_path, &sdoc) {
@@ -1834,7 +1830,7 @@ fn run_set(
                     Ok(v) => v,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1848,7 +1844,7 @@ fn run_set(
                         "embeddings.mode takes off, ollama, or openai, got {raw_val:?}"
                     )]);
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1860,7 +1856,7 @@ fn run_set(
                     Ok(u) => u,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1874,7 +1870,7 @@ fn run_set(
                         "embeddings.model must be a non-empty string".to_owned(),
                     ]);
                 }
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1891,7 +1887,7 @@ fn run_set(
                     }
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1908,7 +1904,7 @@ fn run_set(
                         "embeddings.api-key must be a non-empty string".to_owned(),
                     ]);
                 }
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1925,7 +1921,7 @@ fn run_set(
                     }
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1940,7 +1936,7 @@ fn run_set(
                     Ok(v) => v,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
-                let tbl = match named_table_mut(&mut sdoc, "embeddings", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "embeddings", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1955,7 +1951,7 @@ fn run_set(
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
                 let (_, toml_key) = key.toml_location();
-                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "learning", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -1971,7 +1967,7 @@ fn run_set(
                         ]);
                     }
                 };
-                let tbl = match named_table_mut(&mut sdoc, "learning", "bfm.toml") {
+                let tbl = match named_table_mut(&mut sdoc, "learning", "config.toml") {
                     Ok(t) => t,
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
@@ -2273,7 +2269,7 @@ fn run_set(
     if key.mirrors_to_server()
         && server_path.exists()
         && let Ok(mut sdoc) = load_server_doc_for_edit(server_path)
-        && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "bfm.toml")
+        && let Ok(stbl) = named_table_mut(&mut sdoc, "learning", "config.toml")
     {
         match key {
             ConfigKey::LearningEnabled => {
@@ -2346,7 +2342,7 @@ fn run_reset(
         let (Some(table), toml_key) = key.toml_location() else {
             return CommandResult::fail(vec!["invalid server key".to_owned()]);
         };
-        let removed = match remove_table_key(&mut sdoc, table, toml_key, "bfm.toml") {
+        let removed = match remove_table_key(&mut sdoc, table, toml_key, "config.toml") {
             Ok(r) => r,
             Err(e) => return CommandResult::fail(vec![e]),
         };

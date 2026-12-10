@@ -28,7 +28,7 @@ fn resolve_server_url(
     let cfg_path = explicit_config
         .map(str::to_owned)
         .or_else(|| read_config_path(&[], &sys.cwd, &sys.home).ok())
-        .unwrap_or_else(|| format!("{}/.superaligned/bfm.toml", sys.home));
+        .unwrap_or_else(|| bfm_engine::service::config::home_config_path(&sys.home));
     let port = listen_port_from_config(Path::new(&cfg_path));
     format!("http://127.0.0.1:{port}")
 }

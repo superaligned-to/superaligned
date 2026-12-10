@@ -1,7 +1,7 @@
 import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 
 const client = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 await runPromise(

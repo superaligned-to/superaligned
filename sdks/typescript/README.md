@@ -14,7 +14,7 @@ import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
   const client = yield* makeSuperalignedClient({
-    baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
+    baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
   })
 
   yield* client.graphs.apply('default', {
@@ -39,7 +39,7 @@ The same call without Effect:
 import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 
 const client = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 await runPromise(
@@ -69,7 +69,7 @@ import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
   const client = yield* makeSuperalignedClient({
-    baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
+    baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
     timeoutMs: 5_000,
   })
 
@@ -123,7 +123,7 @@ import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 import { contextResult, createAclpMemoryHandler } from '@superaligned/sdk/aclp'
 
 const memory = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 const server = createServer(createAclpMemoryHandler(memory))

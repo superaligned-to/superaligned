@@ -576,7 +576,7 @@ async fn handle_native_hook(
                             .extend(reply.context.into_iter().map(|c| c.content));
                     }
                     Err(e) => {
-                        eprintln!("bfm-worker: http hook {harness_name}: {e}");
+                        eprintln!("superaligned-worker: http hook {harness_name}: {e}");
                     }
                 }
             }
@@ -844,7 +844,7 @@ pub(super) async fn serve_front(
                     tokio::select! {
                         res = &mut conn => {
                             if let Err(e) = res {
-                                eprintln!("bfm-worker: http: {e}");
+                                eprintln!("superaligned-worker: http: {e}");
                             }
                         }
                         _ = conn_shutdown.changed() => {

@@ -92,7 +92,7 @@ jobs:
           docker buildx build \
             --file "$DOCKERFILE" \
             --platform "$PLATFORM" \
-            --build-arg BFM_VERSION="${TAG#v}" \
+            --build-arg SUPERALIGNED_VERSION="${TAG#v}" \
             --output "type=image,name=$TARGET_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file meta.json .
           mkdir -p digests

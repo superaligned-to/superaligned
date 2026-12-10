@@ -253,13 +253,13 @@ mod tests {
             token: None,
         };
         let openai = ExecutionMode::Worker {
-            bin: "bfm-worker".to_owned(),
+            bin: "superaligned-worker".to_owned(),
             worker_config: PathBuf::from("/tmp/worker.toml"),
             provider: "openai".to_owned(),
             server_override: None,
         };
         let harness = ExecutionMode::Worker {
-            bin: "bfm-worker".to_owned(),
+            bin: "superaligned-worker".to_owned(),
             worker_config: PathBuf::from("/tmp/worker.toml"),
             provider: "claude-code".to_owned(),
             server_override: None,
@@ -284,7 +284,7 @@ mod tests {
             "HTTP 503: Service Unavailable",
             "HTTP 504: Gateway Timeout",
             "http://127.0.0.1:8787: timed out",
-            "bfm-worker import failed: request timeout",
+            "superaligned-worker import failed: request timeout",
         ] {
             assert!(is_throttle_error(msg), "expected throttle: {msg}");
         }

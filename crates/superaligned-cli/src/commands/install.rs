@@ -472,7 +472,7 @@ mod tests {
         );
 
         let env = hook_env_from_sys(&sys);
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("expected bfm server in servers.json"));
         assert_eq!(srv.endpoint, "http://127.0.0.1:8788/aclp");
@@ -551,7 +551,7 @@ mod tests {
         let r = run_install(None, &args(&["hermes"]), &sys);
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let env = hook_env_from_sys(&sys);
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("missing bfm server"));
         assert_eq!(srv.endpoint, "http://127.0.0.1:9199/aclp");
@@ -666,7 +666,7 @@ mod tests {
         }
 
         let env = hook_env_from_sys(&sys);
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("expected bfm server"));
         let HarnessScope::Only(registered) = srv.harnesses else {
@@ -902,7 +902,7 @@ mod tests {
         );
 
         let env = hook_env_from_sys(&sys);
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("expected bfm server"));
         assert_eq!(

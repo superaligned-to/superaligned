@@ -3,13 +3,13 @@
 ## Cheatsheet
 
 ```toml
-# ~/.superaligned/bfm.toml
+# ~/.superaligned/config.toml
 database_url = "postgres://bfm:...@127.0.0.1:54329/bfm"   # superaligned init writes it
 listen_port = 8787
 ```
 
 ```bash
-superaligned init               # interactive setup -> ~/.superaligned/bfm.toml and worker.toml (--yes for defaults)
+superaligned init               # interactive setup -> ~/.superaligned/config.toml and worker.toml (--yes for defaults)
 superaligned config show        # inspect effective engine and worker feature toggles
 superaligned embeddings status  # check optional semantic embeddings coverage
 superaligned consolidate        # run idempotent memory consolidation and dormancy pass
@@ -19,14 +19,14 @@ superaligned doctor             # check local setup
 
 Every config file of a local install is TOML:
 
-- Engine config: `bfm.toml` (default `./bfm.toml` or `~/.superaligned/bfm.toml`, override with `--config <path>` on any command).
+- Engine config: `config.toml` (default `./config.toml` or `~/.superaligned/config.toml`, with automatic fallback to existing `bfm.toml`, override with `--config <path>` on any command).
 - Worker config: `~/.superaligned/worker.toml` (override with `--worker-config <path>` or `SUPERALIGNED_WORKER_CONFIG`). Manage retrieval, mid-turn injection, deduplication, and async curator settings with `superaligned config show|enable|disable|set|reset`; see [worker.md](worker.md#configuration) for every key.
 
-The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` (fallback `BFM_URL`) and `SUPERALIGNED_TOKEN` (fallback `BFM_TOKEN`) from the environment. Settings live in `bfm.toml`, `worker.toml`, and the environment only.
+The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` and `SUPERALIGNED_TOKEN` from the environment. Settings live in `config.toml`, `worker.toml`, and the environment only.
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `bfm.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `bfm`, or `memory`), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `bfm-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `bfm`, or `memory`), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 
@@ -56,7 +56,7 @@ Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superalign
 | `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                  |
 | `http_max_connections` | `64`    | Open HTTP connections `superaligned serve` accepts, 1 to 65535; read-only |
 
-`bfm-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
+`superaligned-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
 | Variable                            | Key                    | Default   |
 | ----------------------------------- | ---------------------- | --------- |
@@ -70,7 +70,7 @@ Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superalign
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
 
-Only `SUPERALIGNED_LOG_LEVEL` overrides a `bfm.toml` file; the rest apply when `bfm-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
+Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
 Superaligned keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
 
@@ -88,27 +88,27 @@ When total estimated projection memory exceeds the budget, the least recently us
 
 Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Superaligned never requires `pgvector` or an embedded ONNX runtime: vectors are stored as packed `f16` `BYTEA` rows in plain PostgreSQL 18 and scanned in-memory alongside BM25 via Reciprocal Rank Fusion (RRF) with a semantic cosine similarity floor. Any timeout or unreachable endpoint fails open to pure BM25.
 
-Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `bfm.toml`:
+Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `config.toml`:
 
 ```toml
 [embeddings]
 enabled = true
 mode = "ollama"                          # "off", "ollama", or "openai"
 base_url = "http://127.0.0.1:11434/v1"   # Ollama or any OpenAI-compatible /v1 endpoint
-model = "embeddinggemma"                 # default local model
-# dimensions = 384                       # optional Matryoshka dimension cap (16-4096)
-# timeout_ms = 150                       # interactive query budget (default 150ms local, 350ms remote)
+model = "qwen3-embedding:0.6b"           # default local model
+# dimensions = 512                       # optional Matryoshka dimension cap (16-4096)
+# timeout_ms = 250                       # interactive query budget (default 250ms local, 350ms remote)
 min_cosine = 0.38                        # semantic similarity floor in [0.0, 1.0]
 ```
 
-Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `bfm.toml`) when using a remote authenticated endpoint. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
+Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
 
 ## Asynchronous learning
 
-Asynchronous learning (1-shot explicit corrections and constraints, inferred candidate corroboration, automatic supersession and contradiction handling, background consolidation, and type-specific decay curves) is configurable and toggleable via `superaligned config` across `bfm.toml` and `worker.toml`:
+Asynchronous learning (1-shot explicit corrections and constraints, inferred candidate corroboration, automatic supersession and contradiction handling, background consolidation, and type-specific decay curves) is configurable and toggleable via `superaligned config` across `config.toml` and `worker.toml`:
 
 ```toml
-# ~/.superaligned/bfm.toml
+# ~/.superaligned/config.toml
 [learning]
 enabled = true
 type_decay = true

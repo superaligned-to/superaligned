@@ -71,7 +71,13 @@ pub(crate) fn old_backup_path(dst: &Path) -> PathBuf {
 }
 
 pub fn cleanup_stale_backups(dir: &Path, exe_suffix: &str) {
-    for bin in ["superaligned", "bfm", "bfm-worker", "aclp-hook"] {
+    for bin in [
+        "superaligned",
+        "superaligned-worker",
+        "bfm",
+        "bfm-worker",
+        "aclp-hook",
+    ] {
         let _ = fs::remove_file(old_backup_path(&dir.join(format!("{bin}{exe_suffix}"))));
     }
 }
@@ -173,8 +179,8 @@ pub(crate) async fn extract_verify_and_install(
         ));
     }
     let main_name = format!("superaligned{exe_suffix}");
-    let bfm_name = format!("bfm{exe_suffix}");
-    let worker_name = format!("bfm-worker{exe_suffix}");
+    let legacy_main_name = format!("bfm{exe_suffix}");
+    let worker_name = format!("superaligned-worker{exe_suffix}");
     let hook_name = format!("aclp-hook{exe_suffix}");
     let staged_main = extract_dir.join(&main_name);
     if !is_regular_non_symlink(&staged_main) {
@@ -202,11 +208,11 @@ pub(crate) async fn extract_verify_and_install(
         cleanup_stale_backups(target_dir, exe_suffix);
     }
     let main_dst = match install_target.file_name().and_then(|n| n.to_str()) {
-        Some(n) if n == main_name || n == bfm_name => target_dir.join(&main_name),
+        Some(n) if n == main_name || n == legacy_main_name => target_dir.join(&main_name),
         _ => install_target.to_path_buf(),
     };
     swap_binary(&staged_main, &main_dst, windows_rename_dance)?;
-    for sibling in [&bfm_name, &worker_name, &hook_name] {
+    for sibling in [&worker_name, &hook_name] {
         let src = extract_dir.join(sibling);
         let dst = target_dir.join(sibling);
         if dst != main_dst && is_regular_non_symlink(&src) {

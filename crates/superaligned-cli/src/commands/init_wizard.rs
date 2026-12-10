@@ -324,7 +324,7 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
             1 => StorageChoice::Docker,
             _ => {
                 let url = text("PostgreSQL connection URL")
-                    .placeholder("postgres://user:pass@127.0.0.1:5432/bfm")
+                    .placeholder("postgres://127.0.0.1:5432/superaligned")
                     .validate(validate_pg_url)
                     .interact_with(io)?;
                 StorageChoice::ExistingUrl(url.trim().to_owned())
@@ -391,7 +391,7 @@ pub fn prompt_embeddings<IO: TerminalIo + ?Sized>(
         )
         .option(
             OptionItem::new(1u8, "Ollama (local or sidecar)")
-                .hint("embeddinggemma via http://127.0.0.1:11434/v1"),
+                .hint("qwen3-embedding:0.6b via http://127.0.0.1:11434/v1"),
         )
         .option(
             OptionItem::new(2u8, "OpenAI-compatible URL")
@@ -706,7 +706,7 @@ mod tests {
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
-            "/h/.superaligned/bfm.toml",
+            "/h/.superaligned/config.toml",
             false,
             &sample_harnesses(),
             &env,
@@ -748,7 +748,7 @@ mod tests {
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
-            "/h/.superaligned/bfm.toml",
+            "/h/.superaligned/config.toml",
             true,
             &sample_harnesses(),
             &Env::new(),
@@ -781,7 +781,7 @@ mod tests {
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
-            "/h/.superaligned/bfm.toml",
+            "/h/.superaligned/config.toml",
             false,
             &sample_harnesses(),
             &Env::new(),
@@ -836,7 +836,7 @@ mod tests {
         let mut io = TestIo::new(b"\x03".to_vec());
         let res = prompt_plan(
             &mut io,
-            "/h/.superaligned/bfm.toml",
+            "/h/.superaligned/config.toml",
             false,
             &sample_harnesses(),
             &Env::new(),

@@ -505,9 +505,9 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
         }
         Err(_) => {
             let start_hint = if cfg!(unix) {
-                "start with `superaligned service install` or `bfm-worker`"
+                "start with `superaligned service install` or `superaligned-worker`"
             } else {
-                "start with `bfm-worker`"
+                "start with `superaligned-worker`"
             };
             out.push(format!(
                 "worker: not reachable at {endpoint}/healthz (provider: {}; {start_hint})",
@@ -1150,7 +1150,7 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
         if cfg!(unix) {
             "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
         } else {
-            "next: restart `bfm-worker` to apply changes"
+            "next: restart `superaligned-worker` to apply changes"
         }
         .to_owned(),
     );
@@ -1244,14 +1244,14 @@ fn format_worker_check_failure(
         .strip_prefix("failed:")
         .map_or(trimmed_err, str::trim);
     if !detail.is_empty() {
-        return format!("bfm-worker check failed: {detail}");
+        return format!("superaligned-worker check failed: {detail}");
     }
     let raw_out = String::from_utf8_lossy(stdout);
     let fallback = raw_out.trim();
     if !fallback.is_empty() {
-        return format!("bfm-worker check failed: {fallback}");
+        return format!("superaligned-worker check failed: {fallback}");
     }
-    format!("bfm-worker check failed: exited with {status}")
+    format!("superaligned-worker check failed: exited with {status}")
 }
 
 async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
@@ -1361,7 +1361,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
             Ok(output) if output.status.success() => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                    out.push(format!("bfm-worker check: {line}"));
+                    out.push(format!("superaligned-worker check: {line}"));
                 }
             }
             Ok(output) => {
@@ -1414,7 +1414,7 @@ fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
         let mut out = vec![format!("no worker log found at {path}")];
         if cfg!(target_os = "linux") {
             out.push(
-                "hint: on systemd systems, check `journalctl --user -u bfm-worker.service`"
+                "hint: on systemd systems, check `journalctl --user -u superaligned-worker.service`"
                     .to_owned(),
             );
         }
@@ -1575,7 +1575,7 @@ fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         if cfg!(unix) {
             "hint: run `superaligned service restart` if the worker daemon is already running so it reloads the spool"
         } else {
-            "hint: restart `bfm-worker` if the worker daemon is already running so it reloads the spool"
+            "hint: restart `superaligned-worker` if the worker daemon is already running so it reloads the spool"
         }
         .to_owned(),
     );

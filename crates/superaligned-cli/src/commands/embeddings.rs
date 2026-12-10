@@ -178,7 +178,7 @@ pub fn apply_embeddings_to_doc(
 ) -> Result<(), String> {
     let tbl = match doc.get_mut("embeddings") {
         Some(Item::Table(t)) => t,
-        Some(_) => return Err("embeddings in bfm.toml is not a table".to_owned()),
+        Some(_) => return Err("embeddings in config.toml is not a table".to_owned()),
         None => {
             doc["embeddings"] = Item::Table(Table::new());
             match doc.get_mut("embeddings") {
@@ -335,7 +335,7 @@ fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> Strin
     explicit_config
         .map(str::to_owned)
         .or_else(|| read_config_path(&[], &sys.cwd, &sys.home).ok())
-        .unwrap_or_else(|| format!("{}/.superaligned/bfm.toml", sys.home))
+        .unwrap_or_else(|| bfm_engine::service::config::home_config_path(&sys.home))
 }
 
 fn restart_server_process(sys: &Sys) -> Result<(), String> {

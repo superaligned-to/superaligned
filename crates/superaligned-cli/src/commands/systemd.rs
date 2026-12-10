@@ -10,8 +10,10 @@ use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const UNIT: &str = "bfm.service";
-pub const WORKER_UNIT: &str = "bfm-worker.service";
+pub const UNIT: &str = "superaligned.service";
+pub const WORKER_UNIT: &str = "superaligned-worker.service";
+pub const LEGACY_UNIT: &str = "bfm.service";
+pub const LEGACY_WORKER_UNIT: &str = "bfm-worker.service";
 
 const START_TIMEOUT_MS: f64 = 30_000.0;
 
@@ -38,6 +40,44 @@ impl<O: Ops> Linux<'_, O> {
             .join(WORKER_UNIT)
             .to_string_lossy()
             .into_owned()
+    }
+
+    fn legacy_unit_path(&self) -> String {
+        systemd_user_dir(&self.home, self.xdg_config_home.as_deref())
+            .join(LEGACY_UNIT)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn legacy_worker_unit_path(&self) -> String {
+        systemd_user_dir(&self.home, self.xdg_config_home.as_deref())
+            .join(LEGACY_WORKER_UNIT)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn active_unit(&self) -> Option<(&'static str, String)> {
+        let p = self.unit_path();
+        if Path::new(&p).exists() {
+            return Some((UNIT, p));
+        }
+        let legacy = self.legacy_unit_path();
+        if Path::new(&legacy).exists() {
+            return Some((LEGACY_UNIT, legacy));
+        }
+        None
+    }
+
+    fn active_worker_unit(&self) -> Option<(&'static str, String)> {
+        let p = self.worker_unit_path();
+        if Path::new(&p).exists() {
+            return Some((WORKER_UNIT, p));
+        }
+        let legacy = self.legacy_worker_unit_path();
+        if Path::new(&legacy).exists() {
+            return Some((LEGACY_WORKER_UNIT, legacy));
+        }
+        None
     }
 }
 
@@ -208,6 +248,12 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
         }
     }
 
+    let legacy_unit = c.legacy_unit_path();
+    if Path::new(&legacy_unit).exists() {
+        let _ = systemctl(c, &["disable", "--now", LEGACY_UNIT]);
+        let _ = std::fs::remove_file(&legacy_unit);
+    }
+
     let body = render_unit(&c.exe, &target, &log_path, &c.env_path);
 
     if let Err(e) = crate::private_file::write_private(&unit, &body) {
@@ -284,6 +330,11 @@ fn install_worker<O: Ops>(
             let _ = std::fs::create_dir_all(d);
         }
     }
+    let legacy_worker = c.legacy_worker_unit_path();
+    if Path::new(&legacy_worker).exists() {
+        let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
+        let _ = std::fs::remove_file(&legacy_worker);
+    }
     let body = render_worker_unit(worker_exe, &worker_cfg, &worker_log, &c.env_path);
     crate::private_file::write_private(&worker_unit, &body).map_err(|e| e.to_string())?;
     for step in [
@@ -309,10 +360,20 @@ fn install_worker<O: Ops>(
 }
 
 fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
+    let legacy_unit = c.legacy_unit_path();
+    if Path::new(&legacy_unit).exists() {
+        let _ = systemctl(c, &["disable", "--now", LEGACY_UNIT]);
+        let _ = std::fs::remove_file(&legacy_unit);
+    }
     let disabled = systemctl(c, &["disable", "--now", UNIT]);
     let unit = c.unit_path();
     let _ = std::fs::remove_file(&unit);
 
+    let legacy_worker = c.legacy_worker_unit_path();
+    if Path::new(&legacy_worker).exists() {
+        let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
+        let _ = std::fs::remove_file(&legacy_worker);
+    }
     let worker_unit = c.worker_unit_path();
     let has_worker = Path::new(&worker_unit).exists();
     let worker_disabled = if has_worker {
@@ -345,13 +406,13 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
 }
 
 async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    if !Path::new(&c.unit_path()).exists() {
+    let Some((unit_name, _)) = c.active_unit() else {
         let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
 
         return res(1, Vec::new(), vec![msg]);
-    }
+    };
 
-    let done = systemctl(c, &["restart", UNIT]);
+    let done = systemctl(c, &["restart", unit_name]);
 
     if done.status != Some(0) {
         return res(1, Vec::new(), vec![failed("restart", &done)]);
@@ -364,22 +425,23 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
             cfg.listen_port,
             server_log_path(&c.home)
         );
-        return res(1, vec![format!("restarted {UNIT}")], vec![msg]);
+        return res(1, vec![format!("restarted {unit_name}")], vec![msg]);
     }
 
-    let mut out = vec![format!("restarted {UNIT}"), listening(cfg)];
-    if Path::new(&c.worker_unit_path()).exists() {
-        let w_done = systemctl(c, &["restart", WORKER_UNIT]);
+    let mut out = vec![format!("restarted {unit_name}"), listening(cfg)];
+    if let Some((w_unit, _)) = c.active_worker_unit() {
+        let w_done = systemctl(c, &["restart", w_unit]);
         if w_done.status != Some(0) {
             return res(1, out, vec![failed("restart", &w_done)]);
         }
-        out.push(format!("restarted {WORKER_UNIT}"));
+        out.push(format!("restarted {w_unit}"));
     }
     res(0, out, Vec::new())
 }
 
 pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
-    let w_done = systemctl(c, &["restart", WORKER_UNIT]);
+    let w_unit = c.active_worker_unit().map_or(WORKER_UNIT, |(u, _)| u);
+    let w_done = systemctl(c, &["restart", w_unit]);
     if w_done.status == Some(0) {
         Ok(())
     } else {
@@ -388,7 +450,8 @@ pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
 }
 
 pub fn restart_server_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
-    let done = systemctl(c, &["restart", UNIT]);
+    let unit_name = c.active_unit().map_or(UNIT, |(u, _)| u);
+    let done = systemctl(c, &["restart", unit_name]);
     if done.status == Some(0) {
         Ok(())
     } else {
@@ -397,19 +460,17 @@ pub fn restart_server_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
 }
 
 async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -> Option<bool> {
-    if !Path::new(&c.worker_unit_path()).exists() {
-        return None;
-    }
+    let (w_unit, _) = c.active_worker_unit()?;
     let port = read_worker_aclp_port(&c.home);
-    let active = systemctl(c, &["is-active", WORKER_UNIT]);
+    let active = systemctl(c, &["is-active", w_unit]);
     let state = active.stdout.trim().to_owned();
-    let pid = systemctl(c, &["show", WORKER_UNIT, "--property=MainPID", "--value"]);
+    let pid = systemctl(c, &["show", w_unit, "--property=MainPID", "--value"]);
     let pid = pid.stdout.trim().parse::<u64>().ok().filter(|p| *p > 0);
     let running = state == "active" || !c.ops.free("127.0.0.1", port).await;
     out.push(if running {
-        format!("worker: {WORKER_UNIT} is running (port {port})")
+        format!("worker: {w_unit} is running (port {port})")
     } else {
-        format!("worker: {WORKER_UNIT} is not running (port {port})")
+        format!("worker: {w_unit} is not running (port {port})")
     });
     out.push(format!("worker state: {state}"));
     out.push(format!(
@@ -421,18 +482,17 @@ async fn append_worker_status<O: Ops>(c: &Linux<'_, O>, out: &mut Vec<String>) -
 }
 
 async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
-    let unit = c.unit_path();
-
-    if !Path::new(&unit).exists() {
+    let Some((unit_name, _)) = c.active_unit() else {
+        let unit = c.unit_path();
         let mut out = vec![format!("{UNIT} is not installed"), format!("unit: {unit}")];
         let _ = append_worker_status(c, &mut out).await;
         return res(1, out, Vec::new());
-    }
+    };
 
-    let active = systemctl(c, &["is-active", UNIT]);
+    let active = systemctl(c, &["is-active", unit_name]);
     let state = active.stdout.trim().to_owned();
 
-    let pid = systemctl(c, &["show", UNIT, "--property=MainPID", "--value"]);
+    let pid = systemctl(c, &["show", unit_name, "--property=MainPID", "--value"]);
     let pid = pid.stdout.trim().parse::<u64>().ok().filter(|p| *p > 0);
     let up = c
         .ops
@@ -440,9 +500,9 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         .await
         == Health::Answering;
     let headline = if up {
-        format!("{UNIT} is running and answering")
+        format!("{unit_name} is running and answering")
     } else {
-        format!("{UNIT} is not answering")
+        format!("{unit_name} is not answering")
     };
 
     let mut out = vec![
@@ -459,27 +519,26 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 }
 
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> (Vec<String>, Vec<String>) {
-    let unit = c.unit_path();
-    if !Path::new(&unit).exists() {
+    let Some((unit_name, _)) = c.active_unit() else {
         return (Vec::new(), Vec::new());
-    }
-    let active = systemctl(c, &["is-active", UNIT]);
+    };
+    let active = systemctl(c, &["is-active", unit_name]);
     let state = active.stdout.trim();
     if active.status != Some(0) || state != "active" {
         let detail = if state.is_empty() {
             format!(
-                "service: {UNIT} is installed but not active, so agents get no memory; run `superaligned service install`"
+                "service: {unit_name} is installed but not active, so agents get no memory; run `superaligned service install`"
             )
         } else {
             format!(
-                "service: {UNIT} is installed but not active (state: {state}), so agents get no memory; run `superaligned service restart` and check {}",
+                "service: {unit_name} is installed but not active (state: {state}), so agents get no memory; run `superaligned service restart` and check {}",
                 server_log_path(&c.home)
             )
         };
         return (Vec::new(), vec![detail]);
     }
     let Ok(port) = u16::try_from(cfg.listen_port) else {
-        let mut out = vec![format!("service: {UNIT} is active")];
+        let mut out = vec![format!("service: {unit_name} is active")];
         if let Some(note) = linger_note(c) {
             out.push(format!("service: {note}"));
         }
@@ -490,12 +549,12 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> (Vec<Strin
     let mut err = Vec::new();
     if listening {
         out.push(format!(
-            "service: {UNIT} is active and listening for agents on {}:{port}",
+            "service: {unit_name} is active and listening for agents on {}:{port}",
             cfg.listen_address
         ));
     } else {
         err.push(format!(
-            "service: {UNIT} is active but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
+            "service: {unit_name} is active but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
             cfg.listen_address,
             server_log_path(&c.home)
         ));
@@ -581,7 +640,7 @@ mod tests {
         assert!(unit.contains("[Install]\nWantedBy=default.target"));
         assert_eq!(
             unit_path("/home/x"),
-            "/home/x/.config/systemd/user/bfm.service"
+            "/home/x/.config/systemd/user/superaligned.service"
         );
     }
 
@@ -625,7 +684,7 @@ mod tests {
             home: home.clone(),
             xdg_config_home: None,
             user: "rob".to_owned(),
-            exe: "/opt/bfm".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
             run: &fake,
             ops: &Quiet,
@@ -637,7 +696,7 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .any(|l| l == "systemctl --user enable bfm.service"),
+                .any(|l| l == "systemctl --user enable superaligned.service"),
             "{calls:?}"
         );
         assert!(
@@ -651,21 +710,21 @@ mod tests {
     }
 
     #[test]
-    fn worker_unit_runs_bfm_worker_after_bfm_service() {
+    fn worker_unit_runs_superaligned_worker_after_superaligned_service() {
         let unit = render_worker_unit(
-            "/opt/bin/bfm-worker",
+            "/opt/bin/superaligned-worker",
             "/home/x/.superaligned/worker.toml",
             "/home/x/.superaligned/logs/worker.log",
             "/usr/bin:/bin",
         );
-        assert!(unit.contains("After=bfm.service"));
+        assert!(unit.contains("After=superaligned.service"));
         assert!(unit.contains(
-            r#"ExecStart="/opt/bin/bfm-worker" --config "/home/x/.superaligned/worker.toml""#
+            r#"ExecStart="/opt/bin/superaligned-worker" --config "/home/x/.superaligned/worker.toml""#
         ));
         assert!(unit.contains("StandardOutput=append:/home/x/.superaligned/logs/worker.log"));
         assert_eq!(
             worker_unit_path("/home/x"),
-            "/home/x/.config/systemd/user/bfm-worker.service"
+            "/home/x/.config/systemd/user/superaligned-worker.service"
         );
     }
 
@@ -678,7 +737,7 @@ mod tests {
         let bin = root.join("bin");
         let _ = std::fs::create_dir_all(&bin);
         let sa_exe = bin.join("superaligned");
-        let worker_exe = bin.join("bfm-worker");
+        let worker_exe = bin.join("superaligned-worker");
         std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
@@ -740,7 +799,7 @@ mod tests {
         assert_eq!(st.exit_code, 0, "{:?}", st.out);
         let st_text = st.out.join("\n");
         assert!(
-            st_text.contains("worker: bfm-worker.service is running (port 8788)"),
+            st_text.contains("worker: superaligned-worker.service is running (port 8788)"),
             "{st_text}"
         );
 
@@ -771,17 +830,17 @@ mod tests {
         assert!(
             calls
                 .iter()
-                .any(|l| l == "systemctl --user enable bfm-worker.service")
+                .any(|l| l == "systemctl --user enable superaligned-worker.service")
         );
         assert!(
             calls
                 .iter()
-                .any(|l| l == "systemctl --user restart bfm-worker.service")
+                .any(|l| l == "systemctl --user restart superaligned-worker.service")
         );
         assert!(
             calls
                 .iter()
-                .any(|l| l == "systemctl --user disable --now bfm-worker.service")
+                .any(|l| l == "systemctl --user disable --now superaligned-worker.service")
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -944,7 +1003,7 @@ mod tests {
         .await;
         assert!(err.is_empty(), "{err:?}");
         assert!(
-            out[0].contains("bfm.service is active and listening for agents"),
+            out[0].contains("superaligned.service is active and listening for agents"),
             "{out:?}"
         );
         assert!(
@@ -983,7 +1042,7 @@ mod tests {
         assert!(err.is_empty(), "{err:?}");
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
-            out[0].contains("bfm.service is active and listening for agents"),
+            out[0].contains("superaligned.service is active and listening for agents"),
             "{out:?}"
         );
 
@@ -1021,7 +1080,7 @@ mod tests {
             home: home.clone(),
             xdg_config_home: Some(xdg.clone()),
             user: "rob".to_owned(),
-            exe: "/opt/bfm".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
             run: &no_systemd,
             ops: &Quiet,
@@ -1051,7 +1110,7 @@ mod tests {
             home: home.clone(),
             xdg_config_home: Some(xdg.clone()),
             user: "rob".to_owned(),
-            exe: "/opt/bfm".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
             run: &fail_enable,
             ops: &Quiet,
@@ -1081,7 +1140,7 @@ mod tests {
             home: home.clone(),
             xdg_config_home: Some(xdg.clone()),
             user: "rob".to_owned(),
-            exe: "/opt/bfm".to_owned(),
+            exe: "/opt/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
             run: &no_loginctl,
             ops: &Quiet,

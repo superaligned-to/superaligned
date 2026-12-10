@@ -1108,7 +1108,7 @@ async fn apply_via_worker(
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
             let detail = if stderr.is_empty() { stdout } else { stderr };
-            Err(format!("bfm-worker import failed: {detail}"))
+            Err(format!("superaligned-worker import failed: {detail}"))
         }
         Err(e) => Err(format!("could not run {bin}: {e}")),
     }

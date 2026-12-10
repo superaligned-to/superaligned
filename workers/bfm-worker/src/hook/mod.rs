@@ -2657,7 +2657,7 @@ impl Hooks {
             is_group: self.sessions.is_group(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
-            eprintln!("bfm-worker: aclp: {e}");
+            eprintln!("superaligned-worker: aclp: {e}");
         }
     }
 
@@ -3273,10 +3273,10 @@ pub async fn serve(
         .map_err(|e| format!("internal aclp listener addr: {e}"))?;
 
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
-        eprintln!("bfm-worker: aclp: {err}");
+        eprintln!("superaligned-worker: aclp: {err}");
     });
     if let Some(addr) = public_addr {
-        opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("bfm"));
+        opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("superaligned"));
     }
     let schema = context_schema()?;
     let tool_schema = tool_guard_schema()?;

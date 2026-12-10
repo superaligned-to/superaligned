@@ -1201,16 +1201,16 @@ fn resolve_provider(
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "bfm-worker: serves ACLP for agent harnesses, buffers each session, extracts it, and writes to the engine over its HTTP API\n\n\
+    "superaligned-worker: serves ACLP for agent harnesses, buffers each session, extracts it, and writes to the engine over its HTTP API\n\n\
      USAGE:\n  \
-       bfm-worker [OPTIONS]\n  \
-       bfm-worker import [--graph <NAME>] [--session-key <KEY>] [--workspace <WS>] [--concurrency <N>] <FILE>... | -\n  \
-       bfm-worker install <HARNESS> [--dry-run]\n  \
-       bfm-worker probe [--port <PORT>] [--url <URL>]\n  \
-       bfm-worker --check [OPTIONS]\n\n\
+       superaligned-worker [OPTIONS]\n  \
+       superaligned-worker import [--graph <NAME>] [--session-key <KEY>] [--workspace <WS>] [--concurrency <N>] <FILE>... | -\n  \
+       superaligned-worker install <HARNESS> [--dry-run]\n  \
+       superaligned-worker probe [--port <PORT>] [--url <URL>]\n  \
+       superaligned-worker --check [OPTIONS]\n\n\
      OPTIONS:\n  \
        --config <PATH>                  Worker TOML config file (env: SUPERALIGNED_WORKER_CONFIG, default: ~/.superaligned/worker.toml)\n  \
-       --check                          Verify the provider reaches the bfm graph tools (read-only) and exit\n  \
+       --check                          Verify the provider reaches the Superaligned graph tools (read-only) and exit\n  \
        --server, --server-url <URL>     Superaligned engine HTTP base URL (env: SUPERALIGNED_URL, default: http://127.0.0.1:8787)\n  \
        --token <TOKEN>                  Bearer token for the engine (env: SUPERALIGNED_TOKEN)\n  \
        --listen <ADDR>                  ACLP listener address (alias: --aclp-listen-address, default: 127.0.0.1)\n  \

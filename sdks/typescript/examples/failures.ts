@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 const program = Effect.gen(function* () {
   const client = yield* makeSuperalignedClient({
-    baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787',
+    baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
     timeoutMs: 5_000,
   })
 

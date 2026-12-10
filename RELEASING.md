@@ -14,7 +14,7 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml` and is
    `git-cliff --tag vX.Y.Z -o CHANGELOG.md` and commit the updated `CHANGELOG.md`.
 3. Tag `vX.Y.Z`. `.github/workflows/release.yml` verifies both `Cargo.toml` and
    `workers/bfm-worker/Cargo.toml` match the tag, builds and smokes `superaligned`,
-   `bfm`, `aclp-hook`, and `bfm-worker` across `darwin-arm64`, `linux-x86_64`,
+   `aclp-hook`, and `superaligned-worker` across `darwin-arm64`, `linux-x86_64`,
    `linux-aarch64`, and `windows-x86_64`, uploads `superaligned-<target>.tar.gz`,
    `checksums.txt`, and `latest.json` (used by `superaligned update` to discover
    the latest version and per-target SHA-256 digests), and

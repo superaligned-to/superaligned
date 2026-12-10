@@ -15,7 +15,8 @@ use crate::commands::hook::hook_env_from_sys;
 use crate::install_paths::mcp_binary_path;
 use crate::sys::Sys;
 
-pub const DEFAULT_ACLP_SERVER_NAME: &str = "bfm";
+pub const DEFAULT_ACLP_SERVER_NAME: &str = "superaligned";
+const LEGACY_ACLP_SERVER_NAME: &str = "bfm";
 pub const DEFAULT_ACLP_PORT: u16 = 8788;
 
 pub const WORKER_ACLP_EVENTS: [&str; 7] = [
@@ -211,7 +212,14 @@ pub fn register_worker_server_with_token(
             .map_err(|e| e.to_string())?;
     }
     let existing = find_server(env, server_name).map_err(|e| e.to_string())?;
-    let entry = match existing {
+    let legacy = if server_name == DEFAULT_ACLP_SERVER_NAME {
+        find_server(env, LEGACY_ACLP_SERVER_NAME)
+            .map_err(|e| e.to_string())?
+            .filter(|s| s.endpoint == aclp_url)
+    } else {
+        None
+    };
+    let mut entry = match existing {
         Some(mut cur) => {
             cur.endpoint = aclp_url.to_owned();
             if let HarnessScope::Only(ref mut harnesses) = cur.harnesses
@@ -243,6 +251,23 @@ pub fn register_worker_server_with_token(
             on_error: None,
         },
     };
+    if let Some(old) = legacy {
+        match (&mut entry.harnesses, old.harnesses) {
+            (HarnessScope::Only(cur), HarnessScope::Only(prev)) => {
+                for h in prev {
+                    if !cur.contains(&h) {
+                        cur.push(h);
+                    }
+                }
+            }
+            (_, HarnessScope::All) => {
+                entry.harnesses = HarnessScope::All;
+            }
+            (HarnessScope::All, _) => {}
+        }
+        let _ = remove_server(env, LEGACY_ACLP_SERVER_NAME);
+        let _ = delete_file_credential(env, LEGACY_ACLP_SERVER_NAME);
+    }
     add_server(env, entry).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -319,6 +344,15 @@ pub fn apply_disconnect(
     if prune_harness_from_registry(&env, server_name, harness)? {
         lines.push(format!(
             "removed {} from ACLP server {server_name} in {}",
+            harness.as_str(),
+            env.registry_path().display()
+        ));
+    }
+    if server_name == DEFAULT_ACLP_SERVER_NAME
+        && prune_harness_from_registry(&env, LEGACY_ACLP_SERVER_NAME, harness)?
+    {
+        lines.push(format!(
+            "removed {} from ACLP server {LEGACY_ACLP_SERVER_NAME} in {}",
             harness.as_str(),
             env.registry_path().display()
         ));
@@ -449,18 +483,18 @@ mod tests {
         });
 
         let aclp_url = format!("http://{addr}/aclp");
-        let (lines, _) = apply_connect(HarnessId::ClaudeCode, "bfm", &aclp_url, &sys)
+        let (lines, _) = apply_connect(HarnessId::ClaudeCode, "superaligned", &aclp_url, &sys)
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(!lines.join("\n").contains(secret));
 
         let env = hook_env_from_sys(&sys);
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm server"));
+            .unwrap_or_else(|| panic!("expected superaligned server"));
         assert_eq!(srv.auth, ServerAuth::Token);
-        let cred = read_file_credential(&env, "bfm")
+        let cred = read_file_credential(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm credential"));
+            .unwrap_or_else(|| panic!("expected superaligned credential"));
         assert_eq!(cred.access_token, secret);
 
         let res = run_hook_with_stdin(
@@ -476,9 +510,9 @@ mod tests {
             res.out
         );
 
-        let _ = apply_disconnect(HarnessId::ClaudeCode, "bfm", &sys);
+        let _ = apply_disconnect(HarnessId::ClaudeCode, "superaligned", &sys);
         assert_eq!(
-            read_file_credential(&env, "bfm").unwrap_or_else(|e| panic!("{e}")),
+            read_file_credential(&env, "superaligned").unwrap_or_else(|e| panic!("{e}")),
             None
         );
         let _ = std::fs::remove_dir_all(&sys.home);
@@ -523,15 +557,15 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         register_worker_server_with_token(
             &env,
-            "bfm",
+            "superaligned",
             "http://127.0.0.1:8788/aclp",
             HarnessId::ClaudeCode,
             None,
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let srv = find_server(&env, "bfm")
+        let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm server"));
+            .unwrap_or_else(|| panic!("expected superaligned server"));
         assert_eq!(
             srv.events,
             WORKER_ACLP_EVENTS

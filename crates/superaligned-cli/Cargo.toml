@@ -1,6 +1,6 @@
 [package]
 name = "superaligned-cli"
-description = "The `superaligned` (`bfm` compat alias) and `bfm-server` binaries: setup, service lifecycle, MCP harness install, and doctor."
+description = "The `superaligned` and `superaligned-server` binaries: setup, service lifecycle, MCP harness install, and doctor."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -17,11 +17,7 @@ name = "aclp-hook"
 path = "src/bin/aclp-hook.rs"
 
 [[bin]]
-name = "bfm"
-path = "src/bin/bfm.rs"
-
-[[bin]]
-name = "bfm-server"
+name = "superaligned-server"
 path = "src/bin/bfm-server/main.rs"
 
 [lints]

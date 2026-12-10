@@ -2,7 +2,7 @@
 header = """
 # Changelog
 
-All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
+All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
 """
 body = """

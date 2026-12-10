@@ -236,7 +236,15 @@ impl Config {
 
 #[must_use]
 pub fn home_config_path(home: &str) -> String {
-    crate::core::compat::home_config(home)
+    let primary = crate::core::compat::home_config(home);
+    if Path::new(&primary).exists() {
+        return primary;
+    }
+    let legacy = crate::core::compat::legacy_home_config(home);
+    if Path::new(&legacy).exists() {
+        return legacy;
+    }
+    primary
 }
 
 pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String, ConfigError> {
@@ -264,6 +272,9 @@ pub fn read_config_path(argv: &[String], cwd: &str, home: &str) -> Result<String
     }
     if let Some(path) = explicit {
         return Ok(path);
+    }
+    if Path::new(&join_path(cwd, "config.toml")).exists() {
+        return Ok("config.toml".to_owned());
     }
     if Path::new(&join_path(cwd, "bfm.toml")).exists() {
         return Ok("bfm.toml".to_owned());
@@ -713,7 +724,7 @@ mod tests {
         assert!(std::fs::create_dir_all(&dir).is_ok());
         let cwd = dir.to_string_lossy().into_owned();
         let found = |a: &[String]| read_config_path(a, &cwd, "/no-home").unwrap_or_default();
-        assert_eq!(found(&[]), "/no-home/.superaligned/bfm.toml");
+        assert_eq!(found(&[]), "/no-home/.superaligned/config.toml");
         assert_eq!(
             found(&["--config".to_owned(), "/custom/a.toml".to_owned()]),
             "/custom/a.toml"
@@ -726,6 +737,8 @@ mod tests {
         assert!(read_config_path(&["--config=".to_owned()], &cwd, "/no-home").is_err());
         assert!(std::fs::write(dir.join("bfm.toml"), "").is_ok());
         assert_eq!(found(&[]), "bfm.toml");
+        assert!(std::fs::write(dir.join("config.toml"), "").is_ok());
+        assert_eq!(found(&[]), "config.toml");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

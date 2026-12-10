@@ -71,9 +71,9 @@ Install and set up Superaligned as my local persistent memory graph:
 - **Named graphs & YAML ontologies:** Isolated PostgreSQL schemas per graph with versioned [YAML ontology profiles](docs/ontologies/README.md) (`default`, `none`, or custom schemas).
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with zero model calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
-- **Background capture & curation worker:** [`bfm-worker`](docs/worker.md) listens on `/aclp` and `/aclp/hooks/*`, captures prompts, assistant replies, and tool calls, isolates DM vs group chat recall, deduplicates injected memories per session, runs an optional async context curator with mid-turn injection (`tool.requested` / `PreToolUse`), and extracts memories via your configured LLM (`superaligned worker setup`, `superaligned config`).
+- **Background capture & curation worker:** [`superaligned-worker`](docs/worker.md) listens on `/aclp` and `/aclp/hooks/*`, captures prompts, assistant replies, and tool calls, isolates DM vs group chat recall, deduplicates injected memories per session, runs an optional async context curator with mid-turn injection (`tool.requested` / `PreToolUse`), and extracts memories via your configured LLM (`superaligned worker setup`, `superaligned config`).
 - **27 harnesses & native plugins:** Zero-Node ACLP hooks, 20+ MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
-- **Local or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), or isolated in Docker Compose (`db` + `bfm` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
+- **Local or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), or isolated in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Quickstart
 
@@ -104,7 +104,7 @@ superaligned import openclaw
 
 | Command                                                                                           | Description                                                                       |
 | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `superaligned init`                                                                               | Set up local PostgreSQL storage, `bfm.toml`, and `worker.toml`                    |
+| `superaligned init`                                                                               | Set up local PostgreSQL storage, `config.toml`, and `worker.toml`                 |
 | `superaligned config [show\|enable\|disable\|set\|reset]`                                         | Inspect, toggle, and tune worker retrieval, injection, and curator settings       |
 | `superaligned serve`                                                                              | Run the local HTTP and MCP memory server in the foreground                        |
 | `superaligned service <install\|uninstall\|restart\|status>`                                      | Manage background server and worker services (launchd / systemd)                  |

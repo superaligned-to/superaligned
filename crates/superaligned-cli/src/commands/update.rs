@@ -273,15 +273,22 @@ async fn restart_service_if_loaded(
     if let ServiceHook::Stub(f) = hook {
         return f();
     }
-    let (server_loaded, worker_loaded) = if cfg!(target_os = "macos") {
+    let (server_loaded, worker_loaded, needs_migration) = if cfg!(target_os = "macos") {
         let ctx = service::real_ctx(sys);
         let plist = service::plist_path(&sys.home);
+        let legacy_plist = service::plist_of(&sys.home, service::LEGACY_LABEL);
         let worker_plist = service::worker_plist_path(&sys.home);
-        (
-            Path::new(&plist).exists() && service::find(&ctx).is_some(),
-            Path::new(&worker_plist).exists()
-                && service::locate_label(&ctx.uid, service::WORKER_LABEL, ctx.run).is_some(),
-        )
+        let legacy_worker_plist = service::plist_of(&sys.home, service::LEGACY_WORKER_LABEL);
+        let srv = service::find(&ctx);
+        let worker = service::locate_worker(&ctx.uid, ctx.run);
+        let srv_loaded =
+            (Path::new(&plist).exists() || Path::new(&legacy_plist).exists()) && srv.is_some();
+        let worker_loaded = (Path::new(&worker_plist).exists()
+            || Path::new(&legacy_worker_plist).exists())
+            && worker.is_some();
+        let legacy = srv.is_some_and(|(_, l)| l == service::LEGACY_LABEL)
+            || worker.is_some_and(|(_, l)| l == service::LEGACY_WORKER_LABEL);
+        (srv_loaded, worker_loaded, legacy)
     } else if cfg!(target_os = "linux") {
         let unit = systemd::unit_path_in(&sys.home, &sys.env);
         let worker_unit = systemd::worker_unit_path_in(&sys.home, &sys.env);
@@ -289,17 +296,22 @@ async fn restart_service_if_loaded(
             let active = systemd::exec("systemctl", &["--user", "is-active", u]);
             active.status == Some(0) && active.stdout.trim() == "active"
         };
+        let srv_new = Path::new(&unit).exists() && is_active(systemd::UNIT);
+        let srv_legacy = !srv_new && is_active(systemd::LEGACY_UNIT);
+        let worker_new = Path::new(&worker_unit).exists() && is_active(systemd::WORKER_UNIT);
+        let worker_legacy = !worker_new && is_active(systemd::LEGACY_WORKER_UNIT);
         (
-            Path::new(&unit).exists() && is_active(systemd::UNIT),
-            Path::new(&worker_unit).exists() && is_active(systemd::WORKER_UNIT),
+            srv_new || srv_legacy,
+            worker_new || worker_legacy,
+            srv_legacy || worker_legacy,
         )
     } else {
-        (false, false)
+        (false, false, false)
     };
     if !server_loaded && !worker_loaded {
         return ServiceRestart::NotLoaded;
     }
-    if !server_loaded {
+    if !server_loaded && !needs_migration {
         let worker_res = if cfg!(target_os = "macos") {
             service::restart_worker_only(&service::real_ctx(sys))
         } else if cfg!(target_os = "linux") {
@@ -323,7 +335,12 @@ async fn restart_service_if_loaded(
         Ok(c) => c,
         Err(e) => return ServiceRestart::Failed(e.text().to_owned()),
     };
-    let res = service::run_service(&cfg, &["restart".to_owned()], &config_path, sys).await;
+    let action = if needs_migration {
+        "install"
+    } else {
+        "restart"
+    };
+    let res = service::run_service(&cfg, &[action.to_owned()], &config_path, sys).await;
     if res.exit_code == 0 {
         ServiceRestart::Restarted
     } else {

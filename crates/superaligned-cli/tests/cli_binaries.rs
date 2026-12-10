@@ -117,13 +117,11 @@ fn stderr_str(out: &Output) -> String {
 }
 
 #[test]
-fn both_superaligned_and_bfm_binaries_expose_superaligned_version_and_help() {
+fn superaligned_binary_exposes_version_and_help() {
     let t = TempHome::new("help");
     let expected_ver = format!("superaligned {}\n", env!("CARGO_PKG_VERSION"));
-    for bin in [
-        env!("CARGO_BIN_EXE_superaligned"),
-        env!("CARGO_BIN_EXE_bfm"),
-    ] {
+    let bin = env!("CARGO_BIN_EXE_superaligned");
+    {
         let ver = t.run(bin, &["--version"]);
         assert!(ver.status.success(), "{bin}: {}", stderr_str(&ver));
         assert_eq!(stdout_str(&ver), expected_ver);
@@ -244,7 +242,6 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
 fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses() {
     let t = TempHome::new("all20");
     let sa = env!("CARGO_BIN_EXE_superaligned");
-    let bfm = env!("CARGO_BIN_EXE_bfm");
     let token = "tok_m6_isolated_secret";
 
     assert_eq!(HARNESS_IDS.len(), 20);
@@ -286,7 +283,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     for &h in &HARNESS_IDS {
         let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
         assert!(r1.status.success(), "{h}: {}", stderr_str(&r1));
-        let r2 = t.run(bfm, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        let r2 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
         assert!(r2.status.success(), "{h}: {}", stderr_str(&r2));
 
         let path = t.config_path(h);
@@ -294,16 +291,14 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         assert_single_superaligned_entry(h, &raw);
     }
 
-    for bin in [sa, bfm] {
-        let doc = t.run(bin, &["doctor"]);
-        assert!(doc.status.success(), "{bin}: {}", stderr_str(&doc));
-        let text = stdout_str(&doc);
-        for &h in &HARNESS_IDS {
-            assert!(
-                text.contains(&format!("mcp server ({h}): superaligned in ")),
-                "{bin} missing {h}: {text}"
-            );
-        }
+    let doc = t.run(sa, &["doctor"]);
+    assert!(doc.status.success(), "{sa}: {}", stderr_str(&doc));
+    let text = stdout_str(&doc);
+    for &h in &HARNESS_IDS {
+        assert!(
+            text.contains(&format!("mcp server ({h}): superaligned in ")),
+            "{sa} missing {h}: {text}"
+        );
     }
 
     let dry_all = t.run(sa, &["disconnect", "--all", "--dry-run"]);
@@ -316,11 +311,12 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         );
     }
 
-    let off_one = t.run(bfm, &["uninstall", "claude-code"]);
+    let off_one = t.run(sa, &["uninstall", "claude-code"]);
     assert!(off_one.status.success(), "{}", stderr_str(&off_one));
     let off_all = t.run(sa, &["disconnect", "--all"]);
     assert!(off_all.status.success(), "{}", stderr_str(&off_all));
     let reg_after = fs::read_to_string(&aclp_registry).unwrap_or_default();
+    assert!(!reg_after.contains("\"superaligned\""), "{reg_after}");
     assert!(!reg_after.contains("\"bfm\""), "{reg_after}");
 
     let doc_after = t.run(sa, &["doctor"]);
@@ -397,7 +393,6 @@ fn removed_flags_are_rejected_and_unified_config_and_graph_current_work() {
 fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_preserved() {
     let t = TempHome::new("legacy");
     let sa = env!("CARGO_BIN_EXE_superaligned");
-    let bfm = env!("CARGO_BIN_EXE_bfm");
     t.prepare();
 
     let claude_path = t.config_path("claude-code");
@@ -497,7 +492,7 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
     assert!(!cursor_servers.contains_key("bfm"));
 
     for h in ["claude-code", "codex", "cursor"] {
-        let off = t.run(bfm, &["uninstall", h]);
+        let off = t.run(sa, &["uninstall", h]);
         assert!(off.status.success(), "{h}: {}", stderr_str(&off));
     }
 

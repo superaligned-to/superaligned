@@ -55,7 +55,8 @@ pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     if let Some(tok) = &cfg.token {
         b = b.bearer(tok);
     }
-    b.build().map_err(|e| format!("build BFM SDK client: {e}"))
+    b.build()
+        .map_err(|e| format!("build Superaligned SDK client: {e}"))
 }
 
 #[derive(Clone)]
@@ -298,9 +299,9 @@ fn format_session_error(session: &str, err: &str) -> String {
     let clean_err = normalize_log_field(err);
     let lower = clean_err.to_ascii_lowercase();
     if lower.contains("failed") || lower.contains("error:") {
-        format!("bfm-worker: session {clean_session}: {clean_err}")
+        format!("superaligned-worker: session {clean_session}: {clean_err}")
     } else {
-        format!("bfm-worker: session {clean_session}: error: {clean_err}")
+        format!("superaligned-worker: session {clean_session}: error: {clean_err}")
     }
 }
 
@@ -311,7 +312,7 @@ fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: R
     eprintln!("{}", format_session_error(session, &e));
     match buf.failed(session, turn_count) {
         Ok(true) => eprintln!(
-            "bfm-worker: session {}: gave up after {} attempts; turns kept in {}",
+            "superaligned-worker: session {}: gave up after {} attempts; turns kept in {}",
             normalize_log_field(session),
             buffer::MAX_TRIES,
             buffer::FAILED
@@ -371,7 +372,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
                 finish_flushed_session(buf, &s, turn_count, res);
             }
             Err(err) => {
-                eprintln!("bfm-worker: session task join error: {err}");
+                eprintln!("superaligned-worker: session task join error: {err}");
             }
         }
     }
@@ -485,7 +486,7 @@ pub async fn serve(
                         req = req.bearer_auth(tok);
                     }
                     if let Err(err) = req.send().await {
-                        eprintln!("bfm-worker: consolidation on graph {g} failed: {err}");
+                        eprintln!("superaligned-worker: consolidation on graph {g} failed: {err}");
                     }
                 }
                 tokio::time::sleep(interval).await;
@@ -695,7 +696,7 @@ mod error_format_tests {
         assert!(!exit0.contains('\r'), "{exit0}");
         assert_eq!(
             exit0,
-            "bfm-worker: session s2 forged-line part: opencode failed: provider.no-route: Model unavailable"
+            "superaligned-worker: session s2 forged-line part: opencode failed: provider.no-route: Model unavailable"
         );
     }
 }

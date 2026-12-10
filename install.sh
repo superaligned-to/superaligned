@@ -96,17 +96,16 @@ fi
 tar -xzf "${tmp}/${archive}" -C "${tmp}"
 mkdir -p "${INSTALL_DIR}"
 install_bin "${tmp}/superaligned" "superaligned"
-install_bin "${tmp}/bfm" "bfm"
 worker_installed=0
-if [ -f "${tmp}/bfm-worker" ]; then
-  install_bin "${tmp}/bfm-worker" "bfm-worker"
+if [ -f "${tmp}/superaligned-worker" ]; then
+  install_bin "${tmp}/superaligned-worker" "superaligned-worker"
   worker_installed=1
 fi
 
 if [ "${worker_installed}" = "1" ]; then
-  echo "installed ${INSTALL_DIR}/superaligned, ${INSTALL_DIR}/bfm, and ${INSTALL_DIR}/bfm-worker"
+  echo "installed ${INSTALL_DIR}/superaligned and ${INSTALL_DIR}/superaligned-worker"
 else
-  echo "installed ${INSTALL_DIR}/superaligned (and compat alias ${INSTALL_DIR}/bfm)"
+  echo "installed ${INSTALL_DIR}/superaligned"
 fi
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)

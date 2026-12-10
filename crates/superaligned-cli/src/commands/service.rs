@@ -8,8 +8,10 @@ use crate::harness::aclp::{read_worker_aclp_port, worker_config_path};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const LABEL: &str = "com.superaligned.bfm.server";
-pub const WORKER_LABEL: &str = "com.superaligned.bfm.worker";
+pub const LABEL: &str = "com.superaligned.server";
+pub const WORKER_LABEL: &str = "com.superaligned.worker";
+pub const LEGACY_LABEL: &str = "com.superaligned.bfm.server";
+pub const LEGACY_WORKER_LABEL: &str = "com.superaligned.bfm.worker";
 pub const BOOT_NOTE: &str =
     "Superaligned runs until the next reboot, then starts again when you log in to the desktop";
 const POLL_MS: u64 = 100;
@@ -103,20 +105,27 @@ pub fn worker_plist_path(home: &str) -> String {
 
 #[must_use]
 pub fn find_worker_binary(exe: &str, env_path: &str) -> Option<String> {
-    let name = if cfg!(windows) {
-        "bfm-worker.exe"
+    let names: [&str; 2] = if cfg!(windows) {
+        ["superaligned-worker.exe", "bfm-worker.exe"]
     } else {
-        "bfm-worker"
+        ["superaligned-worker", "bfm-worker"]
     };
     if let Some(parent) = Path::new(exe).parent()
         && !parent.as_os_str().is_empty()
     {
-        let beside = parent.join(name);
-        if crate::platform::is_executable(&beside) {
-            return Some(beside.to_string_lossy().into_owned());
+        for name in names {
+            let beside = parent.join(name);
+            if crate::platform::is_executable(&beside) {
+                return Some(beside.to_string_lossy().into_owned());
+            }
         }
     }
-    crate::platform::find_bin("bfm-worker", env_path).map(|p| p.to_string_lossy().into_owned())
+    for bin in ["superaligned-worker", "bfm-worker"] {
+        if let Some(found) = crate::platform::find_bin(bin, env_path) {
+            return Some(found.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
 pub fn xml(s: &str) -> String {
@@ -234,7 +243,14 @@ pub fn locate(
     uid: &str,
     run: &(dyn Fn(&[String]) -> Exec + Sync),
 ) -> Option<(String, &'static str)> {
-    locate_label(uid, LABEL, run)
+    locate_label(uid, LABEL, run).or_else(|| locate_label(uid, LEGACY_LABEL, run))
+}
+
+pub fn locate_worker(
+    uid: &str,
+    run: &(dyn Fn(&[String]) -> Exec + Sync),
+) -> Option<(String, &'static str)> {
+    locate_label(uid, WORKER_LABEL, run).or_else(|| locate_label(uid, LEGACY_WORKER_LABEL, run))
 }
 
 pub fn find<O: Ops>(c: &SvcCtx<'_, O>) -> Option<(String, &'static str)> {
@@ -276,7 +292,9 @@ async fn bootout_all_domains<O: Ops>(c: &SvcCtx<'_, O>, label: &str) -> bool {
 }
 
 async fn bootout_agents<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
-    bootout_all_domains(c, LABEL).await
+    let mut gone = bootout_all_domains(c, LABEL).await;
+    gone &= bootout_all_domains(c, LEGACY_LABEL).await;
+    gone
 }
 
 fn absolute(config_path: &str) -> String {
@@ -330,6 +348,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
             vec![format!("the previous {LABEL} did not unload in time")],
         );
     }
+    let _ = std::fs::remove_file(plist_of(&c.home, LEGACY_LABEL));
     let domain = agent_domain(c);
     let boot = (c.run)(&["bootstrap".to_owned(), domain.clone(), plist.clone()]);
     if !ok(&boot) {
@@ -388,11 +407,14 @@ async fn install_worker<O: Ops>(
         home: &c.home,
     });
     crate::private_file::write_private(&worker_plist, &body).map_err(|e| e.to_string())?;
-    if !bootout_all_domains(c, WORKER_LABEL).await {
+    if !bootout_all_domains(c, WORKER_LABEL).await
+        || !bootout_all_domains(c, LEGACY_WORKER_LABEL).await
+    {
         return Err(format!(
             "the previous {WORKER_LABEL} did not unload in time"
         ));
     }
+    let _ = std::fs::remove_file(plist_of(&c.home, LEGACY_WORKER_LABEL));
     let boot = (c.run)(&[
         "bootstrap".to_owned(),
         domain.to_owned(),
@@ -417,13 +439,18 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
     let gone = bootout_agents(c).await;
     let plist = plist_path(&c.home);
     let _ = std::fs::remove_file(&plist);
+    let _ = std::fs::remove_file(plist_of(&c.home, LEGACY_LABEL));
 
     let worker_plist = worker_plist_path(&c.home);
-    let has_worker =
-        Path::new(&worker_plist).exists() || locate_label(&c.uid, WORKER_LABEL, c.run).is_some();
+    let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+    let has_worker = Path::new(&worker_plist).exists()
+        || Path::new(&legacy_worker_plist).exists()
+        || locate_worker(&c.uid, c.run).is_some();
     let worker_gone = if has_worker {
-        let g = bootout_all_domains(c, WORKER_LABEL).await;
+        let mut g = bootout_all_domains(c, WORKER_LABEL).await;
+        g &= bootout_all_domains(c, LEGACY_WORKER_LABEL).await;
         let _ = std::fs::remove_file(&worker_plist);
+        let _ = std::fs::remove_file(&legacy_worker_plist);
         g
     } else {
         true
@@ -498,7 +525,7 @@ async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         ),
     ];
     let worker_plist = worker_plist_path(&c.home);
-    if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
+    if let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) {
         let w_kicked = (c.run)(&[
             "kickstart".to_owned(),
             "-k".to_owned(),
@@ -549,7 +576,7 @@ pub fn parse_print(stdout: &str) -> (Option<String>, Option<u64>) {
 
 async fn append_worker_status<O: Ops>(c: &SvcCtx<'_, O>, out: &mut Vec<String>) -> Option<bool> {
     let worker_plist = worker_plist_path(&c.home);
-    let found = locate_label(&c.uid, WORKER_LABEL, c.run);
+    let found = locate_worker(&c.uid, c.run);
     if found.is_none() && !Path::new(&worker_plist).exists() {
         return None;
     }
@@ -629,10 +656,15 @@ fn print_plist_path(stdout: &str) -> Option<String> {
 
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<String>, Vec<String>) {
     let plist = plist_path(&c.home);
-    if !Path::new(&plist).exists() {
+    let legacy_plist = plist_of(&c.home, LEGACY_LABEL);
+    let active_plist = if Path::new(&plist).exists() {
+        plist
+    } else if Path::new(&legacy_plist).exists() {
+        legacy_plist
+    } else {
         return (Vec::new(), Vec::new());
-    }
-    let expected = Path::new(&plist)
+    };
+    let expected = Path::new(&active_plist)
         .components()
         .collect::<std::path::PathBuf>();
     let loaded = find(c).filter(|(domain, label)| {
@@ -698,7 +730,7 @@ pub async fn run_service_with<O: Ops>(
 }
 
 pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
-    let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) else {
+    let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) else {
         return Err(format!("{WORKER_LABEL} is not loaded"));
     };
     let w_kicked = (c.run)(&[
@@ -717,7 +749,7 @@ pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
 }
 
 pub fn restart_server_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
-    let Some((domain, label)) = locate_label(&c.uid, LABEL, c.run) else {
+    let Some((domain, label)) = locate(&c.uid, c.run) else {
         return Err(format!("{LABEL} is not loaded"));
     };
     let kicked = (c.run)(&[
@@ -773,9 +805,9 @@ pub async fn run_service(
         };
     }
     let msg = if cfg!(target_os = "windows") {
-        "background service management is not yet supported on Windows; run `superaligned serve` and `bfm-worker` directly"
+        "background service management is not yet supported on Windows; run `superaligned serve` and `superaligned-worker` directly"
     } else {
-        "background service management is only supported on macOS (launchd) and Linux (systemd); run `superaligned serve` and `bfm-worker` directly"
+        "background service management is only supported on macOS (launchd) and Linux (systemd); run `superaligned serve` and `superaligned-worker` directly"
     };
     CommandResult::fail(vec![msg.to_owned()])
 }
@@ -880,7 +912,7 @@ mod tests {
         SvcCtx {
             home: home.to_owned(),
             uid: "501".to_owned(),
-            exe: "/opt/bin/bfm".to_owned(),
+            exe: "/opt/bin/superaligned".to_owned(),
             env_path: "/usr/bin".to_owned(),
             run,
             ops,
@@ -906,28 +938,28 @@ mod tests {
     #[test]
     fn the_agent_loads_in_desktop_and_background_sessions() {
         let agent = render_plist(&Unit {
-            exe: "/opt/bfm",
-            config: "/etc/a&b/bfm.toml",
+            exe: "/opt/superaligned",
+            config: "/etc/a&b/config.toml",
             log: "/var/log/s.log",
             path: "/usr/bin:/bin",
             home: "/Users/x",
         });
-        assert!(agent.contains("<key>Label</key><string>com.superaligned.bfm.server</string>"));
+        assert!(agent.contains("<key>Label</key><string>com.superaligned.server</string>"));
         assert!(agent.contains("<key>LimitLoadToSessionType</key>\n  <array>\n    <string>Aqua</string>\n    <string>Background</string>\n  </array>"));
-        assert!(agent.contains("    <string>/opt/bfm</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/bfm.toml</string>"));
+        assert!(agent.contains("    <string>/opt/superaligned</string>\n    <string>serve</string>\n    <string>--config</string>\n    <string>/etc/a&amp;b/config.toml</string>"));
         assert!(agent.contains("<key>WorkingDirectory</key><string>/etc/a&amp;b</string>"));
         assert!(agent.contains("<key>HOME</key><string>/Users/x</string>"));
         assert!(!agent.contains("UserName"));
         assert!(agent.ends_with("</plist>\n"));
         assert_eq!(
             plist_path("/Users/x"),
-            "/Users/x/Library/LaunchAgents/com.superaligned.bfm.server.plist"
+            "/Users/x/Library/LaunchAgents/com.superaligned.server.plist"
         );
     }
 
     #[test]
     fn launchctl_print_output_yields_state_and_pid() {
-        let out = "com.superaligned.bfm.server = {\n\tstate = running\n\tpid = 4711\n}";
+        let out = "com.superaligned.server = {\n\tstate = running\n\tpid = 4711\n}";
         assert_eq!(parse_print(out), (Some("running".to_owned()), Some(4711)));
         assert_eq!(parse_print("nothing"), (None, None));
     }
@@ -1052,22 +1084,22 @@ mod tests {
     }
 
     #[test]
-    fn worker_plist_runs_bfm_worker_with_config_and_worker_log() {
+    fn worker_plist_runs_superaligned_worker_with_config_and_worker_log() {
         let agent = render_worker_plist(&Unit {
-            exe: "/opt/bin/bfm-worker",
+            exe: "/opt/bin/superaligned-worker",
             config: "/Users/x/.superaligned/worker.toml",
             log: "/Users/x/.superaligned/logs/worker.log",
             path: "/usr/bin:/bin",
             home: "/Users/x",
         });
-        assert!(agent.contains("<key>Label</key><string>com.superaligned.bfm.worker</string>"));
-        assert!(agent.contains("    <string>/opt/bin/bfm-worker</string>\n    <string>--config</string>\n    <string>/Users/x/.superaligned/worker.toml</string>"));
+        assert!(agent.contains("<key>Label</key><string>com.superaligned.worker</string>"));
+        assert!(agent.contains("    <string>/opt/bin/superaligned-worker</string>\n    <string>--config</string>\n    <string>/Users/x/.superaligned/worker.toml</string>"));
         assert!(agent.contains(
             "<key>StandardOutPath</key><string>/Users/x/.superaligned/logs/worker.log</string>"
         ));
         assert_eq!(
             worker_plist_path("/Users/x"),
-            "/Users/x/Library/LaunchAgents/com.superaligned.bfm.worker.plist"
+            "/Users/x/Library/LaunchAgents/com.superaligned.worker.plist"
         );
     }
 
@@ -1080,7 +1112,7 @@ mod tests {
         let bin = Path::new(&h).join("bin");
         let _ = std::fs::create_dir_all(&bin);
         let sa_exe = bin.join("superaligned");
-        let worker_exe = bin.join("bfm-worker");
+        let worker_exe = bin.join("superaligned-worker");
         std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
@@ -1129,7 +1161,7 @@ mod tests {
         assert_eq!(st.exit_code, 0, "{:?}", st.out);
         let st_text = st.out.join("\n");
         assert!(
-            st_text.contains("worker: com.superaligned.bfm.worker is running (port 8788)"),
+            st_text.contains("worker: com.superaligned.worker is running (port 8788)"),
             "{st_text}"
         );
 

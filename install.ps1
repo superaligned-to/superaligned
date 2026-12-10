@@ -105,10 +105,9 @@ try {
 
   New-Item -ItemType Directory -Force -Path $installDir | Out-Null
   Install-Binary -SourcePath (Join-Path $tmp 'superaligned.exe') -Name 'superaligned.exe'
-  Install-Binary -SourcePath (Join-Path $tmp 'bfm.exe') -Name 'bfm.exe'
-  $workerSrc = Join-Path $tmp 'bfm-worker.exe'
+  $workerSrc = Join-Path $tmp 'superaligned-worker.exe'
   if (Test-Path -LiteralPath $workerSrc) {
-    Install-Binary -SourcePath $workerSrc -Name 'bfm-worker.exe'
+    Install-Binary -SourcePath $workerSrc -Name 'superaligned-worker.exe'
     $workerInstalled = $true
   }
 } finally {
@@ -156,9 +155,9 @@ if (-not $inSessionPath) {
 }
 
 if ($workerInstalled) {
-  Write-Output "installed $(Join-Path $installDir 'superaligned.exe'), $(Join-Path $installDir 'bfm.exe'), and $(Join-Path $installDir 'bfm-worker.exe')"
+  Write-Output "installed $(Join-Path $installDir 'superaligned.exe') and $(Join-Path $installDir 'superaligned-worker.exe')"
 } else {
-  Write-Output "installed $(Join-Path $installDir 'superaligned.exe') (and compat alias $(Join-Path $installDir 'bfm.exe'))"
+  Write-Output "installed $(Join-Path $installDir 'superaligned.exe')"
 }
 
 if ($noPrompt -eq '1' -or $noPrompt.Equals('true', [System.StringComparison]::OrdinalIgnoreCase)) {

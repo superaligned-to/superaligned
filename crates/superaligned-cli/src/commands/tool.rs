@@ -595,7 +595,7 @@ fn help(spec: &CliCommand, tool: &Value) -> Vec<String> {
     ));
     options.push((
         "--url <url>".to_owned(),
-        "Server base URL (default: SUPERALIGNED_URL, bfm.toml, or http://127.0.0.1:8787)"
+        "Server base URL (default: SUPERALIGNED_URL, config.toml, or http://127.0.0.1:8787)"
             .to_owned(),
     ));
     options.push(("--config <path>".to_owned(), "Config file path".to_owned()));

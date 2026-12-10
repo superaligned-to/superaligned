@@ -67,7 +67,7 @@ fn config_of(env: &Env) -> Result<Config, String> {
         });
         if !ok {
             return Err(format!(
-                "SUPERALIGNED_PUBLIC_URL \"{u}\" must be an http or https URL with a host, such as https://bfm.example.com"
+                "SUPERALIGNED_PUBLIC_URL \"{u}\" must be an http or https URL with a host, such as https://superaligned.example.com"
             ));
         }
     }
@@ -102,7 +102,7 @@ fn run() -> Result<(), String> {
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("bfm-server {}", env!("CARGO_PKG_VERSION"));
+        println!("superaligned-server {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("probe") {
@@ -111,7 +111,7 @@ fn main() {
     if let Err(e) = run() {
         bfm_engine::core::log::error(
             "server",
-            "bfm-server failed to start",
+            "superaligned-server failed to start",
             &[("error", serde_json::Value::String(e))],
         );
         std::process::exit(1);

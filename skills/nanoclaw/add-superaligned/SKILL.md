@@ -16,7 +16,7 @@ Apply this transformation to wire Superaligned deterministic, bitemporal knowled
 NanoClaw executes each group's agent (Claude Agent SDK, Codex, or Cursor) inside an ephemeral container. Superaligned runs on the host and serves:
 
 - HTTP API and Streamable HTTP MCP on `:8787` (`/v1/...`, `/mcp`)
-- Optional ACLP lifecycle receiver (`bfm-worker`) on `:8788` (`/aclp`)
+- Optional ACLP lifecycle receiver (`superaligned-worker`) on `:8788` (`/aclp`)
 
 Containers reach the host services through forwarded host URLs and scoped bearer tokens rather than mounting PostgreSQL sockets directly into containers.
 
@@ -38,7 +38,7 @@ curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8787/readyz
 ```
 
-Because containers connect over the host container bridge rather than container loopback (`127.0.0.1` inside a container is the container itself), configure `auth_mode = "tokens"` in `~/.superaligned/bfm.toml` when binding Superaligned to a container bridge interface, mint a dedicated NanoClaw token with scoped graph grants, and store it in `SUPERALIGNED_TOKEN`:
+Because containers connect over the host container bridge rather than container loopback (`127.0.0.1` inside a container is the container itself), configure `auth_mode = "tokens"` in `~/.superaligned/config.toml` when binding Superaligned to a container bridge interface, mint a dedicated NanoClaw token with scoped graph grants, and store it in `SUPERALIGNED_TOKEN`:
 
 ```toml
 listen_address = "0.0.0.0"

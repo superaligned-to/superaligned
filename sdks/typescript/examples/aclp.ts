@@ -4,7 +4,7 @@ import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
 import { contextResult, createAclpMemoryHandler } from '@superaligned/sdk/aclp'
 
 const memory = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.BFM_URL ?? 'http://127.0.0.1:8787' }),
+  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
 )
 
 const server = createServer(createAclpMemoryHandler(memory))

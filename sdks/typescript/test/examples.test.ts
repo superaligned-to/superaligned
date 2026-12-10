@@ -47,7 +47,7 @@ afterAll(() => {
 
 const run = async (name: string): Promise<string[]> => {
   vi.resetModules()
-  vi.stubEnv('BFM_URL', url)
+  vi.stubEnv('SUPERALIGNED_URL', url)
   const out: string[] = []
   const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
     out.push(String(line))

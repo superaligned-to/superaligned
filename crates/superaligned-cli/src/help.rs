@@ -267,7 +267,7 @@ pub fn page(topic: &str) -> Option<Page> {
     Some(match topic {
         "init" => Page {
             usage: &["init [options]"],
-            about: "Set up local PostgreSQL storage, write bfm.toml, and configure the memory extraction worker.",
+            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker.",
             sections: &[(
                 "Options",
                 &[
@@ -295,7 +295,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ),
                     (
                         "--embeddings-model <m>",
-                        "Embedding model name (default local: embeddinggemma)",
+                        "Embedding model name (default local: qwen3-embedding:0.6b)",
                     ),
                     (
                         "--embeddings-dimensions <n>",
@@ -358,7 +358,7 @@ pub fn page(topic: &str) -> Option<Page> {
                         ),
                         (
                             "setup",
-                            "Configure Ollama or OpenAI-compatible embeddings in bfm.toml",
+                            "Configure Ollama or OpenAI-compatible embeddings in config.toml",
                         ),
                         (
                             "backfill",
@@ -407,7 +407,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "embeddings setup" => Page {
             usage: &["embeddings setup [--mode off|ollama|openai] [options]"],
-            about: "Configure optional semantic embeddings in bfm.toml.",
+            about: "Configure optional semantic embeddings in config.toml.",
             sections: &[(
                 "Options",
                 &[
@@ -415,7 +415,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--base-url <url>", "OpenAI-compatible /v1 base URL"),
                     (
                         "--model <name>",
-                        "Model name (default local: embeddinggemma)",
+                        "Model name (default local: qwen3-embedding:0.6b)",
                     ),
                     (
                         "--dimensions <n>",
@@ -531,7 +531,7 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
-                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("embeddings", "Optional semantic embeddings in config.toml"),
                         ("learning", "Async learning master toggle (worker + engine)"),
                         (
                             "learning-corrections",
@@ -604,7 +604,7 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
-                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("embeddings", "Optional semantic embeddings in config.toml"),
                         ("learning", "Async learning master toggle (worker + engine)"),
                         (
                             "learning-corrections",
@@ -659,7 +659,7 @@ pub fn page(topic: &str) -> Option<Page> {
                             "dm-in-groups",
                             "DM recall in group chats (alias: allow-dm-in-groups)",
                         ),
-                        ("embeddings", "Optional semantic embeddings in bfm.toml"),
+                        ("embeddings", "Optional semantic embeddings in config.toml"),
                         ("learning", "Async learning master toggle (worker + engine)"),
                         (
                             "learning-corrections",
@@ -770,7 +770,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--aclp-url <url>", "ACLP worker endpoint URL"),
                     (
                         "--server-name <name>",
-                        "ACLP server registry name (default: bfm)",
+                        "ACLP server registry name (default: superaligned)",
                     ),
                     ("--dry-run", "Preview changes without writing files"),
                     CONFIG_ROW,
@@ -790,7 +790,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--all", "Disconnect every connected agent harness"),
                     (
                         "--server-name <name>",
-                        "ACLP server registry name (default: bfm)",
+                        "ACLP server registry name (default: superaligned)",
                     ),
                     ("--dry-run", "Preview changes without writing files"),
                     HELP_ROW,

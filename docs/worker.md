@@ -1,9 +1,9 @@
-# bfm-worker
+# superaligned-worker
 
-`bfm-worker` is a background capture, curation, and extraction daemon built on top of the public Superaligned HTTP API. It listens to agent harnesses over ACLP, answers prompts with workspace-scoped, threshold-filtered, deduplicated recalled context, optionally runs an async context curator that delivers grounded mid-turn guidance on `tool.requested` (`PreToolUse`) and tool hooks, buffers each session, and hands it to an extraction agent that updates the graph through the engine's MCP tools. The engine itself has no worker-specific routes, settings, or coupling, while the `superaligned` CLI manages the worker alongside the server through `superaligned service`, `superaligned worker`, and `superaligned config`. Anything the worker does, another client could do with the same public API.
+`superaligned-worker` is a background capture, curation, and extraction daemon built on top of the public Superaligned HTTP API. It listens to agent harnesses over ACLP, answers prompts with workspace-scoped, threshold-filtered, deduplicated recalled context, optionally runs an async context curator that delivers grounded mid-turn guidance on `tool.requested` (`PreToolUse`) and tool hooks, buffers each session, and hands it to an extraction agent that updates the graph through the engine's MCP tools. The engine itself has no worker-specific routes, settings, or coupling, while the `superaligned` CLI manages the worker alongside the server through `superaligned service`, `superaligned worker`, and `superaligned config`. Anything the worker does, another client could do with the same public API.
 
 ```text
-harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm-engine)
+harness ──ACLP──▶ superaligned-worker ──HTTP API──▶ superaligned
                     │  input.submitted: recall (strict_workspace, min_relevance, session_dedup)
                     │  async curator: out-of-band recall + LLM synthesis ─▶ session outbox
                     │  mid-turn drain: tool.requested (PreToolUse) / tool.finished / re-invoke
@@ -14,7 +14,7 @@ harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm
 
 ## Run and manage
 
-When `bfm-worker` is installed beside `superaligned` or on `PATH`, `superaligned service install` installs and starts both the engine (`bfm.service` / `com.superaligned.bfm.server`) and the worker (`bfm-worker.service` / `com.superaligned.bfm.worker`) together. `superaligned service status`, `restart`, and `uninstall` manage both services in lockstep.
+When `superaligned-worker` is installed beside `superaligned` or on `PATH`, `superaligned service install` installs and starts both the engine (`superaligned.service` / `com.superaligned.server`) and the worker (`superaligned-worker.service` / `com.superaligned.worker`) together. `superaligned service status`, `restart`, and `uninstall` manage both services in lockstep.
 
 Use `superaligned worker` and `superaligned config` to configure, toggle features, inspect, and operate the worker:
 
@@ -29,29 +29,29 @@ superaligned worker logs --lines 100    # print recent worker log lines
 superaligned worker retry               # re-queue failed turns back into the active spool
 ```
 
-`superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/bfm.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):
+`superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/config.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):
 
 - `superaligned config [show] [--json]` — print effective worker and engine feature toggles, `[curator]`, `[embeddings]`, `[learning]`, environment overrides, and live daemon drift.
 - `superaligned config enable|disable <feature> [--restart]` — toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), `dm-in-groups` (`allow-dm-in-groups`), `embeddings`, `learning`, `learning-corrections`, `learning-corroboration`, `learning-consolidation`, or `learning-decay`.
 - `superaligned config set <key> <value> [--restart]` — set validated top-level, `curator.*`, `embeddings.*`, or `learning.*` keys (kebab-case or snake_case).
 - `superaligned config reset <key> [--restart]` — remove a key so its default applies.
 
-You can also run `bfm-worker` directly in the foreground or under your own service manager:
+You can also run `superaligned-worker` directly in the foreground or under your own service manager:
 
 ```sh
-bfm-worker
+superaligned-worker
 ```
 
 It reads `~/.superaligned/worker.toml`, binds ACLP on `127.0.0.1:<aclp_port>`, replays the spool, and runs until SIGTERM or Ctrl-C. A standalone systemd user unit:
 
 ```ini
-# ~/.config/systemd/user/bfm-worker.service
+# ~/.config/systemd/user/superaligned-worker.service
 [Unit]
-Description=bfm-worker
-After=bfm.service
+Description=superaligned-worker
+After=superaligned.service
 
 [Service]
-ExecStart=%h/.local/bin/bfm-worker --config %h/.superaligned/worker.toml
+ExecStart=%h/.local/bin/superaligned-worker --config %h/.superaligned/worker.toml
 Restart=on-failure
 
 [Install]
@@ -71,21 +71,21 @@ superaligned connect claude-code          # connect one harness (MCP + ACLP hook
 superaligned connect codex --dry-run      # preview edits without writing files
 ```
 
-`bfm-worker install` also installs zero-Node Rust ACLP hooks directly via `aclp-hooks` (no Node.js or `npx` required) and registers the worker in `~/.config/aclp/servers.json`:
+`superaligned-worker install` also installs zero-Node Rust ACLP hooks directly via `aclp-hooks` (no Node.js or `npx` required) and registers the worker in `~/.config/aclp/servers.json`:
 
 ```sh
-bfm-worker install claude-code            # install the ACLP hook and register bfm-worker
-bfm-worker install codex --dry-run        # print planned changes only
+superaligned-worker install claude-code            # install the ACLP hook and register superaligned-worker
+superaligned-worker install codex --dry-run        # print planned changes only
 ```
 
 ## Verify the provider
 
 ```sh
 superaligned worker check                 # checks config, engine, daemon, and provider
-bfm-worker --check                        # run the standalone worker provider probe
+superaligned-worker --check               # run the standalone worker provider probe
 ```
 
-`bfm-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
+`superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents and OpenClaw history
 
@@ -100,8 +100,8 @@ superaligned import runbooks/payments.md notes.md --graph ops
 You can also invoke the worker's document importer directly:
 
 ```sh
-bfm-worker import --graph ops runbooks/payments.md notes.md
-cat notes.md | bfm-worker import -
+superaligned-worker import --graph ops runbooks/payments.md notes.md
+cat notes.md | superaligned-worker import -
 ```
 
 Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `passthrough` writes each chunk as a memory with its path as `document_ref`.
@@ -243,23 +243,23 @@ The agent works the graph only through these MCP tools on `<server_url>/mcp`, wi
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
-| Provider      | How the tools are wired                                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.     |
-| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__bfm__<tool>`, `--tools ""`, hooks disabled.                    |
-| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.bfm.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.          |
-| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `bfm` server and permissions that deny everything but `bfm_<tool>`.                            |
-| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `bfm` HTTP MCP server.                        |
-| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/bfm-tools.mjs` bridging only the allowlisted graph tools over MCP.                  |
-| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.bfm]` tools and passing the token via env.       |
-| `gemini`      | `gemini --output-format stream-json --approval-mode yolo --allowed-mcp-server-names bfm` with a temporary `.gemini/settings.json` disabling core tools. |
-| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `bfm` HTTP MCP server.                               |
-| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `bfm` HTTP MCP server.                                       |
-| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `bfm` MCP endpoint.                  |
-| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool bfm` scoped to the allowlisted tools.         |
-| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                   |
+| Provider      | How the tools are wired                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.              |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__superaligned__<tool>`, `--tools ""`, hooks disabled.                    |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.superaligned.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.          |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `superaligned` server and permissions that deny everything but `superaligned_<tool>`.                   |
+| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `superaligned` HTTP MCP server.                        |
+| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/superaligned-tools.mjs` bridging only the allowlisted graph tools over MCP.                  |
+| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.superaligned]` tools and passing the token via env.       |
+| `gemini`      | `gemini --output-format stream-json --approval-mode yolo --allowed-mcp-server-names superaligned` with a temporary `.gemini/settings.json` disabling core tools. |
+| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `superaligned` HTTP MCP server.                               |
+| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                       |
+| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.                  |
+| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.         |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                            |
 
-A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and BFM secrets removed from its environment.
+A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and Superaligned secrets removed from its environment.
 
 ## Session buffer
 

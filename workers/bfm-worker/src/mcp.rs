@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-pub const SERVER: &str = "bfm";
+pub const SERVER: &str = "superaligned";
 
 pub const TOOLS: [&str; 6] = [
     "ontology_get",

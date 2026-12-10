@@ -12,7 +12,7 @@ use crate::buffer::Turn;
 use crate::config::{HarnessKind, InferenceProvider, LearningConfig};
 use crate::mcp::{Mcp, SERVER, TOOLS};
 
-pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the bfm graph tools; every call names the graph you are given. Default to writing nothing unless the session contains durable knowledge worth recalling in future sessions.
+pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the Superaligned graph tools; every call names the graph you are given. Default to writing nothing unless the session contains durable knowledge worth recalling in future sessions.
 
 Keep only: durable facts, architectural or product decisions with their reasons, explicit user preferences, constraints, and corrections, canonical named entities (people, projects, companies, tools, topics, resources), reusable procedures, and updates or corrections to what the graph already holds.
 Discard by default: routine coding, debugging steps, temporary branches or worktrees, PIDs, command or test output, changes already recorded in git, chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens, and passwords. If a session contains only those, write nothing.
@@ -555,7 +555,7 @@ pub fn command(
             ]);
         }
         HarnessKind::Pi => {
-            let ext = dir.join("bfm-tools.mjs");
+            let ext = dir.join("superaligned-tools.mjs");
             write_private_file(&ext, &pi_extension_script(&mcp.url))?;
             cmd.args([
                 "-p",
@@ -1793,14 +1793,14 @@ mod tests {
         assert_eq!(after(&args, "--output-format"), "stream-json");
         let allowed: Vec<&str> = after(&args, "--allowedTools").split(',').collect();
         assert_eq!(allowed.len(), TOOLS.len());
-        assert!(allowed.iter().all(|t| t.starts_with("mcp__bfm__")));
+        assert!(allowed.iter().all(|t| t.starts_with("mcp__superaligned__")));
         let cfg: Value = serde_json::from_str(
             &std::fs::read_to_string(after(&args, "--mcp-config")).unwrap_or_default(),
         )
         .unwrap_or_default();
         assert_eq!(
             cfg,
-            json!({"mcpServers": {"bfm": {"type": "http", "url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+            json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
         );
         assert!(!args.iter().any(|a| a.contains("tok\"") || a == "tok"));
         assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
@@ -1818,13 +1818,13 @@ mod tests {
         assert_eq!(&args[..3], ["codex", "exec", "--json"]);
         assert_eq!(args.last().map(String::as_str), Some("-"));
         for c in [
-            "mcp_servers.bfm.url=\"http://127.0.0.1:8787/mcp\"".to_owned(),
+            "mcp_servers.superaligned.url=\"http://127.0.0.1:8787/mcp\"".to_owned(),
             format!(
-                "mcp_servers.bfm.enabled_tools=[{}]",
+                "mcp_servers.superaligned.enabled_tools=[{}]",
                 TOOLS.map(|t| format!("\"{t}\"")).join(",")
             ),
-            "mcp_servers.bfm.default_tools_approval_mode=\"approve\"".to_owned(),
-            "mcp_servers.bfm.bearer_token_env_var=\"SUPERALIGNED_MCP_TOKEN\"".to_owned(),
+            "mcp_servers.superaligned.default_tools_approval_mode=\"approve\"".to_owned(),
+            "mcp_servers.superaligned.bearer_token_env_var=\"SUPERALIGNED_MCP_TOKEN\"".to_owned(),
         ] {
             assert!(args.contains(&c), "{c} in {args:?}");
         }
@@ -1847,7 +1847,7 @@ mod tests {
             .and_then(|c| serde_json::from_str(c).ok())
             .unwrap_or_default();
         assert_eq!(
-            cfg["mcp"]["servers"]["bfm"],
+            cfg["mcp"]["servers"]["superaligned"],
             json!({"type": "remote", "url": "http://127.0.0.1:8787/mcp"})
         );
         let perms = cfg["permissions"].as_array().cloned().unwrap_or_default();
@@ -1861,7 +1861,7 @@ mod tests {
             .filter_map(|p| p["action"].as_str())
             .collect();
         let mut expected: Vec<String> = vec!["execute".to_owned(), "search".to_owned()];
-        expected.extend(TOOLS.iter().map(|t| format!("bfm_{t}")));
+        expected.extend(TOOLS.iter().map(|t| format!("superaligned_{t}")));
         assert_eq!(allowed, expected);
         assert!(
             perms[1..]
@@ -1911,7 +1911,7 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(
             agy_cfg,
-            json!({"mcpServers": {"bfm": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+            json!({"mcpServers": {"superaligned": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
         );
         assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1943,7 +1943,7 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("-"));
         let plasma_cfg =
             std::fs::read_to_string(dir.join(".plasma/config.toml")).unwrap_or_default();
-        assert!(plasma_cfg.contains("[mcp.bfm]"), "{plasma_cfg}");
+        assert!(plasma_cfg.contains("[mcp.superaligned]"), "{plasma_cfg}");
         assert!(
             plasma_cfg.contains("Authorization = \"Bearer ${SUPERALIGNED_MCP_TOKEN}\""),
             "{plasma_cfg}"
@@ -1961,14 +1961,14 @@ mod tests {
         let (args, envs, dir) = built(HarnessKind::Gemini, Some("tok"));
         assert_eq!(args[0], "gemini");
         assert_eq!(after(&args, "--output-format"), "stream-json");
-        assert_eq!(after(&args, "--allowed-mcp-server-names"), "bfm");
+        assert_eq!(after(&args, "--allowed-mcp-server-names"), "superaligned");
         assert_eq!(after(&args, "-p"), "");
         let gem_cfg: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join(".gemini/settings.json")).unwrap_or_default(),
         )
         .unwrap_or_default();
         assert_eq!(
-            gem_cfg["mcpServers"]["bfm"]["httpUrl"],
+            gem_cfg["mcpServers"]["superaligned"]["httpUrl"],
             "http://127.0.0.1:8787/mcp"
         );
         assert_eq!(gem_cfg["tools"]["core"], json!([]));
@@ -1998,7 +1998,7 @@ mod tests {
         let (args, _envs, dir) = built(HarnessKind::Copilot, Some("tok"));
         assert_eq!(args[0], "copilot");
         assert!(args.contains(&"--disable-builtin-mcps".to_owned()));
-        assert_eq!(after(&args, "--allow-tool"), "bfm");
+        assert_eq!(after(&args, "--allow-tool"), "superaligned");
         assert!(after(&args, "--additional-mcp-config").starts_with('@'));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2013,22 +2013,22 @@ mod tests {
         let t = "ontology_get";
         assert!(called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"type":"tool_use","name":"mcp__bfm__ontology_get"}"#,
+            r#"{"type":"tool_use","name":"mcp__superaligned__ontology_get"}"#,
             t
         ));
         assert!(!called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"tools":["mcp__bfm__ontology_get"]}"#,
+            r#"{"tools":["mcp__superaligned__ontology_get"]}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Codex),
-            r#"{"type":"mcp_tool_call","server":"bfm","tool":"ontology_get"}"#,
+            r#"{"type":"mcp_tool_call","server":"superaligned","tool":"ontology_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::OpenCode),
-            r#"{"part":{"tool":"bfm_ontology_get"}}"#,
+            r#"{"part":{"tool":"superaligned_ontology_get"}}"#,
             t
         ));
         assert!(called(
@@ -2038,7 +2038,7 @@ mod tests {
         ));
         assert!(called(
             &h(HarnessKind::Plasma),
-            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__bfm__ontology_get"}}"#,
+            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__superaligned__ontology_get"}}"#,
             t
         ));
         assert!(called(
@@ -2048,7 +2048,7 @@ mod tests {
         ));
         assert!(called(
             &h(HarnessKind::Gemini),
-            r#"{"type":"tool_use","tool_name":"bfm_ontology_get"}"#,
+            r#"{"type":"tool_use","tool_name":"superaligned_ontology_get"}"#,
             t
         ));
         assert!(!called(
@@ -2071,56 +2071,56 @@ mod tests {
 
         assert!(called(
             &provider,
-            r#"{"type":"tool_use","part":{"tool":"bfm_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"superaligned_ontology_get","state":{"status":"completed"}}}"#,
             tool
         ));
 
         let v2_input_code = concat!(
             r#"{"type":"step_start","part":{}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.bfm.ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.superaligned.ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
             "\n",
             r#"{"type":"step_finish","part":{"reason":"stop"}}"#
         );
         assert!(called(&provider, v2_input_code, tool));
 
-        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get ({ graph: 'default' })"}}}}"#;
+        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get ({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_whitespace_call, tool));
 
-        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get?.({ graph: 'default' })"}}}}"#;
+        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get?.({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_optional_call, tool));
 
-        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.bfm.ontology_get({})\"}"}}}"#;
+        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.superaligned.ontology_get({})\"}"}}}"#;
         assert!(called(&provider, v2_raw_input_json, tool));
 
-        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.bfm.ontology_get({})"}}}"#;
+        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.superaligned.ontology_get({})"}}}"#;
         assert!(called(&provider, v2_raw_input_js, tool));
 
-        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.bfm.ontology_get_extra(); await tools.bfm.ontology_get({});"}}}}"#;
+        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.superaligned.ontology_get_extra(); await tools.superaligned.ontology_get({});"}}}}"#;
         assert!(called(&provider, v2_prefix_then_real, tool));
 
-        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.bfm.ontology_get({ graph: 'default' })"}}"#;
+        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.superaligned.ontology_get({ graph: 'default' })"}}"#;
         assert!(!called(&provider, text_spoof, tool));
 
-        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
+        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
         assert!(!called(&provider, errored_execute, tool));
 
-        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"}}}}"#;
+        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, running_execute, tool));
 
-        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"}}}}"#;
+        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, non_execute_tool, tool));
 
-        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get_extra({ graph: 'default' })"}}}}"#;
+        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get_extra({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, prefix_mismatch, tool));
 
-        let batch_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.batch_extra({ graph: 'default' })"}}}}"#;
+        let batch_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.batch_extra({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, batch_prefix_mismatch, "batch"));
 
-        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.bfm.ontology_get({}); mytools.bfm.ontology_get({});"}}}}"#;
+        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.superaligned.ontology_get({}); mytools.superaligned.ontology_get({});"}}}}"#;
         assert!(!called(&provider, receiver_mismatch, tool));
 
-        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.bfm.ontology_get; console.log(fnRef);"}}}}"#;
+        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.superaligned.ontology_get; console.log(fnRef);"}}}}"#;
         assert!(!called(&provider, non_call_ref, tool));
     }
 
@@ -2745,9 +2745,9 @@ mod tests {
         let opencode_ok = concat!(
             r#"{"type":"step_start","sessionID":"ses_1","part":{}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"bfm_batch","state":{"status":"error","error":"missing session_key"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"superaligned_batch","state":{"status":"error","error":"missing session_key"}}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"bfm_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"superaligned_ontology_get","state":{"status":"completed"}}}"#,
             "\n",
             r#"{"type":"text","part":{"type":"text","text":"Recorded {\"type\":\"error\",\"message\":\"example\"} from the user log."}}"#,
             "\n",
@@ -2767,7 +2767,7 @@ mod tests {
         let claude_ok = concat!(
             r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
             "\n",
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__bfm__ontology_get","input":{"graph":"default"}}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__superaligned__ontology_get","input":{"graph":"default"}}]}}"#,
             "\n",
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"transient tool error"}]}}"#,
             "\n",
@@ -2792,7 +2792,7 @@ mod tests {
             "\n",
             r#"{"type":"error","message":"Reconnecting... 1/5"}"#,
             "\n",
-            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"bfm","tool":"ontology_get","status":"failed","error":{"message":"retry"}}}"#,
+            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"superaligned","tool":"ontology_get","status":"failed","error":{"message":"retry"}}}"#,
             "\n",
             r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Finished after error."}}"#,
             "\n",
@@ -2935,7 +2935,7 @@ mod tests {
 
         let ok_script = write_script(
             "fake-opencode-ok.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"bfm_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"superaligned_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
         );
         let ok_out = spawn(
             HarnessKind::OpenCode,

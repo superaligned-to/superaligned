@@ -1,10 +1,10 @@
 # Self-hosting
 
-Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db`), the graph engine (`bfm` / `bfm-server`), and the ACLP hook and extraction worker (`worker` / `bfm-worker`). Neither Superaligned image holds an embedded database, and `bfm-server` runs as a single engine replica.
+Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db`), the graph engine (`server` / `superaligned-server`), and the ACLP hook and extraction worker (`worker` / `superaligned-worker`). Neither Superaligned image holds an embedded database, and `superaligned-server` runs as a single engine replica.
 
 ## Quickstart
 
-The repository ships a `compose.yml` with `db` (`postgres:18-alpine`), `bfm` (`bfm-server`), and `worker` (`bfm-worker`). With the default `SUPERALIGNED_PROVIDER=passthrough`, it needs no LLM provider keys and serves all graph, lexical search, query, traversal, recall, and ACLP hook endpoints directly.
+The repository ships a `compose.yml` with `db` (`postgres:18-alpine`), `server` (`superaligned-server`), and `worker` (`superaligned-worker`). With the default `SUPERALIGNED_PROVIDER=passthrough`, it needs no LLM provider keys and serves all graph, lexical search, query, traversal, recall, and ACLP hook endpoints directly.
 
 ```bash
 git clone https://github.com/superaligned-to/superaligned.git
@@ -19,11 +19,11 @@ curl -i http://127.0.0.1:8788/readyz
 curl -s http://127.0.0.1:8787/v1/graphs -H "authorization: Bearer $SUPERALIGNED_ADMIN_TOKEN"
 ```
 
-`bfm` `/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `worker` starts after `bfm` is healthy; `/healthz` reports worker status and spool counters, and `/readyz` checks that `bfm` is reachable with `SUPERALIGNED_TOKEN`.
+`server` `/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `worker` starts after `server` is healthy; `/healthz` reports worker status and spool counters, and `/readyz` checks that `server` is reachable with `SUPERALIGNED_TOKEN`.
 
 `--build` builds the images locally as `ghcr.io/superaligned-to/superaligned:local` and `ghcr.io/superaligned-to/superaligned-worker:local`. To run released images instead, set `SUPERALIGNED_VERSION=0.5.0 docker compose up -d --no-build --wait`; releases are published for amd64 and arm64.
 
-Both ports are published on loopback (`127.0.0.1:8787` for `bfm` and `127.0.0.1:8788` for `worker`) by default. The engine runs with `SUPERALIGNED_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `SUPERALIGNED_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
+Both ports are published on loopback (`127.0.0.1:8787` for `server` and `127.0.0.1:8788` for `worker`) by default. The engine runs with `SUPERALIGNED_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `SUPERALIGNED_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
 
 Verify the running engine by applying a batch to the `default` graph, reading edges, and running recall:
 
@@ -74,7 +74,7 @@ OpenClaw supports two Superaligned integrations:
 - **Zero-npm `aclp` extension** (`superaligned connect openclaw`): registers under `plugins.entries.aclp` and talks directly to both the engine HTTP API (`url`, `token`) and the worker ACLP endpoint (`aclpUrl`, `aclpToken`).
 - **Standalone `@superaligned/openclaw` plugin** (`openclaw plugins install @superaligned/openclaw`): registers under `plugins.entries.superaligned` for exclusive `plugins.slots.memory: "superaligned"` ownership or `companion` mode alongside `memory-core`; see [`plugins/openclaw/README.md`](../plugins/openclaw/README.md).
 
-For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same Docker network as `compose.yml`, point it at the internal service URLs (`http://bfm:8787` and `http://worker:8788`). If OpenClaw runs on the VPS host, point it at loopback (`http://127.0.0.1:8787` and `http://127.0.0.1:8788`):
+For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same Docker network as `compose.yml`, point it at the internal service URLs (`http://server:8787` and `http://worker:8788`). If OpenClaw runs on the VPS host, point it at loopback (`http://127.0.0.1:8787` and `http://127.0.0.1:8788`):
 
 ```json
 {
@@ -83,7 +83,7 @@ For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same D
       "aclp": {
         "enabled": true,
         "config": {
-          "url": "http://bfm:8787",
+          "url": "http://server:8787",
           "token": "${SUPERALIGNED_ADMIN_TOKEN}",
           "aclpUrl": "http://worker:8788/aclp",
           "aclpToken": "${SUPERALIGNED_WORKER_TOKEN}",
@@ -123,42 +123,42 @@ services:
 
 The engine image sets `SUPERALIGNED_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a valid bearer token return `401` (`unauthenticated`); `/healthz` and `/readyz` need no token.
 
-`SUPERALIGNED_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `superaligned serve` with a `bfm.toml` config file; see [configuration.md](configuration.md#authentication).
+`SUPERALIGNED_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `superaligned serve` with a `config.toml` config file; see [configuration.md](configuration.md#authentication).
 
 `SUPERALIGNED_AUTH_MODE=none` admits every caller as an administrator and is accepted on loopback `SUPERALIGNED_LISTEN_ADDRESS` only (refused while `SUPERALIGNED_ADMIN_TOKEN` is set).
 
-For `bfm-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp` and `/aclp/hooks/*`. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
+For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp` and `/aclp/hooks/*`. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
 
 ## Environment reference
 
-### Engine (`bfm-server`)
+### Engine (`superaligned-server`)
 
-`bfm-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`.
+`superaligned-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`.
 
-| Variable                            | Default   | Rule                                                                                                                    |
-| ----------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `SUPERALIGNED_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                                |
-| `SUPERALIGNED_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                                                   |
-| `SUPERALIGNED_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                                                   |
-| `SUPERALIGNED_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                     |
-| `SUPERALIGNED_ADMIN_TOKEN`          | none      | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                        |
-| `SUPERALIGNED_PUBLIC_URL`           | none      | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                               |
-| `SUPERALIGNED_ALLOWED_HOSTS`        | none      | Comma-separated extra `Host` names accepted alongside loopback and `SUPERALIGNED_PUBLIC_URL` (`compose.yml` sets `bfm`) |
-| `SUPERALIGNED_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                                                      |
-| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                       |
-| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                      |
-| `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                           |
-| `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                             |
+| Variable                            | Default   | Rule                                                                                                                       |
+| ----------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `SUPERALIGNED_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                                   |
+| `SUPERALIGNED_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                                                      |
+| `SUPERALIGNED_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                                                      |
+| `SUPERALIGNED_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                        |
+| `SUPERALIGNED_ADMIN_TOKEN`          | none      | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                           |
+| `SUPERALIGNED_PUBLIC_URL`           | none      | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                                  |
+| `SUPERALIGNED_ALLOWED_HOSTS`        | none      | Comma-separated extra `Host` names accepted alongside loopback and `SUPERALIGNED_PUBLIC_URL` (`compose.yml` sets `server`) |
+| `SUPERALIGNED_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                                                         |
+| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                          |
+| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
+| `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
+| `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
 
 To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).
 
-### Worker (`bfm-worker`)
+### Worker (`superaligned-worker`)
 
-`bfm-worker` uses a minimal set of deployment and secret environment variables in Docker; empty or whitespace-only values count as unset. Listener address, port, and spool directory are set by CLI flags in `Dockerfile.worker` (`--listen 0.0.0.0 --port 8788 --state-dir /var/lib/superaligned`). Put routing, capture, and extraction tuning in a mounted `worker.toml` referenced by `SUPERALIGNED_WORKER_CONFIG`.
+`superaligned-worker` uses a minimal set of deployment and secret environment variables in Docker; empty or whitespace-only values count as unset. Listener address, port, and spool directory are set by CLI flags in `Dockerfile.worker` (`--listen 0.0.0.0 --port 8788 --state-dir /var/lib/superaligned`). Put routing, capture, and extraction tuning in a mounted `worker.toml` referenced by `SUPERALIGNED_WORKER_CONFIG`.
 
 | Variable                              | Default                                           | Rule                                                                                                                                         |
 | ------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPERALIGNED_URL`                    | `http://127.0.0.1:8787`                           | Engine base URL (`compose.yml` sets `http://bfm:8787`)                                                                                       |
+| `SUPERALIGNED_URL`                    | `http://127.0.0.1:8787`                           | Engine base URL (`compose.yml` sets `http://server:8787`)                                                                                    |
 | `SUPERALIGNED_TOKEN`                  | none                                              | Engine bearer token (`compose.yml` uses `SUPERALIGNED_ADMIN_TOKEN`)                                                                          |
 | `SUPERALIGNED_WORKER_TOKEN`           | none                                              | Optional bearer token required on `/aclp` and `/aclp/hooks/*`                                                                                |
 | `SUPERALIGNED_PROVIDER`               | `passthrough`                                     | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `antigravity`, `pi`, `plasma`, `gemini`, `cursor`, `amp`, `goose`, or `copilot` |
@@ -182,7 +182,7 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 ## Postgres
 
 - Plain PostgreSQL 13 or later (no extra extensions required). `compose.yml` uses `postgres:18-alpine`.
-- The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `bfm-server` can create the catalog schema (`bfm`) and per-graph schemas.
+- The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `superaligned-server` can create the catalog schema (`bfm`) and per-graph schemas.
 - Keep `SUPERALIGNED_PG_POOL_MAX` below your database's connection limit.
 - Catalog tables live in schema `bfm` by default; add `?schema=<name>` to `SUPERALIGNED_DATABASE_URL` to use another schema.
 
@@ -201,7 +201,7 @@ For a private CA, mount the CA file and pass its URL-encoded path as `sslrootcer
 
 ```yaml
 services:
-  bfm:
+  server:
     environment:
       SUPERALIGNED_DATABASE_URL: postgres://bfm:secret@db.example.com:5432/bfm?sslmode=verify-full&sslrootcert=%2Frun%2Fcerts%2Fca.pem
     volumes:
@@ -210,7 +210,7 @@ services:
 
 ## Health
 
-### Engine (`bfm-server`)
+### Engine (`superaligned-server`)
 
 | Path         | Meaning                                                 |
 | ------------ | ------------------------------------------------------- |
@@ -218,9 +218,9 @@ services:
 | `/readyz`    | Readiness. `200` `{"ok":true}`, or `503` `{"ok":false}` |
 | `/v1/health` | Detailed health including database state; needs token   |
 
-When `/readyz` returns `503`, the server log line `not ready` lists the reasons (`database_unreachable` or `schema_stale`). The Docker `HEALTHCHECK` runs `bfm-server probe`.
+When `/readyz` returns `503`, the server log line `not ready` lists the reasons (`database_unreachable` or `schema_stale`). The Docker `HEALTHCHECK` runs `superaligned-server probe`.
 
-### Worker (`bfm-worker`)
+### Worker (`superaligned-worker`)
 
 | Path       | Meaning                                                                                                                                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -229,13 +229,13 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 
 `/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.
 
-The worker Docker `HEALTHCHECK` runs `bfm-worker probe` against `http://127.0.0.1:8788/healthz`.
+The worker Docker `HEALTHCHECK` runs `superaligned-worker probe` against `http://127.0.0.1:8788/healthz`.
 
 ## Updating
 
 1. Take a point-in-time-recovery marker or `pg_dump`. Migrations only go forward.
 2. Update `SUPERALIGNED_VERSION` (or image tags in `compose.yml`) and run `docker compose pull && docker compose up -d --wait` (or `--build` from source).
-3. On boot, `bfm-server` creates any missing schema under a PostgreSQL advisory lock and refuses a database at another schema version, then `/readyz` turns `200` and `worker` replays any buffered spool turns from `workerdata`.
+3. On boot, `superaligned-server` creates any missing schema under a PostgreSQL advisory lock and refuses a database at another schema version, then `/readyz` turns `200` and `worker` replays any buffered spool turns from `workerdata`.
 
 ## Backups
 
@@ -243,35 +243,35 @@ Use your PostgreSQL provider's point-in-time recovery, or run `pg_dump` against 
 
 ## Reverse proxy
 
-`bfm-server` accepts requests only for loopback hosts, its bind address, and the host of `SUPERALIGNED_PUBLIC_URL`; any other `Host` header is refused. Requests with a cross-origin `Origin` header are refused and no CORS headers are sent. Behind a proxy, set `SUPERALIGNED_PUBLIC_URL`:
+`superaligned-server` accepts requests only for loopback hosts, its bind address, and the host of `SUPERALIGNED_PUBLIC_URL`; any other `Host` header is refused. Requests with a cross-origin `Origin` header are refused and no CORS headers are sent. Behind a proxy, set `SUPERALIGNED_PUBLIC_URL`:
 
 ```bash
-export SUPERALIGNED_PUBLIC_URL=https://bfm.example.com
+export SUPERALIGNED_PUBLIC_URL=https://superaligned.example.com
 docker compose up -d --wait
 ```
 
 Caddy example:
 
 ```caddyfile
-bfm.example.com {
+superaligned.example.com {
     reverse_proxy 127.0.0.1:8787
 }
 ```
 
-Serve public deployments over TLS only. If you expose `bfm-worker` beyond loopback or a private Docker network, always set `SUPERALIGNED_WORKER_TOKEN` and terminate TLS at your reverse proxy.
+Serve public deployments over TLS only. If you expose `superaligned-worker` beyond loopback or a private Docker network, always set `SUPERALIGNED_WORKER_TOKEN` and terminate TLS at your reverse proxy.
 
 ## Coolify
 
 Create a Docker Compose resource from this repository and select `compose.yml`:
 
 1. Set `POSTGRES_PASSWORD`, `SUPERALIGNED_ADMIN_TOKEN`, `SUPERALIGNED_WORKER_TOKEN`, and `SUPERALIGNED_PUBLIC_URL`.
-2. Assign your domain to the `bfm` service on port `8787` (and optionally to `worker` on port `8788` if remote hooks connect over HTTPS).
+2. Assign your domain to the `server` service on port `8787` (and optionally to `worker` on port `8788` if remote hooks connect over HTTPS).
 3. Set the health check path to `/readyz`.
 
 ## Single replica
 
-Run one `bfm-server` container and one `bfm-worker` container per spool volume. In-memory projections and caches in `bfm-server` are process-local and not coordinated across replicas.
+Run one `superaligned-server` container and one `superaligned-worker` container per spool volume. In-memory projections and caches in `superaligned-server` are process-local and not coordinated across replicas.
 
 ## Logs
 
-`bfm-server` logs are one JSON object per line on stdout (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`).
+`superaligned-server` logs are one JSON object per line on stdout (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`).

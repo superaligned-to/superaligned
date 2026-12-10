@@ -28,14 +28,14 @@ docker compose up -d --build --wait
 image="ghcr.io/superaligned-to/superaligned:${SUPERALIGNED_VERSION}"
 label="$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
 [ "$label" = "$SUPERALIGNED_VERSION" ] || { echo "image label is $label, want $SUPERALIGNED_VERSION" >&2; exit 1; }
-ver="$(docker run --rm --entrypoint /usr/local/bin/bfm-server "$image" --version)"
-[ "$ver" = "bfm-server $SUPERALIGNED_VERSION" ] || { echo "bfm-server --version printed $ver" >&2; exit 1; }
+ver="$(docker run --rm --entrypoint /usr/local/bin/superaligned-server "$image" --version)"
+[ "$ver" = "superaligned-server $SUPERALIGNED_VERSION" ] || { echo "superaligned-server --version printed $ver" >&2; exit 1; }
 
 worker_image="ghcr.io/superaligned-to/superaligned-worker:${SUPERALIGNED_VERSION}"
 worker_label="$(docker image inspect "$worker_image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
 [ "$worker_label" = "$SUPERALIGNED_VERSION" ] || { echo "worker image label is $worker_label, want $SUPERALIGNED_VERSION" >&2; exit 1; }
-worker_ver="$(docker run --rm --entrypoint /usr/local/bin/bfm-worker "$worker_image" --version)"
-[ "$worker_ver" = "bfm-worker $SUPERALIGNED_VERSION" ] || { echo "bfm-worker --version printed $worker_ver" >&2; exit 1; }
+worker_ver="$(docker run --rm --entrypoint /usr/local/bin/superaligned-worker "$worker_image" --version)"
+[ "$worker_ver" = "superaligned-worker $SUPERALIGNED_VERSION" ] || { echo "superaligned-worker --version printed $worker_ver" >&2; exit 1; }
 
 ready=0
 for _ in $(seq 1 60); do
@@ -45,7 +45,7 @@ for _ in $(seq 1 60); do
   fi
   sleep 2
 done
-[ "$ready" = 1 ] || { echo "readyz never returned 200" >&2; docker compose logs bfm >&2; exit 1; }
+[ "$ready" = 1 ] || { echo "readyz never returned 200" >&2; docker compose logs server >&2; exit 1; }
 
 open="$(curl -s -o /dev/null -w '%{http_code}' "$base/v1/health")"
 [ "$open" = "401" ] || { echo "a request without a token answered $open, want 401" >&2; exit 1; }

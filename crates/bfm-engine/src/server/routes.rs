@@ -2,7 +2,8 @@ use crate::core::access::{Access, CatalogScope, Denied, GraphName, Scope};
 
 pub const MAX_BODY: usize = 1_000_000;
 
-pub const HEALTHZ_PRODUCT: &str = "bfm";
+pub const HEALTHZ_PRODUCT: &str = "superaligned";
+pub const LEGACY_HEALTHZ_PRODUCT: &str = "bfm";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {

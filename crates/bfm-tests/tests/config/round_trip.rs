@@ -52,8 +52,8 @@ fn the_recorded_tilde_and_host_cases_hold() {
     }
     assert_eq!(
         home_config_path(FIXTURE_HOME),
-        format!("{FIXTURE_HOME}/.superaligned/bfm.toml"),
-        "the home config path names bfm.toml under ~/.superaligned"
+        format!("{FIXTURE_HOME}/.superaligned/config.toml"),
+        "the home config path names config.toml under ~/.superaligned"
     );
 }
 
@@ -69,7 +69,7 @@ fn a_rust_written_config_reads_back_identically() {
     .unwrap_or_else(|error| panic!("{error}"));
     let config = parse_config(&raw, &empty).unwrap_or_else(|error| panic!("{error}"));
     let dir = temp_dir("bfm-config-rust-");
-    let file = dir.path().join("bfm.toml");
+    let file = dir.path().join("config.toml");
     std::fs::write(
         &file,
         bfm_engine::core::toml_json::to_string(&config.to_json_value()),

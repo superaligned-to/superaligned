@@ -1,12 +1,12 @@
 # Quickstart
 
-On macOS and Linux, `install.sh` downloads release binaries (`superaligned`, its `bfm` compatibility alias, and `bfm-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
+On macOS and Linux, `install.sh` downloads release binaries (`superaligned`, `aclp-hook`, and `superaligned-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
 ```
 
-On Windows (PowerShell), `install.ps1` downloads `superaligned-windows-x86_64.tar.gz`, verifies its SHA-256 checksum, installs `superaligned.exe`, `bfm.exe`, and `bfm-worker.exe` to `%LOCALAPPDATA%\superaligned\bin`, adds it to your user `Path`, and runs `superaligned init --yes`:
+On Windows (PowerShell), `install.ps1` downloads `superaligned-windows-x86_64.tar.gz`, verifies its SHA-256 checksum, installs `superaligned.exe` and `superaligned-worker.exe` to `%LOCALAPPDATA%\superaligned\bin`, adds it to your user `Path`, and runs `superaligned init --yes`:
 
 ```powershell
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
@@ -20,7 +20,7 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
-Environment overrides supported by `install.sh` and `install.ps1`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (`1` or `true`; the legacy `BFM_*` names also work).
+Environment overrides supported by `install.sh` and `install.ps1`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (`1` or `true`).
 
 ## Build from source
 
@@ -38,7 +38,7 @@ superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on Apple Silicon require macOS 15 or newer; on older macOS releases, pass `--docker` or `--database-url <url>`. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1` / `BFM_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on Apple Silicon require macOS 15 or newer; on older macOS releases, pass `--docker` or `--database-url <url>`. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 
@@ -97,4 +97,4 @@ Use `superaligned service status` and `superaligned doctor` to check where the s
 
 ## What `superaligned init` configures
 
-`superaligned init` writes `~/.superaligned/bfm.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and `~/.superaligned/worker.toml` for the background capture and extraction worker. Engine keys are documented in [configuration.md](configuration.md); worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be managed with `superaligned config` (see [worker.md](worker.md)).
+`superaligned init` writes `~/.superaligned/config.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and `~/.superaligned/worker.toml` for the background capture and extraction worker. Engine keys are documented in [configuration.md](configuration.md); worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be managed with `superaligned config` (see [worker.md](worker.md)).

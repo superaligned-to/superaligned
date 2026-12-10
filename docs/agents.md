@@ -5,7 +5,7 @@
 ## Supported harnesses and plugins
 
 - **20 Streamable HTTP MCP clients**: `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, `antigravity`, `droid`, `goose`, `cline-cli`, `roo-code`, `windsurf`, `zed`, `copilot-cli`, `openhands`, `moltis`, `continue`, `zeroclaw`, and `picoclaw`. `connect` registers `http://127.0.0.1:8787/mcp` directly while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates.
-- **27 zero-Node ACLP hook harnesses**: `claude-code`, `codex`, `opencode`, `pi`, `omp`, `openclaw`, `hermes`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`, `qwen-code`, `droid`, `antigravity`, `openhands`, `moltis`, `continue`, `auggie`, `goose`, `windsurf`, `crush`, `claude-desktop`, `chatgpt-desktop`, and `zed`. Installed directly in Rust via `aclp-hooks` (no Node.js or `npx` required) so [bfm-worker](worker.md) injects workspace-scoped recalled context before prompts, delivers mid-turn curated context on `PreToolUse` / `tool.requested` and tool hooks, and extracts durable memories in the background. Pass `--mcp-only` to configure MCP without ACLP hooks.
+- **27 zero-Node ACLP hook harnesses**: `claude-code`, `codex`, `opencode`, `pi`, `omp`, `openclaw`, `hermes`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`, `qwen-code`, `droid`, `antigravity`, `openhands`, `moltis`, `continue`, `auggie`, `goose`, `windsurf`, `crush`, `claude-desktop`, `chatgpt-desktop`, and `zed`. Installed directly in Rust via `aclp-hooks` (no Node.js or `npx` required) so [superaligned-worker](worker.md) injects workspace-scoped recalled context before prompts, delivers mid-turn curated context on `PreToolUse` / `tool.requested` and tool hooks, and extracts durable memories in the background. Pass `--mcp-only` to configure MCP without ACLP hooks.
 - **Native memory plugins**: [`@superaligned/openclaw`](../plugins/openclaw/README.md) for OpenClaw exclusive memory slot or companion mode, and [`superaligned-hermes`](../plugins/hermes/README.md) as a native Python `MemoryProvider` for Hermes Agent.
 - **STDIO MCP bridge (`superaligned mcp`)**: `superaligned mcp [harness]` bridges newline-delimited STDIO JSON-RPC 2.0 traffic to `/mcp` for desktop and editor hosts that require a local STDIO command (`claude-desktop`, `chatgpt-desktop`, `zed`, or any STDIO-only MCP client).
 
@@ -24,7 +24,7 @@ Other Streamable HTTP MCP clients connect directly to `http://127.0.0.1:8787/mcp
 }
 ```
 
-MCP clients call recall and graph tools explicitly. For automatic prompt context injection, mid-turn curated injection on `PreToolUse` / `tool.requested`, per-session deduplication, and background session capture over ACLP, run [bfm-worker](worker.md) (managed automatically by `superaligned service install` and tuned via `superaligned config`).
+MCP clients call recall and graph tools explicitly. For automatic prompt context injection, mid-turn curated injection on `PreToolUse` / `tool.requested`, per-session deduplication, and background session capture over ACLP, run [superaligned-worker](worker.md) (managed automatically by `superaligned service install` and tuned via `superaligned config`).
 
 ## Backfilling existing memories
 
@@ -39,7 +39,7 @@ superaligned import notes.md runbook.md       # import standalone markdown or te
 
 ## From the command line
 
-An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself (`bfm` remains available as a compatibility alias), including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
+An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself, including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
 
 ```bash
 superaligned recall "How do we ship Orbit?" --workspace orbit
@@ -67,7 +67,7 @@ superaligned graph apply --help                               # its arguments
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `graph get` and `graph delete` also accept an optional positional graph name.
 - Graph selection precedence: `--graph <name>`, then `SUPERALIGNED_GRAPH`, then `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`), then `default`. Deleting the active graph resets `~/.superaligned/graph` back to `default`.
 - Array and object values take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`. `--input` passes every argument as one JSON object.
-- The server comes from `--url`, then `SUPERALIGNED_URL` (fallback `BFM_URL`), then `--config` / `bfm.toml`, then `http://127.0.0.1:8787`. For authenticated servers, set `SUPERALIGNED_TOKEN` (fallback `BFM_TOKEN`).
+- The server comes from `--url`, then `SUPERALIGNED_URL`, then `--config` / `config.toml`, then `http://127.0.0.1:8787`. For authenticated servers, set `SUPERALIGNED_TOKEN`.
 - A failed call prints the tool's error and exits 1.
 
 `--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical seeds, what was dropped and why, and the final ranking.

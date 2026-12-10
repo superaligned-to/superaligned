@@ -13,7 +13,7 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const PASSTHROUGH_WARNING: &str = "warning: bfm-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
+pub const PASSTHROUGH_WARNING: &str = "warning: superaligned-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
 
 pub const WORKER_HARNESS_PROVIDERS: [(&str, &str); 11] = [
     ("claude-code", "claude"),
@@ -949,9 +949,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     match url {
         Ok(_) => out.push(
             if cfg!(unix) {
-                "next: edit bfm.toml if needed, then run `superaligned service install` or `superaligned serve`"
+                "next: edit config.toml if needed, then run `superaligned service install` or `superaligned serve`"
             } else {
-                "next: edit bfm.toml if needed, then run `superaligned serve` and `bfm-worker`"
+                "next: edit config.toml if needed, then run `superaligned serve` and `superaligned-worker`"
             }
             .to_owned(),
         ),

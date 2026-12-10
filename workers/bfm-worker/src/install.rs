@@ -2,10 +2,11 @@ use std::path::Path;
 
 use aclp_hooks::{
     ALL_HARNESSES, HarnessId, HarnessScope, HookEnv, HookRuntime, PlanOptions, Scope, ServerAuth,
-    ServerEntry, add_server, describe, find_server, install as apply_plan, plan,
+    ServerEntry, add_server, describe, find_server, install as apply_plan, plan, remove_server,
 };
 
-pub const SERVER: &str = "bfm";
+pub const SERVER: &str = "superaligned";
+const LEGACY_SERVER: &str = "bfm";
 
 pub const EVENTS: [&str; 7] = [
     "session.started",
@@ -121,13 +122,17 @@ pub fn install(
     let hook_plan = plan(harness_id, env, &opts);
     let endpoint = url(port);
     let existing = find_server(env, SERVER).map_err(|e| format!("read aclp registry: {e}"))?;
-    let desired = merged_server_entry(existing.as_ref(), harness_id, endpoint.clone());
+    let legacy = find_server(env, LEGACY_SERVER)
+        .map_err(|e| format!("read aclp registry: {e}"))?
+        .filter(|s| s.endpoint == endpoint);
+    let seed = existing.as_ref().or(legacy.as_ref());
+    let desired = merged_server_entry(seed, harness_id, endpoint.clone());
 
     if dry {
         let mut out = describe(&hook_plan);
-        if existing.as_ref() == Some(&desired) {
+        if existing.as_ref() == Some(&desired) && legacy.is_none() {
             out.push(format!(
-                "bfm-worker is already registered for {} at {endpoint}",
+                "superaligned-worker is already registered for {} at {endpoint}",
                 harness_id.as_str()
             ));
         } else {
@@ -145,15 +150,18 @@ pub fn install(
     apply_plan(&hook_plan)
         .map_err(|e| format!("install aclp hooks for {}: {e}", harness_id.as_str()))?;
     let mut out = vec![format!("aclp hook installed for {}", harness_id.as_str())];
-    if existing.as_ref() == Some(&desired) {
+    if existing.as_ref() == Some(&desired) && legacy.is_none() {
         out.push(format!(
-            "bfm-worker is already registered for {} at {endpoint}",
+            "superaligned-worker is already registered for {} at {endpoint}",
             harness_id.as_str()
         ));
     } else {
         add_server(env, desired).map_err(|e| format!("register aclp server {SERVER}: {e}"))?;
+        if legacy.is_some() {
+            let _ = remove_server(env, LEGACY_SERVER);
+        }
         out.push(format!(
-            "registered bfm-worker for {} at {endpoint}",
+            "registered superaligned-worker for {} at {endpoint}",
             harness_id.as_str()
         ));
     }
@@ -214,7 +222,7 @@ mod tests {
         assert_eq!(out[0], "aclp hook installed for claude-code");
         assert_eq!(
             out[1],
-            "registered bfm-worker for claude-code at http://127.0.0.1:9123/aclp"
+            "registered superaligned-worker for claude-code at http://127.0.0.1:9123/aclp"
         );
 
         let settings = std::fs::read_to_string(dir.join(".claude").join("settings.json"))
@@ -233,34 +241,34 @@ mod tests {
 
         let reg = load_registry(&env).unwrap_or_else(|e| panic!("read registry: {e}"));
         assert_eq!(reg.servers.len(), 1);
-        let bfm = &reg.servers[0];
-        assert_eq!(bfm.name, "bfm");
-        assert_eq!(bfm.endpoint, "http://127.0.0.1:9123/aclp");
+        let entry = &reg.servers[0];
+        assert_eq!(entry.name, "superaligned");
+        assert_eq!(entry.endpoint, "http://127.0.0.1:9123/aclp");
         assert_eq!(
-            bfm.harnesses,
+            entry.harnesses,
             HarnessScope::Only(vec![HarnessId::ClaudeCode])
         );
         assert_eq!(
-            bfm.events,
+            entry.events,
             EVENTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
         );
         assert_eq!(
-            bfm.requests,
+            entry.requests,
             REQUESTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
         );
-        assert!(!bfm.events.iter().any(|e| e == "workspace.changed"));
+        assert!(!entry.events.iter().any(|e| e == "workspace.changed"));
 
         let again =
             install(&env, &rt, "claude-code", 9123, false).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             again[1],
-            "bfm-worker is already registered for claude-code at http://127.0.0.1:9123/aclp"
+            "superaligned-worker is already registered for claude-code at http://127.0.0.1:9123/aclp"
         );
 
         let second = install(&env, &rt, "codex", 9123, false).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             second[1],
-            "registered bfm-worker for codex at http://127.0.0.1:9123/aclp"
+            "registered superaligned-worker for codex at http://127.0.0.1:9123/aclp"
         );
         let reg = load_registry(&env).unwrap_or_else(|e| panic!("read registry: {e}"));
         assert_eq!(
@@ -293,7 +301,7 @@ mod tests {
         let out = install(&env, &rt, "codex", 9000, false).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             out[1],
-            "registered bfm-worker for codex at http://127.0.0.1:9000/aclp"
+            "registered superaligned-worker for codex at http://127.0.0.1:9000/aclp"
         );
         let reg = load_registry(&env).unwrap_or_else(|e| panic!("read: {e}"));
         assert_eq!(reg.servers[0].harnesses, HarnessScope::All);
@@ -315,7 +323,7 @@ mod tests {
     #[test]
     fn resolves_sibling_superaligned_binary_or_falls_back_to_path_name() {
         let dir = temp_dir("bin");
-        let worker_exe = dir.join("bfm-worker");
+        let worker_exe = dir.join("superaligned-worker");
         assert_eq!(resolve_superaligned_bin(Some(&worker_exe)), "superaligned");
         let sibling = dir.join(superaligned_bin_name());
         std::fs::write(&sibling, b"").unwrap_or_else(|e| panic!("write bin: {e}"));

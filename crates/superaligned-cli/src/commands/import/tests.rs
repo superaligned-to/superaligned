@@ -381,7 +381,7 @@ async fn configured_llm_worker_invokes_bfm_worker_import_with_session_key_and_wo
     let bin_dir = root.join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
     let log_file = root.join("worker-args.txt");
-    let fake_worker = bin_dir.join("bfm-worker");
+    let fake_worker = bin_dir.join("superaligned-worker");
     std::fs::write(
         &fake_worker,
         format!(

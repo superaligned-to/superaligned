@@ -97,14 +97,10 @@ fn make_release_archive_opts(
     let worker_script = if fail_worker {
         "#!/bin/sh\necho broken worker >&2\nexit 1\n".to_owned()
     } else {
-        format!("#!/bin/sh\necho \"bfm-worker {version}\"\n")
+        format!("#!/bin/sh\necho \"superaligned-worker {version}\"\n")
     };
     write_exec_script(&stage.join("superaligned"), &main_script);
-    write_exec_script(
-        &stage.join("bfm"),
-        &format!("#!/bin/sh\necho \"bfm {version}\"\n"),
-    );
-    write_exec_script(&stage.join("bfm-worker"), &worker_script);
+    write_exec_script(&stage.join("superaligned-worker"), &worker_script);
     let archive = root.join(format!("archive-{}.tar.gz", uuid::Uuid::new_v4().simple()));
     let status = std::process::Command::new("tar")
         .arg("-czf")
@@ -112,8 +108,7 @@ fn make_release_archive_opts(
         .arg("-C")
         .arg(&stage)
         .arg("superaligned")
-        .arg("bfm")
-        .arg("bfm-worker")
+        .arg("superaligned-worker")
         .status()
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(status.success());
@@ -376,11 +371,12 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
     fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
 
     let main_bin = bin_dir.join("superaligned");
-    let bfm_bin = bin_dir.join("bfm");
-    let worker_bin = bin_dir.join("bfm-worker");
+    let worker_bin = bin_dir.join("superaligned-worker");
     write_exec_script(&main_bin, "#!/bin/sh\necho \"superaligned 0.2.1\"\n");
-    write_exec_script(&bfm_bin, "#!/bin/sh\necho \"bfm 0.2.1\"\n");
-    write_exec_script(&worker_bin, "#!/bin/sh\necho \"bfm-worker 0.2.1\"\n");
+    write_exec_script(
+        &worker_bin,
+        "#!/bin/sh\necho \"superaligned-worker 0.2.1\"\n",
+    );
 
     let target = host_target();
     let (os, arch) = host_os_arch();
@@ -496,8 +492,7 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
 
     for (bin, want) in [
         (&main_bin, "superaligned 0.9.0"),
-        (&bfm_bin, "bfm 0.9.0"),
-        (&worker_bin, "bfm-worker 0.9.0"),
+        (&worker_bin, "superaligned-worker 0.9.0"),
     ] {
         let out = std::process::Command::new(bin)
             .arg("--version")

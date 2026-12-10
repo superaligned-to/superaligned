@@ -3,7 +3,7 @@ name = "bfm-worker"
 version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
-description = "BFM worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
+description = "Superaligned worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
 license = "MIT"
 repository = "https://github.com/superaligned-to/superaligned"
 publish = false
@@ -11,7 +11,7 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "bfm-worker"
+name = "superaligned-worker"
 path = "src/main.rs"
 
 [dependencies]

@@ -191,7 +191,7 @@ mod tests {
         );
         assert!(!Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
         let env = hook_env_from_sys(&sys);
-        assert_eq!(find_server(&env, "bfm").unwrap_or_default(), None);
+        assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
 
         let again = run_uninstall(&strs(&["openclaw"]), &sys);
         assert_eq!(again.exit_code, 0);
@@ -240,7 +240,7 @@ mod tests {
         );
 
         let env = hook_env_from_sys(&sys);
-        assert_eq!(find_server(&env, "bfm").unwrap_or_default(), None);
+        assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
 
         let after = run_uninstall(&strs(&["--all"]), &sys);
         assert_eq!(after.exit_code, 0);

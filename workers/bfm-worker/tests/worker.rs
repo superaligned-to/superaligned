@@ -437,7 +437,7 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
         .json()
         .await
         .unwrap_or_else(|e| panic!("discovery json: {e}"));
-    assert_eq!(disc_json["name"], "bfm");
+    assert_eq!(disc_json["name"], "superaligned");
     assert_eq!(disc_json["endpoint"], format!("{}/aclp", live.base_url));
 
     let aclp_get = http
