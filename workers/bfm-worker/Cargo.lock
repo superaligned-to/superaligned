@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "aclp-hooks"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "aclp",
  "chrono",
@@ -145,7 +145,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bfm-worker"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "aclp",
  "aclp-hooks",
