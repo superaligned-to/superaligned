@@ -848,7 +848,7 @@ mod tests {
         assert!(unit.contains("StandardOutput=append:/var/log/m.log"));
         assert!(unit.contains("[Install]\nWantedBy=default.target"));
         assert_eq!(
-            unit_path("/home/x"),
+            unit_path("/home/x").replace('\\', "/"),
             "/home/x/.config/systemd/user/superaligned.service"
         );
     }
@@ -932,7 +932,7 @@ mod tests {
         ));
         assert!(unit.contains("StandardOutput=append:/home/x/.superaligned/logs/worker.log"));
         assert_eq!(
-            worker_unit_path("/home/x"),
+            worker_unit_path("/home/x").replace('\\', "/"),
             "/home/x/.config/systemd/user/superaligned-worker.service"
         );
     }

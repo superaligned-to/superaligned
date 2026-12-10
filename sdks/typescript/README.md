@@ -16,7 +16,7 @@ const client = createClient({
 })
 
 await client.remember({
-  content: 'Use PostgreSQL for primary application storage.',
+  content: 'Use PostgreSQL for the primary application database.',
   type: 'decision',
   idempotencyKey: 'datastore-decision',
 })
@@ -39,7 +39,7 @@ const program = Effect.gen(function* () {
   })
 
   yield* client.remember({
-    content: 'Use PostgreSQL for primary application storage.',
+    content: 'Use PostgreSQL for the primary application database.',
     type: 'decision',
     idempotencyKey: 'datastore-decision',
   })

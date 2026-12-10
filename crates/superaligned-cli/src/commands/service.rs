@@ -1140,7 +1140,7 @@ mod tests {
         assert!(!agent.contains("UserName"));
         assert!(agent.ends_with("</plist>\n"));
         assert_eq!(
-            plist_path("/Users/x"),
+            plist_path("/Users/x").replace('\\', "/"),
             "/Users/x/Library/LaunchAgents/com.superaligned.server.plist"
         );
     }
@@ -1286,7 +1286,7 @@ mod tests {
             "<key>StandardOutPath</key><string>/Users/x/.superaligned/logs/worker.log</string>"
         ));
         assert_eq!(
-            worker_plist_path("/Users/x"),
+            worker_plist_path("/Users/x").replace('\\', "/"),
             "/Users/x/Library/LaunchAgents/com.superaligned.worker.plist"
         );
     }
@@ -1384,7 +1384,11 @@ mod tests {
         let h = temp();
         let bin_dir = Path::new(&h).join("bin");
         let _ = std::fs::create_dir_all(&bin_dir);
-        let worker_bin = bin_dir.join("superaligned-worker");
+        let worker_bin = bin_dir.join(if cfg!(windows) {
+            "superaligned-worker.exe"
+        } else {
+            "superaligned-worker"
+        });
         let _ = std::fs::write(&worker_bin, "#!/bin/sh\nexit 0\n");
         let _ = crate::platform::set_mode(&worker_bin, 0o755);
 
@@ -1397,7 +1401,14 @@ mod tests {
         let c = SvcCtx {
             home: h.clone(),
             uid: "501".to_owned(),
-            exe: bin_dir.join("superaligned").to_string_lossy().into_owned(),
+            exe: bin_dir
+                .join(if cfg!(windows) {
+                    "superaligned.exe"
+                } else {
+                    "superaligned"
+                })
+                .to_string_lossy()
+                .into_owned(),
             env_path: bin_dir.to_string_lossy().into_owned(),
             run: &run,
             ops: &ops,

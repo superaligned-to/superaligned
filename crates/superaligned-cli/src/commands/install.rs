@@ -1125,6 +1125,7 @@ mod tests {
         assert!(
             dry.out
                 .join("\n")
+                .replace('\\', "/")
                 .contains(".claude/rules/superaligned.md (instructions)"),
             "{:?}",
             dry.out
