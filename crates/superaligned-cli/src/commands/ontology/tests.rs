@@ -201,7 +201,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
                 let rev = if g == "coding" { 2 } else { 1 };
                 ok_rpc(json!({"name": g, "ontology": {"mode": "metamodel"}, "revision": rev}))
             }
-            "graph_ontology_get" => ok_rpc(json!({
+            "ontology_get" => ok_rpc(json!({
                 "name": "default",
                 "node_types": [{"name": "fact", "kind": "category", "fallback": true}],
                 "edge_types": []
@@ -220,13 +220,13 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
                 };
                 ok_rpc(json!({"name": name, "ontology": onto, "revision": 0}))
             }
-            "graph_ontology_import" => {
+            "ontology_import" => {
                 let g = args["graph"].as_str().unwrap_or_default();
                 let nt = args["node_types"].as_array().map_or(0, Vec::len);
                 let et = args["edge_types"].as_array().map_or(0, Vec::len);
                 ok_rpc(json!({"graph": g, "revision": 1, "node_types": nt, "edge_types": et}))
             }
-            "graph_ontology_bind" => {
+            "ontology_bind" => {
                 let g = args["graph"].as_str().unwrap_or_default();
                 let onto = match args.get("ontology") {
                     Some(Value::String(s)) if s == "none" => json!({"mode": "none"}),
@@ -587,12 +587,12 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
 
     let recorded = calls.lock().map(|g| g.clone()).unwrap_or_default();
     assert!(recorded.iter().any(|(name, args)| {
-        name == "graph_ontology_get" && args["graph"] == "default" && args["revision"] == 2
+        name == "ontology_get" && args["graph"] == "default" && args["revision"] == 2
     }));
     assert!(
         recorded
             .iter()
-            .any(|(name, args)| { name == "graph_ontology_import" && args["graph"] == "coding" })
+            .any(|(name, args)| { name == "ontology_import" && args["graph"] == "coding" })
     );
     assert!(recorded.iter().any(|(name, args)| {
         name == "graph_create"
@@ -602,16 +602,18 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     assert!(recorded.iter().any(|(name, args)| {
         name == "graph_create" && args["name"] == "crm_ontology" && args["ontology"] == "metamodel"
     }));
-    assert!(recorded.iter().any(|(name, args)| {
-        name == "graph_ontology_import" && args["graph"] == "crm_ontology"
-    }));
+    assert!(
+        recorded
+            .iter()
+            .any(|(name, args)| { name == "ontology_import" && args["graph"] == "crm_ontology" })
+    );
     assert!(recorded.iter().any(|(name, args)| {
         name == "graph_create"
             && args["name"] == "crm"
             && args["ontology"] == json!({"graph": "crm_ontology", "revision": 1})
     }));
     assert!(recorded.iter().any(|(name, args)| {
-        name == "graph_ontology_bind"
+        name == "ontology_bind"
             && args["graph"] == "eng"
             && args["ontology"] == json!({"graph": "coding", "revision": 2})
     }));

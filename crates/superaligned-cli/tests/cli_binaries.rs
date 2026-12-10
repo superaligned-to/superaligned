@@ -619,7 +619,7 @@ fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node()
         .unwrap_or_default();
     assert!(ctx.starts_with("<superaligned-memory>\n"), "{ctx}");
     assert!(ctx.contains("- Native Rust hook context."), "{ctx}");
-    assert!(ctx.contains("recall_run"), "{ctx}");
-    assert!(ctx.contains("graph_apply"), "{ctx}");
+    assert!(ctx.contains("recall"), "{ctx}");
+    assert!(ctx.contains("remember"), "{ctx}");
     assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 }

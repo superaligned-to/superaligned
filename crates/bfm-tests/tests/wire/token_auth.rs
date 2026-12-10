@@ -557,9 +557,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         assert_eq!(res.status, 403, "{}: {}", req.label, res.body);
     }
     let mcp_write = rpc(
-        "graph_apply",
+        "batch",
         "tools/call",
-        json!({"name": "graph_apply", "arguments": {"graph": "default", "operations": [{"op": "write", "content": "nope", "category": "fact"}]}}),
+        json!({"name": "batch", "arguments": {"graph": "default", "operations": [{"op": "write", "content": "nope", "category": "fact"}]}}),
     );
     let mcp_res = send(port, &mcp_write, &bearer(other_secret)).await;
     let mcp_body: Value = serde_json::from_str(&mcp_res.body).unwrap_or(Value::Null);
@@ -625,9 +625,9 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
         .as_str()
         .unwrap_or_else(|| panic!("{written}"));
     let mcp_get = rpc(
-        "graph_node_get",
+        "get",
         "tools/call",
-        json!({"name": "graph_node_get", "arguments": {"graph": "default", "id": id}}),
+        json!({"name": "get", "arguments": {"graph": "default", "id": id}}),
     );
     let read_back = send(port, &mcp_get, &bearer(full_default_secret)).await;
     assert_eq!(read_back.status, 200, "{}", read_back.body);

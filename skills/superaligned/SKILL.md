@@ -38,7 +38,7 @@ For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` 
 
 ## Streamable HTTP MCP Configuration
 
-Superaligned exposes all 19 graph and recall tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
+Superaligned exposes 23 elemental memory, entity, graph, and ontology tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
 
 Generic JSON MCP client configuration:
 
@@ -205,27 +205,27 @@ When creating a graph (`graph_create` or `superaligned graph create`), select an
 
 Inspect, bind, or update a graph's ontology at runtime:
 
-- `graph_ontology_get` / `superaligned graph ontology get`
-- `graph_ontology_bind` / `superaligned graph ontology bind`
-- `graph_ontology_import` / `superaligned graph ontology import`
+- `ontology_get` / `superaligned graph ontology get`
+- `ontology_bind` / `superaligned graph ontology bind`
+- `ontology_import` / `superaligned graph ontology import`
 
 ## Concrete Recall and Write Rules
 
 ### When to Recall
 
-1. Call `recall_run` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
+1. Call `recall` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
 2. Scope recall with `workspace` (`--workspace <ws>`). By default `strictWorkspace` is `true` (excluding memories scoped to other workspaces while keeping global memories); pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
 3. Tune the minimum relevance threshold with `minRelevance` (`--min-relevance <0..1>`, default `0.42`; pass `0` to disable threshold filtering when you want broader recall), and pass `includeArchived: true` (`--include-archived`) only when inspecting retired or archived memories.
 4. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
-5. Call `graph_search_lexical` when you have exact entity names, identifiers, repository names, or error strings.
-6. Call `graph_query` for structured property filtering by node type and field predicates.
-7. Call `graph_traverse` from seed node IDs returned by recall or lexical search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
+5. Call `search` when you have exact entity names, identifiers, repository names, or error strings.
+6. Call `list` (with `about`, `workspace`, `type`, `where`, or `kind: "edges"`) for structured filtering and `get` to inspect a single node or edge by id.
+7. Call `neighbors` from a node id or seed list returned by recall or search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
 8. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
 
 ### When and How to Write
 
-1. Persist durable knowledge with `graph_apply` (or from the CLI via `superaligned remember`, `superaligned memory`, `superaligned entity`, or `superaligned graph apply`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
-2. Always search (`graph_search_lexical` or `recall_run`) before writing so you link to existing nodes or update outdated facts instead of creating duplicates.
-3. Use atomic batches in `graph_apply` with conditional writes (`if_absent_by_hash`, `supersede_by_key`) and `idempotency_key` for safe retries (or `--if-absent` / `--supersede-by-key` / `--idempotency-key` with `superaligned remember`).
-4. Use the `correction` category and `corrects` edges (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so bitemporal history stays auditable.
+1. Persist durable knowledge with `remember` (or from the CLI via `superaligned remember`, `superaligned memory`, `superaligned entity`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
+2. Always search (`search` or `recall`) before writing so you link to existing nodes or update outdated facts instead of creating duplicates.
+3. Use `update`, `link`, `retract`, `entity_create`, and `entity_close` for single-step mutations, or `batch` for atomic multi-operation writes with `if_absent_by_hash`, `supersede_by_key`, `$ref_id` cross-references, and `idempotency_key` for safe retries.
+4. Use `correct` (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so the replacement memory, `corrects` edge, and retraction happen atomically and bitemporal history stays auditable.
 5. Never write secrets, API keys, bearer tokens, passwords, raw stack dumps, or transient small talk to any graph.

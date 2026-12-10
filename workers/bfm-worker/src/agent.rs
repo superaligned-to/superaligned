@@ -17,15 +17,15 @@ pub const PROMPT: &str = "You keep a knowledge graph up to date from what an age
 Keep only: durable facts, architectural or product decisions with their reasons, explicit user preferences, constraints, and corrections, canonical named entities (people, projects, companies, tools, topics, resources), reusable procedures, and updates or corrections to what the graph already holds.
 Discard by default: routine coding, debugging steps, temporary branches or worktrees, PIDs, command or test output, changes already recorded in git, chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens, and passwords. If a session contains only those, write nothing.
 
-1. Call graph_ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
-2. Read before you write: search for what the graph already holds (graph_search_lexical, graph_query) and inspect matches (graph_node_get, graph_edges_list, graph_traverse). If nothing new is worth keeping, stop and write nothing.
+1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
+2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
 3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node only for entity nodes, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
-4. Write with graph_apply in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
+4. Write with batch in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
 
-pub const CHECK: &str = "Call graph_ontology_get once for the graph named below, write nothing, and reply with one short line.";
+pub const CHECK: &str = "Call ontology_get once for the graph named below, write nothing, and reply with one short line.";
 
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
@@ -1689,14 +1689,17 @@ mod tests {
 
     #[test]
     fn the_allowlist_reads_and_applies_but_never_erases_or_administers() {
-        assert!(TOOLS.contains(&"graph_apply"));
-        assert!(TOOLS.contains(&"graph_ontology_get"));
+        assert!(TOOLS.contains(&"batch"));
+        assert!(TOOLS.contains(&"ontology_get"));
         for t in TOOLS {
             for bad in [
+                "forget",
                 "erase",
                 "delete",
                 "create",
                 "import",
+                "bind",
+                "gc",
                 "projection",
                 "community",
                 "communities",
@@ -1717,7 +1720,7 @@ mod tests {
         assert_eq!(after(&args, "--output-format"), "stream-json");
         let allowed: Vec<&str> = after(&args, "--allowedTools").split(',').collect();
         assert_eq!(allowed.len(), TOOLS.len());
-        assert!(allowed.iter().all(|t| t.starts_with("mcp__bfm__graph_")));
+        assert!(allowed.iter().all(|t| t.starts_with("mcp__bfm__")));
         let cfg: Value = serde_json::from_str(
             &std::fs::read_to_string(after(&args, "--mcp-config")).unwrap_or_default(),
         )
@@ -1934,57 +1937,53 @@ mod tests {
             model: None,
             bin: None,
         };
-        let t = "graph_ontology_get";
+        let t = "ontology_get";
         assert!(called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"type":"tool_use","name":"mcp__bfm__graph_ontology_get"}"#,
+            r#"{"type":"tool_use","name":"mcp__bfm__ontology_get"}"#,
             t
         ));
         assert!(!called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"tools":["mcp__bfm__graph_ontology_get"]}"#,
+            r#"{"tools":["mcp__bfm__ontology_get"]}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Codex),
-            r#"{"type":"mcp_tool_call","server":"bfm","tool":"graph_ontology_get"}"#,
+            r#"{"type":"mcp_tool_call","server":"bfm","tool":"ontology_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::OpenCode),
-            r#"{"part":{"tool":"bfm_graph_ontology_get"}}"#,
+            r#"{"part":{"tool":"bfm_ontology_get"}}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Pi),
-            r#"{"type":"tool_execution_start","toolName":"graph_ontology_get"}"#,
+            r#"{"type":"tool_execution_start","toolName":"ontology_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Plasma),
-            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__bfm__graph_ontology_get"}}"#,
+            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__bfm__ontology_get"}}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Antigravity),
-            r#"{"type":"tool_use","name":"graph_ontology_get"}"#,
+            r#"{"type":"tool_use","name":"ontology_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Gemini),
-            r#"{"type":"tool_use","tool_name":"bfm_graph_ontology_get"}"#,
+            r#"{"type":"tool_use","tool_name":"bfm_ontology_get"}"#,
             t
         ));
         assert!(!called(
             &h(HarnessKind::Gemini),
-            r#"{"tools":["graph_ontology_get"]}"#,
+            r#"{"tools":["ontology_get"]}"#,
             t
         ));
-        assert!(called(
-            &InferenceProvider::Passthrough,
-            "graph_ontology_get\n",
-            t
-        ));
+        assert!(called(&InferenceProvider::Passthrough, "ontology_get\n", t));
         assert!(!called(&h(HarnessKind::OpenCode), "done", t));
     }
 
@@ -1995,60 +1994,60 @@ mod tests {
             model: None,
             bin: None,
         };
-        let tool = "graph_ontology_get";
+        let tool = "ontology_get";
 
         assert!(called(
             &provider,
-            r#"{"type":"tool_use","part":{"tool":"bfm_graph_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"bfm_ontology_get","state":{"status":"completed"}}}"#,
             tool
         ));
 
         let v2_input_code = concat!(
             r#"{"type":"step_start","part":{}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.bfm.graph_ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.bfm.ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
             "\n",
             r#"{"type":"step_finish","part":{"reason":"stop"}}"#
         );
         assert!(called(&provider, v2_input_code, tool));
 
-        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get ({ graph: 'default' })"}}}}"#;
+        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get ({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_whitespace_call, tool));
 
-        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get?.({ graph: 'default' })"}}}}"#;
+        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get?.({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_optional_call, tool));
 
-        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.bfm.graph_ontology_get({})\"}"}}}"#;
+        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.bfm.ontology_get({})\"}"}}}"#;
         assert!(called(&provider, v2_raw_input_json, tool));
 
-        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.bfm.graph_ontology_get({})"}}}"#;
+        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.bfm.ontology_get({})"}}}"#;
         assert!(called(&provider, v2_raw_input_js, tool));
 
-        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.bfm.graph_ontology_get_extra(); await tools.bfm.graph_ontology_get({});"}}}}"#;
+        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.bfm.ontology_get_extra(); await tools.bfm.ontology_get({});"}}}}"#;
         assert!(called(&provider, v2_prefix_then_real, tool));
 
-        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.bfm.graph_ontology_get({ graph: 'default' })"}}"#;
+        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.bfm.ontology_get({ graph: 'default' })"}}"#;
         assert!(!called(&provider, text_spoof, tool));
 
-        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
+        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
         assert!(!called(&provider, errored_execute, tool));
 
-        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"}}}}"#;
+        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, running_execute, tool));
 
-        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get({ graph: 'default' })"}}}}"#;
+        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, non_execute_tool, tool));
 
-        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_ontology_get_extra({ graph: 'default' })"}}}}"#;
+        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.ontology_get_extra({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, prefix_mismatch, tool));
 
-        let apply_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.graph_apply_extra({ graph: 'default' })"}}}}"#;
-        assert!(!called(&provider, apply_prefix_mismatch, "graph_apply"));
+        let batch_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.bfm.batch_extra({ graph: 'default' })"}}}}"#;
+        assert!(!called(&provider, batch_prefix_mismatch, "batch"));
 
-        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.bfm.graph_ontology_get({}); mytools.bfm.graph_ontology_get({});"}}}}"#;
+        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.bfm.ontology_get({}); mytools.bfm.ontology_get({});"}}}}"#;
         assert!(!called(&provider, receiver_mismatch, tool));
 
-        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.bfm.graph_ontology_get; console.log(fnRef);"}}}}"#;
+        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.bfm.ontology_get; console.log(fnRef);"}}}}"#;
         assert!(!called(&provider, non_call_ref, tool));
     }
 
@@ -2673,9 +2672,9 @@ mod tests {
         let opencode_ok = concat!(
             r#"{"type":"step_start","sessionID":"ses_1","part":{}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"bfm_graph_apply","state":{"status":"error","error":"missing session_key"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"bfm_batch","state":{"status":"error","error":"missing session_key"}}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"bfm_graph_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"bfm_ontology_get","state":{"status":"completed"}}}"#,
             "\n",
             r#"{"type":"text","part":{"type":"text","text":"Recorded {\"type\":\"error\",\"message\":\"example\"} from the user log."}}"#,
             "\n",
@@ -2695,7 +2694,7 @@ mod tests {
         let claude_ok = concat!(
             r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
             "\n",
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__bfm__graph_ontology_get","input":{"graph":"default"}}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__bfm__ontology_get","input":{"graph":"default"}}]}}"#,
             "\n",
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"transient tool error"}]}}"#,
             "\n",
@@ -2720,7 +2719,7 @@ mod tests {
             "\n",
             r#"{"type":"error","message":"Reconnecting... 1/5"}"#,
             "\n",
-            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"bfm","tool":"graph_ontology_get","status":"failed","error":{"message":"retry"}}}"#,
+            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"bfm","tool":"ontology_get","status":"failed","error":{"message":"retry"}}}"#,
             "\n",
             r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Finished after error."}}"#,
             "\n",
@@ -2775,7 +2774,7 @@ mod tests {
         );
 
         let pi_ok = concat!(
-            r#"{"type":"tool_execution_end","toolName":"graph_apply","isError":true,"error":"retry"}"#,
+            r#"{"type":"tool_execution_end","toolName":"batch","isError":true,"error":"retry"}"#,
             "\n",
             r#"{"type":"message_end","message":{"role":"toolResult","isError":true,"errorMessage":"bad arg"}}"#,
             "\n",
@@ -2863,7 +2862,7 @@ mod tests {
 
         let ok_script = write_script(
             "fake-opencode-ok.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"bfm_graph_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"bfm_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
         );
         let ok_out = spawn(
             HarnessKind::OpenCode,
@@ -2882,7 +2881,7 @@ mod tests {
                 bin: Some(ok_script),
             },
             &ok_out,
-            "graph_ontology_get"
+            "ontology_get"
         ));
 
         let _ = std::fs::remove_dir_all(&dir);

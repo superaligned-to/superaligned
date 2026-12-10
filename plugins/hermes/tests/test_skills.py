@@ -89,10 +89,12 @@ def test_portable_agentskills_skill_md() -> None:
         "http://127.0.0.1:8787/mcp",
         "graph use",
         "ontology",
-        "recall_run",
-        "graph_apply",
-        "graph_search_lexical",
-        "graph_traverse",
+        "recall",
+        "remember",
+        "search",
+        "neighbors",
+        "correct",
+        "batch",
     ]
     for term in required_terms:
         assert term in raw, f"expected {term!r} in {PORTABLE_SKILL}"

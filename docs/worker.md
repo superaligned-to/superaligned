@@ -85,7 +85,7 @@ superaligned worker check                 # checks config, engine, daemon, and p
 bfm-worker --check                        # run the standalone worker provider probe
 ```
 
-`bfm-worker --check` prints the provider, checks that `<server_url>/mcp` lists the eight extraction graph tools, then gives the agent one read-only task: call `graph_ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
+`bfm-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents and OpenClaw history
 
@@ -206,11 +206,11 @@ Inspect live feature toggles and curator counters (`runs`, `queued`, `delivered`
 
 ## Extraction agent
 
-When a session is due, the worker renders its turns as a transcript (`[at role in workspace] content`, in order) and gives it to an agent together with the target graph, that graph's `instructions`, and the session key. A transcript over 24,000 characters is cut into parts, one agent run each. The system prompt tells the agent to keep durable facts, decisions, preferences, corrections, and people, projects and services as entities; to skip chatter, tool noise and secrets; to read the ontology and search the graph before writing; to link to existing nodes and correct them rather than add duplicates; and to write with `graph_apply`.
+When a session is due, the worker renders its turns as a transcript (`[at role in workspace] content`, in order) and gives it to an agent together with the target graph, that graph's `instructions`, and the session key. A transcript over 24,000 characters is cut into parts, one agent run each. The system prompt tells the agent to keep durable facts, decisions, preferences, corrections, and people, projects and services as entities; to skip chatter, tool noise and secrets; to read the ontology and search the graph before writing; to link to existing nodes and correct them rather than add duplicates; and to write with `batch`.
 
 The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` as the bearer:
 
-`graph_ontology_get`, `graph_search_lexical`, `graph_query`, `graph_node_get`, `graph_nodes_list`, `graph_edges_list`, `graph_traverse`, `graph_apply`
+`ontology_get`, `search`, `list`, `get`, `neighbors`, `batch`
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 

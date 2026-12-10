@@ -1,6 +1,7 @@
 use crate::core::access::GraphName;
+use crate::core::entity_alias::normalize_entity;
 use crate::core::json::obj;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::tools::{find_tool, has_graph_arg, known_args, need_of, tools};
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
@@ -9,6 +10,7 @@ const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const REFUSED: i64 = -32000;
+const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 
 fn text(s: &str) -> Value {
     Value::String(s.to_owned())
@@ -114,9 +116,9 @@ const fn opt_graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 19] = [
+const ROUTE_TOOLS: [RouteTool; 12] = [
     opt_graph_route(
-        "recall_run",
+        "recall",
         "POST /v1/graphs/{graph}/recalls",
         None,
         &[],
@@ -135,6 +137,20 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
             "trace",
         ],
     ),
+    opt_graph_route(
+        "forget",
+        "DELETE /v1/graphs/{graph}/nodes/{id}",
+        Some("id"),
+        &[],
+        &[],
+    ),
+    opt_graph_route(
+        "batch",
+        "POST /v1/graphs/{graph}/apply",
+        None,
+        &[],
+        &["operations", "idempotency_key", "session_key"],
+    ),
     plain_route("graph_list", "GET /v1/graphs", None, &[], &[]),
     plain_route(
         "graph_create",
@@ -145,128 +161,144 @@ const ROUTE_TOOLS: [RouteTool; 19] = [
     ),
     graph_route("graph_get", "GET /v1/graphs/{graph}", None, &[], &[]),
     graph_route("graph_delete", "DELETE /v1/graphs/{graph}", None, &[], &[]),
-    graph_route(
+    opt_graph_route(
         "graph_stats",
         "GET /v1/graphs/{graph}/stats",
         None,
         &[],
         &[],
     ),
-    graph_route(
+    opt_graph_route(
         "graph_gc",
         "POST /v1/graphs/{graph}/gc",
         None,
         &[],
         &["dry_run"],
     ),
-    graph_route(
-        "graph_ontology_get",
+    opt_graph_route(
+        "ontology_get",
         "GET /v1/graphs/{graph}/ontology",
         None,
         &["revision"],
         &[],
     ),
-    graph_route(
-        "graph_ontology_bind",
+    opt_graph_route(
+        "ontology_bind",
         "PUT /v1/graphs/{graph}/ontology",
         None,
         &[],
         &["ontology"],
     ),
-    graph_route(
-        "graph_ontology_import",
+    opt_graph_route(
+        "ontology_import",
         "POST /v1/graphs/{graph}/ontology/import",
         None,
         &[],
         &["name", "node_types", "edge_types"],
     ),
-    graph_route(
-        "graph_nodes_list",
-        "GET /v1/graphs/{graph}/nodes",
-        None,
-        &["type", "revision", "as_of", "limit", "offset"],
-        &[],
-    ),
-    graph_route(
-        "graph_node_get",
-        "GET /v1/graphs/{graph}/nodes/{id}",
-        Some("id"),
-        &["revision", "as_of"],
-        &[],
-    ),
-    graph_route(
-        "graph_node_erase",
-        "DELETE /v1/graphs/{graph}/nodes/{id}",
-        Some("id"),
-        &[],
-        &[],
-    ),
-    graph_route(
-        "graph_edges_list",
-        "GET /v1/graphs/{graph}/edges",
-        None,
-        &["type", "from", "to", "revision", "as_of", "limit", "offset"],
-        &[],
-    ),
-    graph_route(
-        "graph_edge_get",
-        "GET /v1/graphs/{graph}/edges/{id}",
-        Some("id"),
-        &["revision", "as_of"],
-        &[],
-    ),
-    graph_route(
-        "graph_apply",
-        "POST /v1/graphs/{graph}/apply",
-        None,
-        &[],
-        &["operations", "idempotency_key", "session_key"],
-    ),
-    graph_route(
-        "graph_search_lexical",
-        "POST /v1/graphs/{graph}/search/lexical",
-        None,
-        &[],
-        &["text", "limit", "offset", "revision", "as_of", "timeout_ms"],
-    ),
-    graph_route(
-        "graph_query",
-        "POST /v1/graphs/{graph}/query",
-        None,
-        &[],
-        &[
-            "type",
-            "where",
-            "order_by",
-            "order",
-            "limit",
-            "offset",
-            "revision",
-            "as_of",
-            "timeout_ms",
-        ],
-    ),
-    graph_route(
-        "graph_traverse",
-        "POST /v1/graphs/{graph}/traverse",
-        None,
-        &[],
-        &[
-            "seeds",
-            "edge_types",
-            "edge_weights",
-            "direction",
-            "max_hops",
-            "beam_width",
-            "min_score",
-            "hop_decay",
-            "max_nodes",
-            "max_edges",
-            "revision",
-            "as_of",
-        ],
-    ),
 ];
+
+#[cfg(test)]
+const COMPOSITE_TOOLS: [&str; 11] = [
+    "search",
+    "remember",
+    "get",
+    "list",
+    "update",
+    "correct",
+    "retract",
+    "link",
+    "neighbors",
+    "entity_create",
+    "entity_close",
+];
+
+fn opt_graph_key(a: &Args<'_>, key: &str) -> Result<Option<String>, McpError> {
+    match a.raw(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) if !v.is_empty() => Ok(Some(v.clone())),
+        Some(_) => Err(McpError::bad_request(format!(
+            "{key} must be a non-empty string"
+        ))),
+    }
+}
+
+fn opt_graph(a: &Args<'_>) -> Result<Option<String>, McpError> {
+    opt_graph_key(a, "graph")
+}
+
+fn req_non_empty_str(a: &Args<'_>, key: &str) -> Result<String, McpError> {
+    a.s(key)
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| McpError::bad_request(format!("{key} must be a non-empty string")))
+}
+
+fn opt_non_empty_str(a: &Args<'_>, key: &str) -> Result<Option<String>, McpError> {
+    match a.raw(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) if !v.trim().is_empty() => Ok(Some(v.clone())),
+        Some(_) => Err(McpError::bad_request(format!(
+            "{key} must be a non-empty string"
+        ))),
+    }
+}
+
+fn opt_bool(a: &Args<'_>, key: &str) -> Result<bool, McpError> {
+    match a.raw(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(McpError::bad_request(format!("{key} must be a boolean"))),
+    }
+}
+
+fn query_params(a: &Args<'_>, keys: &[&'static str]) -> Vec<(&'static str, String)> {
+    keys.iter()
+        .filter_map(|k| {
+            a.raw(k).filter(|v| !v.is_null()).map(|v| match v {
+                Value::String(s) => (*k, s.clone()),
+                other => (*k, other.to_string()),
+            })
+        })
+        .collect()
+}
+
+fn copy_present(dst: &mut Map<String, Value>, a: &Args<'_>, keys: &[&str]) {
+    for key in keys {
+        if let Some(val) = a.raw(key).filter(|v| !v.is_null()) {
+            dst.insert((*key).to_owned(), val.clone());
+        }
+    }
+}
+
+async fn apply_ops<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    graph: Option<&str>,
+    ops: Vec<Value>,
+    idempotency_key: Option<String>,
+    session_key: Option<String>,
+) -> McpResult {
+    let mut body = Map::new();
+    body.insert("operations".to_owned(), Value::Array(ops));
+    if let Some(idem) = idempotency_key {
+        body.insert("idempotency_key".to_owned(), Value::String(idem));
+    }
+    if let Some(sess) = session_key {
+        body.insert("session_key".to_owned(), Value::String(sess));
+    }
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key: "POST /v1/graphs/{graph}/apply",
+                graph,
+                id: None,
+                query: Vec::new(),
+                body: Value::Object(body),
+            },
+        )
+        .await
+}
 
 async fn run_route<B: McpBackend>(
     backend: &B,
@@ -281,34 +313,13 @@ async fn run_route<B: McpBackend>(
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| McpError::bad_request(format!("{k} must be a non-empty string")))?,
         ),
-        GraphArg::Optional(k) => match a.raw(k) {
-            None | Some(Value::Null) => None,
-            Some(Value::String(v)) if !v.is_empty() => Some(v.clone()),
-            Some(_) => {
-                return Err(McpError::bad_request(format!(
-                    "{k} must be a non-empty string"
-                )));
-            }
-        },
+        GraphArg::Optional(k) => opt_graph_key(a, k)?,
     };
     let id = match tool.id {
         None => None,
-        Some(k) => Some(
-            a.s(k)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| McpError::bad_request(format!("{k} must be a non-empty string")))?,
-        ),
+        Some(k) => Some(req_non_empty_str(a, k)?),
     };
-    let query = tool
-        .query
-        .iter()
-        .filter_map(|k| {
-            a.raw(k).filter(|v| !v.is_null()).map(|v| match v {
-                Value::String(s) => (*k, s.clone()),
-                other => (*k, other.to_string()),
-            })
-        })
-        .collect();
+    let query = query_params(a, tool.query);
     let body = Value::Object(
         tool.body
             .iter()
@@ -327,6 +338,613 @@ async fn run_route<B: McpBackend>(
             },
         )
         .await
+}
+
+async fn run_search<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let query = req_non_empty_str(a, "query")?;
+    let mut body = Map::new();
+    body.insert("text".to_owned(), Value::String(query));
+    copy_present(
+        &mut body,
+        a,
+        &["limit", "offset", "revision", "as_of", "timeout_ms"],
+    );
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key: "POST /v1/graphs/{graph}/search/lexical",
+                graph: graph.as_deref(),
+                id: None,
+                query: Vec::new(),
+                body: Value::Object(body),
+            },
+        )
+        .await
+}
+
+async fn run_remember<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let content = req_non_empty_str(a, "content")?;
+    let category = opt_non_empty_str(a, "type")?.unwrap_or_else(|| "fact".to_owned());
+    let about = opt_non_empty_str(a, "about")?;
+    let workspace = opt_non_empty_str(a, "workspace")?;
+    let subject = opt_non_empty_str(a, "subject")?;
+    let valid_at = opt_non_empty_str(a, "valid_at")?;
+    let observed_at = opt_non_empty_str(a, "observed_at")?;
+    let session_key = opt_non_empty_str(a, "session_key")?;
+    let document_ref = opt_non_empty_str(a, "document_ref")?;
+    let chunk_hash = opt_non_empty_str(a, "chunk_hash")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+    let supersede = opt_bool(a, "supersede_by_key")?;
+    let if_absent = opt_bool(a, "if_absent")?;
+    if supersede && if_absent {
+        return Err(McpError::bad_request(
+            "supersede_by_key cannot be combined with if_absent",
+        ));
+    }
+
+    let mut relations: Vec<(String, String)> = Vec::new();
+    if let Some(raw_rels) = a.raw("relations").filter(|v| !v.is_null()) {
+        let arr = raw_rels
+            .as_array()
+            .ok_or_else(|| McpError::bad_request("relations must be an array"))?;
+        for (idx, item) in arr.iter().enumerate() {
+            let obj = item.as_object().ok_or_else(|| {
+                McpError::bad_request(format!("relations[{idx}] must be an object"))
+            })?;
+            let rel_type = obj
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    McpError::bad_request(format!(
+                        "relations[{idx}].type must be a non-empty string"
+                    ))
+                })?;
+            let target = obj
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    McpError::bad_request(format!(
+                        "relations[{idx}].target must be a non-empty string"
+                    ))
+                })?;
+            relations.push((rel_type.to_owned(), target.to_owned()));
+        }
+    }
+
+    let mut op = Map::new();
+    op.insert("op".to_owned(), text("write"));
+    if !relations.is_empty() {
+        op.insert("ref_id".to_owned(), text("m1"));
+    }
+    op.insert("content".to_owned(), Value::String(content));
+    op.insert("category".to_owned(), Value::String(category));
+    if let Some(entity) = about {
+        op.insert("entity_ref".to_owned(), Value::String(entity));
+    }
+    if let Some(ws) = workspace {
+        op.insert("workspace".to_owned(), Value::String(ws));
+    }
+    if let Some(sub) = subject {
+        op.insert("subject".to_owned(), Value::String(sub));
+    }
+    if let Some(v) = valid_at {
+        op.insert("valid_at".to_owned(), Value::String(v));
+    }
+    if let Some(v) = observed_at {
+        op.insert("observed_at".to_owned(), Value::String(v));
+    }
+    if let Some(ref s) = session_key {
+        op.insert("session_key".to_owned(), Value::String(s.clone()));
+    }
+    if let Some(v) = document_ref {
+        op.insert("document_ref".to_owned(), Value::String(v));
+    }
+    if let Some(v) = chunk_hash {
+        op.insert("chunk_hash".to_owned(), Value::String(v));
+    }
+    if let Some(attrs) = a.raw("attrs").filter(|v| !v.is_null()) {
+        if !attrs.is_object() {
+            return Err(McpError::bad_request("attrs must be an object"));
+        }
+        op.insert("structured_attributes".to_owned(), attrs.clone());
+    }
+    copy_present(&mut op, a, &["tags", "confidence", "sources", "links"]);
+    if supersede {
+        op.insert("condition".to_owned(), text("supersede_by_key"));
+    } else if if_absent {
+        op.insert("condition".to_owned(), text("if_absent_by_hash"));
+    }
+
+    let mut ops = Vec::with_capacity(1 + relations.len());
+    ops.push(Value::Object(op));
+    for (rel_type, target) in relations {
+        ops.push(json!({
+            "op": "add_edge",
+            "type": rel_type,
+            "from": "m1",
+            "to": target,
+        }));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        ops,
+        idempotency_key,
+        session_key,
+    )
+    .await
+}
+
+async fn run_get<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = req_non_empty_str(a, "id")?;
+    let kind = opt_non_empty_str(a, "kind")?;
+    let key = match kind.as_deref() {
+        None | Some("node") => "GET /v1/graphs/{graph}/nodes/{id}",
+        Some("edge") => "GET /v1/graphs/{graph}/edges/{id}",
+        Some(other) => {
+            return Err(McpError::bad_request(format!(
+                "kind must be \"node\" or \"edge\", got {other:?}"
+            )));
+        }
+    };
+    let query = query_params(a, &["revision", "as_of"]);
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key,
+                graph: graph.as_deref(),
+                id: Some(&id),
+                query,
+                body: Value::Object(Map::new()),
+            },
+        )
+        .await
+}
+
+async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let kind = opt_non_empty_str(a, "kind")?;
+    match kind.as_deref() {
+        Some("edges") => {
+            for disallowed in [
+                "about",
+                "workspace",
+                "where",
+                "order_by",
+                "order",
+                "timeout_ms",
+            ] {
+                if a.raw(disallowed).is_some_and(|v| !v.is_null()) {
+                    return Err(McpError::bad_request(format!(
+                        "{disallowed} is only supported when kind is \"nodes\""
+                    )));
+                }
+            }
+            let query = query_params(
+                a,
+                &["type", "from", "to", "revision", "as_of", "limit", "offset"],
+            );
+            backend
+                .route(
+                    principal,
+                    &RouteCall {
+                        key: "GET /v1/graphs/{graph}/edges",
+                        graph: graph.as_deref(),
+                        id: None,
+                        query,
+                        body: Value::Object(Map::new()),
+                    },
+                )
+                .await
+        }
+        None | Some("nodes") => {
+            for disallowed in ["from", "to"] {
+                if a.raw(disallowed).is_some_and(|v| !v.is_null()) {
+                    return Err(McpError::bad_request(format!(
+                        "{disallowed} is only supported when kind is \"edges\""
+                    )));
+                }
+            }
+            let mut where_map = match a.raw("where") {
+                None | Some(Value::Null) => Map::new(),
+                Some(Value::Object(m)) => m.clone(),
+                Some(_) => return Err(McpError::bad_request("where must be an object")),
+            };
+            if let Some(about) = opt_non_empty_str(a, "about")? {
+                if where_map.contains_key("entityRef") {
+                    return Err(McpError::bad_request(
+                        "cannot specify both about and where.entityRef",
+                    ));
+                }
+                where_map.insert(
+                    "entityRef".to_owned(),
+                    Value::String(normalize_entity(&about)),
+                );
+            }
+            if let Some(ws) = opt_non_empty_str(a, "workspace")? {
+                if where_map.contains_key("workspace") {
+                    return Err(McpError::bad_request(
+                        "cannot specify both workspace and where.workspace",
+                    ));
+                }
+                where_map.insert("workspace".to_owned(), Value::String(ws));
+            }
+            let mut body = Map::new();
+            copy_present(
+                &mut body,
+                a,
+                &[
+                    "type",
+                    "order_by",
+                    "order",
+                    "limit",
+                    "offset",
+                    "revision",
+                    "as_of",
+                    "timeout_ms",
+                ],
+            );
+            if !where_map.is_empty() {
+                body.insert("where".to_owned(), Value::Object(where_map));
+            }
+            backend
+                .route(
+                    principal,
+                    &RouteCall {
+                        key: "POST /v1/graphs/{graph}/query",
+                        graph: graph.as_deref(),
+                        id: None,
+                        query: Vec::new(),
+                        body: Value::Object(body),
+                    },
+                )
+                .await
+        }
+        Some(other) => Err(McpError::bad_request(format!(
+            "kind must be \"nodes\" or \"edges\", got {other:?}"
+        ))),
+    }
+}
+
+async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = req_non_empty_str(a, "id")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+    let attrs = a.raw("attrs").filter(|v| !v.is_null());
+    let links = a.raw("links").filter(|v| !v.is_null());
+    let node_type = opt_non_empty_str(a, "type")?;
+    let properties = a.raw("properties").filter(|v| !v.is_null());
+    let valid_at = opt_non_empty_str(a, "valid_at")?;
+    let invalid_at = opt_non_empty_str(a, "invalid_at")?;
+
+    let has_entity =
+        node_type.is_some() || properties.is_some() || valid_at.is_some() || invalid_at.is_some();
+    let has_memory = attrs.is_some() || links.is_some();
+    if has_entity && has_memory {
+        return Err(McpError::bad_request(
+            "cannot combine entity replacement (type/properties) with memory updates (attrs/links)",
+        ));
+    }
+
+    let mut ops = Vec::new();
+    if has_entity {
+        let ty = node_type.ok_or_else(|| {
+            McpError::bad_request("type is required when replacing entity properties")
+        })?;
+        let mut op = Map::new();
+        op.insert("op".to_owned(), text("set_node"));
+        op.insert("id".to_owned(), Value::String(id));
+        op.insert("type".to_owned(), Value::String(ty));
+        if let Some(props) = properties {
+            if !props.is_object() {
+                return Err(McpError::bad_request("properties must be an object"));
+            }
+            op.insert("properties".to_owned(), props.clone());
+        }
+        if let Some(v) = valid_at {
+            op.insert("valid_at".to_owned(), Value::String(v));
+        }
+        if let Some(v) = invalid_at {
+            op.insert("invalid_at".to_owned(), Value::String(v));
+        }
+        ops.push(Value::Object(op));
+    } else {
+        if let Some(patch) = attrs {
+            let map = patch
+                .as_object()
+                .ok_or_else(|| McpError::bad_request("attrs must be an object"))?;
+            if map.is_empty() {
+                return Err(McpError::bad_request("attrs must not be empty"));
+            }
+            ops.push(json!({
+                "op": "update_attributes",
+                "target_id": id,
+                "patch": patch,
+            }));
+        }
+        if let Some(link_items) = links {
+            let arr = link_items
+                .as_array()
+                .ok_or_else(|| McpError::bad_request("links must be an array"))?;
+            if arr.is_empty() {
+                return Err(McpError::bad_request("links must not be empty"));
+            }
+            ops.push(json!({
+                "op": "add_links",
+                "target_id": id,
+                "links": link_items,
+            }));
+        }
+    }
+    if ops.is_empty() {
+        return Err(McpError::bad_request(
+            "update requires at least one of attrs, links, or properties",
+        ));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        ops,
+        idempotency_key,
+        None,
+    )
+    .await
+}
+
+async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let old_id = req_non_empty_str(a, "id")?;
+    let content = req_non_empty_str(a, "content")?;
+    let category = opt_non_empty_str(a, "type")?.unwrap_or_else(|| "correction".to_owned());
+    let about = opt_non_empty_str(a, "about")?;
+    let workspace = opt_non_empty_str(a, "workspace")?;
+    let reason =
+        opt_non_empty_str(a, "reason")?.unwrap_or_else(|| DEFAULT_CORRECTION_REASON.to_owned());
+    let keep_old = opt_bool(a, "keep_old")?;
+    let session_key = opt_non_empty_str(a, "session_key")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+
+    let mut write_op = Map::new();
+    write_op.insert("op".to_owned(), text("write"));
+    write_op.insert("ref_id".to_owned(), text("c1"));
+    write_op.insert("content".to_owned(), Value::String(content));
+    write_op.insert("category".to_owned(), Value::String(category));
+    if let Some(entity) = about {
+        write_op.insert("entity_ref".to_owned(), Value::String(entity));
+    }
+    if let Some(ws) = workspace {
+        write_op.insert("workspace".to_owned(), Value::String(ws));
+    }
+    if let Some(ref sess) = session_key {
+        write_op.insert("session_key".to_owned(), Value::String(sess.clone()));
+    }
+    if let Some(attrs) = a.raw("attrs").filter(|v| !v.is_null()) {
+        if !attrs.is_object() {
+            return Err(McpError::bad_request("attrs must be an object"));
+        }
+        write_op.insert("structured_attributes".to_owned(), attrs.clone());
+    }
+    copy_present(&mut write_op, a, &["tags"]);
+
+    let mut ops = vec![
+        Value::Object(write_op),
+        json!({
+            "op": "add_edge",
+            "type": "corrects",
+            "from": "c1",
+            "to": old_id,
+        }),
+    ];
+    if !keep_old {
+        ops.push(json!({
+            "op": "retract",
+            "target_id": old_id,
+            "cause": "correction",
+            "reason": reason,
+        }));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        ops,
+        idempotency_key,
+        session_key,
+    )
+    .await
+}
+
+async fn run_retract<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = req_non_empty_str(a, "id")?;
+    let cause = opt_non_empty_str(a, "cause")?;
+    let reason = opt_non_empty_str(a, "reason")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+
+    let mut op = Map::new();
+    op.insert("op".to_owned(), text("retract"));
+    op.insert("target_id".to_owned(), Value::String(id));
+    if let Some(c) = cause {
+        op.insert("cause".to_owned(), Value::String(c));
+    }
+    if let Some(r) = reason {
+        op.insert("reason".to_owned(), Value::String(r));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        vec![Value::Object(op)],
+        idempotency_key,
+        None,
+    )
+    .await
+}
+
+async fn run_link<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let from = req_non_empty_str(a, "from")?;
+    let edge_type = req_non_empty_str(a, "type")?;
+    let to = req_non_empty_str(a, "to")?;
+    let valid_at = opt_non_empty_str(a, "valid_at")?;
+    let invalid_at = opt_non_empty_str(a, "invalid_at")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+
+    let mut op = Map::new();
+    op.insert("op".to_owned(), text("add_edge"));
+    op.insert("type".to_owned(), Value::String(edge_type));
+    op.insert("from".to_owned(), Value::String(from));
+    op.insert("to".to_owned(), Value::String(to));
+    if let Some(props) = a.raw("properties").filter(|v| !v.is_null()) {
+        if !props.is_object() {
+            return Err(McpError::bad_request("properties must be an object"));
+        }
+        op.insert("properties".to_owned(), props.clone());
+    }
+    if let Some(v) = valid_at {
+        op.insert("valid_at".to_owned(), Value::String(v));
+    }
+    if let Some(v) = invalid_at {
+        op.insert("invalid_at".to_owned(), Value::String(v));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        vec![Value::Object(op)],
+        idempotency_key,
+        None,
+    )
+    .await
+}
+
+async fn run_neighbors<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = a.raw("id").filter(|v| !v.is_null());
+    let seeds = a.raw("seeds").filter(|v| !v.is_null());
+    let resolved_seeds = match (id, seeds) {
+        (Some(_), Some(_)) => {
+            return Err(McpError::bad_request("pass either id or seeds, not both"));
+        }
+        (None, None) => {
+            return Err(McpError::bad_request("neighbors requires id or seeds"));
+        }
+        (Some(v), None) => {
+            let s = v
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| McpError::bad_request("id must be a non-empty string"))?;
+            Value::Array(vec![Value::String(s.to_owned())])
+        }
+        (None, Some(v)) => {
+            if !v.is_array() {
+                return Err(McpError::bad_request("seeds must be an array"));
+            }
+            v.clone()
+        }
+    };
+    let mut body = Map::new();
+    body.insert("seeds".to_owned(), resolved_seeds);
+    copy_present(
+        &mut body,
+        a,
+        &[
+            "edge_types",
+            "edge_weights",
+            "direction",
+            "max_hops",
+            "beam_width",
+            "min_score",
+            "hop_decay",
+            "max_nodes",
+            "max_edges",
+            "revision",
+            "as_of",
+        ],
+    );
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key: "POST /v1/graphs/{graph}/traverse",
+                graph: graph.as_deref(),
+                id: None,
+                query: Vec::new(),
+                body: Value::Object(body),
+            },
+        )
+        .await
+}
+
+async fn run_entity_create<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    a: &Args<'_>,
+) -> McpResult {
+    let graph = opt_graph(a)?;
+    let entity_type = req_non_empty_str(a, "type")?;
+    let name = req_non_empty_str(a, "name")?;
+    let valid_at = opt_non_empty_str(a, "valid_at")?;
+    let invalid_at = opt_non_empty_str(a, "invalid_at")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+
+    let mut properties = match a.raw("attrs") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => return Err(McpError::bad_request("attrs must be an object")),
+    };
+    properties.insert("name".to_owned(), Value::String(name));
+
+    let mut op = Map::new();
+    op.insert("op".to_owned(), text("add_node"));
+    op.insert("ref_id".to_owned(), text("e1"));
+    op.insert("type".to_owned(), Value::String(entity_type));
+    op.insert("properties".to_owned(), Value::Object(properties));
+    if let Some(v) = valid_at {
+        op.insert("valid_at".to_owned(), Value::String(v));
+    }
+    if let Some(v) = invalid_at {
+        op.insert("invalid_at".to_owned(), Value::String(v));
+    }
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        vec![Value::Object(op)],
+        idempotency_key,
+        None,
+    )
+    .await
+}
+
+async fn run_entity_close<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    a: &Args<'_>,
+) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = req_non_empty_str(a, "id")?;
+    let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+    apply_ops(
+        backend,
+        principal,
+        graph.as_deref(),
+        vec![json!({ "op": "close_node", "id": id })],
+        idempotency_key,
+        None,
+    )
+    .await
 }
 
 fn shown(err: &McpError) -> String {
@@ -525,9 +1143,22 @@ async fn run_tool<B: McpBackend>(
     name: &str,
     a: &Args<'_>,
 ) -> McpResult {
-    match ROUTE_TOOLS.iter().find(|t| t.name == name) {
-        Some(tool) => run_route(backend, principal, tool, a).await,
-        None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
+    match name {
+        "search" => run_search(backend, principal, a).await,
+        "remember" => run_remember(backend, principal, a).await,
+        "get" => run_get(backend, principal, a).await,
+        "list" => run_list(backend, principal, a).await,
+        "update" => run_update(backend, principal, a).await,
+        "correct" => run_correct(backend, principal, a).await,
+        "retract" => run_retract(backend, principal, a).await,
+        "link" => run_link(backend, principal, a).await,
+        "neighbors" => run_neighbors(backend, principal, a).await,
+        "entity_create" => run_entity_create(backend, principal, a).await,
+        "entity_close" => run_entity_close(backend, principal, a).await,
+        _ => match ROUTE_TOOLS.iter().find(|t| t.name == name) {
+            Some(tool) => run_route(backend, principal, tool, a).await,
+            None => Err(McpError::bad_request(format!("unknown tool: {name}"))),
+        },
     }
 }
 
@@ -546,6 +1177,47 @@ mod tests {
         }
     }
 
+    #[derive(Debug, PartialEq)]
+    struct RecordedCall {
+        key: String,
+        graph: Option<String>,
+        id: Option<String>,
+        query: Vec<(String, String)>,
+        body: Value,
+    }
+
+    struct CaptureBackend(Mutex<Vec<RecordedCall>>);
+
+    impl CaptureBackend {
+        fn new() -> Self {
+            Self(Mutex::new(Vec::new()))
+        }
+
+        fn take(&self) -> Vec<RecordedCall> {
+            std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+
+    impl McpBackend for CaptureBackend {
+        async fn route(&self, _ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(RecordedCall {
+                    key: call.key.to_owned(),
+                    graph: call.graph.map(str::to_owned),
+                    id: call.id.map(str::to_owned),
+                    query: call
+                        .query
+                        .iter()
+                        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                        .collect(),
+                    body: call.body.clone(),
+                });
+            Ok(Value::Null)
+        }
+    }
+
     #[test]
     fn an_internal_failure_shows_the_fixed_text_and_a_deliberate_one_its_own() {
         let hidden = shown(&McpError::internal("relation \"memories\" does not exist"));
@@ -557,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn every_route_tool_aligns_with_routes_and_schemas() {
+    fn every_tool_aligns_with_routes_dispatchers_and_schemas() {
         for rt in &ROUTE_TOOLS {
             let route = ROUTES
                 .iter()
@@ -605,10 +1277,25 @@ mod tests {
                 );
             }
         }
+        for name in COMPOSITE_TOOLS {
+            let tool = find_tool(name)
+                .unwrap_or_else(|| panic!("missing tools.json entry for composite {name}"));
+            assert!(
+                has_graph_arg(tool),
+                "composite tool {name} must accept graph"
+            );
+            let req: Vec<&str> = tool["inputSchema"]["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            assert!(!req.contains(&"graph"), "{name} graph must be optional");
+        }
         for tool in tools() {
             let name = tool["name"].as_str().unwrap_or_default();
             assert!(
-                ROUTE_TOOLS.iter().any(|rt| rt.name == name),
+                ROUTE_TOOLS.iter().any(|rt| rt.name == name) || COMPOSITE_TOOLS.contains(&name),
                 "tool {name} has no dispatcher"
             );
         }
@@ -663,32 +1350,50 @@ mod tests {
             .flatten()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert!(names_alpha.contains(&"recall_run"));
-        assert!(names_alpha.contains(&"graph_nodes_list"));
-        assert!(names_alpha.contains(&"graph_apply"));
-        assert!(!names_alpha.contains(&"memory_list"));
-        assert!(!names_alpha.contains(&"memory_write"));
-        assert!(!names_alpha.contains(&"graph_node_erase"));
-        assert!(!names_alpha.contains(&"graph_ontology_import"));
-        assert!(!names_alpha.contains(&"graph_list"));
-        assert!(!names_alpha.contains(&"graph_create"));
-        assert!(!names_alpha.contains(&"graph_delete"));
+        for expected in [
+            "recall",
+            "search",
+            "remember",
+            "get",
+            "list",
+            "update",
+            "correct",
+            "link",
+            "neighbors",
+            "entity_create",
+            "entity_close",
+            "batch",
+            "graph_get",
+            "graph_stats",
+            "ontology_get",
+        ] {
+            assert!(
+                names_alpha.contains(&expected),
+                "expected {expected} in {names_alpha:?}"
+            );
+        }
+        for hidden in [
+            "retract",
+            "forget",
+            "graph_gc",
+            "ontology_bind",
+            "ontology_import",
+            "graph_list",
+            "graph_create",
+            "graph_delete",
+            "recall_run",
+            "graph_apply",
+        ] {
+            assert!(
+                !names_alpha.contains(&hidden),
+                "unexpected {hidden} in {names_alpha:?}"
+            );
+        }
     }
 
     #[tokio::test]
-    async fn recall_run_accepts_optional_graph_and_rejects_invalid_graph() {
-        struct CaptureBackend(Mutex<Vec<(String, Option<String>)>>);
-        impl McpBackend for CaptureBackend {
-            async fn route(&self, _ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
-                self.0
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push((call.key.to_owned(), call.graph.map(str::to_owned)));
-                Ok(Value::Null)
-            }
-        }
-
-        let backend = CaptureBackend(Mutex::new(Vec::new()));
+    async fn recall_accepts_optional_graph_and_rejects_invalid_graph_and_retired_names() {
+        let backend = CaptureBackend::new();
         let default = GraphName::default();
         let access = Access::full("ada");
         let ctx = Ctx {
@@ -709,7 +1414,7 @@ mod tests {
                 ("strictWorkspace", Value::Bool(false)),
             ]),
         ] {
-            let res = call_tool(&backend, &ctx, "recall_run", &args).await;
+            let res = call_tool(&backend, &ctx, "recall", &args).await;
             assert!(res.is_ok(), "{res:?}");
         }
 
@@ -717,24 +1422,405 @@ mod tests {
             obj(vec![("prompt", text("hello")), ("graph", text(""))]),
             obj(vec![("prompt", text("hello")), ("graph", Value::from(42))]),
         ] {
-            let Err(err) = call_tool(&backend, &ctx, "recall_run", &bad).await else {
+            let Err(err) = call_tool(&backend, &ctx, "recall", &bad).await else {
                 panic!("expected invalid_request for {bad}");
             };
             assert_eq!(err.kind, ErrKind::Service(ServiceCode::BadRequest));
         }
 
-        let calls = backend.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let retired = dispatch_mcp(
+            &backend,
+            &ctx,
+            &Value::from(9),
+            "tools/call",
+            Some(&json!({"name": "recall_run", "arguments": {"prompt": "hi"}})),
+        )
+        .await;
+        assert_eq!(retired["error"]["code"], INVALID_PARAMS);
+        assert_eq!(retired["error"]["data"]["code"], "not_found");
+
+        let calls = backend.take();
+        let summary: Vec<(&str, Option<&str>)> = calls
+            .iter()
+            .map(|c| (c.key.as_str(), c.graph.as_deref()))
+            .collect();
         assert_eq!(
-            calls.as_slice(),
-            &[
-                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
-                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
-                (
-                    "POST /v1/graphs/{graph}/recalls".to_owned(),
-                    Some("alpha".to_owned())
-                ),
-                ("POST /v1/graphs/{graph}/recalls".to_owned(), None),
+            summary,
+            vec![
+                ("POST /v1/graphs/{graph}/recalls", None),
+                ("POST /v1/graphs/{graph}/recalls", None),
+                ("POST /v1/graphs/{graph}/recalls", Some("alpha")),
+                ("POST /v1/graphs/{graph}/recalls", None),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn elemental_composite_tools_compile_to_exact_routes_and_validate_args() {
+        let backend = CaptureBackend::new();
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "search",
+                &json!({"query": "orbit coolify", "limit": 5})
+            )
+            .await
+            .is_ok()
+        );
+        assert_eq!(
+            backend.take(),
+            vec![RecordedCall {
+                key: "POST /v1/graphs/{graph}/search/lexical".to_owned(),
+                graph: None,
+                id: None,
+                query: Vec::new(),
+                body: json!({"text": "orbit coolify", "limit": 5}),
+            }]
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "remember",
+                &json!({
+                    "graph": "ops",
+                    "content": "Orbit deploys via Coolify.",
+                    "type": "decision",
+                    "about": "project:orbit",
+                    "workspace": "orbit",
+                    "tags": ["deploy"],
+                    "attrs": {"host": "coolify"},
+                    "relations": [{"type": "depends_on", "target": "ent-1"}],
+                    "supersede_by_key": true,
+                    "session_key": "s1",
+                    "idempotency_key": "k1"
+                })
+            )
+            .await
+            .is_ok()
+        );
+        assert_eq!(
+            backend.take(),
+            vec![RecordedCall {
+                key: "POST /v1/graphs/{graph}/apply".to_owned(),
+                graph: Some("ops".to_owned()),
+                id: None,
+                query: Vec::new(),
+                body: json!({
+                    "idempotency_key": "k1",
+                    "session_key": "s1",
+                    "operations": [
+                        {
+                            "op": "write",
+                            "ref_id": "m1",
+                            "content": "Orbit deploys via Coolify.",
+                            "category": "decision",
+                            "entity_ref": "project:orbit",
+                            "workspace": "orbit",
+                            "session_key": "s1",
+                            "tags": ["deploy"],
+                            "structured_attributes": {"host": "coolify"},
+                            "condition": "supersede_by_key"
+                        },
+                        {
+                            "op": "add_edge",
+                            "type": "depends_on",
+                            "from": "m1",
+                            "to": "ent-1"
+                        }
+                    ]
+                }),
+            }]
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "remember",
+                &json!({"content": "x", "supersede_by_key": true, "if_absent": true})
+            )
+            .await
+            .is_err()
+        );
+
+        assert!(
+            call_tool(&backend, &ctx, "get", &json!({"id": "n1"}))
+                .await
+                .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "get",
+                &json!({"id": "e1", "kind": "edge", "revision": 2})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "get", &json!({"id": "n1", "kind": "bad"}))
+                .await
+                .is_err()
+        );
+        let get_calls = backend.take();
+        assert_eq!(get_calls[0].key, "GET /v1/graphs/{graph}/nodes/{id}");
+        assert_eq!(get_calls[0].id.as_deref(), Some("n1"));
+        assert_eq!(get_calls[1].key, "GET /v1/graphs/{graph}/edges/{id}");
+        assert_eq!(
+            get_calls[1].query,
+            vec![("revision".to_owned(), "2".to_owned())]
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "list",
+                &json!({
+                    "type": "decision",
+                    "about": "Project:Orbit",
+                    "workspace": "superaligned",
+                    "where": {"contentHash": {"$exists": true}},
+                    "limit": 10
+                })
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "list",
+                &json!({"kind": "edges", "type": "about", "from": "m1", "limit": 5})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "list",
+                &json!({"kind": "edges", "about": "project:orbit"})
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "list", &json!({"from": "m1"}))
+                .await
+                .is_err()
+        );
+        let list_calls = backend.take();
+        assert_eq!(list_calls[0].key, "POST /v1/graphs/{graph}/query");
+        assert_eq!(
+            list_calls[0].body,
+            json!({
+                "type": "decision",
+                "where": {
+                    "contentHash": {"$exists": true},
+                    "entityRef": "project:orbit",
+                    "workspace": "superaligned"
+                },
+                "limit": 10
+            })
+        );
+        assert_eq!(list_calls[1].key, "GET /v1/graphs/{graph}/edges");
+        assert_eq!(
+            list_calls[1].query,
+            vec![
+                ("type".to_owned(), "about".to_owned()),
+                ("from".to_owned(), "m1".to_owned()),
+                ("limit".to_owned(), "5".to_owned()),
+            ]
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "update",
+                &json!({
+                    "id": "m1",
+                    "attrs": {"env": "prod", "old": null},
+                    "links": [{"kind": "supports", "targetId": "m0"}]
+                })
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "update",
+                &json!({"id": "e1", "type": "person", "properties": {"name": "Ada Lovelace"}})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "update", &json!({"id": "m1"}))
+                .await
+                .is_err()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "update",
+                &json!({"id": "m1", "attrs": {"a": "b"}, "type": "person", "properties": {"name": "x"}})
+            )
+            .await
+            .is_err()
+        );
+        let upd_calls = backend.take();
+        assert_eq!(
+            upd_calls[0].body["operations"].as_array().map(Vec::len),
+            Some(2)
+        );
+        assert_eq!(upd_calls[1].body["operations"][0]["op"], "set_node");
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "correct",
+                &json!({"id": "m1", "content": "Now uses Fly.io", "reason": "migrated"})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "correct",
+                &json!({"id": "m1", "content": "Nuance", "keep_old": true})
+            )
+            .await
+            .is_ok()
+        );
+        let corr_calls = backend.take();
+        assert_eq!(
+            corr_calls[0].body["operations"].as_array().map(Vec::len),
+            Some(3)
+        );
+        assert_eq!(corr_calls[0].body["operations"][2]["op"], "retract");
+        assert_eq!(corr_calls[0].body["operations"][2]["cause"], "correction");
+        assert_eq!(
+            corr_calls[1].body["operations"].as_array().map(Vec::len),
+            Some(2)
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "retract",
+                &json!({"id": "m1", "reason": "stale"})
+            )
+            .await
+            .is_ok()
+        );
+        assert_eq!(
+            backend.take()[0].body,
+            json!({"operations": [{"op": "retract", "target_id": "m1", "reason": "stale"}]})
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "link",
+                &json!({"from": "m1", "type": "supports", "to": "m2"})
+            )
+            .await
+            .is_ok()
+        );
+        assert_eq!(
+            backend.take()[0].body,
+            json!({"operations": [{"op": "add_edge", "type": "supports", "from": "m1", "to": "m2"}]})
+        );
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "neighbors",
+                &json!({"id": "m1", "direction": "both"})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "neighbors", &json!({"seeds": ["m1", "m2"]}))
+                .await
+                .is_ok()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "neighbors", &json!({}))
+                .await
+                .is_err()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "neighbors",
+                &json!({"id": "m1", "seeds": ["m1"]})
+            )
+            .await
+            .is_err()
+        );
+        let nbr_calls = backend.take();
+        assert_eq!(
+            nbr_calls[0].body,
+            json!({"seeds": ["m1"], "direction": "both"})
+        );
+        assert_eq!(nbr_calls[1].body, json!({"seeds": ["m1", "m2"]}));
+
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "entity_create",
+                &json!({"type": "tool", "name": "postgres", "attrs": {"port": 5432}})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(&backend, &ctx, "entity_close", &json!({"id": "e1"}))
+                .await
+                .is_ok()
+        );
+        let ent_calls = backend.take();
+        assert_eq!(
+            ent_calls[0].body,
+            json!({
+                "operations": [{
+                    "op": "add_node",
+                    "ref_id": "e1",
+                    "type": "tool",
+                    "properties": {"port": 5432, "name": "postgres"}
+                }]
+            })
+        );
+        assert_eq!(
+            ent_calls[1].body,
+            json!({"operations": [{"op": "close_node", "id": "e1"}]})
         );
     }
 

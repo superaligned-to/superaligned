@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_routes_remember_memory_entity_and_preserves_graph_apply() {
+    async fn dispatch_routes_remember_memory_entity_and_preserves_graph_batch_and_apply() {
         let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen_srv = std::sync::Arc::clone(&seen);
@@ -428,19 +428,14 @@ mod tests {
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
         assert_eq!(calls.len(), 4);
-        assert_eq!(calls[0].0, "graph_apply");
-        assert_eq!(calls[1].0, "graph_apply");
+        assert_eq!(calls[0].0, "remember");
+        assert_eq!(calls[0].1["content"], "Ship daily");
+        assert_eq!(calls[1].0, "batch");
         assert_eq!(calls[1].1["operations"][0]["content"], "batch ok");
-        assert_eq!(calls[2].0, "graph_apply");
-        assert_eq!(
-            calls[2].1["operations"][0]["properties"]["name"],
-            "Ada Lovelace"
-        );
-        assert_eq!(calls[3].0, "graph_apply");
-        assert_eq!(
-            calls[3].1["operations"][0]["content"],
-            "Use --config /etc/bfm.toml"
-        );
+        assert_eq!(calls[2].0, "entity_create");
+        assert_eq!(calls[2].1["name"], "Ada Lovelace");
+        assert_eq!(calls[3].0, "remember");
+        assert_eq!(calls[3].1["content"], "Use --config /etc/bfm.toml");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

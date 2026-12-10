@@ -4,15 +4,13 @@ use serde_json::{Value, json};
 
 pub const SERVER: &str = "bfm";
 
-pub const TOOLS: [&str; 8] = [
-    "graph_ontology_get",
-    "graph_search_lexical",
-    "graph_query",
-    "graph_node_get",
-    "graph_nodes_list",
-    "graph_edges_list",
-    "graph_traverse",
-    "graph_apply",
+pub const TOOLS: [&str; 6] = [
+    "ontology_get",
+    "search",
+    "list",
+    "get",
+    "neighbors",
+    "batch",
 ];
 
 #[derive(Clone, Debug)]

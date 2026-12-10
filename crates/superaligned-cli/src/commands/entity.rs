@@ -41,13 +41,12 @@ async fn run_add(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
             hint(),
         ]);
     }
-    let mut properties = Map::new();
-    properties.insert("name".to_owned(), Value::String(name.clone()));
+    let mut attrs = Map::new();
     for (k, v) in &flags {
         if k == "--attr" {
             match parse_attr_pair(v) {
                 Ok((ak, av)) => {
-                    properties.insert(ak, parse_typed_scalar(&av));
+                    attrs.insert(ak, parse_typed_scalar(&av));
                 }
                 Err(e) => return CommandResult::fail(vec![e, hint()]),
             }
@@ -72,26 +71,21 @@ async fn run_add(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     let token = read_settings(&sys.env).token;
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
-    let mut op = Map::new();
-    op.insert("op".to_owned(), json!("add_node"));
-    op.insert("ref_id".to_owned(), json!("e1"));
-    op.insert("type".to_owned(), json!(entity_type));
-    op.insert("properties".to_owned(), Value::Object(properties));
-    if let Some(v) = &valid_at {
-        op.insert("valid_at".to_owned(), json!(v));
-    }
-    if let Some(v) = &invalid_at {
-        op.insert("invalid_at".to_owned(), json!(v));
-    }
-
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
-    args.insert(
-        "operations".to_owned(),
-        Value::Array(vec![Value::Object(op)]),
-    );
+    args.insert("type".to_owned(), json!(entity_type));
+    args.insert("name".to_owned(), json!(name));
+    if !attrs.is_empty() {
+        args.insert("attrs".to_owned(), Value::Object(attrs));
+    }
+    if let Some(v) = &valid_at {
+        args.insert("valid_at".to_owned(), json!(v));
+    }
+    if let Some(v) = &invalid_at {
+        args.insert("invalid_at".to_owned(), json!(v));
+    }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_apply", args).await {
+    let body = match call_mcp_raw(&base, token.as_deref(), "entity_create", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -186,7 +180,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_node_get", args).await {
+    let body = match call_mcp_raw(&base, token.as_deref(), "get", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -287,7 +281,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let (doc, err) = match fetch_paginated_nodes(
         &base,
         token.as_deref(),
-        "graph_query",
+        "list",
         args,
         &flags,
         DEFAULT_ENTITY_LIMIT,
@@ -341,15 +335,9 @@ async fn run_close(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
-    args.insert(
-        "operations".to_owned(),
-        json!([{
-            "op": "close_node",
-            "id": id.trim(),
-        }]),
-    );
+    args.insert("id".to_owned(), json!(id.trim()));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_apply", args).await {
+    let body = match call_mcp_raw(&base, token.as_deref(), "entity_close", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -473,40 +461,31 @@ mod tests {
                 g.push((name.clone(), args.clone()));
             }
             match name.as_str() {
-                "graph_apply" => {
-                    let op = args
-                        .pointer("/operations/0/op")
+                "entity_create" => ok_rpc(json!({
+                    "revision": 3,
+                    "results": [{"kind": "node_added", "id": "ent-1", "ref_id": "e1"}]
+                })),
+                "link" => ok_rpc(json!({
+                    "revision": 4,
+                    "results": [{"kind": "edge_added", "id": "edge-2"}]
+                })),
+                "entity_close" => {
+                    let id = args
+                        .get("id")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    match op {
-                        "add_node" => ok_rpc(json!({
-                            "revision": 3,
-                            "results": [{"kind": "node_added", "id": "ent-1", "ref_id": "e1"}]
-                        })),
-                        "add_edge" => ok_rpc(json!({
-                            "revision": 4,
-                            "results": [{"kind": "edge_added", "id": "edge-2"}]
-                        })),
-                        "close_node" => {
-                            let id = args
-                                .pointer("/operations/0/id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
-                            ok_rpc(json!({
-                                "revision": 5,
-                                "results": [{"kind": "node_closed", "id": id, "closed": id == "ent-1"}]
-                            }))
-                        }
-                        _ => ok_rpc(json!({"revision": 6, "results": []})),
-                    }
+                    ok_rpc(json!({
+                        "revision": 5,
+                        "results": [{"kind": "node_closed", "id": id, "closed": id == "ent-1"}]
+                    }))
                 }
-                "graph_node_get" => ok_rpc(json!({
+                "get" => ok_rpc(json!({
                     "id": "ent-1",
                     "type": "tool",
                     "properties": {"name": "postgres", "port": 5432, "managed": true},
                     "valid_at": "2026-12-01T00:00:00Z"
                 })),
-                "graph_query" => {
+                "list" => {
                     if args.get("type").and_then(Value::as_str) == Some("tool") {
                         ok_rpc(json!({
                             "graph": "default",
@@ -646,35 +625,29 @@ mod tests {
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
         for (name, args) in &calls {
-            if name == "graph_apply" {
-                super::super::memory::assert_valid_graph_apply_args(args);
-            }
+            super::super::memory::assert_valid_mcp_tool_args(name, args);
         }
         assert_eq!(
             calls[0],
             (
-                "graph_apply".to_owned(),
+                "entity_create".to_owned(),
                 json!({
                     "graph": "default",
-                    "operations": [{
-                        "op": "add_node",
-                        "ref_id": "e1",
-                        "type": "tool",
-                        "properties": {
-                            "name": "postgres",
-                            "port": 5432,
-                            "managed": true,
-                            "version": 17.2,
-                            "engine": "pg"
-                        }
-                    }]
+                    "type": "tool",
+                    "name": "postgres",
+                    "attrs": {
+                        "port": 5432,
+                        "managed": true,
+                        "version": 17.2,
+                        "engine": "pg"
+                    }
                 })
             )
         );
         assert_eq!(
             calls[2],
             (
-                "graph_query".to_owned(),
+                "list".to_owned(),
                 json!({
                     "graph": "default",
                     "where": {"name": {"$exists": true}},
@@ -687,7 +660,7 @@ mod tests {
         assert_eq!(
             calls[3],
             (
-                "graph_query".to_owned(),
+                "list".to_owned(),
                 json!({
                     "graph": "default",
                     "type": "tool",
@@ -701,28 +674,22 @@ mod tests {
         assert_eq!(
             calls[4],
             (
-                "graph_apply".to_owned(),
+                "link".to_owned(),
                 json!({
                     "graph": "default",
-                    "operations": [{
-                        "op": "add_edge",
-                        "type": "depends_on",
-                        "from": "ent-1",
-                        "to": "ent-2"
-                    }]
+                    "type": "depends_on",
+                    "from": "ent-1",
+                    "to": "ent-2"
                 })
             )
         );
         assert_eq!(
             calls[5],
             (
-                "graph_apply".to_owned(),
+                "entity_close".to_owned(),
                 json!({
                     "graph": "default",
-                    "operations": [{
-                        "op": "close_node",
-                        "id": "ent-1"
-                    }]
+                    "id": "ent-1"
                 })
             )
         );

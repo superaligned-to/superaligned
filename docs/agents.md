@@ -39,7 +39,7 @@ superaligned import notes.md runbook.md       # import standalone markdown or te
 
 ## From the command line
 
-An agent with a shell and no MCP client gets the same tools from `superaligned` itself (`bfm` remains available as a compatibility alias), plus structured ergonomic commands (`remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON. Every MCP tool is also a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every tool and built-in command with its HTTP route.
+An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself (`bfm` remains available as a compatibility alias), including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
 
 ```bash
 superaligned recall "How do we ship Orbit?" --workspace orbit

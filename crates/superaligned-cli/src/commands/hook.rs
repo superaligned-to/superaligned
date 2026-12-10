@@ -229,8 +229,8 @@ mod tests {
             .unwrap_or_default();
         assert!(ctx.starts_with("<superaligned-memory>\n"), "{ctx}");
         assert!(ctx.contains("- Recall from local worker."), "{ctx}");
-        assert!(ctx.contains("recall_run"), "{ctx}");
-        assert!(ctx.contains("graph_apply"), "{ctx}");
+        assert!(ctx.contains("recall"), "{ctx}");
+        assert!(ctx.contains("remember"), "{ctx}");
         assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 
         let deny_url = start_stub_aclp_server(json!({

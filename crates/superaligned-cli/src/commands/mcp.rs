@@ -533,7 +533,7 @@ mod tests {
                     "jsonrpc": "2.0",
                     "id": id.unwrap_or(Value::Null),
                     "result": {
-                        "tools": [{"name": "recall_run"}],
+                        "tools": [{"name": "recall"}],
                         "meta": {"session": has_session, "auth": has_auth}
                     }
                 })
@@ -587,7 +587,7 @@ mod tests {
 
         let r2: Value = serde_json::from_str(lines[1]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(r2["id"], 2);
-        assert_eq!(r2["result"]["tools"][0]["name"], "recall_run");
+        assert_eq!(r2["result"]["tools"][0]["name"], "recall");
         assert_eq!(r2["result"]["meta"]["session"], true);
         assert_eq!(r2["result"]["meta"]["auth"], true);
 

@@ -37,41 +37,229 @@ struct PageSpec {
     client_side: bool,
 }
 
-fn page_spec(name: &str) -> Option<PageSpec> {
-    match name {
-        "graph_nodes_list" => Some(PageSpec {
-            array_key: "nodes",
-            label: "nodes",
-            default_limit: Some(DEFAULT_PAGE_LIMIT),
-            client_side: false,
-        }),
-        "graph_edges_list" => Some(PageSpec {
-            array_key: "edges",
-            label: "edges",
-            default_limit: Some(DEFAULT_PAGE_LIMIT),
-            client_side: false,
-        }),
-        "graph_query" => Some(PageSpec {
-            array_key: "nodes",
-            label: "nodes",
-            default_limit: Some(DEFAULT_PAGE_LIMIT),
-            client_side: false,
-        }),
-        "graph_search_lexical" => Some(PageSpec {
-            array_key: "hits",
-            label: "hits",
-            default_limit: None,
-            client_side: false,
-        }),
-        "graph_list" => Some(PageSpec {
-            array_key: "graphs",
-            label: "graphs",
-            default_limit: Some(DEFAULT_PAGE_LIMIT),
-            client_side: true,
-        }),
-        _ => None,
-    }
+#[derive(Clone, Copy)]
+struct CliCommand {
+    cmd: &'static str,
+    aliases: &'static [&'static str],
+    tool: &'static str,
+    slots: &'static [&'static str],
+    fixed_args: &'static [(&'static str, &'static str)],
+    allowed_props: Option<&'static [&'static str]>,
+    always_send_graph: bool,
+    page: Option<PageSpec>,
 }
+
+const NODE_PAGE: PageSpec = PageSpec {
+    array_key: "nodes",
+    label: "nodes",
+    default_limit: Some(DEFAULT_PAGE_LIMIT),
+    client_side: false,
+};
+
+const EDGE_PAGE: PageSpec = PageSpec {
+    array_key: "edges",
+    label: "edges",
+    default_limit: Some(DEFAULT_PAGE_LIMIT),
+    client_side: false,
+};
+
+const HIT_PAGE: PageSpec = PageSpec {
+    array_key: "hits",
+    label: "hits",
+    default_limit: None,
+    client_side: false,
+};
+
+const GRAPH_PAGE: PageSpec = PageSpec {
+    array_key: "graphs",
+    label: "graphs",
+    default_limit: Some(DEFAULT_PAGE_LIMIT),
+    client_side: true,
+};
+
+const CLI_COMMANDS: [CliCommand; 16] = [
+    CliCommand {
+        cmd: "recall",
+        aliases: &[],
+        tool: "recall",
+        slots: &["prompt"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: false,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph list",
+        aliases: &["graph_list", "graph-list"],
+        tool: "graph_list",
+        slots: &[],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: false,
+        page: Some(GRAPH_PAGE),
+    },
+    CliCommand {
+        cmd: "graph create",
+        aliases: &["graph_create", "graph-create"],
+        tool: "graph_create",
+        slots: &["name"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: false,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph get",
+        aliases: &["graph_get", "graph-get"],
+        tool: "graph_get",
+        slots: &["graph"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph delete",
+        aliases: &["graph_delete", "graph-delete"],
+        tool: "graph_delete",
+        slots: &["graph"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph stats",
+        aliases: &["graph_stats", "graph-stats"],
+        tool: "graph_stats",
+        slots: &["graph"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph gc",
+        aliases: &["graph_gc", "graph-gc"],
+        tool: "graph_gc",
+        slots: &["graph"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph apply",
+        aliases: &[
+            "graph batch",
+            "graph_batch",
+            "graph-batch",
+            "graph_apply",
+            "graph-apply",
+        ],
+        tool: "batch",
+        slots: &["operations"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph nodes list",
+        aliases: &[],
+        tool: "list",
+        slots: &[],
+        fixed_args: &[],
+        allowed_props: Some(&["graph", "type", "revision", "as_of", "limit", "offset"]),
+        always_send_graph: true,
+        page: Some(NODE_PAGE),
+    },
+    CliCommand {
+        cmd: "graph node get",
+        aliases: &[],
+        tool: "get",
+        slots: &["id"],
+        fixed_args: &[],
+        allowed_props: Some(&["graph", "id", "revision", "as_of"]),
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph node erase",
+        aliases: &[],
+        tool: "forget",
+        slots: &["id"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph edges list",
+        aliases: &[],
+        tool: "list",
+        slots: &[],
+        fixed_args: &[("kind", "edges")],
+        allowed_props: Some(&[
+            "graph", "type", "from", "to", "revision", "as_of", "limit", "offset",
+        ]),
+        always_send_graph: true,
+        page: Some(EDGE_PAGE),
+    },
+    CliCommand {
+        cmd: "graph edge get",
+        aliases: &[],
+        tool: "get",
+        slots: &["id"],
+        fixed_args: &[("kind", "edge")],
+        allowed_props: Some(&["graph", "id", "revision", "as_of"]),
+        always_send_graph: true,
+        page: None,
+    },
+    CliCommand {
+        cmd: "graph search lexical",
+        aliases: &["graph search-lexical"],
+        tool: "search",
+        slots: &["query"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: Some(HIT_PAGE),
+    },
+    CliCommand {
+        cmd: "graph query",
+        aliases: &[],
+        tool: "list",
+        slots: &[],
+        fixed_args: &[],
+        allowed_props: Some(&[
+            "graph",
+            "type",
+            "about",
+            "workspace",
+            "where",
+            "order_by",
+            "order",
+            "limit",
+            "offset",
+            "revision",
+            "as_of",
+            "timeout_ms",
+        ]),
+        always_send_graph: true,
+        page: Some(NODE_PAGE),
+    },
+    CliCommand {
+        cmd: "graph traverse",
+        aliases: &[],
+        tool: "neighbors",
+        slots: &["seeds"],
+        fixed_args: &[],
+        allowed_props: None,
+        always_send_graph: true,
+        page: None,
+    },
+];
 
 pub(crate) fn parse_limit_flag(raw: &str) -> Result<u64, String> {
     let parsed = raw
@@ -112,10 +300,6 @@ impl McpCallError {
     }
 }
 
-fn name_of(tool: &Value) -> &str {
-    tool.get("name").and_then(Value::as_str).unwrap_or_default()
-}
-
 fn text_at<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or_default()
 }
@@ -127,22 +311,22 @@ fn props(tool: &Value) -> Vec<(&str, &Value)> {
         .unwrap_or_default()
 }
 
+fn props_for<'a>(spec: &CliCommand, tool: &'a Value) -> Vec<(&'a str, &'a Value)> {
+    let all = props(tool);
+    match spec.allowed_props {
+        Some(allowed) => all
+            .into_iter()
+            .filter(|(k, _)| allowed.contains(k))
+            .collect(),
+        None => all,
+    }
+}
+
 fn required(tool: &Value) -> Vec<&str> {
     tool.pointer("/inputSchema/required")
         .and_then(Value::as_array)
         .map(|r| r.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default()
-}
-
-fn slots(tool: &Value) -> Vec<&str> {
-    let include_graph = matches!(
-        name_of(tool),
-        "graph_get" | "graph_delete" | "graph_stats" | "graph_gc"
-    );
-    required(tool)
-        .into_iter()
-        .filter(|k| include_graph || *k != "graph")
-        .collect()
 }
 
 fn kind(schema: &Value) -> &str {
@@ -164,22 +348,32 @@ fn flag(key: &str) -> String {
     out
 }
 
-fn command(tool: &Value) -> String {
-    match name_of(tool) {
-        "recall_run" => "recall".to_owned(),
-        n => n.replace('_', " "),
-    }
+fn normalize_cmd_words(raw: &str) -> String {
+    raw.replace(['-', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn resolve(words: &[String]) -> Option<(&'static Value, usize)> {
+fn find_cli_command(cmd: &str) -> Option<&'static CliCommand> {
+    CLI_COMMANDS.iter().find(|c| c.cmd == cmd)
+}
+
+fn resolve(words: &[String]) -> Option<(&'static CliCommand, &'static Value, usize)> {
     (1..=words.len()).rev().find_map(|n| {
-        let name = words[..n].join("_").replace('-', "_");
-        let name = if name == "recall" {
-            "recall_run"
-        } else {
-            &name
-        };
-        find_tool(name).map(|t| (t, n))
+        let candidate = normalize_cmd_words(&words[..n].join(" "));
+        CLI_COMMANDS.iter().find_map(|spec| {
+            let matches = normalize_cmd_words(spec.cmd) == candidate
+                || spec
+                    .aliases
+                    .iter()
+                    .any(|a| normalize_cmd_words(a) == candidate);
+            if matches {
+                find_tool(spec.tool).map(|tool| (spec, tool, n))
+            } else {
+                None
+            }
+        })
     })
 }
 
@@ -229,12 +423,13 @@ fn coerce(key: &str, schema: &Value, raw: &str) -> Result<Value, String> {
 }
 
 fn args_of(
+    spec: &CliCommand,
     tool: &Value,
     pos: &[String],
     parsed: &[(String, String)],
     sys: &Sys,
 ) -> Result<Map<String, Value>, String> {
-    let ps = props(tool);
+    let ps = props_for(spec, tool);
     let schema = |key: &str| ps.iter().find(|(k, _)| *k == key).map(|(_, s)| *s);
     let mut args = match last_of(parsed, "--input") {
         None => Map::new(),
@@ -243,7 +438,7 @@ fn args_of(
             _ => return Err("--input takes a JSON object".to_owned()),
         },
     };
-    let slots = slots(tool);
+    let slots = spec.slots;
     let one_text = slots.len() == 1
         && slots[0] != "graph"
         && schema(slots[0]).is_some_and(|s| kind(s) == "string");
@@ -255,13 +450,10 @@ fn args_of(
     };
     if pos.len() > slots.len() {
         return Err(match slots.len() {
-            0 => format!(
-                "superaligned {} takes no positional argument",
-                command(tool)
-            ),
+            0 => format!("superaligned {} takes no positional argument", spec.cmd),
             _ => format!(
                 "superaligned {} takes at most <{}> as positional arguments",
-                command(tool),
+                spec.cmd,
                 slots.join("> <")
             ),
         });
@@ -276,18 +468,16 @@ fn args_of(
             args.insert((*key).to_owned(), coerce(key, s, raw)?);
         }
     }
-    if !args.contains_key("graph") {
-        if required(tool).contains(&"graph") {
-            let active = active_graph(sys)?;
+    for (k, v) in spec.fixed_args {
+        args.insert((*k).to_owned(), json!(v));
+    }
+    if !args.contains_key("graph") && ps.iter().any(|(k, _)| *k == "graph") {
+        let active = active_graph(sys)?;
+        if spec.always_send_graph || active != DEFAULT_GRAPH {
             args.insert("graph".to_owned(), json!(active));
-        } else if name_of(tool) == "recall_run" {
-            let active = active_graph(sys)?;
-            if active != DEFAULT_GRAPH {
-                args.insert("graph".to_owned(), json!(active));
-            }
         }
     }
-    if name_of(tool) == "recall_run" && !args.contains_key("withMemories") {
+    if spec.tool == "recall" && !args.contains_key("withMemories") {
         args.insert("withMemories".to_owned(), Value::Bool(true));
     }
     let missing: Vec<String> = required(tool)
@@ -298,21 +488,27 @@ fn args_of(
     if !missing.is_empty() {
         return Err(format!(
             "superaligned {} needs {}; see superaligned {} --help",
-            command(tool),
+            spec.cmd,
             missing.join(", "),
-            command(tool)
+            spec.cmd
+        ));
+    }
+    if spec.tool == "neighbors" && !args.contains_key("seeds") && !args.contains_key("id") {
+        return Err(format!(
+            "superaligned {} needs --seeds or --id; see superaligned {} --help",
+            spec.cmd, spec.cmd
         ));
     }
     Ok(args)
 }
 
 pub fn help_for_words(words: &[String]) -> Option<Vec<String>> {
-    resolve(words).map(|(tool, _)| help(tool))
+    resolve(words).map(|(spec, tool, _)| help(spec, tool))
 }
 
 pub(crate) fn graph_create_help() -> Vec<String> {
-    match find_tool("graph_create") {
-        Some(t) => help(t),
+    match find_cli_command("graph create").and_then(|s| find_tool(s.tool).map(|t| (s, t))) {
+        Some((s, t)) => help(s, t),
         None => vec![
             "Usage:".to_owned(),
             "  superaligned graph create <name> [options]".to_owned(),
@@ -320,8 +516,9 @@ pub(crate) fn graph_create_help() -> Vec<String> {
     }
 }
 
-fn help(tool: &Value) -> Vec<String> {
-    let pos: String = slots(tool)
+fn help(spec: &CliCommand, tool: &Value) -> Vec<String> {
+    let pos: String = spec
+        .slots
         .iter()
         .map(|s| {
             if *s == "graph" {
@@ -331,12 +528,12 @@ fn help(tool: &Value) -> Vec<String> {
             }
         })
         .collect();
-    let usage_lines = vec![format!("{}{pos} [options]", command(tool))];
+    let usage_lines = vec![format!("{}{pos} [options]", spec.cmd)];
     let req = required(tool);
-    let spec = page_spec(name_of(tool));
+    let ps = props_for(spec, tool);
     let mut options: Vec<(String, String)> = Vec::new();
-    for (key, schema) in props(tool) {
-        let left = if key == "ontology" {
+    for (key, schema) in &ps {
+        let left = if *key == "ontology" {
             format!("{} <spec>", flag(key))
         } else {
             match kind(schema) {
@@ -345,19 +542,19 @@ fn help(tool: &Value) -> Vec<String> {
             }
         };
         let mut right = text_at(schema, "description").to_owned();
-        if key == "graph" {
+        if *key == "graph" {
             right = "Graph name (default: active graph)".to_owned();
-        } else if req.contains(&key) {
+        } else if req.contains(key) {
             right = format!("Required. {right}").trim_end().to_owned();
-        } else if key == "limit"
-            && let Some(def) = spec.and_then(|s| s.default_limit)
+        } else if *key == "limit"
+            && let Some(def) = spec.page.and_then(|s| s.default_limit)
         {
             let base = right.split(" (default").next().unwrap_or(&right).trim_end();
             right = format!("{base} (default: {def})");
         }
         options.push((left, right));
     }
-    if let Some(s) = spec {
+    if let Some(s) = spec.page {
         if s.client_side {
             options.push((
                 "--limit <integer>".to_owned(),
@@ -376,13 +573,13 @@ fn help(tool: &Value) -> Vec<String> {
             "Return all results without pagination".to_owned(),
         ));
     }
-    if name_of(tool) == "recall_run" {
+    if spec.tool == "recall" {
         options.push((
             "--json".to_owned(),
             "Print the full JSON response".to_owned(),
         ));
     }
-    if name_of(tool) == "graph_create" {
+    if spec.tool == "graph_create" {
         options.push((
             format!("{SCHEMA_FLAG} <file>"),
             "Create a paired ontology profile from a schema YAML file".to_owned(),
@@ -404,7 +601,7 @@ fn help(tool: &Value) -> Vec<String> {
     options.push(("--config <path>".to_owned(), "Config file path".to_owned()));
     options.push(("-h, --help".to_owned(), "Print help".to_owned()));
 
-    let has_bool = props(tool).iter().any(|(_, s)| kind(s) == "boolean");
+    let has_bool = ps.iter().any(|(_, s)| kind(s) == "boolean");
     let note = if has_bool {
         "Boolean flags accept =true/=false or --no-<flag>. Array and object values take JSON, @file, or - for stdin; an array also takes a,b,c."
     } else {
@@ -850,20 +1047,20 @@ async fn run_graph_use(rest: &[String], explicit_config: Option<&str>, sys: &Sys
 }
 
 async fn run_tool(
+    spec: &CliCommand,
     tool: &Value,
     pos: &[String],
     flags: &[String],
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> CommandResult {
-    let ps = props(tool);
-    let spec = page_spec(name_of(tool));
+    let ps = props_for(spec, tool);
     let mut valued = VALUED_RESERVED.map(str::to_owned).to_vec();
     let mut bare = BARE_RESERVED.map(str::to_owned).to_vec();
-    if name_of(tool) == "recall_run" {
+    if spec.tool == "recall" {
         bare.push(JSON_OUT.to_owned());
     }
-    if let Some(s) = spec {
+    if let Some(s) = spec.page {
         bare.push(ALL_FLAG.to_owned());
         if s.client_side {
             valued.push("--limit".to_owned());
@@ -887,35 +1084,35 @@ async fn run_tool(
     let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
     let bare: Vec<&str> = bare.iter().map(String::as_str).collect();
     let bools: Vec<&str> = bools.iter().map(String::as_str).collect();
-    let hint = || format!("see superaligned {} --help", command(tool));
+    let hint = || format!("see superaligned {} --help", spec.cmd);
     let parsed = match parse_long_with_bools(flag_part, &valued, &bare, &bools) {
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if parsed.iter().any(|(k, _)| k == HELP) || pos.iter().any(|p| p == "-h") {
-        return CommandResult::ok(help(tool));
+        return CommandResult::ok(help(spec, tool));
     }
-    let args = match args_of(tool, &all_pos, &parsed, sys) {
+    let args = match args_of(spec, tool, &all_pos, &parsed, sys) {
         Ok(a) => a,
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let want_json = parsed.iter().any(|(k, _)| k == JSON_OUT);
     let show_all = parsed.iter().any(|(k, _)| k == ALL_FLAG);
-    let pretty_json = name_of(tool) != "recall_run" || want_json;
+    let pretty_json = spec.tool != "recall" || want_json;
     let base = match base_of(explicit_config, last_of(&parsed, "--url"), sys) {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = read_settings(&sys.env).token;
-    let deleted_name = (name_of(tool) == "graph_delete")
+    let deleted_name = (spec.tool == "graph_delete")
         .then(|| args.get("graph").and_then(Value::as_str).map(str::to_owned))
         .flatten();
-    let res = match spec {
+    let res = match spec.page {
         Some(s) if s.client_side => {
             call_client_paginated(
                 &base,
                 token.as_deref(),
-                name_of(tool),
+                spec.tool,
                 args,
                 &parsed,
                 s,
@@ -927,7 +1124,7 @@ async fn run_tool(
             call_server_paginated(
                 &base,
                 token.as_deref(),
-                name_of(tool),
+                spec.tool,
                 args,
                 &parsed,
                 s,
@@ -935,7 +1132,7 @@ async fn run_tool(
             )
             .await
         }
-        None => call(&base, token.as_deref(), name_of(tool), args, pretty_json).await,
+        None => call(&base, token.as_deref(), spec.tool, args, pretty_json).await,
     };
     if res.exit_code == 0
         && let Some(name) = deleted_name
@@ -979,7 +1176,7 @@ pub async fn run(
         }
     }
     let words = argv.iter().take_while(|a| !a.starts_with("--")).count();
-    let Some((tool, used)) = resolve(&argv[..words]) else {
+    let Some((spec, tool, used)) = resolve(&argv[..words]) else {
         if argv.first().map(String::as_str) == Some("graph") {
             let bad = argv.get(1).map_or("", String::as_str);
             let mut err = vec![format!("unknown graph command: {bad}")];
@@ -988,11 +1185,12 @@ pub async fn run(
         }
         return None;
     };
-    if name_of(tool) == "graph_create" {
+    if spec.tool == "graph_create" {
         return Some(ontology::run_graph_create(&argv[used..], explicit_config, sys).await);
     }
     Some(
         run_tool(
+            spec,
             tool,
             &argv[used..words],
             &argv[words..],

@@ -153,7 +153,7 @@ async fn import_doc_to_profile(
     let edge_types = serde_json::to_value(&doc.edge_types).map_err(|e| e.to_string())?;
     args.insert("node_types".to_owned(), node_types);
     args.insert("edge_types".to_owned(), edge_types);
-    call_mcp_raw(base, token, "graph_ontology_import", args)
+    call_mcp_raw(base, token, "ontology_import", args)
         .await
         .map_err(|e| e.into_message())
 }
@@ -399,8 +399,7 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     if let Some(src) = validated_from {
         let mut get_args = Map::new();
         get_args.insert("graph".to_owned(), Value::String(src.clone()));
-        let raw = match call_mcp_raw(&base, token.as_deref(), "graph_ontology_get", get_args).await
-        {
+        let raw = match call_mcp_raw(&base, token.as_deref(), "ontology_get", get_args).await {
             Ok(b) => b,
             Err(e) => return CommandResult::fail(vec![e.into_message()]),
         };
@@ -516,7 +515,7 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
     args.insert("ontology".to_owned(), ontology_val);
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_ontology_bind", args).await {
+    let body = match call_mcp_raw(&base, token.as_deref(), "ontology_bind", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -603,7 +602,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     if let Some(rev) = revision {
         args.insert("revision".to_owned(), Value::from(rev));
     }
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_ontology_get", args).await {
+    let body = match call_mcp_raw(&base, token.as_deref(), "ontology_get", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -613,7 +612,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     let parsed: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => {
-            return CommandResult::fail(vec![format!("invalid graph_ontology_get response: {e}")]);
+            return CommandResult::fail(vec![format!("invalid ontology_get response: {e}")]);
         }
     };
     let rendered = match serde_yaml_ng::to_string(&parsed) {

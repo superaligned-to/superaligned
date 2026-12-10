@@ -336,8 +336,8 @@ fn prompt_hooks_render_context_and_blocks_natively() {
         assert!(
             stdout.contains("<superaligned-memory>")
                 && stdout.contains("Remembered: small PRs.")
-                && stdout.contains("recall_run")
-                && stdout.contains("graph_apply"),
+                && stdout.contains("recall")
+                && stdout.contains("remember"),
             "{harness} stdout {stdout:?} missing framed live-loop memory block"
         );
         let rendered_block = adapter.render(event, &blocked, Some(&payload));

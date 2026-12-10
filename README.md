@@ -132,27 +132,31 @@ superaligned import openclaw
 
 ### MCP Tools
 
-| Tool                    | Description                                                                                                                                                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recall_run`            | Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search_lexical covers explicit lookups.                    |
-| `graph_list`            | List all graphs and their ontology bindings.                                                                                                                   |
-| `graph_create`          | Create a named graph with an optional ontology binding.                                                                                                        |
-| `graph_get`             | Read metadata, ontology binding, and current revision of one graph.                                                                                            |
-| `graph_delete`          | Delete a named graph and all of its stored schema state.                                                                                                       |
-| `graph_stats`           | Read exact live node and edge counts grouped by type for one graph.                                                                                            |
-| `graph_gc`              | Deterministically clean up orphan turns, synthetic `co_occurs` edges, and duplicate type-prefixed entity nodes.                                                |
-| `graph_ontology_get`    | Inspect the effective node and edge type definitions of a graph's ontology.                                                                                    |
-| `graph_ontology_bind`   | Bind a graph to an ontology profile or schemaless mode.                                                                                                        |
-| `graph_ontology_import` | Import node and edge type definitions into an ontology graph.                                                                                                  |
-| `graph_nodes_list`      | List nodes in a graph, optionally filtered by type, revision, or validity instant.                                                                             |
-| `graph_node_get`        | Read a single node by id in a graph, optionally at a specific revision or validity instant.                                                                    |
-| `graph_node_erase`      | Permanently erase a node and its edges across all revisions, leaving a tombstone.                                                                              |
-| `graph_edges_list`      | List edges in a graph, optionally filtered by type, endpoints, revision, or validity instant.                                                                  |
-| `graph_edge_get`        | Read a single edge by id in a graph, optionally at a specific revision or validity instant.                                                                    |
-| `graph_apply`           | Apply an atomic batch of operations (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph. |
-| `graph_search_lexical`  | Run a lexical BM25 search over nodes in a graph.                                                                                                               |
-| `graph_query`           | Run a structured property query over nodes in a graph.                                                                                                         |
-| `graph_traverse`        | Traverse a bounded k-hop neighborhood from seed nodes in a graph.                                                                                              |
+| Tool              | Description                                                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recall`          | Return packed memory context for a prompt, under a strict token budget. Use before answering; use `search` for exact lexical lookups.                                     |
+| `search`          | Run a lexical BM25 search over nodes in a graph.                                                                                                                          |
+| `remember`        | Store a durable memory (fact, decision, preference, commitment, procedure, or correction) in a graph.                                                                     |
+| `get`             | Read a single node or edge by id in a graph, optionally at a specific revision or validity instant.                                                                       |
+| `list`            | List or query nodes (default) or edges in a graph with optional filters (`about`, `workspace`, `type`, `where`), sorting, and pagination.                                 |
+| `update`          | Update a memory's structured attributes or links, or replace an entity node's properties.                                                                                 |
+| `correct`         | Atomically write a replacement memory, link it with a `corrects` edge, and retract the outdated memory (unless `keep_old` is true).                                       |
+| `retract`         | Soft-retract an outdated or incorrect memory while preserving bitemporal audit history.                                                                                   |
+| `forget`          | Permanently erase a node and its edges across all revisions, leaving a tombstone.                                                                                         |
+| `link`            | Add a typed relationship edge between two nodes in a graph.                                                                                                               |
+| `neighbors`       | Traverse a bounded k-hop neighborhood from a node id or seed list in a graph.                                                                                             |
+| `entity_create`   | Create a typed canonical entity node (`person`, `project`, `company`, `tool`, `topic`, `resource`, `agent`) in a graph.                                                   |
+| `entity_close`    | Close an open entity node in a graph.                                                                                                                                     |
+| `batch`           | Apply an atomic multi-operation batch (`add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `write`, `retract`, `add_links`, `update_attributes`). |
+| `graph_list`      | List all graphs and their ontology bindings.                                                                                                                              |
+| `graph_create`    | Create a named graph with an optional ontology binding.                                                                                                                   |
+| `graph_get`       | Read metadata, ontology binding, and current revision of one graph.                                                                                                       |
+| `graph_delete`    | Delete a named graph and all of its stored schema state.                                                                                                                  |
+| `graph_stats`     | Read exact live node and edge counts grouped by type for one graph.                                                                                                       |
+| `graph_gc`        | Deterministically clean up orphan turns, synthetic `co_occurs` edges, and duplicate type-prefixed entity nodes.                                                           |
+| `ontology_get`    | Inspect the effective node and edge type definitions of a graph's ontology.                                                                                               |
+| `ontology_bind`   | Bind a graph to an ontology profile or schemaless mode.                                                                                                                   |
+| `ontology_import` | Import node and edge type definitions into an ontology graph.                                                                                                             |
 
 See [docs/cheatsheet.md](docs/cheatsheet.md) for the full table reference with flags, schemas, extraction providers, and environment variables.
 

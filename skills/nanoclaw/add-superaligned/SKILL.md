@@ -93,14 +93,21 @@ const mcpServers: Record<string, unknown> = {
 
 Allow the Superaligned MCP tools in the container runner's tool allowlist:
 
-- `mcp__superaligned__recall_run`
-- `mcp__superaligned__graph_search_lexical`
-- `mcp__superaligned__graph_query`
-- `mcp__superaligned__graph_traverse`
-- `mcp__superaligned__graph_apply`
-- `mcp__superaligned__graph_ontology_get`
+- `mcp__superaligned__recall`
+- `mcp__superaligned__search`
+- `mcp__superaligned__remember`
+- `mcp__superaligned__get`
+- `mcp__superaligned__list`
+- `mcp__superaligned__update`
+- `mcp__superaligned__correct`
+- `mcp__superaligned__link`
+- `mcp__superaligned__neighbors`
+- `mcp__superaligned__entity_create`
+- `mcp__superaligned__entity_close`
+- `mcp__superaligned__batch`
+- `mcp__superaligned__ontology_get`
 
-Keep destructive/admin tools (`graph_delete`, `graph_node_erase`) excluded from untrusted group containers unless explicitly required.
+Keep destructive/admin tools (`graph_delete`, `forget`, `graph_gc`) excluded from untrusted group containers unless explicitly required.
 
 ## Step 4: Integrate Claude Agent SDK Hooks Inside NanoClaw Containers
 
@@ -121,9 +128,9 @@ Append a short memory section to the NanoClaw group `CLAUDE.md` (keeping `CLAUDE
 ```markdown
 ## Persistent Memory (Superaligned)
 
-- Call `recall_run` before answering questions about earlier group decisions, preferences, or project state.
-- Call `graph_search_lexical` and `graph_traverse` to inspect connected entities before making changes.
-- Call `graph_apply` to record durable decisions, preferences, and corrections. Search first and supersede outdated facts instead of creating duplicates.
+- Call `recall` before answering questions about earlier group decisions, preferences, or project state.
+- Call `search` and `neighbors` to inspect connected entities before making changes.
+- Call `remember` and `correct` (or `batch` for multi-operation writes) to record durable decisions, preferences, and corrections. Search first and supersede outdated facts instead of creating duplicates.
 - Never write secrets, credentials, or raw tokens to the graph.
 ```
 
@@ -158,4 +165,4 @@ curl -fsS -X POST "${SUPERALIGNED_URL}/v1/graphs/${SUPERALIGNED_GRAPH:-nanoclaw}
   -d '{"prompt":"Is NanoClaw connected to Superaligned?","limit":4,"withMemories":true}'
 ```
 
-1. Confirm MCP tool discovery returns `recall_run` and `graph_apply` inside a NanoClaw session, and confirm `PreCompact` delivers `context.compaction.requested` to the host ACLP endpoint when a session compacts.
+1. Confirm MCP tool discovery returns `recall` and `remember` inside a NanoClaw session, and confirm `PreCompact` delivers `context.compaction.requested` to the host ACLP endpoint when a session compacts.

@@ -50,18 +50,18 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .agent
         .run(graph, "This is a connectivity check.", CHECK)
         .await?;
-    if !called(&w.agent.provider, &out, "graph_ontology_get") {
+    if !called(&w.agent.provider, &out, "ontology_get") {
         if matches!(w.agent.provider, InferenceProvider::Harness { .. })
             && let Some(detail) = extract_harness_output_hint(&out, w.agent.mcp.token.as_deref())
         {
             return Err(format!(
-                "the agent finished without calling graph_ontology_get: {detail}"
+                "the agent finished without calling ontology_get: {detail}"
             ));
         }
-        return Err("the agent finished without calling graph_ontology_get".to_owned());
+        return Err("the agent finished without calling ontology_get".to_owned());
     }
     Ok(format!(
-        "the agent called graph_ontology_get at {}",
+        "the agent called ontology_get at {}",
         w.agent.mcp.url
     ))
 }
@@ -189,8 +189,7 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("expected plain probe error"));
         assert!(
-            err_plain
-                .contains("without calling graph_ontology_get: provider authentication required"),
+            err_plain.contains("without calling ontology_get: provider authentication required"),
             "{err_plain}"
         );
         assert!(!err_plain.contains("cfg-secret-4242"), "{err_plain}");

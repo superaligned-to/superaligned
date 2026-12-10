@@ -93,7 +93,7 @@ async fn spawn(m: &Mock, answers: Vec<(StatusCode, Value)>) -> String {
         && t.is_empty()
     {
         t.extend(TOOLS);
-        t.push("graph_node_erase");
+        t.push("forget");
     }
     let router = Router::new()
         .route("/mcp", post(mcp))
@@ -181,18 +181,15 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
 #[tokio::test]
 async fn the_model_works_the_graph_through_mcp_until_it_answers() {
     let m = Mock::default();
-    let search = json!({"graph": "default", "text": "amber renderer"});
+    let search = json!({"graph": "default", "query": "amber renderer"});
     let write = json!({"graph": "default", "session_key": "s1", "operations": [
         {"op": "write", "content": "The amber renderer deploys behind the copper gateway.", "category": "fact"}
     ]});
     let url = spawn(
         &m,
         vec![
-            (
-                StatusCode::OK,
-                use_tool("c1", "graph_search_lexical", &search),
-            ),
-            (StatusCode::OK, use_tool("c2", "graph_apply", &write)),
+            (StatusCode::OK, use_tool("c1", "search", &search)),
+            (StatusCode::OK, use_tool("c2", "batch", &write)),
             (StatusCode::OK, say("Stored one fact.")),
         ],
     )
@@ -212,10 +209,7 @@ async fn the_model_works_the_graph_through_mcp_until_it_answers() {
     let calls = lock(&m.calls);
     assert_eq!(
         calls,
-        [
-            ("graph_search_lexical".to_owned(), search),
-            ("graph_apply".to_owned(), write)
-        ]
+        [("search".to_owned(), search), ("batch".to_owned(), write)]
     );
     let chats = lock(&m.chats);
     assert_eq!(chats.len(), 3);
@@ -248,7 +242,7 @@ async fn the_model_works_the_graph_through_mcp_until_it_answers() {
     assert!(
         tool_msgs[1]["content"]
             .as_str()
-            .is_some_and(|c| c.contains("graph_apply"))
+            .is_some_and(|c| c.contains("batch"))
     );
     assert!(lock(&m.applies).is_empty());
     assert_eq!(buf.pending(), 0);
@@ -266,11 +260,7 @@ async fn a_tool_outside_the_allowlist_is_refused_without_reaching_mcp() {
         &m,
         vec![(
             StatusCode::OK,
-            use_tool(
-                "c1",
-                "graph_node_erase",
-                &json!({"graph": "default", "id": "n1"}),
-            ),
+            use_tool("c1", "forget", &json!({"graph": "default", "id": "n1"})),
         )],
     )
     .await;
@@ -281,7 +271,7 @@ async fn a_tool_outside_the_allowlist_is_refused_without_reaching_mcp() {
     assert!(lock(&m.calls).is_empty());
     let chats = lock(&m.chats);
     let reply = &chats[1]["messages"][3];
-    assert_eq!(reply["content"], "error: graph_node_erase is not available");
+    assert_eq!(reply["content"], "error: forget is not available");
 }
 
 #[tokio::test]
@@ -397,13 +387,13 @@ async fn check_verifies_an_agent_that_reads_the_ontology() {
         &m,
         vec![(
             StatusCode::OK,
-            use_tool("c1", "graph_ontology_get", &json!({"graph": "default"})),
+            use_tool("c1", "ontology_get", &json!({"graph": "default"})),
         )],
     )
     .await;
     let res = probe(&cfg(&url, openai(&url), tmp())).await;
     assert!(res.is_ok(), "{res:?}");
-    assert_eq!(lock(&m.calls)[0].0, "graph_ontology_get");
+    assert_eq!(lock(&m.calls)[0].0, "ontology_get");
     assert_eq!(
         lock(&m.list_params),
         vec![json!({"graph": "default"}), json!({"graph": "default"})]
@@ -440,7 +430,7 @@ async fn check_fails_an_agent_that_never_calls_a_tool() {
         .await
         .err()
         .unwrap_or_default();
-    assert!(e.contains("without calling graph_ontology_get"), "{e}");
+    assert!(e.contains("without calling ontology_get"), "{e}");
 }
 
 #[tokio::test]
@@ -463,13 +453,13 @@ async fn check_needs_every_graph_tool_even_for_passthrough() {
     let ok = probe(&cfg(&url, InferenceProvider::Passthrough, tmp())).await;
     assert!(ok.is_ok(), "{ok:?}");
     if let Ok(mut t) = m.tools.lock() {
-        t.retain(|n| *n != "graph_apply");
+        t.retain(|n| *n != "batch");
     }
     let e = probe(&cfg(&url, InferenceProvider::Passthrough, tmp()))
         .await
         .err()
         .unwrap_or_default();
-    assert!(e.contains("lists 7 of the 8 graph tools"), "{e}");
+    assert!(e.contains("lists 5 of the 6 graph tools"), "{e}");
 }
 
 #[test]

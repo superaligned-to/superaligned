@@ -480,8 +480,8 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
             .as_str()
             .is_some_and(|s| s.contains("<superaligned-memory>")
                 && s.contains("Graph work:")
-                && s.contains("recall_run")
-                && s.contains("graph_apply")
+                && s.contains("recall")
+                && s.contains("remember")
                 && s.contains("</superaligned-memory>")),
         "{body}"
     );
@@ -594,8 +594,8 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
             .as_str()
             .is_some_and(|s| s.contains("<superaligned-memory>")
                 && s.contains("Graph work:")
-                && s.contains("recall_run")
-                && s.contains("graph_apply")
+                && s.contains("recall")
+                && s.contains("remember")
                 && s.contains("</superaligned-memory>")),
         "{body}"
     );
@@ -620,7 +620,7 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
         body["modifiedTransformedPrompt"].as_str().is_some_and(|s| s
             .contains("<superaligned-memory>")
             && s.contains("Graph work:")
-            && s.contains("graph_apply")
+            && s.contains("remember")
             && s.contains("</superaligned-memory>\n\nWhere does the amber renderer deploy?")),
         "{body}"
     );

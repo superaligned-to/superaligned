@@ -152,7 +152,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let imported = call_ok(
         port,
         ADMIN_TOK,
-        "graph_ontology_import",
+        "ontology_import",
         json!({
             "graph": "onto_svc",
             "name": "onto_svc",
@@ -185,7 +185,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let onto_json = call_ok(
         port,
         ADMIN_TOK,
-        "graph_ontology_get",
+        "ontology_get",
         json!({"graph": "onto_svc"}),
     )
     .await;
@@ -212,7 +212,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let bound_beta = call_ok(
         port,
         ADMIN_TOK,
-        "graph_ontology_bind",
+        "ontology_bind",
         json!({"graph": "beta", "ontology": "onto_svc@1"}),
     )
     .await;
@@ -224,7 +224,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let unbound_beta = call_ok(
         port,
         ADMIN_TOK,
-        "graph_ontology_bind",
+        "ontology_bind",
         json!({"graph": "beta", "ontology": "none"}),
     )
     .await;
@@ -248,7 +248,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let applied = call_ok(
         port,
         ALPHA_RW_TOK,
-        "graph_apply",
+        "batch",
         json!({
             "graph": "alpha",
             "idempotency_key": "seed-alpha-1",
@@ -316,7 +316,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let nodes = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_nodes_list",
+        "list",
         json!({"graph": "alpha", "type": "service"}),
     )
     .await;
@@ -326,7 +326,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let nodes_p1 = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_nodes_list",
+        "list",
         json!({"graph": "alpha", "type": "service", "limit": 1, "offset": 0}),
     )
     .await;
@@ -341,7 +341,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let nodes_p2 = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_nodes_list",
+        "list",
         json!({"graph": "alpha", "type": "service", "limit": 1, "offset": 1}),
     )
     .await;
@@ -356,8 +356,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let edges_p1 = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_edges_list",
-        json!({"graph": "alpha", "limit": 1, "offset": 0}),
+        "list",
+        json!({"graph": "alpha", "kind": "edges", "limit": 1, "offset": 0}),
     )
     .await;
     assert_eq!(
@@ -371,7 +371,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let queried_p2 = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_query",
+        "list",
         json!({
             "graph": "alpha",
             "type": "service",
@@ -389,8 +389,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let lex_p2 = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_search_lexical",
-        json!({"graph": "alpha", "text": "critical", "limit": 1, "offset": 1}),
+        "search",
+        json!({"graph": "alpha", "query": "critical", "limit": 1, "offset": 1}),
     )
     .await;
     assert_eq!(lex_p2["hits"].as_array().map(Vec::len), Some(1), "{lex_p2}");
@@ -415,7 +415,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let node_api = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_node_get",
+        "get",
         json!({"graph": "alpha", "id": api_id}),
     )
     .await;
@@ -424,8 +424,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let edges = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_edges_list",
-        json!({"graph": "alpha", "type": "depends_on", "from": api_id}),
+        "list",
+        json!({"graph": "alpha", "kind": "edges", "type": "depends_on", "from": api_id}),
     )
     .await;
     assert_eq!(edges["edges"].as_array().map(Vec::len), Some(1), "{edges}");
@@ -433,8 +433,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let edge_one = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_edge_get",
-        json!({"graph": "alpha", "id": dep_edge_id}),
+        "get",
+        json!({"graph": "alpha", "id": dep_edge_id, "kind": "edge"}),
     )
     .await;
     assert_eq!(edge_one["id"], dep_edge_id);
@@ -442,8 +442,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let lex = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_search_lexical",
-        json!({"graph": "alpha", "text": "billing gateway", "limit": 5}),
+        "search",
+        json!({"graph": "alpha", "query": "billing gateway", "limit": 5}),
     )
     .await;
     assert_eq!(lex["hits"][0]["id"], api_id, "{lex}");
@@ -451,7 +451,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let queried = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_query",
+        "list",
         json!({
             "graph": "alpha",
             "type": "service",
@@ -468,8 +468,8 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let traversed = call_ok(
         port,
         ALPHA_READ_TOK,
-        "graph_traverse",
-        json!({"graph": "alpha", "seeds": [api_id], "direction": "outgoing", "max_hops": 2}),
+        "neighbors",
+        json!({"graph": "alpha", "id": api_id, "direction": "outgoing", "max_hops": 2}),
     )
     .await;
     let traversed_ids: Vec<&str> = traversed["hits"]
@@ -483,7 +483,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let erased = call_ok(
         port,
         ADMIN_TOK,
-        "graph_node_erase",
+        "forget",
         json!({"graph": "alpha", "id": db_id}),
     )
     .await;
@@ -492,11 +492,112 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let after_erase = call_err(
         port,
         ALPHA_READ_TOK,
-        "graph_node_get",
+        "get",
         json!({"graph": "alpha", "id": db_id}),
     )
     .await;
     assert_eq!(after_erase["error"]["data"]["code"], "not_found");
+
+    let mem_written = call_ok(
+        port,
+        ADMIN_TOK,
+        "remember",
+        json!({
+            "content": "Orbit deploys via Coolify.",
+            "type": "decision",
+            "about": "project:orbit",
+            "workspace": "orbit",
+            "attrs": {"host": "coolify"}
+        }),
+    )
+    .await;
+    let mem_id = mem_written["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{mem_written}"))
+        .to_owned();
+    let mem_upd = call_ok(
+        port,
+        ADMIN_TOK,
+        "update",
+        json!({"id": mem_id, "attrs": {"env": "prod"}}),
+    )
+    .await;
+    assert_eq!(mem_upd["results"][0]["changed"], true, "{mem_upd}");
+    let mem_corr = call_ok(
+        port,
+        ADMIN_TOK,
+        "correct",
+        json!({
+            "id": mem_id,
+            "content": "Orbit now deploys via Fly.io.",
+            "about": "project:orbit",
+            "workspace": "orbit",
+            "reason": "migrated hosts"
+        }),
+    )
+    .await;
+    let corr_id = mem_corr["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{mem_corr}"))
+        .to_owned();
+    let ent_created = call_ok(
+        port,
+        ADMIN_TOK,
+        "entity_create",
+        json!({"type": "project", "name": "orbit", "attrs": {"owner": "platform"}}),
+    )
+    .await;
+    let ent_id = ent_created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{ent_created}"))
+        .to_owned();
+    let linked = call_ok(
+        port,
+        ADMIN_TOK,
+        "link",
+        json!({"from": corr_id, "type": "about", "to": ent_id}),
+    )
+    .await;
+    assert!(linked["results"][0]["id"].is_string(), "{linked}");
+    let mem_nbrs = call_ok(
+        port,
+        ADMIN_TOK,
+        "neighbors",
+        json!({"id": corr_id, "direction": "outgoing", "max_hops": 1}),
+    )
+    .await;
+    assert!(
+        mem_nbrs["hits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|h| h["id"] == ent_id),
+        "{mem_nbrs}"
+    );
+    let retracted = call_ok(
+        port,
+        ADMIN_TOK,
+        "retract",
+        json!({"id": corr_id, "reason": "done"}),
+    )
+    .await;
+    assert_eq!(retracted["results"][0]["id"], corr_id, "{retracted}");
+    let closed_ent = call_ok(port, ADMIN_TOK, "entity_close", json!({"id": ent_id})).await;
+    assert_eq!(closed_ent["results"][0]["closed"], true, "{closed_ent}");
+
+    for retired in [
+        "recall_run",
+        "graph_apply",
+        "graph_search_lexical",
+        "graph_node_erase",
+    ] {
+        let err = call_err(port, ADMIN_TOK, retired, json!({})).await;
+        assert_eq!(err["error"]["code"], -32602, "{retired}: {err}");
+        assert_eq!(
+            err["error"]["data"]["code"], "not_found",
+            "{retired}: {err}"
+        );
+    }
 
     let deleted_beta = call_ok(port, ADMIN_TOK, "graph_delete", json!({"graph": "beta"})).await;
     assert_eq!(deleted_beta["deleted"], true);
@@ -546,18 +647,23 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(names_alpha.contains(&"recall_run"));
+    assert!(names_alpha.contains(&"recall"));
     assert!(names_alpha.contains(&"graph_stats"));
-    assert!(names_alpha.contains(&"graph_nodes_list"));
-    assert!(names_alpha.contains(&"graph_search_lexical"));
-    assert!(names_alpha.contains(&"graph_traverse"));
-    assert!(!names_alpha.contains(&"memory_list"));
-    assert!(!names_alpha.contains(&"graph_apply"));
-    assert!(!names_alpha.contains(&"graph_ontology_bind"));
-    assert!(!names_alpha.contains(&"graph_ontology_import"));
-    assert!(!names_alpha.contains(&"graph_node_erase"));
+    assert!(names_alpha.contains(&"list"));
+    assert!(names_alpha.contains(&"get"));
+    assert!(names_alpha.contains(&"search"));
+    assert!(names_alpha.contains(&"neighbors"));
+    assert!(names_alpha.contains(&"ontology_get"));
+    assert!(!names_alpha.contains(&"remember"));
+    assert!(!names_alpha.contains(&"batch"));
+    assert!(!names_alpha.contains(&"ontology_bind"));
+    assert!(!names_alpha.contains(&"ontology_import"));
+    assert!(!names_alpha.contains(&"retract"));
+    assert!(!names_alpha.contains(&"forget"));
     assert!(!names_alpha.contains(&"graph_gc"));
     assert!(!names_alpha.contains(&"graph_list"));
+    assert!(!names_alpha.contains(&"recall_run"));
+    assert!(!names_alpha.contains(&"graph_apply"));
 
     let list_beta = mcp_rpc(
         port,
@@ -581,9 +687,9 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         .flatten()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert!(names_def_read.contains(&"graph_nodes_list"));
-    assert!(names_def_read.contains(&"recall_run"));
-    for hidden in ["graph_apply", "graph_list"] {
+    assert!(names_def_read.contains(&"list"));
+    assert!(names_def_read.contains(&"recall"));
+    for hidden in ["batch", "remember", "graph_list"] {
         assert!(
             !names_def_read.contains(&hidden),
             "{hidden}: {names_def_read:?}"
@@ -593,17 +699,18 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     call_ok(
         port,
         ALPHA_RW_TOK,
-        "graph_apply",
+        "remember",
         json!({
             "graph": "alpha",
-            "operations": [{"op": "write", "category": "fact", "content": "Alpha graph uses aurora-18."}]
+            "type": "fact",
+            "content": "Alpha graph uses aurora-18."
         }),
     )
     .await;
     let rec_alpha = call_ok(
         port,
         ALPHA_READ_TOK,
-        "recall_run",
+        "recall",
         json!({"graph": "alpha", "prompt": "aurora-18", "withMemories": true}),
     )
     .await;
@@ -617,7 +724,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let rec_default_omitted = call_ok(
         port,
         DEFAULT_READ_TOK,
-        "recall_run",
+        "recall",
         json!({"prompt": "aurora-18"}),
     )
     .await;
@@ -632,7 +739,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let rec_default_null = call_ok(
         port,
         DEFAULT_READ_TOK,
-        "recall_run",
+        "recall",
         json!({"graph": null, "prompt": "aurora-18"}),
     )
     .await;
@@ -644,7 +751,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_recall_default = call_err(
         port,
         ALPHA_READ_TOK,
-        "recall_run",
+        "recall",
         json!({"prompt": "aurora-18"}),
     )
     .await;
@@ -653,7 +760,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_recall_beta = call_err(
         port,
         ALPHA_READ_TOK,
-        "recall_run",
+        "recall",
         json!({"graph": "beta", "prompt": "aurora-18"}),
     )
     .await;
@@ -664,32 +771,20 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         json!({"graph": 123, "prompt": "aurora-18"}),
         json!({"graph": "Bad-Name!", "prompt": "aurora-18"}),
     ] {
-        let bad = call_err(port, ALPHA_READ_TOK, "recall_run", bad_recall).await;
+        let bad = call_err(port, ALPHA_READ_TOK, "recall", bad_recall).await;
         assert_eq!(bad["error"]["code"], -32602, "{bad}");
     }
 
-    let err_default = call_err(
-        port,
-        ALPHA_READ_TOK,
-        "graph_nodes_list",
-        json!({"graph": "default"}),
-    )
-    .await;
+    let err_default = call_err(port, ALPHA_READ_TOK, "list", json!({"graph": "default"})).await;
     assert_eq!(err_default["error"]["data"]["code"], "forbidden");
 
-    let err_beta = call_err(
-        port,
-        ALPHA_READ_TOK,
-        "graph_nodes_list",
-        json!({"graph": "beta"}),
-    )
-    .await;
+    let err_beta = call_err(port, ALPHA_READ_TOK, "list", json!({"graph": "beta"})).await;
     assert_eq!(err_beta["error"]["data"]["code"], "forbidden");
 
     let err_write = call_err(
         port,
         ALPHA_READ_TOK,
-        "graph_apply",
+        "batch",
         json!({"graph": "alpha", "operations": [{"op": "add_node", "type": "note", "properties": {}}]}),
     )
     .await;
@@ -698,7 +793,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_bind = call_err(
         port,
         ALPHA_READ_TOK,
-        "graph_ontology_bind",
+        "ontology_bind",
         json!({"graph": "alpha", "ontology": "none"}),
     )
     .await;
@@ -707,7 +802,7 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_erase = call_err(
         port,
         ALPHA_RW_TOK,
-        "graph_node_erase",
+        "forget",
         json!({"graph": "alpha", "id": "missing"}),
     )
     .await;
@@ -736,19 +831,13 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_admin = call_err(port, ALPHA_RW_TOK, "graph_create", json!({"name": "gamma"})).await;
     assert_eq!(err_admin["error"]["data"]["code"], "forbidden");
 
-    let bad_graph = call_err(
-        port,
-        ALPHA_RW_TOK,
-        "graph_nodes_list",
-        json!({"graph": "Bad-Name!"}),
-    )
-    .await;
+    let bad_graph = call_err(port, ALPHA_RW_TOK, "list", json!({"graph": "Bad-Name!"})).await;
     assert_eq!(bad_graph["error"]["code"], -32602);
 
     let bad_id = call_err(
         port,
         ALPHA_RW_TOK,
-        "graph_node_get",
+        "get",
         json!({"graph": "alpha", "id": ".."}),
     )
     .await;

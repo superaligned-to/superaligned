@@ -1287,8 +1287,8 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
                 assert!(
                     checker(&body, &expected_ctx)
                         && checker(&body, "<superaligned-memory>")
-                        && checker(&body, "recall_run")
-                        && checker(&body, "graph_apply")
+                        && checker(&body, "recall")
+                        && checker(&body, "remember")
                         && checker(&body, "</superaligned-memory>"),
                     "Lifecycle harness {} did not return framed recall context {expected_ctx:?} in {body}",
                     case.id.as_str()

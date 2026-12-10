@@ -487,7 +487,7 @@ async fn multi_graph_use_current_create_and_delete_work_end_to_end() {
         .filter(|c| {
             c.pointer("/params/name")
                 .and_then(serde_json::Value::as_str)
-                == Some("recall_run")
+                == Some("recall")
         })
         .map(|c| {
             c.pointer("/params/arguments/graph")

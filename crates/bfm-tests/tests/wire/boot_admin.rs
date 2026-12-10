@@ -72,11 +72,11 @@ fn recall_refuses_harness_vocabulary() {
         .await
         .unwrap_or_else(|error| panic!("{error}"));
         let port = live.port();
-        let ok = text_of(&tool(port, "recall_run", json!({"prompt": "x"})).await);
+        let ok = text_of(&tool(port, "recall", json!({"prompt": "x"})).await);
         assert!(ok["context"].is_string(), "{ok}");
         let bad = tool(
             port,
-            "recall_run",
+            "recall",
             json!({"prompt": "x", "harnessEvent": "context.resolve"}),
         )
         .await;
@@ -134,14 +134,11 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         let written = text_of(
             &tool(
                 port,
-                "graph_apply",
+                "remember",
                 json!({
                     "graph": "default",
-                    "operations": [{
-                        "op": "write",
-                        "content": "The beta renderer uses an amber deployment marker.",
-                        "category": "fact"
-                    }]
+                    "content": "The beta renderer uses an amber deployment marker.",
+                    "type": "fact"
                 }),
             )
             .await,
@@ -170,9 +167,7 @@ fn local_capture_and_memory_share_one_pool_without_login() {
         .await;
         assert_eq!(status, 400);
         assert_eq!(refused["error"]["message"], "namespaces were removed");
-        let got = text_of(
-            &tool(port, "graph_node_get", json!({"graph": "default", "id": id})).await,
-        );
+        let got = text_of(&tool(port, "get", json!({"graph": "default", "id": id})).await);
         assert_eq!(got["id"], id, "{got}");
 
         let (status, _) = call(

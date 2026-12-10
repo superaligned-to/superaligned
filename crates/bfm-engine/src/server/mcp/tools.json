@@ -1,8 +1,8 @@
 [
   {
-    "name": "recall_run",
+    "name": "recall",
     "scope": "read",
-    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; graph_search_lexical covers explicit lookups.",
+    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; use search for exact lexical lookups.",
     "inputSchema": {
       "type": "object",
       "required": ["prompt"],
@@ -66,354 +66,189 @@
     }
   },
   {
-    "name": "graph_list",
-    "scope": "admin",
-    "description": "List all graphs and their ontology bindings.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {}
-    }
-  },
-  {
-    "name": "graph_create",
-    "scope": "graph-create",
-    "description": "Create a named graph with an optional ontology binding.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["name"],
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "ontology": {
-          "description": "ontology binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_get",
+    "name": "search",
     "scope": "read",
-    "description": "Read metadata, ontology binding, and current revision of one graph.",
+    "description": "Run a lexical BM25 search over nodes in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph"],
+      "required": ["query"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_delete",
-    "scope": "admin",
-    "description": "Delete a named graph and all of its stored schema state.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_stats",
-    "scope": "read",
-    "description": "Read exact live node and edge counts grouped by type for one graph.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_gc",
-    "scope": "erase",
-    "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, promote malformed memory properties.content, and close empty memory nodes.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
+          "description": "graph name (defaults to default)"
         },
-        "dry_run": {
-          "type": "boolean",
-          "description": "preview counts without modifying the graph (default false)"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_ontology_get",
-    "scope": "read",
-    "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
+        "query": {
           "type": "string",
-          "description": "graph name"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional non-negative ontology revision"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_ontology_bind",
-    "scope": "ontology-admin",
-    "description": "Bind a graph to an ontology profile or schemaless mode.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph", "ontology"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "ontology": {
-          "description": "target ontology: default, none, <profile>, <profile>@<rev>, or JSON object"
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_ontology_import",
-    "scope": "ontology-admin",
-    "description": "Import node and edge type definitions into an ontology graph.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "target ontology graph name"
-        },
-        "name": {
-          "type": "string",
-          "description": "optional ontology document name"
-        },
-        "node_types": {
-          "type": "array",
-          "description": "node type specifications",
-          "items": {
-            "type": "object",
-            "required": ["name"],
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string",
-                "description": "unique node type name"
-              },
-              "description": {
-                "type": "string"
-              },
-              "extends": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "parent node type names"
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["name", "value_type"],
-                  "additionalProperties": false,
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "value_type": {
-                      "type": "string",
-                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
-                    },
-                    "required": {
-                      "type": "boolean"
-                    },
-                    "description": {
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "kind": {
-                "type": "string",
-                "enum": ["category", "entity"]
-              },
-              "base_importance": {
-                "type": "number"
-              },
-              "actor": {
-                "type": "boolean"
-              },
-              "dashed": {
-                "type": "boolean"
-              },
-              "extract": {
-                "type": "boolean"
-              },
-              "fallback": {
-                "type": "boolean"
-              }
-            }
-          }
-        },
-        "edge_types": {
-          "type": "array",
-          "description": "edge type specifications",
-          "items": {
-            "type": "object",
-            "required": ["name"],
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string",
-                "description": "unique edge type name"
-              },
-              "description": {
-                "type": "string"
-              },
-              "extends": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "domain": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "allowed source node types"
-              },
-              "range": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "allowed target node types"
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": ["name", "value_type"],
-                  "additionalProperties": false,
-                  "properties": {
-                    "name": {
-                      "type": "string"
-                    },
-                    "value_type": {
-                      "type": "string",
-                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
-                    },
-                    "required": {
-                      "type": "boolean"
-                    },
-                    "description": {
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "weight": {
-                "type": "number"
-              },
-              "timeless": {
-                "type": "boolean"
-              },
-              "role": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      }
-    }
-  },
-  {
-    "name": "graph_nodes_list",
-    "scope": "read",
-    "description": "List nodes in a graph, optionally filtered by type, revision, or validity instant.",
-    "inputSchema": {
-      "type": "object",
-      "required": ["graph"],
-      "additionalProperties": false,
-      "properties": {
-        "graph": {
-          "type": "string",
-          "description": "graph name"
-        },
-        "type": {
-          "type": "string",
-          "description": "filter by node type"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
-          "type": "string",
-          "description": "optional ISO-8601 validity instant"
+          "description": "lexical search query text"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "description": "maximum number of nodes to return"
+          "maximum": 1000,
+          "description": "maximum results (default 10)"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "description": "number of nodes to skip (default 0)"
+          "maximum": 1000000,
+          "description": "number of ranked hits to skip (default 0)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds"
         }
       }
     }
   },
   {
-    "name": "graph_node_get",
-    "scope": "read",
-    "description": "Read a single node by id in a graph, optionally at a specific revision or validity instant.",
+    "name": "remember",
+    "scope": "write",
+    "description": "Store a durable memory (fact, decision, preference, commitment, procedure, or correction) in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "id"],
+      "required": ["content"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
+          "description": "graph name (defaults to default)"
+        },
+        "content": {
+          "type": "string",
+          "description": "memory body text"
+        },
+        "type": {
+          "type": "string",
+          "description": "memory category from the graph ontology (default fact)"
+        },
+        "about": {
+          "type": "string",
+          "description": "typed entity reference such as person:alice or project:orbit"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "repository or project workspace scope"
+        },
+        "subject": {
+          "type": "string",
+          "description": "optional subject label"
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional memory tags"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "structured string key-value attributes"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "optional confidence score in [0, 1]"
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity start"
+        },
+        "observed_at": {
+          "type": "string",
+          "description": "optional ISO-8601 observation instant"
+        },
+        "session_key": {
+          "type": "string",
+          "description": "optional conversation session key"
+        },
+        "document_ref": {
+          "type": "string",
+          "description": "optional source document reference"
+        },
+        "chunk_hash": {
+          "type": "string",
+          "description": "optional source chunk hash"
+        },
+        "sources": {
+          "type": "array",
+          "items": {},
+          "description": "optional provenance source references"
+        },
+        "links": {
+          "type": "array",
+          "description": "optional epistemic links to other memories",
+          "items": {
+            "type": "object",
+            "required": ["targetId", "kind"],
+            "properties": {
+              "targetId": { "type": "string" },
+              "kind": { "type": "string" },
+              "weight": { "type": "number" },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "relations": {
+          "type": "array",
+          "description": "optional typed outgoing graph edges added atomically from the new memory",
+          "items": {
+            "type": "object",
+            "required": ["type", "target"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string", "description": "edge type name" },
+              "target": { "type": "string", "description": "target node id" }
+            }
+          }
+        },
+        "supersede_by_key": {
+          "type": "boolean",
+          "description": "supersede prior active memories matching the same entity and structured attribute keys"
+        },
+        "if_absent": {
+          "type": "boolean",
+          "description": "skip write if an active memory with the same content hash already exists"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key for safe retries"
+        }
+      }
+    }
+  },
+  {
+    "name": "get",
+    "scope": "read",
+    "description": "Read a single node or edge by id in a graph, optionally at a specific revision or validity instant.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
         },
         "id": {
           "type": "string",
-          "description": "node id"
+          "description": "node or edge id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["node", "edge"],
+          "description": "record kind to fetch (default node)"
         },
         "revision": {
           "type": "integer",
@@ -428,17 +263,274 @@
     }
   },
   {
-    "name": "graph_node_erase",
-    "scope": "erase",
-    "description": "Permanently erase a node and its edges across all revisions, leaving a tombstone.",
+    "name": "list",
+    "scope": "read",
+    "description": "List or query nodes (default) or edges in a graph with optional filters, sorting, and pagination.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "id"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
+          "description": "graph name (defaults to default)"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["nodes", "edges"],
+          "description": "record kind to list (default nodes)"
+        },
+        "type": {
+          "type": "string",
+          "description": "optional node or edge type filter"
+        },
+        "about": {
+          "type": "string",
+          "description": "filter nodes by normalized entityRef (nodes only)"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "filter nodes by workspace property (nodes only)"
+        },
+        "where": {
+          "type": "object",
+          "description": "property filter predicates keyed by property name or dotted path (nodes only); each value is either an exact match scalar/array or an operator object combining $eq, $ne, $gt, $gte, $lt, $lte, $in, $exists, and $prefix",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "$eq": { "description": "equal to value" },
+                  "$ne": { "description": "not equal to value" },
+                  "$gt": { "description": "strictly greater than number or string" },
+                  "$gte": { "description": "greater than or equal to number or string" },
+                  "$lt": { "description": "strictly less than number or string" },
+                  "$lte": { "description": "less than or equal to number or string" },
+                  "$in": { "type": "array", "items": {}, "description": "value is contained in array" },
+                  "$exists": { "type": "boolean", "description": "property exists (true) or is absent (false)" },
+                  "$prefix": { "type": "string", "description": "string property starts with prefix" }
+                }
+              },
+              { "type": "string" },
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "null" },
+              { "type": "array", "items": {} }
+            ]
+          }
+        },
+        "from": {
+          "type": "string",
+          "description": "filter edges by source node id (edges only)"
+        },
+        "to": {
+          "type": "string",
+          "description": "filter edges by target node id (edges only)"
+        },
+        "order_by": {
+          "type": "string",
+          "description": "property name to sort nodes by (nodes only)"
+        },
+        "order": {
+          "type": "string",
+          "enum": ["asc", "desc"],
+          "description": "sort direction when order_by is set (nodes only)"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "maximum results (default 100 for nodes)"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "number of matching records to skip (default 0)"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "optional graph revision"
+        },
+        "as_of": {
+          "type": "string",
+          "description": "optional ISO-8601 validity instant"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30000,
+          "description": "query timeout in milliseconds (nodes only)"
+        }
+      }
+    }
+  },
+  {
+    "name": "update",
+    "scope": "write",
+    "description": "Update a memory's structured attributes or links, or replace an entity node's properties.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "id": {
+          "type": "string",
+          "description": "target memory or entity node id"
+        },
+        "attrs": {
+          "type": "object",
+          "description": "memory structured attribute updates (null value removes a key)"
+        },
+        "links": {
+          "type": "array",
+          "description": "epistemic links to add from this memory",
+          "items": {
+            "type": "object",
+            "required": ["targetId", "kind"],
+            "properties": {
+              "targetId": { "type": "string" },
+              "kind": { "type": "string" },
+              "weight": { "type": "number" },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "type": {
+          "type": "string",
+          "description": "declared entity node type when replacing an entity via properties"
+        },
+        "properties": {
+          "type": "object",
+          "description": "replacement property object for an entity node (requires type)"
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity start for entity replacement"
+        },
+        "invalid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity end for entity replacement"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
+        }
+      }
+    }
+  },
+  {
+    "name": "correct",
+    "scope": "write",
+    "description": "Atomically write a replacement memory, link it with a corrects edge, and retract the outdated memory (unless keep_old is true).",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "id": {
+          "type": "string",
+          "description": "id of the outdated memory to correct"
+        },
+        "content": {
+          "type": "string",
+          "description": "corrected memory body text"
+        },
+        "type": {
+          "type": "string",
+          "description": "memory category for the new memory (default correction)"
+        },
+        "about": {
+          "type": "string",
+          "description": "optional typed entity reference"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "optional repository or project workspace scope"
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "optional tags for the new memory"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "optional structured string attributes for the new memory"
+        },
+        "reason": {
+          "type": "string",
+          "description": "retraction reason recorded on the old memory"
+        },
+        "keep_old": {
+          "type": "boolean",
+          "description": "keep the old memory active instead of retracting it (default false)"
+        },
+        "session_key": {
+          "type": "string",
+          "description": "optional conversation session key"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
+        }
+      }
+    }
+  },
+  {
+    "name": "retract",
+    "scope": "lifecycle",
+    "description": "Soft-retract an outdated or incorrect memory while preserving bitemporal audit history.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "id": {
+          "type": "string",
+          "description": "memory id to retract"
+        },
+        "cause": {
+          "type": "string",
+          "enum": ["direct", "correction", "dependency"],
+          "description": "supersession cause (default direct)"
+        },
+        "reason": {
+          "type": "string",
+          "description": "optional retraction reason"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
+        }
+      }
+    }
+  },
+  {
+    "name": "forget",
+    "scope": "erase",
+    "description": "Permanently erase a node and its edges across all revisions, leaving a tombstone.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
         },
         "id": {
           "type": "string",
@@ -448,68 +540,115 @@
     }
   },
   {
-    "name": "graph_edges_list",
-    "scope": "read",
-    "description": "List edges in a graph, optionally filtered by type, endpoints, revision, or validity instant.",
+    "name": "link",
+    "scope": "write",
+    "description": "Add a typed relationship edge between two nodes in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph"],
+      "required": ["from", "type", "to"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
-        },
-        "type": {
-          "type": "string",
-          "description": "filter by edge type"
+          "description": "graph name (defaults to default)"
         },
         "from": {
           "type": "string",
-          "description": "filter by source node id"
+          "description": "source node id"
+        },
+        "type": {
+          "type": "string",
+          "description": "declared edge type name (e.g. about, depends_on, supports, corrects)"
         },
         "to": {
           "type": "string",
-          "description": "filter by target node id"
+          "description": "target node id"
         },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
+        "properties": {
+          "type": "object",
+          "description": "optional edge properties"
         },
-        "as_of": {
+        "valid_at": {
           "type": "string",
-          "description": "optional ISO-8601 validity instant"
+          "description": "optional ISO-8601 validity start"
         },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "maximum number of edges to return"
+        "invalid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity end"
         },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "number of edges to skip (default 0)"
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
         }
       }
     }
   },
   {
-    "name": "graph_edge_get",
+    "name": "neighbors",
     "scope": "read",
-    "description": "Read a single edge by id in a graph, optionally at a specific revision or validity instant.",
+    "description": "Traverse a bounded k-hop neighborhood from a node id or seed list in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "id"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
+          "description": "graph name (defaults to default)"
         },
         "id": {
           "type": "string",
-          "description": "edge id"
+          "description": "single seed node id (shorthand for seeds: [id])"
+        },
+        "seeds": {
+          "type": "array",
+          "description": "seed node ids or {\"id\", \"score\"?} objects"
+        },
+        "edge_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "optional allowed edge types"
+        },
+        "edge_weights": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "optional per-edge-type weight overrides"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outgoing", "incoming", "both"],
+          "description": "edge walk direction (default outgoing)"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "maximum traversal depth"
+        },
+        "beam_width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum frontier size per hop"
+        },
+        "min_score": {
+          "type": "number",
+          "description": "minimum propagated score threshold"
+        },
+        "hop_decay": {
+          "type": "number",
+          "description": "score decay multiplier per hop"
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum visited nodes"
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum traversed edges"
         },
         "revision": {
           "type": "integer",
@@ -524,17 +663,81 @@
     }
   },
   {
-    "name": "graph_apply",
+    "name": "entity_create",
     "scope": "write",
-    "description": "Apply an atomic batch of operations (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
+    "description": "Create a typed canonical entity node (person, project, company, tool, topic, resource, agent) in a graph.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "operations"],
+      "required": ["type", "name"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
-          "description": "graph name"
+          "description": "graph name (defaults to default)"
+        },
+        "type": {
+          "type": "string",
+          "description": "declared entity type name"
+        },
+        "name": {
+          "type": "string",
+          "description": "canonical entity name"
+        },
+        "attrs": {
+          "type": "object",
+          "description": "optional additional entity properties"
+        },
+        "valid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity start"
+        },
+        "invalid_at": {
+          "type": "string",
+          "description": "optional ISO-8601 validity end"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
+        }
+      }
+    }
+  },
+  {
+    "name": "entity_close",
+    "scope": "write",
+    "description": "Close an open entity node in a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "id": {
+          "type": "string",
+          "description": "entity node id to close"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "optional idempotency key"
+        }
+      }
+    }
+  },
+  {
+    "name": "batch",
+    "scope": "write",
+    "description": "Apply an atomic multi-operation batch (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["operations"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
         },
         "operations": {
           "type": "array",
@@ -746,56 +949,38 @@
     }
   },
   {
-    "name": "graph_search_lexical",
-    "scope": "read",
-    "description": "Run a lexical BM25 search over nodes in a graph.",
+    "name": "graph_list",
+    "scope": "admin",
+    "description": "List all graphs and their ontology bindings.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "text"],
+      "additionalProperties": false,
+      "properties": {}
+    }
+  },
+  {
+    "name": "graph_create",
+    "scope": "graph-create",
+    "description": "Create a named graph with an optional ontology binding.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["name"],
       "additionalProperties": false,
       "properties": {
-        "graph": {
+        "name": {
           "type": "string",
           "description": "graph name"
         },
-        "text": {
-          "type": "string",
-          "description": "query text"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "description": "maximum results (default 10)"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000,
-          "description": "number of ranked hits to skip (default 0)"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
-          "type": "string",
-          "description": "optional ISO-8601 validity instant"
-        },
-        "timeout_ms": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 30000,
-          "description": "query timeout in milliseconds"
+        "ontology": {
+          "description": "ontology binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
         }
       }
     }
   },
   {
-    "name": "graph_query",
+    "name": "graph_get",
     "scope": "read",
-    "description": "Run a structured property query over nodes in a graph.",
+    "description": "Read metadata, ontology binding, and current revision of one graph.",
     "inputSchema": {
       "type": "object",
       "required": ["graph"],
@@ -804,150 +989,251 @@
         "graph": {
           "type": "string",
           "description": "graph name"
-        },
-        "type": {
-          "type": "string",
-          "description": "optional node type filter"
-        },
-        "where": {
-          "type": "object",
-          "description": "property filter predicates keyed by property name or dotted path; each value is either an exact match scalar/array or an operator object combining $eq, $ne, $gt, $gte, $lt, $lte, $in, $exists, and $prefix",
-          "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "$eq": { "description": "equal to value" },
-                  "$ne": { "description": "not equal to value" },
-                  "$gt": { "description": "strictly greater than number or string" },
-                  "$gte": { "description": "greater than or equal to number or string" },
-                  "$lt": { "description": "strictly less than number or string" },
-                  "$lte": { "description": "less than or equal to number or string" },
-                  "$in": { "type": "array", "items": {}, "description": "value is contained in array" },
-                  "$exists": { "type": "boolean", "description": "property exists (true) or is absent (false)" },
-                  "$prefix": { "type": "string", "description": "string property starts with prefix" }
-                }
-              },
-              { "type": "string" },
-              { "type": "number" },
-              { "type": "boolean" },
-              { "type": "null" },
-              { "type": "array", "items": {} }
-            ]
-          }
-        },
-        "order_by": {
-          "type": "string",
-          "description": "property name to sort by"
-        },
-        "order": {
-          "type": "string",
-          "enum": ["asc", "desc"],
-          "description": "sort direction when order_by is set"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "description": "maximum results (default 100)"
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000,
-          "description": "number of matching nodes to skip (default 0)"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
-          "type": "string",
-          "description": "optional ISO-8601 validity instant"
-        },
-        "timeout_ms": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 30000,
-          "description": "query timeout in milliseconds"
         }
       }
     }
   },
   {
-    "name": "graph_traverse",
-    "scope": "read",
-    "description": "Traverse a bounded k-hop neighborhood from seed nodes in a graph.",
+    "name": "graph_delete",
+    "scope": "admin",
+    "description": "Delete a named graph and all of its stored schema state.",
     "inputSchema": {
       "type": "object",
-      "required": ["graph", "seeds"],
+      "required": ["graph"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
           "description": "graph name"
-        },
-        "seeds": {
-          "type": "array",
-          "description": "seed node ids or {\"id\", \"score\"?} objects"
-        },
-        "edge_types": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "optional allowed edge types"
-        },
-        "edge_weights": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          },
-          "description": "optional per-edge-type weight overrides"
-        },
-        "direction": {
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_stats",
+    "scope": "read",
+    "description": "Read exact live node and edge counts grouped by type for one graph.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
           "type": "string",
-          "enum": ["outgoing", "incoming", "both"],
-          "description": "edge walk direction (default outgoing)"
+          "description": "graph name (defaults to default)"
+        }
+      }
+    }
+  },
+  {
+    "name": "graph_gc",
+    "scope": "erase",
+    "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, promote malformed memory properties.content, and close empty memory nodes.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
         },
-        "max_hops": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "maximum traversal depth"
-        },
-        "beam_width": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "maximum frontier size per hop"
-        },
-        "min_score": {
-          "type": "number",
-          "description": "minimum propagated score threshold"
-        },
-        "hop_decay": {
-          "type": "number",
-          "description": "score decay multiplier per hop"
-        },
-        "max_nodes": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "maximum visited nodes"
-        },
-        "max_edges": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "maximum traversed edges"
+        "dry_run": {
+          "type": "boolean",
+          "description": "preview counts without modifying the graph (default false)"
+        }
+      }
+    }
+  },
+  {
+    "name": "ontology_get",
+    "scope": "read",
+    "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
         },
         "revision": {
           "type": "integer",
           "minimum": 0,
-          "description": "optional graph revision"
-        },
-        "as_of": {
+          "description": "optional non-negative ontology revision"
+        }
+      }
+    }
+  },
+  {
+    "name": "ontology_bind",
+    "scope": "ontology-admin",
+    "description": "Bind a graph to an ontology profile or schemaless mode.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["ontology"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
           "type": "string",
-          "description": "optional ISO-8601 validity instant"
+          "description": "graph name (defaults to default)"
+        },
+        "ontology": {
+          "description": "target ontology: default, none, <profile>, <profile>@<rev>, or JSON object"
+        }
+      }
+    }
+  },
+  {
+    "name": "ontology_import",
+    "scope": "ontology-admin",
+    "description": "Import node and edge type definitions into an ontology graph.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "target ontology graph name (defaults to default)"
+        },
+        "name": {
+          "type": "string",
+          "description": "optional ontology document name"
+        },
+        "node_types": {
+          "type": "array",
+          "description": "node type specifications",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "unique node type name"
+              },
+              "description": {
+                "type": "string"
+              },
+              "extends": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "parent node type names"
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "value_type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value_type": {
+                      "type": "string",
+                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["category", "entity"]
+              },
+              "base_importance": {
+                "type": "number"
+              },
+              "actor": {
+                "type": "boolean"
+              },
+              "dashed": {
+                "type": "boolean"
+              },
+              "extract": {
+                "type": "boolean"
+              },
+              "fallback": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "edge_types": {
+          "type": "array",
+          "description": "edge type specifications",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "unique edge type name"
+              },
+              "description": {
+                "type": "string"
+              },
+              "extends": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "domain": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "allowed source node types"
+              },
+              "range": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "allowed target node types"
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "value_type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value_type": {
+                      "type": "string",
+                      "enum": ["string", "number", "integer", "boolean", "timestamp", "array", "object", "any"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "weight": {
+                "type": "number"
+              },
+              "timeless": {
+                "type": "boolean"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

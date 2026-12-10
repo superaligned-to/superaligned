@@ -79,11 +79,12 @@ mod tests {
     }
 
     #[test]
-    fn structured_schemas_cover_apply_ops_ontology_import_and_query_where() {
-        let apply = find_tool("graph_apply").unwrap_or_else(|| panic!("graph_apply missing"));
-        let variants = apply["inputSchema"]["properties"]["operations"]["items"]["oneOf"]
+    fn structured_schemas_cover_batch_ops_ontology_import_and_list_where() {
+        assert_eq!(tools().len(), 23);
+        let batch = find_tool("batch").unwrap_or_else(|| panic!("batch missing"));
+        let variants = batch["inputSchema"]["properties"]["operations"]["items"]["oneOf"]
             .as_array()
-            .unwrap_or_else(|| panic!("graph_apply operations.items.oneOf missing"));
+            .unwrap_or_else(|| panic!("batch operations.items.oneOf missing"));
         let ops: HashSet<&str> = variants
             .iter()
             .filter_map(|v| v["properties"]["op"]["const"].as_str())
@@ -103,8 +104,8 @@ mod tests {
             assert!(ops.contains(expected), "missing op schema: {expected}");
         }
 
-        let import = find_tool("graph_ontology_import")
-            .unwrap_or_else(|| panic!("graph_ontology_import missing"));
+        let import =
+            find_tool("ontology_import").unwrap_or_else(|| panic!("ontology_import missing"));
         assert_eq!(
             import["inputSchema"]["properties"]["node_types"]["items"]["type"].as_str(),
             Some("object")
@@ -114,13 +115,34 @@ mod tests {
             Some("object")
         );
 
-        let query = find_tool("graph_query").unwrap_or_else(|| panic!("graph_query missing"));
-        let where_props = &query["inputSchema"]["properties"]["where"]["additionalProperties"]["oneOf"]
+        let list = find_tool("list").unwrap_or_else(|| panic!("list missing"));
+        let where_props = &list["inputSchema"]["properties"]["where"]["additionalProperties"]["oneOf"]
             [0]["properties"];
         for op in [
             "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$exists", "$prefix",
         ] {
             assert!(where_props.get(op).is_some(), "missing where operator {op}");
+        }
+
+        for retired in [
+            "recall_run",
+            "graph_apply",
+            "graph_search_lexical",
+            "graph_node_erase",
+            "graph_nodes_list",
+            "graph_node_get",
+            "graph_edges_list",
+            "graph_edge_get",
+            "graph_query",
+            "graph_traverse",
+            "graph_ontology_get",
+            "graph_ontology_bind",
+            "graph_ontology_import",
+        ] {
+            assert!(
+                find_tool(retired).is_none(),
+                "retired tool still exposed: {retired}"
+            );
         }
     }
 }
