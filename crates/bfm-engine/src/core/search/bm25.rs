@@ -520,7 +520,6 @@ impl Bm25Index {
         let mut total_query_idf = 0.0_f64;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
-        let mut max_term_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
             let df = *self.df.get(term).unwrap_or(&0) as f64;
@@ -542,9 +541,6 @@ impl Bm25Index {
                 bm25[i] +=
                     idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
                 matched_idf[i] += idf;
-                if idf > max_term_idf[i] {
-                    max_term_idf[i] = idf;
-                }
             }
         }
         touched.sort_unstable();
@@ -573,7 +569,7 @@ impl Bm25Index {
                 };
                 let relevance = if terms.len() <= 2 {
                     let rarity = if idf_rare > 0.0 {
-                        (max_term_idf[i] / idf_rare).clamp(0.0, 1.0)
+                        (matched_idf[i] / idf_rare).clamp(0.0, 1.0)
                     } else {
                         0.0
                     };
@@ -891,5 +887,9 @@ mod tests {
         let specific = index.search_scored_where("Who is Roger?", 5, None);
         assert_eq!(specific[0].id, "rare-entity");
         assert!(specific[0].relevance >= 0.42, "{:?}", specific[0]);
+
+        let two_term = index.search_scored_where("pipeline results", 5, None);
+        assert!(!two_term.is_empty());
+        assert!(two_term[0].relevance >= 0.42, "{:?}", two_term[0]);
     }
 }
