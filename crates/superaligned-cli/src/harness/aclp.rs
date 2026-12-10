@@ -10,8 +10,8 @@ use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
 
 use super::plan::{HARNESS_IDS, is_harness_id};
-use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::commands::hook::hook_env_from_sys;
+use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::install_paths::mcp_binary_path;
 use crate::sys::Sys;
 

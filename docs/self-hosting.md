@@ -227,7 +227,7 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 | `/healthz` | Liveness, spool stats, active feature flags, and curator metrics (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_sessions`, `spool_turns`, `failed_turns`, `features`, `curator`) |
 | `/readyz`  | Readiness. Checks engine `/v1/health` and returns `200` `{"ok":true}` or `503` `{"ok":false,"error":"..."}`                                                                                      |
 
-`/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.
+`/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_instructions`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.
 
 The worker Docker `HEALTHCHECK` runs `superaligned-worker probe` against `http://127.0.0.1:8788/healthz`.
 

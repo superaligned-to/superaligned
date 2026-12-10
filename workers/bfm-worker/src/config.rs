@@ -238,6 +238,7 @@ pub struct WorkerConfig {
     pub inject_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
+    pub session_instructions: bool,
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
@@ -343,6 +344,7 @@ struct WorkerFileConfig {
     inject_max_tokens: Option<usize>,
     mid_turn_injection: Option<bool>,
     session_dedup: Option<bool>,
+    session_instructions: Option<bool>,
     strict_workspace: Option<bool>,
     min_relevance: Option<f64>,
     curator: CuratorFileConfig,
@@ -770,6 +772,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP").cloned()) {
         session_dedup = parse_bool_flag("SUPERALIGNED_SESSION_DEDUP", &raw)?;
     }
+    let mut session_instructions = file_cfg.session_instructions.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_INSTRUCTIONS").cloned()) {
+        session_instructions = parse_bool_flag("SUPERALIGNED_SESSION_INSTRUCTIONS", &raw)?;
+    }
     let mut strict_workspace = file_cfg.strict_workspace.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_STRICT_WORKSPACE").cloned()) {
         strict_workspace = parse_bool_flag("SUPERALIGNED_STRICT_WORKSPACE", &raw)?;
@@ -954,6 +960,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--session-dedup" => {
                 session_dedup =
                     parse_bool_flag("--session-dedup", &next_val(&mut i, "--session-dedup")?)?;
+            }
+            "--session-instructions" => {
+                session_instructions = parse_bool_flag(
+                    "--session-instructions",
+                    &next_val(&mut i, "--session-instructions")?,
+                )?;
             }
             "--strict-workspace" => {
                 strict_workspace = parse_bool_flag(
@@ -1159,6 +1171,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         inject_max_tokens,
         mid_turn_injection,
         session_dedup,
+        session_instructions,
         strict_workspace,
         min_relevance,
         curator,

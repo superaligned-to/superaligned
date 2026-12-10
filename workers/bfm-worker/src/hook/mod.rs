@@ -183,6 +183,7 @@ pub struct ServeMeta {
     pub inject_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
+    pub session_instructions: bool,
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
@@ -2634,6 +2635,16 @@ fn scope_with_agent(scope: Option<SessionScope>, agent_id: Option<&str>) -> Opti
     }
 }
 
+fn render_session_orientation(workspace: Option<&str>) -> String {
+    let scope = match workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        Some(ws) => format!("Superaligned persistent memory is active for workspace `{ws}`."),
+        None => "Superaligned persistent memory is active for this session.".to_owned(),
+    };
+    format!(
+        "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` rules silently; hooks surface relevant context on prompts automatically.\n- Call `recall` (with `workspace`) before unfamiliar tasks or architectural decisions; use `search` for exact lookups and `neighbors` for linked entities.\n- Call `correct` immediately on user corrections; call `remember` only for durable decisions, preferences, or constraints (never routine commands or chatter).\n</superaligned-memory>"
+    )
+}
+
 impl Hooks {
     fn capture(&self, session: &str, role: &str, content: String) {
         if role == "user" && is_synthetic_harness_payload(&content) {
@@ -2845,17 +2856,25 @@ impl Hooks {
             workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
-        let context = if allow_drain {
-            self.drain_outbox_for(
-                id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
-            )
-            .0
-        } else {
-            Vec::new()
-        };
+        let mut context = Vec::new();
+        if allow_drain && self.meta.session_instructions && self.sessions.claim_orientation(id) {
+            let ws = self.sessions.effective_workspace(id);
+            context.push(ContextItem {
+                id: Some("superaligned-orientation".to_owned()),
+                content: render_session_orientation(ws.as_deref()),
+            });
+        }
+        if allow_drain {
+            context.extend(
+                self.drain_outbox_for(
+                    id,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                )
+                .0,
+            );
+        }
         if allow_curate {
             let query = if let Some(ws) = self.sessions.effective_workspace(id) {
                 format!("workspace {ws} conventions architecture decisions preferences")
@@ -3888,6 +3907,7 @@ mod tests {
                 inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
                 mid_turn_injection: true,
                 session_dedup: true,
+                session_instructions: true,
                 strict_workspace: true,
                 min_relevance: None,
                 curator: CuratorConfig::default(),

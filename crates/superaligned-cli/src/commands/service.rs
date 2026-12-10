@@ -837,11 +837,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
                 );
             }
             let domain = agent_domain(c);
-            let boot = (c.run)(&[
-                "bootstrap".to_owned(),
-                domain.clone(),
-                worker_plist.clone(),
-            ]);
+            let boot = (c.run)(&["bootstrap".to_owned(), domain.clone(), worker_plist.clone()]);
             if !ok(&boot) {
                 return res(
                     1,
@@ -1401,12 +1397,9 @@ mod tests {
             ops: &ops,
         };
 
-        let inst = run_cloud_worker_service_with(
-            &argv(&["install"]),
-            "https://app.superaligned.to",
-            &c,
-        )
-        .await;
+        let inst =
+            run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
+                .await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
         assert!(!Path::new(&plist_path(&h)).exists());
         assert!(Path::new(&worker_plist_path(&h)).exists());
@@ -1415,29 +1408,20 @@ mod tests {
         assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
         assert!(!fake.has(&format!("gui/501/{LABEL}")));
 
-        let st = run_cloud_worker_service_with(
-            &argv(&["status"]),
-            "https://app.superaligned.to",
-            &c,
-        )
-        .await;
+        let st =
+            run_cloud_worker_service_with(&argv(&["status"]), "https://app.superaligned.to", &c)
+                .await;
         assert_eq!(st.exit_code, 0, "{:?}", st.out);
 
-        let rst = run_cloud_worker_service_with(
-            &argv(&["restart"]),
-            "https://app.superaligned.to",
-            &c,
-        )
-        .await;
+        let rst =
+            run_cloud_worker_service_with(&argv(&["restart"]), "https://app.superaligned.to", &c)
+                .await;
         assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
         assert!(fake.saw(&format!("kickstart -k gui/501/{WORKER_LABEL}")));
 
-        let un = run_cloud_worker_service_with(
-            &argv(&["uninstall"]),
-            "https://app.superaligned.to",
-            &c,
-        )
-        .await;
+        let un =
+            run_cloud_worker_service_with(&argv(&["uninstall"]), "https://app.superaligned.to", &c)
+                .await;
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!Path::new(&worker_plist_path(&h)).exists());
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));

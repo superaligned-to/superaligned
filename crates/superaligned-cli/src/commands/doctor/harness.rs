@@ -319,6 +319,7 @@ pub fn check_mcp(
     }
     let missing_hooks = missing_aclp_hooks_from(&found, &aclp_found);
     let legacy_hook_configs = legacy_hook_configs(&aclp_found, read);
+    let instr_found = crate::harness::instructions::installed(home, env, read);
     for (h, path, keys) in found {
         out.push(format!("mcp server ({h}): {} in {path}", keys.join(", ")));
     }
@@ -329,6 +330,9 @@ pub fn check_mcp(
             format!("aclp hook ({h})")
         };
         out.push(format!("{label}: {}", paths.join(", ")));
+    }
+    for (h, path) in instr_found {
+        out.push(format!("instructions ({h}): {path}"));
     }
     for h in missing_hooks {
         out.push(format!(

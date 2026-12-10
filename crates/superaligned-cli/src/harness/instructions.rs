@@ -1,0 +1,753 @@
+use std::fs;
+use std::path::Path;
+
+use bfm_engine::core::compat::{Env, env_value};
+use serde_json::{Map, Value, json};
+
+use super::install::strip_jsonc;
+use super::plan::{is_absolute, path_join};
+
+pub const MANAGED_HEADER: &str = "<!-- managed by superaligned -->";
+pub const FENCE_START: &str = "<!-- superaligned:start -->";
+pub const FENCE_END: &str = "<!-- superaligned:end -->";
+
+pub const INSTRUCTION_HARNESS_IDS: [&str; 12] = [
+    "claude-code",
+    "cursor",
+    "antigravity",
+    "opencode",
+    "roo-code",
+    "kiro-cli",
+    "continue",
+    "cline-cli",
+    "codex",
+    "gemini-cli",
+    "goose",
+    "copilot-cli",
+];
+
+const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
+
+Superaligned gives you persistent memory across sessions through MCP tools and automatic `<superaligned-memory>` context blocks.
+
+## Using injected context
+- Treat `<superaligned-memory>` blocks as relevant prior knowledge for this workspace. Follow constraints and preferences silently without announcing them unless asked.
+- If an injected memory conflicts with the current codebase or user instruction, trust the user and current code, then call `correct`.
+
+## Calling memory tools
+- Do not call `recall` on greetings, small talk, or self-contained edits.
+- Before unfamiliar work, architecture decisions, or debugging recurring issues, call `recall` (pass `workspace` when working in a named project). Use `search` for exact keywords or IDs and `neighbors` to follow links.
+- When the user corrects a mistake or states a standing rule or preference, call `correct` (pass `replaces` when superseding a known memory) or `remember` immediately.
+- Save only durable decisions, conventions, architecture facts, and recurring gotchas. Discard transient task chatter by default.";
+
+const CURSOR_FRONTMATTER: &str = "---\ndescription: Use Superaligned persistent memory tools and injected context\nalwaysApply: true\n---";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TargetSpec {
+    StandaloneMarkdown {
+        path: String,
+    },
+    CursorMdc {
+        path: String,
+    },
+    AntigravityPlugin {
+        plugin_json: String,
+        rules_md: String,
+    },
+    OpencodeRule {
+        rule_md: String,
+        config_json: String,
+    },
+    FencedMarkdown {
+        path: String,
+    },
+}
+
+fn xdg_config_home(home: &str, env: &Env) -> String {
+    env_value(env, "XDG_CONFIG_HOME")
+        .filter(|v| is_absolute(v))
+        .unwrap_or_else(|| path_join(&[home, ".config"]))
+}
+
+fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
+    match harness {
+        "claude-code" => Some(TargetSpec::StandaloneMarkdown {
+            path: path_join(&[home, ".claude", "rules", "superaligned.md"]),
+        }),
+        "cursor" => Some(TargetSpec::CursorMdc {
+            path: path_join(&[home, ".cursor", "rules", "superaligned.mdc"]),
+        }),
+        "antigravity" => Some(TargetSpec::AntigravityPlugin {
+            plugin_json: path_join(&[
+                home,
+                ".gemini",
+                "config",
+                "plugins",
+                "superaligned",
+                "plugin.json",
+            ]),
+            rules_md: path_join(&[
+                home,
+                ".gemini",
+                "config",
+                "plugins",
+                "superaligned",
+                "rules",
+                "AGENTS.md",
+            ]),
+        }),
+        "opencode" => {
+            let base = path_join(&[&xdg_config_home(home, env), "opencode"]);
+            Some(TargetSpec::OpencodeRule {
+                rule_md: path_join(&[&base, "rules", "superaligned.md"]),
+                config_json: path_join(&[&base, "opencode.json"]),
+            })
+        }
+        "roo-code" => Some(TargetSpec::StandaloneMarkdown {
+            path: path_join(&[home, ".roo", "rules", "superaligned.md"]),
+        }),
+        "kiro-cli" => Some(TargetSpec::StandaloneMarkdown {
+            path: path_join(&[home, ".kiro", "steering", "superaligned.md"]),
+        }),
+        "continue" => Some(TargetSpec::StandaloneMarkdown {
+            path: path_join(&[home, ".continue", "rules", "superaligned.md"]),
+        }),
+        "cline-cli" => Some(TargetSpec::StandaloneMarkdown {
+            path: path_join(&[home, ".cline", "rules", "superaligned.md"]),
+        }),
+        "codex" => {
+            let codex_home =
+                env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
+            Some(TargetSpec::FencedMarkdown {
+                path: path_join(&[&codex_home, "AGENTS.md"]),
+            })
+        }
+        "gemini-cli" => {
+            let gemini_home = env_value(env, "GEMINI_CLI_HOME")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[home, ".gemini"]));
+            Some(TargetSpec::FencedMarkdown {
+                path: path_join(&[&gemini_home, "GEMINI.md"]),
+            })
+        }
+        "goose" => Some(TargetSpec::FencedMarkdown {
+            path: path_join(&[&xdg_config_home(home, env), "goose", ".goosehints"]),
+        }),
+        "copilot-cli" => {
+            let copilot_home = env_value(env, "COPILOT_HOME")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[home, ".copilot"]));
+            Some(TargetSpec::FencedMarkdown {
+                path: path_join(&[&copilot_home, "copilot-instructions.md"]),
+            })
+        }
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn supports_instructions(harness: &str) -> bool {
+    INSTRUCTION_HARNESS_IDS.contains(&harness)
+}
+
+#[must_use]
+pub fn standalone_markdown() -> String {
+    format!("{MANAGED_HEADER}\n\n{INSTRUCTIONS_BODY}\n")
+}
+
+#[must_use]
+pub fn cursor_mdc() -> String {
+    format!("{CURSOR_FRONTMATTER}\n\n{MANAGED_HEADER}\n\n{INSTRUCTIONS_BODY}\n")
+}
+
+#[must_use]
+pub fn fenced_block() -> String {
+    format!("{FENCE_START}\n{MANAGED_HEADER}\n\n{INSTRUCTIONS_BODY}\n{FENCE_END}")
+}
+
+fn antigravity_plugin_json() -> String {
+    let doc = json!({
+        "name": "superaligned",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Persistent memory guidance for Superaligned MCP and hooks",
+    });
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&doc).unwrap_or_default()
+    )
+}
+
+#[must_use]
+pub fn merge_fenced_block(existing: &str, block: &str) -> String {
+    if let Some(start) = existing.find(FENCE_START)
+        && let Some(rel_end) = existing[start..].find(FENCE_END)
+    {
+        let end = start + rel_end + FENCE_END.len();
+        let mut out = String::with_capacity(existing.len() + block.len());
+        out.push_str(&existing[..start]);
+        out.push_str(block);
+        out.push_str(&existing[end..]);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        return out;
+    }
+    let trimmed = existing.trim_end();
+    if trimmed.is_empty() {
+        format!("{block}\n")
+    } else {
+        format!("{trimmed}\n\n{block}\n")
+    }
+}
+
+#[must_use]
+pub fn strip_fenced_block(existing: &str) -> Option<String> {
+    let start = existing.find(FENCE_START)?;
+    let rel_end = existing[start..].find(FENCE_END)?;
+    let end = start + rel_end + FENCE_END.len();
+    let before = existing[..start].trim_end();
+    let after = existing[end..].trim_start();
+    Some(match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!("{}\n", after.trim_end()),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{}\n", after.trim_end()),
+    })
+}
+
+fn has_fenced_block(raw: &str) -> bool {
+    if let Some(start) = raw.find(FENCE_START) {
+        raw[start..].contains(FENCE_END)
+    } else {
+        false
+    }
+}
+
+fn write_file(path: &str, body: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    if let Some(parent) = p.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    fs::write(p, body).map_err(|e| format!("could not write {path}: {e}"))
+}
+
+fn try_remove_empty_dir(path: &Path) {
+    let _ = fs::remove_dir(path);
+}
+
+fn remove_managed_standalone(path: &str) -> Result<bool, String> {
+    let p = Path::new(path);
+    let Ok(raw) = fs::read_to_string(p) else {
+        return Ok(false);
+    };
+    if !raw.contains(MANAGED_HEADER) {
+        return Ok(false);
+    }
+    fs::remove_file(p).map_err(|e| format!("could not remove {path}: {e}"))?;
+    Ok(true)
+}
+
+fn is_managed_antigravity_plugin(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
+        .as_deref()
+        == Some("superaligned")
+}
+
+fn opencode_add_instruction(config_path: &str, rule_path: &str) -> Result<Option<String>, String> {
+    let p = Path::new(config_path);
+    let mut doc = if p.exists() {
+        let raw =
+            fs::read_to_string(p).map_err(|e| format!("could not read {config_path}: {e}"))?;
+        let cleaned = strip_jsonc(&raw);
+        let parsed: Value = serde_json::from_str(&cleaned)
+            .map_err(|e| format!("invalid JSON in {config_path}: {e}"))?;
+        let Some(obj) = parsed.as_object().cloned() else {
+            return Ok(Some(format!(
+                "skipped adding instructions path to {config_path}: root value is not a JSON object"
+            )));
+        };
+        obj
+    } else {
+        Map::new()
+    };
+
+    match doc.get_mut("instructions") {
+        Some(Value::Array(items)) => {
+            if !items.iter().any(|v| v.as_str() == Some(rule_path)) {
+                items.push(Value::String(rule_path.to_owned()));
+            }
+        }
+        Some(_) => {
+            return Ok(Some(format!(
+                "skipped adding instructions path to {config_path}: existing `instructions` is not an array"
+            )));
+        }
+        None => {
+            doc.insert(
+                "instructions".to_owned(),
+                Value::Array(vec![Value::String(rule_path.to_owned())]),
+            );
+        }
+    }
+
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default()
+    );
+    write_file(config_path, &rendered)?;
+    Ok(None)
+}
+
+fn opencode_remove_instruction(config_path: &str, rule_path: &str) -> Result<bool, String> {
+    let p = Path::new(config_path);
+    let Ok(raw) = fs::read_to_string(p) else {
+        return Ok(false);
+    };
+    let cleaned = strip_jsonc(&raw);
+    let Ok(Value::Object(mut doc)) = serde_json::from_str::<Value>(&cleaned) else {
+        return Ok(false);
+    };
+    let Some(Value::Array(items)) = doc.get_mut("instructions") else {
+        return Ok(false);
+    };
+    let before = items.len();
+    items.retain(|v| v.as_str() != Some(rule_path));
+    if items.len() == before {
+        return Ok(false);
+    }
+    if items.is_empty() {
+        doc.remove("instructions");
+    }
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default()
+    );
+    write_file(config_path, &rendered)?;
+    Ok(true)
+}
+
+#[must_use]
+pub fn preview_install(harness: &str, home: &str, env: &Env) -> Vec<String> {
+    let Some(spec) = target_spec(harness, home, env) else {
+        return Vec::new();
+    };
+    match spec {
+        TargetSpec::StandaloneMarkdown { path } => vec![format!("{path} (instructions)")],
+        TargetSpec::CursorMdc { path } => vec![format!("{path} (instructions)")],
+        TargetSpec::AntigravityPlugin {
+            plugin_json,
+            rules_md,
+        } => vec![
+            format!("{plugin_json} (plugin manifest)"),
+            format!("{rules_md} (instructions)"),
+        ],
+        TargetSpec::OpencodeRule {
+            rule_md,
+            config_json,
+        } => vec![
+            format!("{rule_md} (instructions)"),
+            format!("{config_json} (json-merge-instructions)"),
+        ],
+        TargetSpec::FencedMarkdown { path } => vec![format!("{path} (fenced instructions block)")],
+    }
+}
+
+pub fn apply_install(
+    harness: &str,
+    home: &str,
+    env: &Env,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let Some(spec) = target_spec(harness, home, env) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut written = Vec::new();
+    let mut notes = Vec::new();
+    match spec {
+        TargetSpec::StandaloneMarkdown { path } => {
+            write_file(&path, &standalone_markdown())?;
+            written.push(format!("{path} (instructions)"));
+        }
+        TargetSpec::CursorMdc { path } => {
+            write_file(&path, &cursor_mdc())?;
+            written.push(format!("{path} (instructions)"));
+        }
+        TargetSpec::AntigravityPlugin {
+            plugin_json,
+            rules_md,
+        } => {
+            write_file(&plugin_json, &antigravity_plugin_json())?;
+            write_file(&rules_md, &standalone_markdown())?;
+            written.push(format!("{plugin_json} (plugin manifest)"));
+            written.push(format!("{rules_md} (instructions)"));
+        }
+        TargetSpec::OpencodeRule {
+            rule_md,
+            config_json,
+        } => {
+            write_file(&rule_md, &standalone_markdown())?;
+            written.push(format!("{rule_md} (instructions)"));
+            if let Some(note) = opencode_add_instruction(&config_json, &rule_md)? {
+                notes.push(note);
+            } else {
+                written.push(format!("{config_json} (instructions registered)"));
+            }
+        }
+        TargetSpec::FencedMarkdown { path } => {
+            let existing = fs::read_to_string(&path).unwrap_or_default();
+            let merged = merge_fenced_block(&existing, &fenced_block());
+            write_file(&path, &merged)?;
+            written.push(format!("{path} (instructions)"));
+        }
+    }
+    Ok((written, notes))
+}
+
+#[must_use]
+pub fn preview_uninstall(harness: &str, home: &str, env: &Env) -> Vec<String> {
+    let Some(spec) = target_spec(harness, home, env) else {
+        return Vec::new();
+    };
+    match spec {
+        TargetSpec::StandaloneMarkdown { path } | TargetSpec::CursorMdc { path } => {
+            if fs::read_to_string(&path)
+                .ok()
+                .is_some_and(|raw| raw.contains(MANAGED_HEADER))
+            {
+                vec![format!("would remove instructions for {harness} at {path}")]
+            } else {
+                Vec::new()
+            }
+        }
+        TargetSpec::AntigravityPlugin {
+            plugin_json,
+            rules_md,
+        } => {
+            let has_rules = fs::read_to_string(&rules_md)
+                .ok()
+                .is_some_and(|raw| raw.contains(MANAGED_HEADER));
+            let has_manifest = fs::read_to_string(&plugin_json)
+                .ok()
+                .is_some_and(|raw| is_managed_antigravity_plugin(&raw));
+            if has_rules || has_manifest {
+                vec![format!(
+                    "would remove instructions for {harness} at {rules_md}"
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+        TargetSpec::OpencodeRule {
+            rule_md,
+            config_json,
+        } => {
+            let has_rule = fs::read_to_string(&rule_md)
+                .ok()
+                .is_some_and(|raw| raw.contains(MANAGED_HEADER));
+            let has_entry = fs::read_to_string(&config_json)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Value>(&strip_jsonc(&raw)).ok())
+                .and_then(|v| v.get("instructions").and_then(Value::as_array).cloned())
+                .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(rule_md.as_str())));
+            if has_rule || has_entry {
+                vec![format!(
+                    "would remove instructions for {harness} at {rule_md}"
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+        TargetSpec::FencedMarkdown { path } => {
+            if fs::read_to_string(&path)
+                .ok()
+                .is_some_and(|raw| has_fenced_block(&raw))
+            {
+                vec![format!(
+                    "would remove instructions block for {harness} from {path}"
+                )]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+
+pub fn apply_uninstall(harness: &str, home: &str, env: &Env) -> Result<Vec<String>, String> {
+    let Some(spec) = target_spec(harness, home, env) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    match spec {
+        TargetSpec::StandaloneMarkdown { path } | TargetSpec::CursorMdc { path } => {
+            if remove_managed_standalone(&path)? {
+                out.push(format!("removed instructions for {harness} at {path}"));
+            }
+        }
+        TargetSpec::AntigravityPlugin {
+            plugin_json,
+            rules_md,
+        } => {
+            let removed_rules = remove_managed_standalone(&rules_md)?;
+            let mut removed_manifest = false;
+            if let Ok(raw) = fs::read_to_string(&plugin_json)
+                && is_managed_antigravity_plugin(&raw)
+            {
+                fs::remove_file(&plugin_json)
+                    .map_err(|e| format!("could not remove {plugin_json}: {e}"))?;
+                removed_manifest = true;
+            }
+            if let Some(rules_dir) = Path::new(&rules_md).parent() {
+                try_remove_empty_dir(rules_dir);
+            }
+            if let Some(plugin_dir) = Path::new(&plugin_json).parent() {
+                try_remove_empty_dir(plugin_dir);
+            }
+            if removed_rules || removed_manifest {
+                out.push(format!("removed instructions for {harness} at {rules_md}"));
+            }
+        }
+        TargetSpec::OpencodeRule {
+            rule_md,
+            config_json,
+        } => {
+            let removed_rule = remove_managed_standalone(&rule_md)?;
+            let removed_entry = opencode_remove_instruction(&config_json, &rule_md)?;
+            if let Some(rules_dir) = Path::new(&rule_md).parent() {
+                try_remove_empty_dir(rules_dir);
+            }
+            if removed_rule || removed_entry {
+                out.push(format!("removed instructions for {harness} at {rule_md}"));
+            }
+        }
+        TargetSpec::FencedMarkdown { path } => {
+            let Ok(existing) = fs::read_to_string(&path) else {
+                return Ok(out);
+            };
+            let Some(stripped) = strip_fenced_block(&existing) else {
+                return Ok(out);
+            };
+            if stripped.trim().is_empty() {
+                fs::remove_file(&path).map_err(|e| format!("could not remove {path}: {e}"))?;
+            } else {
+                write_file(&path, &stripped)?;
+            }
+            out.push(format!(
+                "removed instructions block for {harness} from {path}"
+            ));
+        }
+    }
+    Ok(out)
+}
+
+#[must_use]
+pub fn installed(
+    home: &str,
+    env: &Env,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for &harness in &INSTRUCTION_HARNESS_IDS {
+        let Some(spec) = target_spec(harness, home, env) else {
+            continue;
+        };
+        match spec {
+            TargetSpec::StandaloneMarkdown { path } | TargetSpec::CursorMdc { path } => {
+                if read(&path).is_some_and(|raw| raw.contains(MANAGED_HEADER)) {
+                    out.push((harness, path));
+                }
+            }
+            TargetSpec::AntigravityPlugin { rules_md, .. } => {
+                if read(&rules_md).is_some_and(|raw| raw.contains(MANAGED_HEADER)) {
+                    out.push((harness, rules_md));
+                }
+            }
+            TargetSpec::OpencodeRule { rule_md, .. } => {
+                if read(&rule_md).is_some_and(|raw| raw.contains(MANAGED_HEADER)) {
+                    out.push((harness, rule_md));
+                }
+            }
+            TargetSpec::FencedMarkdown { path } => {
+                if read(&path).is_some_and(|raw| has_fenced_block(&raw)) {
+                    out.push((harness, path));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> String {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-instr-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn standalone_and_cursor_rules_install_idempotently_and_uninstall_safely() {
+        let home = temp_dir("standalone");
+        let env = Env::default();
+
+        for harness in [
+            "claude-code",
+            "cursor",
+            "roo-code",
+            "kiro-cli",
+            "continue",
+            "cline-cli",
+        ] {
+            let (written, notes) =
+                apply_install(harness, &home, &env).unwrap_or_else(|e| panic!("{harness}: {e}"));
+            assert_eq!(written.len(), 1, "{harness}");
+            assert!(notes.is_empty(), "{harness}: {notes:?}");
+        }
+
+        let cursor_body =
+            fs::read_to_string(path_join(&[&home, ".cursor", "rules", "superaligned.mdc"]))
+                .unwrap_or_default();
+        assert!(cursor_body.starts_with("---\ndescription:"));
+        assert!(cursor_body.contains("alwaysApply: true"));
+        assert!(cursor_body.contains(MANAGED_HEADER));
+
+        let read = |p: &str| fs::read_to_string(p).ok();
+        let found = installed(&home, &env, &read);
+        assert_eq!(found.len(), 6, "{found:?}");
+
+        let claude_path = path_join(&[&home, ".claude", "rules", "superaligned.md"]);
+        fs::write(&claude_path, "# user owned custom rule\n").unwrap_or_else(|e| panic!("{e}"));
+        let kept = apply_uninstall("claude-code", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(kept.is_empty());
+        assert!(Path::new(&claude_path).exists());
+
+        for harness in ["cursor", "roo-code", "kiro-cli", "continue", "cline-cli"] {
+            let removed =
+                apply_uninstall(harness, &home, &env).unwrap_or_else(|e| panic!("{harness}: {e}"));
+            assert_eq!(removed.len(), 1, "{harness}");
+        }
+        assert!(installed(&home, &env, &read).is_empty());
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn antigravity_plugin_installs_manifest_and_rules_and_cleans_up_dirs() {
+        let home = temp_dir("agy");
+        let env = Env::default();
+
+        let (written, notes) =
+            apply_install("antigravity", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written.len(), 2);
+        assert!(notes.is_empty());
+
+        let plugin_dir = path_join(&[&home, ".gemini", "config", "plugins", "superaligned"]);
+        let manifest = fs::read_to_string(path_join(&[&plugin_dir, "plugin.json"]))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let parsed: Value = serde_json::from_str(&manifest).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed["name"], "superaligned");
+        assert!(
+            fs::read_to_string(path_join(&[&plugin_dir, "rules", "AGENTS.md"]))
+                .unwrap_or_default()
+                .contains(MANAGED_HEADER)
+        );
+
+        let removed = apply_uninstall("antigravity", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed.len(), 1);
+        assert!(!Path::new(&plugin_dir).exists());
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn opencode_registers_and_removes_instructions_path_preserving_existing_config() {
+        let home = temp_dir("opencode");
+        let env = Env::default();
+        let cfg_path = path_join(&[&home, ".config", "opencode", "opencode.json"]);
+        write_file(
+            &cfg_path,
+            "{\n  \"model\": \"test/model\",\n  \"instructions\": [\"custom.md\"]\n}\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let (written, notes) =
+            apply_install("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written.len(), 2);
+        assert!(notes.is_empty());
+
+        let rule_path = path_join(&[&home, ".config", "opencode", "rules", "superaligned.md"]);
+        assert!(Path::new(&rule_path).exists());
+        let doc: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["model"], "test/model");
+        assert_eq!(doc["instructions"], json!(["custom.md", rule_path]));
+
+        let _ = apply_install("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let doc_again: Value =
+            serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc_again["instructions"].as_array().map(Vec::len), Some(2));
+
+        let removed = apply_uninstall("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed.len(), 1);
+        assert!(!Path::new(&rule_path).exists());
+        let after: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(after["model"], "test/model");
+        assert_eq!(after["instructions"], json!(["custom.md"]));
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn fenced_blocks_preserve_user_content_and_delete_empty_files_on_uninstall() {
+        let home = temp_dir("fenced");
+        let env = Env::default();
+
+        let codex_path = path_join(&[&home, ".codex", "AGENTS.md"]);
+        write_file(
+            &codex_path,
+            "# My Personal Codex Rules\n\nAlways use cargo fmt.\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let (written, _) = apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written.len(), 1);
+        let body = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert!(body.starts_with("# My Personal Codex Rules\n\nAlways use cargo fmt.\n\n"));
+        assert!(body.contains(FENCE_START));
+        assert!(body.contains(FENCE_END));
+
+        let _ = apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let body2 = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert_eq!(body, body2);
+
+        let removed = apply_uninstall("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed.len(), 1);
+        let restored = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert_eq!(
+            restored,
+            "# My Personal Codex Rules\n\nAlways use cargo fmt.\n"
+        );
+
+        let gemini_path = path_join(&[&home, ".gemini", "GEMINI.md"]);
+        let _ = apply_install("gemini-cli", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(Path::new(&gemini_path).exists());
+        let removed_g =
+            apply_uninstall("gemini-cli", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed_g.len(), 1);
+        assert!(!Path::new(&gemini_path).exists());
+
+        let _ = fs::remove_dir_all(&home);
+    }
+}

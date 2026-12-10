@@ -13,6 +13,7 @@ use crate::harness::aclp::{
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
 use crate::harness::install::{apply, is_registered_in_raw};
+use crate::harness::instructions;
 use crate::harness::plan::{
     InstallOpts, InstallPlan, is_harness_id, mcp_config_path_in, mcp_endpoint_url, plan_for_env,
 };
@@ -78,6 +79,7 @@ struct ConnectArgs {
     aclp_url: String,
     server_name: String,
     mcp_only: bool,
+    no_instructions: bool,
     dry: bool,
 }
 
@@ -89,7 +91,7 @@ fn resolve_connect_args(
     let parsed = parse_long(
         rest,
         &["--url", "--aclp-url", "--server-name"],
-        &["--dry-run", "--mcp-only"],
+        &["--dry-run", "--mcp-only", "--no-instructions"],
     )?;
     let env_settings = read_settings(&sys.env);
     let cloud_profile = crate::cloud::load(&sys.home);
@@ -112,12 +114,14 @@ fn resolve_connect_args(
     )?;
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
     let mcp_only = parsed.iter().any(|(k, _)| k == "--mcp-only");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
     Ok(ConnectArgs {
         server,
         token,
         aclp_url,
         server_name,
         mcp_only,
+        no_instructions,
         dry,
     })
 }
@@ -133,6 +137,7 @@ struct ListedHarness {
     mcp: bool,
     mcp_connected: bool,
     hook_connected: bool,
+    instructions_connected: bool,
     version: Option<String>,
 }
 
@@ -145,6 +150,8 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let mcp_detected = detect_all(&apps, &path, true);
     let hook_env = hook_env_from_sys(sys);
     let aclp_found = aclp_hooks::detect_all(&hook_env);
+    let read_file = |p: &str| std::fs::read_to_string(p).ok();
+    let installed_instr = instructions::installed(&sys.home, &sys.env, &read_file);
     let items: Vec<ListedHarness> = all_connectable_harnesses()
         .into_iter()
         .map(|id| {
@@ -160,6 +167,7 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
                     .is_some_and(|raw| is_registered_in_raw(id, &raw))
             };
             let hook_connected = aclp_hid.is_some_and(|h| is_hook_installed(h, sys));
+            let instructions_connected = installed_instr.iter().any(|(h, _)| *h == id);
             let version = mcp_det.and_then(|d| d.version.clone());
             ListedHarness {
                 id,
@@ -170,6 +178,7 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
                 mcp,
                 mcp_connected,
                 hook_connected,
+                instructions_connected,
                 version,
             }
         })
@@ -281,6 +290,20 @@ fn connect_one(
                 out.push(format!("  {line}"));
             }
             push_unique_notes(notes, &hook_notes);
+        }
+    }
+
+    if !args.no_instructions && instructions::supports_instructions(harness) {
+        if args.dry {
+            for line in instructions::preview_install(harness, &sys.home, &sys.env) {
+                out.push(format!("  {line}"));
+            }
+        } else {
+            let (lines, instr_notes) = instructions::apply_install(harness, &sys.home, &sys.env)?;
+            for line in lines {
+                out.push(format!("  {line}"));
+            }
+            push_unique_notes(notes, &instr_notes);
         }
     }
     Ok(())
@@ -1045,6 +1068,84 @@ mod tests {
         assert_eq!(
             input_call["params"]["structuredContent"],
             serde_json::json!({ "cwd": "/Users/dev/repos/orbit", "repo": "orbit" })
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_writes_managed_instructions_and_respects_no_instructions_and_disconnect() {
+        let sys = home("instr");
+        let codex_agents = Path::new(&sys.home).join(".codex").join("AGENTS.md");
+        std::fs::create_dir_all(
+            codex_agents
+                .parent()
+                .unwrap_or_else(|| panic!("codex parent")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&codex_agents, "# User Codex Rules\n").unwrap_or_else(|e| panic!("{e}"));
+
+        let dry = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        );
+        assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+        assert!(
+            dry.out
+                .join("\n")
+                .contains(".claude/rules/superaligned.md (instructions)"),
+            "{:?}",
+            dry.out
+        );
+        assert!(!Path::new(&format!("{}/.claude/rules/superaligned.md", sys.home)).exists());
+
+        let opt_out = run_install(
+            None,
+            &args(&[
+                "claude-code",
+                "--url",
+                "http://127.0.0.1:8787",
+                "--no-instructions",
+            ]),
+            &sys,
+        );
+        assert_eq!(opt_out.exit_code, 0, "{:?}", opt_out.err);
+        assert!(!Path::new(&format!("{}/.claude/rules/superaligned.md", sys.home)).exists());
+
+        for h in ["claude-code", "cursor", "antigravity", "opencode", "codex"] {
+            let r = run_install(None, &args(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
+            assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
+        }
+
+        assert!(Path::new(&format!("{}/.claude/rules/superaligned.md", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.cursor/rules/superaligned.mdc", sys.home)).exists());
+        assert!(
+            Path::new(&format!(
+                "{}/.gemini/config/plugins/superaligned/rules/AGENTS.md",
+                sys.home
+            ))
+            .exists()
+        );
+        assert!(
+            Path::new(&format!(
+                "{}/.config/opencode/rules/superaligned.md",
+                sys.home
+            ))
+            .exists()
+        );
+        let codex_body = std::fs::read_to_string(&codex_agents).unwrap_or_default();
+        assert!(codex_body.contains("# User Codex Rules"));
+        assert!(codex_body.contains(crate::harness::instructions::FENCE_START));
+
+        let off = crate::commands::uninstall::run_uninstall(&args(&["--all"]), &sys);
+        assert_eq!(off.exit_code, 0, "{:?}", off.err);
+        assert!(!Path::new(&format!("{}/.claude/rules/superaligned.md", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.cursor/rules/superaligned.mdc", sys.home)).exists());
+        assert!(!Path::new(&format!("{}/.gemini/config/plugins/superaligned", sys.home)).exists());
+        assert_eq!(
+            std::fs::read_to_string(&codex_agents).unwrap_or_default(),
+            "# User Codex Rules\n"
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);

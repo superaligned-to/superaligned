@@ -4,9 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 
-use super::{
-    BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error,
-};
+use super::{BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error};
 use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
 

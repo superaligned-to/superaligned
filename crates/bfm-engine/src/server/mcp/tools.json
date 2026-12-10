@@ -1,8 +1,16 @@
 [
   {
     "name": "recall",
+    "title": "Recall Memories",
     "scope": "read",
     "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; use search for exact lexical lookups.",
+    "annotations": {
+      "title": "Recall Memories",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["prompt"],
@@ -71,8 +79,16 @@
   },
   {
     "name": "search",
+    "title": "Search Memories",
     "scope": "read",
     "description": "Run a lexical BM25 search over nodes in a graph.",
+    "annotations": {
+      "title": "Search Memories",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["query"],
@@ -118,8 +134,16 @@
   },
   {
     "name": "remember",
+    "title": "Remember Durable Knowledge",
     "scope": "write",
     "description": "Store a durable memory (fact, decision, preference, commitment, procedure, or correction) in a graph.",
+    "annotations": {
+      "title": "Remember Durable Knowledge",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["content"],
@@ -151,12 +175,16 @@
         },
         "tags": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional memory tags"
         },
         "attrs": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "structured string key-value attributes"
         },
         "confidence": {
@@ -197,10 +225,18 @@
             "type": "object",
             "required": ["targetId", "kind"],
             "properties": {
-              "targetId": { "type": "string" },
-              "kind": { "type": "string" },
-              "weight": { "type": "number" },
-              "label": { "type": "string" }
+              "targetId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              }
             }
           }
         },
@@ -212,8 +248,14 @@
             "required": ["type", "target"],
             "additionalProperties": false,
             "properties": {
-              "type": { "type": "string", "description": "edge type name" },
-              "target": { "type": "string", "description": "target node id" }
+              "type": {
+                "type": "string",
+                "description": "edge type name"
+              },
+              "target": {
+                "type": "string",
+                "description": "target node id"
+              }
             }
           }
         },
@@ -242,12 +284,16 @@
         },
         "supersedes": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional memory ids superseded by this write"
         },
         "derived_from": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional source memory ids this memory was synthesized or consolidated from"
         },
         "idempotency_key": {
@@ -259,8 +305,16 @@
   },
   {
     "name": "get",
+    "title": "Get Node or Edge",
     "scope": "read",
     "description": "Read a single node or edge by id in a graph, optionally at a specific revision or validity instant.",
+    "annotations": {
+      "title": "Get Node or Edge",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id"],
@@ -293,8 +347,16 @@
   },
   {
     "name": "list",
+    "title": "List Nodes or Edges",
     "scope": "read",
     "description": "List or query nodes (default) or edges in a graph with optional filters, sorting, and pagination.",
+    "annotations": {
+      "title": "List Nodes or Edges",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -329,22 +391,55 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "$eq": { "description": "equal to value" },
-                  "$ne": { "description": "not equal to value" },
-                  "$gt": { "description": "strictly greater than number or string" },
-                  "$gte": { "description": "greater than or equal to number or string" },
-                  "$lt": { "description": "strictly less than number or string" },
-                  "$lte": { "description": "less than or equal to number or string" },
-                  "$in": { "type": "array", "items": {}, "description": "value is contained in array" },
-                  "$exists": { "type": "boolean", "description": "property exists (true) or is absent (false)" },
-                  "$prefix": { "type": "string", "description": "string property starts with prefix" }
+                  "$eq": {
+                    "description": "equal to value"
+                  },
+                  "$ne": {
+                    "description": "not equal to value"
+                  },
+                  "$gt": {
+                    "description": "strictly greater than number or string"
+                  },
+                  "$gte": {
+                    "description": "greater than or equal to number or string"
+                  },
+                  "$lt": {
+                    "description": "strictly less than number or string"
+                  },
+                  "$lte": {
+                    "description": "less than or equal to number or string"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {},
+                    "description": "value is contained in array"
+                  },
+                  "$exists": {
+                    "type": "boolean",
+                    "description": "property exists (true) or is absent (false)"
+                  },
+                  "$prefix": {
+                    "type": "string",
+                    "description": "string property starts with prefix"
+                  }
                 }
               },
-              { "type": "string" },
-              { "type": "number" },
-              { "type": "boolean" },
-              { "type": "null" },
-              { "type": "array", "items": {} }
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {}
+              }
             ]
           }
         },
@@ -397,8 +492,16 @@
   },
   {
     "name": "update",
+    "title": "Update Memory or Node",
     "scope": "write",
     "description": "Update a memory's structured attributes or links, or replace an entity node's properties.",
+    "annotations": {
+      "title": "Update Memory or Node",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id"],
@@ -423,10 +526,18 @@
             "type": "object",
             "required": ["targetId", "kind"],
             "properties": {
-              "targetId": { "type": "string" },
-              "kind": { "type": "string" },
-              "weight": { "type": "number" },
-              "label": { "type": "string" }
+              "targetId": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              }
             }
           }
         },
@@ -473,8 +584,16 @@
   },
   {
     "name": "correct",
+    "title": "Correct Outdated Memory",
     "scope": "write",
     "description": "Atomically write a replacement memory, link it with a corrects edge, and retract the outdated memory (unless keep_old is true).",
+    "annotations": {
+      "title": "Correct Outdated Memory",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id", "content"],
@@ -511,12 +630,16 @@
         },
         "tags": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "optional tags for the new memory"
         },
         "attrs": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "optional structured string attributes for the new memory"
         },
         "reason": {
@@ -540,8 +663,16 @@
   },
   {
     "name": "retract",
+    "title": "Retract Memory",
     "scope": "lifecycle",
     "description": "Soft-retract an outdated or incorrect memory while preserving bitemporal audit history.",
+    "annotations": {
+      "title": "Retract Memory",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id"],
@@ -573,8 +704,16 @@
   },
   {
     "name": "forget",
+    "title": "Permanently Erase Node",
     "scope": "erase",
     "description": "Permanently erase a node and its edges across all revisions, leaving a tombstone.",
+    "annotations": {
+      "title": "Permanently Erase Node",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id"],
@@ -593,8 +732,16 @@
   },
   {
     "name": "link",
+    "title": "Link Graph Nodes",
     "scope": "write",
     "description": "Add a typed relationship edge between two nodes in a graph.",
+    "annotations": {
+      "title": "Link Graph Nodes",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["from", "type", "to"],
@@ -637,8 +784,16 @@
   },
   {
     "name": "neighbors",
+    "title": "Traverse Node Neighbors",
     "scope": "read",
     "description": "Traverse a bounded k-hop neighborhood from a node id or seed list in a graph.",
+    "annotations": {
+      "title": "Traverse Node Neighbors",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -716,8 +871,16 @@
   },
   {
     "name": "entity_create",
+    "title": "Create Entity",
     "scope": "write",
     "description": "Create a typed canonical entity node (person, project, company, tool, topic, resource, agent) in a graph.",
+    "annotations": {
+      "title": "Create Entity",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["type", "name"],
@@ -756,8 +919,16 @@
   },
   {
     "name": "entity_close",
+    "title": "Close Entity",
     "scope": "write",
     "description": "Close an open entity node in a graph.",
+    "annotations": {
+      "title": "Close Entity",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["id"],
@@ -780,8 +951,16 @@
   },
   {
     "name": "batch",
+    "title": "Apply Graph Batch",
     "scope": "write",
     "description": "Apply an atomic multi-operation batch (add_node, set_node, close_node, add_edge, set_edge, close_edge, write, retract, add_links, update_attributes) to a graph.",
+    "annotations": {
+      "title": "Apply Graph Batch",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["operations"],
@@ -801,66 +980,144 @@
                 "required": ["op", "content", "category"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "write" },
-                  "content": { "type": "string", "description": "memory body text" },
-                  "category": { "type": "string", "description": "memory category name from graph ontology" },
+                  "op": {
+                    "const": "write"
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "memory body text"
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "memory category name from graph ontology"
+                  },
                   "ref_id": {
                     "type": "string",
                     "description": "symbolic id reference usable by later ops in the same batch as $ref_id"
                   },
-                  "subject": { "type": "string" },
-                  "session_key": { "type": "string" },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "session_key": {
+                    "type": "string"
+                  },
                   "entity_ref": {
                     "type": "string",
                     "description": "typed entity reference such as person:alice or repository:orbit"
                   },
                   "structured_attributes": {
                     "type": "object",
-                    "additionalProperties": { "type": "string" }
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "tags": {
                     "type": "array",
-                    "items": { "type": "string" }
+                    "items": {
+                      "type": "string"
+                    }
                   },
-                  "valid_at": { "type": "string", "description": "ISO-8601 validity start" },
-                  "observed_at": { "type": "string", "description": "ISO-8601 observation instant" },
-                  "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-                  "workspace": { "type": "string" },
-                  "origin": { "type": "string", "enum": ["explicit", "inferred"] },
-                  "status": { "type": "string", "enum": ["active", "candidate", "dormant"] },
-                  "scope": { "type": "string", "enum": ["user", "workspace", "org"] },
-                  "derived_from": { "type": "array", "items": { "type": "string" } },
-                  "consolidated": { "type": "boolean" },
-                  "supersedes": { "type": "array", "items": { "type": "string" } },
-                  "supersession_cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
-                  "document_ref": { "type": "string" },
-                  "chunk_hash": { "type": "string" },
-                  "sources": { "type": "array", "items": {} },
+                  "valid_at": {
+                    "type": "string",
+                    "description": "ISO-8601 validity start"
+                  },
+                  "observed_at": {
+                    "type": "string",
+                    "description": "ISO-8601 observation instant"
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "workspace": {
+                    "type": "string"
+                  },
+                  "origin": {
+                    "type": "string",
+                    "enum": ["explicit", "inferred"]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["active", "candidate", "dormant"]
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": ["user", "workspace", "org"]
+                  },
+                  "derived_from": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "consolidated": {
+                    "type": "boolean"
+                  },
+                  "supersedes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "supersession_cause": {
+                    "type": "string",
+                    "enum": ["direct", "correction", "dependency"]
+                  },
+                  "document_ref": {
+                    "type": "string"
+                  },
+                  "chunk_hash": {
+                    "type": "string"
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {}
+                  },
                   "links": {
                     "type": "array",
                     "items": {
                       "type": "object",
                       "required": ["targetId", "kind"],
                       "properties": {
-                        "targetId": { "type": "string" },
-                        "kind": { "type": "string" },
-                        "weight": { "type": "number" },
-                        "label": { "type": "string" }
+                        "targetId": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "weight": {
+                          "type": "number"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
                       }
                     }
                   },
                   "condition": {
                     "oneOf": [
-                      { "type": "string", "enum": ["always", "if_absent_by_hash", "supersede_by_key"] },
+                      {
+                        "type": "string",
+                        "enum": ["always", "if_absent_by_hash", "supersede_by_key"]
+                      },
                       {
                         "type": "object",
                         "properties": {
-                          "kind": { "const": "supersede_by_key" },
-                          "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
+                          "kind": {
+                            "const": "supersede_by_key"
+                          },
+                          "cause": {
+                            "type": "string",
+                            "enum": ["direct", "correction", "dependency"]
+                          },
                           "supersede_by_key": {
                             "type": "object",
                             "properties": {
-                              "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] }
+                              "cause": {
+                                "type": "string",
+                                "enum": ["direct", "correction", "dependency"]
+                              }
                             }
                           }
                         }
@@ -874,10 +1131,20 @@
                 "required": ["op", "target_id"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "retract" },
-                  "target_id": { "type": "string", "description": "id of memory to retract" },
-                  "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
-                  "reason": { "type": "string" }
+                  "op": {
+                    "const": "retract"
+                  },
+                  "target_id": {
+                    "type": "string",
+                    "description": "id of memory to retract"
+                  },
+                  "cause": {
+                    "type": "string",
+                    "enum": ["direct", "correction", "dependency"]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
                 }
               },
               {
@@ -885,18 +1152,31 @@
                 "required": ["op", "target_id", "links"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "add_links" },
-                  "target_id": { "type": "string", "description": "source memory id" },
+                  "op": {
+                    "const": "add_links"
+                  },
+                  "target_id": {
+                    "type": "string",
+                    "description": "source memory id"
+                  },
                   "links": {
                     "type": "array",
                     "items": {
                       "type": "object",
                       "required": ["targetId", "kind"],
                       "properties": {
-                        "targetId": { "type": "string" },
-                        "kind": { "type": "string" },
-                        "weight": { "type": "number" },
-                        "label": { "type": "string" }
+                        "targetId": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "weight": {
+                          "type": "number"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
                       }
                     }
                   }
@@ -907,8 +1187,13 @@
                 "required": ["op", "target_id", "patch"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "update_attributes" },
-                  "target_id": { "type": "string", "description": "target memory id" },
+                  "op": {
+                    "const": "update_attributes"
+                  },
+                  "target_id": {
+                    "type": "string",
+                    "description": "target memory id"
+                  },
                   "patch": {
                     "type": "object",
                     "description": "attribute key/value updates (null deletes a key)"
@@ -920,19 +1205,43 @@
                 "required": ["op", "target_id"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "update_lifecycle" },
-                  "target_id": { "type": "string", "description": "target memory id" },
-                  "status": { "type": "string", "enum": ["active", "candidate", "dormant", "superseded"] },
-                  "origin": { "type": "string", "enum": ["explicit", "inferred"] },
+                  "op": {
+                    "const": "update_lifecycle"
+                  },
+                  "target_id": {
+                    "type": "string",
+                    "description": "target memory id"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["active", "candidate", "dormant", "superseded"]
+                  },
+                  "origin": {
+                    "type": "string",
+                    "enum": ["explicit", "inferred"]
+                  },
                   "corroborate_session": {
                     "type": "string",
                     "description": "distinct session id corroborating this candidate memory"
                   },
-                  "confirm": { "type": "boolean", "description": "explicitly confirm and promote to active" },
-                  "superseded_by": { "type": "string", "description": "replacement memory id or ref_id" },
-                  "invalid_at": { "type": "string" },
-                  "cause": { "type": "string", "enum": ["direct", "correction", "dependency"] },
-                  "reason": { "type": "string" }
+                  "confirm": {
+                    "type": "boolean",
+                    "description": "explicitly confirm and promote to active"
+                  },
+                  "superseded_by": {
+                    "type": "string",
+                    "description": "replacement memory id or ref_id"
+                  },
+                  "invalid_at": {
+                    "type": "string"
+                  },
+                  "cause": {
+                    "type": "string",
+                    "enum": ["direct", "correction", "dependency"]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
                 }
               },
               {
@@ -940,13 +1249,29 @@
                 "required": ["op", "type"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "add_node" },
-                  "type": { "type": "string", "description": "node type name" },
-                  "ref_id": { "type": "string", "description": "symbolic id reference usable by later ops as $ref_id" },
-                  "properties": { "type": "object" },
-                  "valid_at": { "type": "string" },
-                  "invalid_at": { "type": "string" },
-                  "provenance": { "type": "object" }
+                  "op": {
+                    "const": "add_node"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "node type name"
+                  },
+                  "ref_id": {
+                    "type": "string",
+                    "description": "symbolic id reference usable by later ops as $ref_id"
+                  },
+                  "properties": {
+                    "type": "object"
+                  },
+                  "valid_at": {
+                    "type": "string"
+                  },
+                  "invalid_at": {
+                    "type": "string"
+                  },
+                  "provenance": {
+                    "type": "object"
+                  }
                 }
               },
               {
@@ -954,13 +1279,29 @@
                 "required": ["op", "id", "type"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "set_node" },
-                  "id": { "type": "string", "description": "existing node id" },
-                  "type": { "type": "string", "description": "node type name" },
-                  "properties": { "type": "object" },
-                  "valid_at": { "type": "string" },
-                  "invalid_at": { "type": "string" },
-                  "provenance": { "type": "object" }
+                  "op": {
+                    "const": "set_node"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "existing node id"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "node type name"
+                  },
+                  "properties": {
+                    "type": "object"
+                  },
+                  "valid_at": {
+                    "type": "string"
+                  },
+                  "invalid_at": {
+                    "type": "string"
+                  },
+                  "provenance": {
+                    "type": "object"
+                  }
                 }
               },
               {
@@ -968,8 +1309,13 @@
                 "required": ["op", "id"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "close_node" },
-                  "id": { "type": "string", "description": "node id to close" }
+                  "op": {
+                    "const": "close_node"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "node id to close"
+                  }
                 }
               },
               {
@@ -977,14 +1323,33 @@
                 "required": ["op", "type", "from", "to"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "add_edge" },
-                  "type": { "type": "string", "description": "edge type name" },
-                  "from": { "type": "string", "description": "source node id or $ref_id" },
-                  "to": { "type": "string", "description": "target node id or $ref_id" },
-                  "properties": { "type": "object" },
-                  "valid_at": { "type": "string" },
-                  "invalid_at": { "type": "string" },
-                  "provenance": { "type": "object" }
+                  "op": {
+                    "const": "add_edge"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "edge type name"
+                  },
+                  "from": {
+                    "type": "string",
+                    "description": "source node id or $ref_id"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "target node id or $ref_id"
+                  },
+                  "properties": {
+                    "type": "object"
+                  },
+                  "valid_at": {
+                    "type": "string"
+                  },
+                  "invalid_at": {
+                    "type": "string"
+                  },
+                  "provenance": {
+                    "type": "object"
+                  }
                 }
               },
               {
@@ -992,15 +1357,37 @@
                 "required": ["op", "id", "type", "from", "to"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "set_edge" },
-                  "id": { "type": "string", "description": "existing edge id" },
-                  "type": { "type": "string", "description": "edge type name" },
-                  "from": { "type": "string", "description": "source node id or $ref_id" },
-                  "to": { "type": "string", "description": "target node id or $ref_id" },
-                  "properties": { "type": "object" },
-                  "valid_at": { "type": "string" },
-                  "invalid_at": { "type": "string" },
-                  "provenance": { "type": "object" }
+                  "op": {
+                    "const": "set_edge"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "existing edge id"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "edge type name"
+                  },
+                  "from": {
+                    "type": "string",
+                    "description": "source node id or $ref_id"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "target node id or $ref_id"
+                  },
+                  "properties": {
+                    "type": "object"
+                  },
+                  "valid_at": {
+                    "type": "string"
+                  },
+                  "invalid_at": {
+                    "type": "string"
+                  },
+                  "provenance": {
+                    "type": "object"
+                  }
                 }
               },
               {
@@ -1008,8 +1395,13 @@
                 "required": ["op", "id"],
                 "additionalProperties": false,
                 "properties": {
-                  "op": { "const": "close_edge" },
-                  "id": { "type": "string", "description": "edge id to close" }
+                  "op": {
+                    "const": "close_edge"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "edge id to close"
+                  }
                 }
               }
             ]
@@ -1029,8 +1421,16 @@
   },
   {
     "name": "graph_list",
+    "title": "List Graphs",
     "scope": "admin",
     "description": "List all graphs and their ontology bindings.",
+    "annotations": {
+      "title": "List Graphs",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1039,8 +1439,16 @@
   },
   {
     "name": "graph_create",
+    "title": "Create Graph",
     "scope": "graph-create",
     "description": "Create a named graph with an optional ontology binding.",
+    "annotations": {
+      "title": "Create Graph",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["name"],
@@ -1058,8 +1466,16 @@
   },
   {
     "name": "graph_get",
+    "title": "Get Graph Info",
     "scope": "read",
     "description": "Read metadata, ontology binding, and current revision of one graph.",
+    "annotations": {
+      "title": "Get Graph Info",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["graph"],
@@ -1074,8 +1490,16 @@
   },
   {
     "name": "graph_delete",
+    "title": "Delete Graph",
     "scope": "admin",
     "description": "Delete a named graph and all of its stored schema state.",
+    "annotations": {
+      "title": "Delete Graph",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["graph"],
@@ -1090,8 +1514,16 @@
   },
   {
     "name": "graph_stats",
+    "title": "Get Graph Statistics",
     "scope": "read",
     "description": "Read exact live node and edge counts grouped by type for one graph.",
+    "annotations": {
+      "title": "Get Graph Statistics",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1105,8 +1537,16 @@
   },
   {
     "name": "graph_gc",
+    "title": "Garbage-Collect Graph",
     "scope": "erase",
     "description": "Deterministically clean up a graph: prune uncited orphan turn nodes, remove synthetic co_occurs edges, merge or normalize type-prefixed entity nodes, promote malformed memory properties.content, and close empty memory nodes.",
+    "annotations": {
+      "title": "Garbage-Collect Graph",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1124,8 +1564,16 @@
   },
   {
     "name": "ontology_get",
+    "title": "Get Graph Ontology",
     "scope": "read",
     "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
+    "annotations": {
+      "title": "Get Graph Ontology",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1144,8 +1592,16 @@
   },
   {
     "name": "ontology_bind",
+    "title": "Bind Graph Ontology",
     "scope": "ontology-admin",
     "description": "Bind a graph to an ontology profile or schemaless mode.",
+    "annotations": {
+      "title": "Bind Graph Ontology",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "required": ["ontology"],
@@ -1163,8 +1619,16 @@
   },
   {
     "name": "ontology_import",
+    "title": "Import Graph Ontology",
     "scope": "ontology-admin",
     "description": "Import node and edge type definitions into an ontology graph.",
+    "annotations": {
+      "title": "Import Graph Ontology",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

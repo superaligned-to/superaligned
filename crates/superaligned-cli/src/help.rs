@@ -275,6 +275,12 @@ pub fn page(topic: &str) -> Option<Page> {
                 "Options",
                 &[
                     ("--yes", "Use defaults without prompting"),
+                    ("--connect", "Also connect detected agent harnesses"),
+                    ("--no-connect", "Skip connecting harnesses (with --cloud)"),
+                    (
+                        "--no-instructions",
+                        "Skip writing managed harness rule files when connecting",
+                    ),
                     ("--force", "Overwrite an existing config file"),
                     ("--docker", "Provision PostgreSQL in a Docker container"),
                     (
@@ -521,6 +527,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "mid-turn",
                             "Mid-turn hook injection (alias: mid-turn-injection)",
                         ),
+                        (
+                            "session-instructions",
+                            "Session-start orientation context block",
+                        ),
                         ("dedup", "Per-session memory dedup (alias: session-dedup)"),
                         (
                             "strict-workspace",
@@ -594,6 +604,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "mid-turn",
                             "Mid-turn hook injection (alias: mid-turn-injection)",
                         ),
+                        (
+                            "session-instructions",
+                            "Session-start orientation context block",
+                        ),
                         ("dedup", "Per-session memory dedup (alias: session-dedup)"),
                         (
                             "strict-workspace",
@@ -648,6 +662,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         (
                             "mid-turn",
                             "Mid-turn hook injection (alias: mid-turn-injection)",
+                        ),
+                        (
+                            "session-instructions",
+                            "Session-start orientation context block",
                         ),
                         ("dedup", "Per-session memory dedup (alias: session-dedup)"),
                         (
@@ -707,6 +725,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "mid-turn-injection",
                             "Mid-turn hook injection (alias: mid-turn)",
                         ),
+                        (
+                            "session-instructions",
+                            "Session-start orientation context block",
+                        ),
                         ("session-dedup", "Per-session dedup (alias: dedup)"),
                         (
                             "allow-dm-in-groups",
@@ -761,7 +783,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "connect" | "install" => Page {
             usage: &["connect <harness|--all|--list> [options]"],
-            about: "Connect one or all detected AI agent harnesses to Superaligned via MCP and ACLP lifecycle hooks.",
+            about: "Connect one or all detected AI agent harnesses to Superaligned via MCP, ACLP lifecycle hooks, and managed memory rule files.",
             sections: &[(
                 "Options",
                 &[
@@ -770,6 +792,10 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--json", "Output JSON (with --list)"),
                     URL_ROW,
                     ("--mcp-only", "Configure MCP only and skip ACLP hooks"),
+                    (
+                        "--no-instructions",
+                        "Skip writing managed harness memory rule files",
+                    ),
                     ("--aclp-url <url>", "ACLP worker endpoint URL"),
                     (
                         "--server-name <name>",
@@ -786,7 +812,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "disconnect" | "uninstall" => Page {
             usage: &["disconnect <harness|--all> [options]"],
-            about: "Remove Superaligned MCP entries and ACLP lifecycle hooks from one or all agent harnesses.",
+            about: "Remove Superaligned MCP entries, ACLP lifecycle hooks, and managed memory rule files from one or all agent harnesses.",
             sections: &[(
                 "Options",
                 &[
@@ -967,6 +993,10 @@ pub fn page(topic: &str) -> Option<Page> {
                     (
                         "--mid-turn-injection",
                         "Enable mid-turn injection (=true|=false)",
+                    ),
+                    (
+                        "--session-instructions",
+                        "Emit one-time session-start orientation (=true|=false)",
                     ),
                     (
                         "--session-dedup",
@@ -1811,15 +1841,23 @@ pub fn page(topic: &str) -> Option<Page> {
                         "--url <url>",
                         "Cloud server URL (default: https://app.superaligned.to)",
                     ),
-                    ("--token <token>", "Authenticate with an existing Personal API token"),
+                    (
+                        "--token <token>",
+                        "Authenticate with an existing Personal API token",
+                    ),
                     ("--token-stdin", "Read a Personal API token from stdin"),
                     ("--name <label>", "Device label for browser CLI login"),
                     ("--graph <name>", "Set the default graph after login"),
-                    ("--no-browser", "Print the sign-in URL without launching a browser"),
+                    (
+                        "--no-browser",
+                        "Print the sign-in URL without launching a browser",
+                    ),
                     HELP_ROW,
                 ],
             )],
-            note: Some("Credentials are stored with 0600 permissions separate from local config.toml."),
+            note: Some(
+                "Credentials are stored with 0600 permissions separate from local config.toml.",
+            ),
             example: Some("superaligned login"),
             footer: None,
         },

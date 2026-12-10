@@ -6,6 +6,7 @@ use crate::harness::aclp::{
     preview_disconnect, validate_server_name,
 };
 use crate::harness::install::{disconnect, is_registered_in_raw};
+use crate::harness::instructions;
 use crate::harness::plan::{is_harness_id, mcp_config_path_in};
 use crate::result::{CommandResult, fail, ok};
 use crate::sys::Sys;
@@ -47,6 +48,9 @@ fn disconnect_all(rest: &[String], sys: &Sys) -> CommandResult {
             if let Some(hid) = HarnessId::parse(harness) {
                 out.extend(preview_disconnect(hid, &server_name, sys));
             }
+            out.extend(instructions::preview_uninstall(
+                harness, &sys.home, &sys.env,
+            ));
             continue;
         }
         if is_harness_id(harness) {
@@ -61,6 +65,10 @@ fn disconnect_all(rest: &[String], sys: &Sys) -> CommandResult {
                 Ok(lines) => out.extend(lines),
                 Err(e) => return fail(vec![e]),
             }
+        }
+        match instructions::apply_uninstall(harness, &sys.home, &sys.env) {
+            Ok(lines) => out.extend(lines),
+            Err(e) => return fail(vec![e]),
         }
     }
     if out.is_empty() {
@@ -114,6 +122,7 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
         if let Some(hid) = HarnessId::parse(first) {
             out.extend(preview_disconnect(hid, &server_name, sys));
         }
+        out.extend(instructions::preview_uninstall(first, &sys.home, &sys.env));
         if out.is_empty() {
             return ok(vec![format!("{first}: not connected")]);
         }
@@ -133,6 +142,10 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
             Ok(lines) => out.extend(lines),
             Err(e) => return fail(vec![e]),
         }
+    }
+    match instructions::apply_uninstall(first, &sys.home, &sys.env) {
+        Ok(lines) => out.extend(lines),
+        Err(e) => return fail(vec![e]),
     }
     if out.is_empty() {
         return ok(vec![format!("{first} is not registered")]);

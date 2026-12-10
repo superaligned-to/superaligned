@@ -641,7 +641,10 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
             }
         }
         if !connected.is_empty() {
-            let _ = log::step(format!("Connected {}", connected.join(", ")));
+            let _ = log::step(format!(
+                "Connected {} (MCP, hooks, and memory rules)",
+                connected.join(", ")
+            ));
         }
     }
 

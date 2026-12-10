@@ -433,6 +433,7 @@ pub struct WorkerFeatureOptions {
     pub inject_max_items: Option<usize>,
     pub inject_max_tokens: Option<usize>,
     pub mid_turn_injection: Option<bool>,
+    pub session_instructions: Option<bool>,
     pub session_dedup: Option<bool>,
     pub strict_workspace: Option<bool>,
     pub min_relevance: Option<f64>,
@@ -635,6 +636,9 @@ pub fn write_worker_config_preserving_with_options(
     }
     if let Some(v) = options.mid_turn_injection {
         doc["mid_turn_injection"] = toml_edit::value(v);
+    }
+    if let Some(v) = options.session_instructions {
+        doc["session_instructions"] = toml_edit::value(v);
     }
     if let Some(v) = options.session_dedup {
         doc["session_dedup"] = toml_edit::value(v);
@@ -853,27 +857,43 @@ async fn run_cloud_init(
         if svc.exit_code == 0 {
             out.extend(svc.out);
         } else {
-            out.push(format!(
-                "worker service skipped: {}",
-                svc.err.join("; ")
-            ));
+            out.push(format!("worker service skipped: {}", svc.err.join("; ")));
         }
     }
 
     if !no_connect {
-        let conn = crate::commands::install::run_install(None, &["--all".to_owned()], sys);
+        let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
+        let mut conn_args = vec!["--all".to_owned()];
+        if no_instructions {
+            conn_args.push("--no-instructions".to_owned());
+        }
+        let conn = crate::commands::install::run_install(None, &conn_args, sys);
         if conn.exit_code == 0 {
             out.extend(conn.out);
         } else {
-            out.push(format!(
-                "harness connect skipped: {}",
-                conn.err.join("; ")
-            ));
+            out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
         }
     }
 
     out.push(format!("Superaligned Cloud initialized ({})", profile.url));
     CommandResult::ok(out)
+}
+
+fn connect_local_harnesses(port: u16, no_instructions: bool, sys: &Sys, out: &mut Vec<String>) {
+    let mut conn_args = vec![
+        "--all".to_owned(),
+        "--url".to_owned(),
+        format!("http://127.0.0.1:{port}"),
+    ];
+    if no_instructions {
+        conn_args.push("--no-instructions".to_owned());
+    }
+    let conn = crate::commands::install::run_install(None, &conn_args, sys);
+    if conn.exit_code == 0 {
+        out.extend(conn.out);
+    } else {
+        out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
+    }
 }
 
 pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
@@ -921,7 +941,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             "--token-stdin",
             "--no-browser",
             "--no-service",
+            "--connect",
             "--no-connect",
+            "--no-instructions",
             "--force",
             "--docker",
             "--yes",
@@ -938,7 +960,15 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     let yes = parsed.iter().any(|(k, _)| k == "--yes");
     let force = parsed.iter().any(|(k, _)| k == "--force");
     let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
+    let connect = parsed.iter().any(|(k, _)| k == "--connect");
+    let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
     let given = last_of(&parsed, "--database-url").map(str::to_owned);
+    if connect && no_connect {
+        let mut err = vec!["--connect and --no-connect cannot be used together".to_owned()];
+        err.extend(init_usage());
+        return CommandResult::fail(err);
+    }
     if is_cloud && (use_docker || given.is_some()) {
         let mut err = vec!["--cloud cannot be combined with --docker or --database-url".to_owned()];
         err.extend(init_usage());
@@ -1038,6 +1068,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     out.push(PASSTHROUGH_WARNING.to_owned());
                 }
             }
+            if connect {
+                connect_local_harnesses(port, no_instructions, sys, &mut out);
+            }
             return CommandResult::ok(out);
         }
         return CommandResult::fail(vec![format!(
@@ -1113,6 +1146,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         if worker_is_passthrough(&sys.home) {
             out.push(PASSTHROUGH_WARNING.to_owned());
         }
+    }
+    if connect {
+        connect_local_harnesses(DEFAULT_LISTEN_PORT, no_instructions, sys, &mut out);
     }
     match url {
         Ok(_) => out.push(
@@ -1434,5 +1470,23 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn init_rejects_conflicting_connect_flags() {
+        let sys = Sys {
+            home: "/tmp".to_owned(),
+            cwd: "/tmp".to_owned(),
+            env: bfm_engine::core::compat::Env::new(),
+        };
+        let res = run_init(&strs(&["--connect", "--no-connect"]), None, &sys).await;
+        assert_eq!(res.exit_code, 1);
+        assert!(
+            res.err
+                .iter()
+                .any(|l| l.contains("--connect and --no-connect cannot be used together")),
+            "{:?}",
+            res.err
+        );
     }
 }

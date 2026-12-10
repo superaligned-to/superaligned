@@ -131,6 +131,7 @@ mod tests {
             inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
             mid_turn_injection: true,
             session_dedup: true,
+            session_instructions: true,
             strict_workspace: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),

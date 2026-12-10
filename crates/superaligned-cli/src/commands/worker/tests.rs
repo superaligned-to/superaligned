@@ -748,7 +748,7 @@ async fn status_displays_live_features_and_curator_metrics_and_redacts_api_keys(
     let human = status.out.join("\n");
     assert!(
         human.contains(
-            "injection: max 5 items, max 750 tokens, dedup: on, mid-turn: on, strict-workspace: off, min-relevance: 0.5"
+            "injection: max 5 items, max 750 tokens, dedup: on, mid-turn: on, session-instructions: on, strict-workspace: off, min-relevance: 0.5"
         ),
         "{human}"
     );

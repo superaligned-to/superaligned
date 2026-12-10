@@ -117,6 +117,7 @@ pub struct ResolvedWorkerConfig {
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
     pub mid_turn_injection: bool,
+    pub session_instructions: bool,
     pub session_dedup: bool,
     pub strict_workspace: bool,
     pub min_relevance: Option<f64>,
@@ -140,6 +141,7 @@ impl ResolvedWorkerConfig {
 enum Feature {
     Curator,
     MidTurn,
+    SessionInstructions,
     Dedup,
     StrictWorkspace,
     RelevanceThreshold,
@@ -158,6 +160,7 @@ impl Feature {
         match norm.as_str() {
             "curator" | "async-curator" => Some(Self::Curator),
             "mid-turn" | "mid-turn-injection" => Some(Self::MidTurn),
+            "session-instructions" | "session-orientation" => Some(Self::SessionInstructions),
             "dedup" | "session-dedup" => Some(Self::Dedup),
             "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
             "relevance-threshold" | "min-relevance" => Some(Self::RelevanceThreshold),
@@ -178,6 +181,7 @@ impl Feature {
         match self {
             Self::Curator => "curator",
             Self::MidTurn => "mid-turn",
+            Self::SessionInstructions => "session-instructions",
             Self::Dedup => "dedup",
             Self::StrictWorkspace => "strict-workspace",
             Self::RelevanceThreshold => "relevance-threshold",
@@ -199,6 +203,7 @@ enum ConfigKey {
     InjectMaxTokens,
     StrictWorkspace,
     MidTurnInjection,
+    SessionInstructions,
     SessionDedup,
     AllowDmInGroups,
     DefaultGraph,
@@ -242,6 +247,7 @@ impl ConfigKey {
             "inject-max-tokens" => Some(Self::InjectMaxTokens),
             "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
             "mid-turn-injection" | "mid-turn" => Some(Self::MidTurnInjection),
+            "session-instructions" | "session-orientation" => Some(Self::SessionInstructions),
             "session-dedup" | "dedup" => Some(Self::SessionDedup),
             "allow-dm-in-groups" | "dm-in-groups" => Some(Self::AllowDmInGroups),
             "default-graph" => Some(Self::DefaultGraph),
@@ -285,6 +291,7 @@ impl ConfigKey {
             Self::InjectMaxTokens => "inject-max-tokens",
             Self::StrictWorkspace => "strict-workspace",
             Self::MidTurnInjection => "mid-turn-injection",
+            Self::SessionInstructions => "session-instructions",
             Self::SessionDedup => "session-dedup",
             Self::AllowDmInGroups => "allow-dm-in-groups",
             Self::DefaultGraph => "default-graph",
@@ -327,6 +334,7 @@ impl ConfigKey {
             Self::InjectMaxTokens => (None, "inject_max_tokens"),
             Self::StrictWorkspace => (None, "strict_workspace"),
             Self::MidTurnInjection => (None, "mid_turn_injection"),
+            Self::SessionInstructions => (None, "session_instructions"),
             Self::SessionDedup => (None, "session_dedup"),
             Self::AllowDmInGroups => (None, "allow_dm_in_groups"),
             Self::DefaultGraph => (None, "default_graph"),
@@ -757,6 +765,15 @@ pub fn load_effective_worker_config(
         note_env("SUPERALIGNED_MID_TURN_INJECTION".to_owned());
     }
 
+    let mut session_instructions = doc
+        .get("session_instructions")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_SESSION_INSTRUCTIONS") {
+        session_instructions = parse_bool_value("SUPERALIGNED_SESSION_INSTRUCTIONS", &raw)?;
+        note_env("SUPERALIGNED_SESSION_INSTRUCTIONS".to_owned());
+    }
+
     let mut session_dedup = doc
         .get("session_dedup")
         .and_then(Value::as_bool)
@@ -917,6 +934,7 @@ pub fn load_effective_worker_config(
         inject_max_items,
         inject_max_tokens,
         mid_turn_injection,
+        session_instructions,
         session_dedup,
         strict_workspace,
         min_relevance,
@@ -1202,6 +1220,12 @@ fn live_differs_from_config(cfg: &ResolvedWorkerConfig, health: &WorkerHealth) -
     {
         return true;
     }
+    if live
+        .session_instructions
+        .is_some_and(|v| v != cfg.session_instructions)
+    {
+        return true;
+    }
     if live.session_dedup.is_some_and(|v| v != cfg.session_dedup) {
         return true;
     }
@@ -1269,6 +1293,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
             "features": {
                 "curator": cfg.curator.mode.as_str(),
                 "mid_turn_injection": cfg.mid_turn_injection,
+                "session_instructions": cfg.session_instructions,
                 "session_dedup": cfg.session_dedup,
                 "strict_workspace": cfg.strict_workspace,
                 "min_relevance": cfg.min_relevance,
@@ -1364,6 +1389,13 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
             tag_env(
                 on_off(cfg.mid_turn_injection).to_owned(),
                 &["SUPERALIGNED_MID_TURN_INJECTION"],
+            ),
+        ),
+        (
+            "session-instructions",
+            tag_env(
+                on_off(cfg.session_instructions).to_owned(),
+                &["SUPERALIGNED_SESSION_INSTRUCTIONS"],
             ),
         ),
         (
@@ -1584,14 +1616,14 @@ fn run_toggle(
     let restart = flags.iter().any(|(k, _)| k == "--restart");
     let [raw_feature] = pos.as_slice() else {
         let mut err = vec![format!(
-            "config {sub} takes exactly one feature name (curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay)"
+            "config {sub} takes exactly one feature name (curator, mid-turn, session-instructions, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay)"
         )];
         err.extend(config_sub_usage(sub));
         return CommandResult::fail(err);
     };
     let Some(feature) = Feature::parse(raw_feature) else {
         return CommandResult::fail(vec![format!(
-            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay"
+            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, session-instructions, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay"
         )]);
     };
 
@@ -1680,6 +1712,10 @@ fn run_toggle(
         }
         (Feature::MidTurn, on) => {
             doc["mid_turn_injection"] = toml_edit::value(on);
+            format!("{}: {}", feature.display_name(), on_off(on))
+        }
+        (Feature::SessionInstructions, on) => {
+            doc["session_instructions"] = toml_edit::value(on);
             format!("{}: {}", feature.display_name(), on_off(on))
         }
         (Feature::Dedup, on) => {
@@ -2033,6 +2069,14 @@ fn run_set(
                 Err(e) => return CommandResult::fail(vec![e]),
             };
             doc["mid_turn_injection"] = toml_edit::value(v);
+            v.to_string()
+        }
+        ConfigKey::SessionInstructions => {
+            let v = match parse_bool_value(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["session_instructions"] = toml_edit::value(v);
             v.to_string()
         }
         ConfigKey::SessionDedup => {

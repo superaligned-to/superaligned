@@ -170,6 +170,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         inject_max_items: 4,
         inject_max_tokens: 600,
         mid_turn_injection: true,
+        session_instructions: true,
         session_dedup: true,
         strict_workspace: true,
         min_relevance: None,
@@ -832,6 +833,7 @@ async fn mid_turn_injection_toggle_disables_tool_and_reinvocation_drains_but_kee
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.inject_max_items = 1;
     cfg.mid_turn_injection = false;
+    cfg.session_instructions = false;
     cfg.curator = CuratorConfig {
         mode: CuratorMode::Async,
         base_url: Some(llm.base_url.clone()),

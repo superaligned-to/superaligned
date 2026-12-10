@@ -414,6 +414,7 @@ fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
         inject_max_tokens: cfg.inject_max_tokens,
         mid_turn_injection: cfg.mid_turn_injection,
         session_dedup: cfg.session_dedup,
+        session_instructions: cfg.session_instructions,
         strict_workspace: cfg.strict_workspace,
         min_relevance: cfg.min_relevance,
         curator: cfg.curator.clone(),

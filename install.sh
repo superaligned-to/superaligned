@@ -126,7 +126,7 @@ rm -rf "${tmp}"
 trap - EXIT
 
 if [ ! -t 1 ]; then
-  exec "${INSTALL_DIR}/superaligned" init --yes
+  exec "${INSTALL_DIR}/superaligned" init --yes --connect
 fi
 
 exec "${INSTALL_DIR}/superaligned" init

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use aclp::events::{
     ContextCompactionRequestedParams, InputSubmittedParams, ModelFinishedParams,
-    SessionEndedParams, ToolFinishedParams,
+    SessionEndedParams, SessionStartedParams, ToolFinishedParams,
 };
 use aclp::{Client, ClientOptions};
 use axum::extract::{Path, State};
@@ -149,6 +149,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         inject_max_items: bfm_worker::config::DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: bfm_worker::config::DEFAULT_INJECT_MAX_TOKENS,
         mid_turn_injection: true,
+        session_instructions: true,
         session_dedup: true,
         strict_workspace: true,
         min_relevance: None,
@@ -458,7 +459,19 @@ async fn discovery_and_native_http_hook_endpoints_work_for_claude_continue_copil
         .await
         .unwrap_or_else(|e| panic!("claude session start: {e}"));
     assert_eq!(resp.status(), reqwest::StatusCode::OK);
-    assert_eq!(resp.json::<Value>().await.unwrap_or_default(), json!({}));
+    let ss_body: Value = resp.json().await.unwrap_or_default();
+    assert_eq!(
+        ss_body["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    assert!(
+        ss_body["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("<superaligned-memory>")
+                && s.contains("workspace `billing`")
+                && s.contains("recall")),
+        "{ss_body}"
+    );
 
     let resp = http
         .post(format!("{}/aclp/hooks/claude-code", live.base_url))
@@ -1361,4 +1374,101 @@ async fn group_recall_uses_inline_workspace_without_node_fetches_and_formats_enr
     halt(live_legacy).await;
     let _ = std::fs::remove_dir_all(&dir_enriched);
     let _ = std::fs::remove_dir_all(&dir_legacy);
+}
+
+#[tokio::test]
+async fn session_started_emits_orientation_once_resets_after_compaction_and_respects_toggle() {
+    let dir = tmp();
+    let live = start(cfg("http://127.0.0.1:1", &dir, Duration::from_secs(600))).await;
+    let ctx_schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let ss_first: SessionStartedParams = event(json!({
+        "sessionId": "s-orient"
+    }));
+    let first = live
+        .client
+        .request(&ss_first, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(first.context.len(), 1);
+    assert_eq!(
+        first.context[0].id.as_deref(),
+        Some("superaligned-orientation")
+    );
+    assert!(first.context[0].content.starts_with("<superaligned-memory"));
+    assert!(
+        first.context[0]
+            .content
+            .contains("Superaligned persistent memory is active for this session.")
+    );
+    assert!(first.context[0].content.contains("recall"));
+    assert!(first.context[0].content.contains("correct"));
+
+    let second = live
+        .client
+        .request(&ss_first, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(second.context.is_empty());
+
+    let http = test_http();
+    let compact_resp = http
+        .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+        .json(&json!({
+            "hook_event_name": "PreCompact",
+            "session_id": "s-orient"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(compact_resp.status(), reqwest::StatusCode::OK);
+
+    let after_compact = live
+        .client
+        .request(&ss_first, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(after_compact.context.len(), 1);
+    assert_eq!(
+        after_compact.context[0].id.as_deref(),
+        Some("superaligned-orientation")
+    );
+
+    let health: Value = http
+        .get(format!("{}/healthz", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(health["features"]["session_instructions"], true);
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dir_off = tmp();
+    let mut off_cfg = cfg("http://127.0.0.1:1", &dir_off, Duration::from_secs(600));
+    off_cfg.session_instructions = false;
+    let live_off = start(off_cfg).await;
+
+    let off_reply = live_off
+        .client
+        .request(&ss_first, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(off_reply.context.is_empty());
+
+    let off_health: Value = http
+        .get(format!("{}/healthz", live_off.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(off_health["features"]["session_instructions"], false);
+
+    halt(live_off).await;
+    let _ = std::fs::remove_dir_all(&dir_off);
 }

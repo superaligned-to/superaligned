@@ -45,6 +45,16 @@ pub fn has_graph_arg(tool: &Value) -> bool {
         .is_some_and(|p| p.contains_key("graph"))
 }
 
+#[must_use]
+pub fn public_tool(tool: &Value) -> Value {
+    let Some(obj) = tool.as_object() else {
+        return tool.clone();
+    };
+    let mut cleaned = obj.clone();
+    cleaned.remove("scope");
+    Value::Object(cleaned)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -63,10 +73,35 @@ mod tests {
             assert!(names.insert(name), "duplicate tool name: {name}");
             assert!(need_of(tool).is_some(), "{tool}");
             assert!(
+                tool.get("title")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.is_empty()),
+                "{name} missing title"
+            );
+            assert!(
                 tool.get("description")
                     .and_then(Value::as_str)
                     .is_some_and(|d| !d.is_empty()),
                 "{name} missing description"
+            );
+            let ann = tool
+                .get("annotations")
+                .and_then(Value::as_object)
+                .unwrap_or_else(|| panic!("{name} missing annotations"));
+            for flag in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(
+                    ann.get(flag).and_then(Value::as_bool).is_some(),
+                    "{name} missing boolean annotation {flag}"
+                );
+            }
+            assert!(
+                public_tool(tool).get("scope").is_none(),
+                "{name} public_tool must strip internal scope"
             );
             assert!(
                 tool.get("inputSchema")
@@ -76,6 +111,14 @@ mod tests {
                 "{name} inputSchema must be object"
             );
         }
+        assert_eq!(
+            find_tool("recall").and_then(|t| t["annotations"]["readOnlyHint"].as_bool()),
+            Some(true)
+        );
+        assert_eq!(
+            find_tool("forget").and_then(|t| t["annotations"]["destructiveHint"].as_bool()),
+            Some(true)
+        );
     }
 
     #[test]

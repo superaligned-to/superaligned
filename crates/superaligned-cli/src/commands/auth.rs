@@ -31,9 +31,8 @@ fn base64url_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
     while i + 3 <= input.len() {
-        let n = (u32::from(input[i]) << 16)
-            | (u32::from(input[i + 1]) << 8)
-            | u32::from(input[i + 2]);
+        let n =
+            (u32::from(input[i]) << 16) | (u32::from(input[i + 1]) << 8) | u32::from(input[i + 2]);
         out.push(BASE64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
         out.push(BASE64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
         out.push(BASE64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
@@ -687,19 +686,11 @@ mod tests {
         })
         .await;
 
-        let bad = run_login(
-            &strs(&["--url", &stub.url, "--token", "sa_pat_bad"]),
-            &sys,
-        )
-        .await;
+        let bad = run_login(&strs(&["--url", &stub.url, "--token", "sa_pat_bad"]), &sys).await;
         assert_eq!(bad.exit_code, 1);
         assert!(cloud::load(&sys.home).is_none());
 
-        let good = run_login(
-            &strs(&["--url", &stub.url, "--token", "sa_pat_good"]),
-            &sys,
-        )
-        .await;
+        let good = run_login(&strs(&["--url", &stub.url, "--token", "sa_pat_good"]), &sys).await;
         assert_eq!(good.exit_code, 0, "{:?}", good.err);
         assert!(!good.out.join("\n").contains("sa_pat_good"));
         assert!(good.out.join("\n").contains("alice@example.com"));

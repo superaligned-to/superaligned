@@ -165,7 +165,7 @@ if ($noPrompt -eq '1' -or $noPrompt.Equals('true', [System.StringComparison]::Or
   return
 }
 
-& (Join-Path $installDir 'superaligned.exe') init --yes
+& (Join-Path $installDir 'superaligned.exe') init --yes --connect
 if ($LASTEXITCODE -ne 0) {
   throw "superaligned init failed with exit code $LASTEXITCODE"
 }

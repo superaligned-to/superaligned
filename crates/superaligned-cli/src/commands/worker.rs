@@ -127,6 +127,8 @@ pub struct WorkerHealthFeatures {
     #[serde(default)]
     pub mid_turn_injection: Option<bool>,
     #[serde(default)]
+    pub session_instructions: Option<bool>,
+    #[serde(default)]
     pub session_dedup: Option<bool>,
     #[serde(default)]
     pub strict_workspace: Option<bool>,
@@ -280,14 +282,12 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
         .or_else(|| str_field(&doc, "server_url"))
         .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-    let token = env_token
-        .or_else(|| str_field(&doc, "token"))
-        .or_else(|| {
-            cloud_profile
-                .as_ref()
-                .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
-                .map(|p| p.token.clone())
-        });
+    let token = env_token.or_else(|| str_field(&doc, "token")).or_else(|| {
+        cloud_profile
+            .as_ref()
+            .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
+            .map(|p| p.token.clone())
+    });
     let llm_base_url = str_field(&doc, "llm_base_url");
     let llm_model = str_field(&doc, "llm_model");
     let llm_api_key = str_field(&doc, "llm_api_key");
@@ -664,6 +664,9 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let mid_turn_injection = live_features
         .and_then(|f| f.mid_turn_injection)
         .unwrap_or(effective.mid_turn_injection);
+    let session_instructions = live_features
+        .and_then(|f| f.session_instructions)
+        .unwrap_or(effective.session_instructions);
     let strict_workspace = live_features
         .and_then(|f| f.strict_workspace)
         .unwrap_or(effective.strict_workspace);
@@ -693,6 +696,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "features": {
                 "curator": curator_mode,
                 "mid_turn_injection": mid_turn_injection,
+                "session_instructions": session_instructions,
                 "session_dedup": session_dedup,
                 "strict_workspace": strict_workspace,
                 "min_relevance": min_relevance,
@@ -752,9 +756,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     out.push(format!("aclp: {endpoint}"));
     out.push(format!("default graph: {}", cfg.default_graph));
     out.push(format!(
-        "injection: max {inject_max_items} items, max {inject_max_tokens} tokens, dedup: {}, mid-turn: {}, strict-workspace: {}, min-relevance: {}",
+        "injection: max {inject_max_items} items, max {inject_max_tokens} tokens, dedup: {}, mid-turn: {}, session-instructions: {}, strict-workspace: {}, min-relevance: {}",
         on_off(session_dedup),
         on_off(mid_turn_injection),
+        on_off(session_instructions),
         on_off(strict_workspace),
         format_min_relevance(min_relevance),
     ));
@@ -847,6 +852,7 @@ struct SetupArgs {
     inject_max_tokens: Option<usize>,
     min_relevance: Option<f64>,
     mid_turn_injection: Option<bool>,
+    session_instructions: Option<bool>,
     session_dedup: Option<bool>,
     strict_workspace: Option<bool>,
 }
@@ -868,6 +874,7 @@ impl SetupArgs {
             && self.inject_max_tokens.is_none()
             && self.min_relevance.is_none()
             && self.mid_turn_injection.is_none()
+            && self.session_instructions.is_none()
             && self.session_dedup.is_none()
             && self.strict_workspace.is_none()
     }
@@ -914,6 +921,11 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             }
             "--mid-turn-injection" => {
                 out.mid_turn_injection =
+                    Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
+            }
+            "--session-instructions" => {
+                out.session_instructions =
                     Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
@@ -1095,6 +1107,7 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
         inject_max_items: args.inject_max_items,
         inject_max_tokens: args.inject_max_tokens,
         mid_turn_injection: args.mid_turn_injection,
+        session_instructions: args.session_instructions,
         session_dedup: args.session_dedup,
         strict_workspace: args.strict_workspace,
         min_relevance: args.min_relevance,
@@ -1159,6 +1172,9 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
     }
     if let Some(v) = args.mid_turn_injection {
         out.push(format!("mid_turn_injection: {v}"));
+    }
+    if let Some(v) = args.session_instructions {
+        out.push(format!("session_instructions: {v}"));
     }
     if let Some(v) = args.session_dedup {
         out.push(format!("session_dedup: {v}"));

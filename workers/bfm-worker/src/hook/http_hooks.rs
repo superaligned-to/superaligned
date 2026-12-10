@@ -662,6 +662,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "curator": curator.mode,
                 "mid_turn_injection": hooks.meta.mid_turn_injection,
                 "session_dedup": hooks.meta.session_dedup,
+                "session_instructions": hooks.meta.session_instructions,
                 "strict_workspace": hooks.meta.strict_workspace,
                 "min_relevance": hooks.meta.min_relevance,
                 "inject_max_items": hooks.meta.inject_max_items,

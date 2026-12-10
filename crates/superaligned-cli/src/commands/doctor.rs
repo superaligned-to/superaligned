@@ -109,10 +109,8 @@ pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
                     res.exit_code = 1;
                 }
                 Err(e) => {
-                    res.err.push(format!(
-                        "cloud health: {}",
-                        crate::http::failure_text(&e)
-                    ));
+                    res.err
+                        .push(format!("cloud health: {}", crate::http::failure_text(&e)));
                     res.exit_code = 1;
                 }
             }

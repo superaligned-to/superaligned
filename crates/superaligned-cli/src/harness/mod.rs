@@ -1,6 +1,7 @@
 pub mod aclp;
 pub mod detect;
 pub mod install;
+pub mod instructions;
 pub mod plan;
 pub mod settings;
 pub mod yaml;

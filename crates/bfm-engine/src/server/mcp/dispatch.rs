@@ -3,7 +3,7 @@ use crate::core::entity_alias::normalize_entity;
 use crate::core::json::obj;
 use serde_json::{Map, Value, json};
 
-use super::tools::{find_tool, has_graph_arg, known_args, need_of, tools};
+use super::tools::{find_tool, has_graph_arg, known_args, need_of, public_tool, tools};
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -11,6 +11,162 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const REFUSED: i64 = -32000;
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
+
+pub const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
+
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
+    ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+pub const MCP_INSTRUCTIONS: &str = concat!(
+    "Superaligned is the user's persistent cross-session and cross-harness memory graph.\n",
+    "- Respect injected <superaligned-memory> context silently; follow standing rules, conventions, and preferences without citing them unless helpful.\n",
+    "- Hooks already inject relevant memories on user prompts. Do not call `recall` on trivial or routine turns.\n",
+    "- Call `recall` (passing `workspace` when inside a repo) before starting unfamiliar work, making architectural or product decisions, or when injected context looks incomplete. Use `search` for exact terms and `neighbors` to follow linked entities.\n",
+    "- Call `correct` immediately when the user corrects a mistake or outdated belief so the old memory is superseded.\n",
+    "- Call `remember` only for durable user preferences, architectural decisions, standing constraints, or hard-won repo gotchas (pass `workspace` and `about`). Discard by default: never log routine shell commands, progress chatter, or transient debug notes.\n",
+    "- Built-in MCP prompts: `memory-brief`, `capture-decision`, and `record-correction`."
+);
+
+fn negotiate_protocol_version(params: Option<&Value>) -> &'static str {
+    let requested = params
+        .and_then(|p| p.get("protocolVersion"))
+        .and_then(Value::as_str);
+    match requested {
+        Some(v) => SUPPORTED_PROTOCOL_VERSIONS
+            .iter()
+            .copied()
+            .find(|&supported| supported == v)
+            .unwrap_or(LATEST_PROTOCOL_VERSION),
+        None => LATEST_PROTOCOL_VERSION,
+    }
+}
+
+fn prompt_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "memory-brief",
+            "title": "Workspace Memory Brief",
+            "description": "Recall standing rules, architecture decisions, and recent context for the active workspace before starting non-trivial work.",
+            "arguments": [
+                {
+                    "name": "workspace",
+                    "description": "Repository or project workspace name (e.g. superaligned)",
+                    "required": false
+                },
+                {
+                    "name": "focus",
+                    "description": "Task or subsystem to focus recall on",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "capture-decision",
+            "title": "Capture Durable Decision",
+            "description": "Record an accepted architectural, product, or workflow decision in Superaligned with workspace and entity provenance.",
+            "arguments": [
+                {
+                    "name": "topic",
+                    "description": "Short summary of the decision to record",
+                    "required": true
+                },
+                {
+                    "name": "workspace",
+                    "description": "Repository or project workspace name",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "record-correction",
+            "title": "Record User Correction",
+            "description": "Search for an outdated memory and supersede it immediately with `correct` after a user correction.",
+            "arguments": [
+                {
+                    "name": "old_belief",
+                    "description": "The outdated or wrong claim to locate and supersede",
+                    "required": true
+                },
+                {
+                    "name": "new_truth",
+                    "description": "The corrected rule, preference, or fact",
+                    "required": true
+                },
+                {
+                    "name": "workspace",
+                    "description": "Repository or project workspace name",
+                    "required": false
+                }
+            ]
+        }),
+    ]
+}
+
+fn render_prompt(name: &str, args: &Map<String, Value>) -> Option<(String, String)> {
+    let arg_str = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    match name {
+        "memory-brief" => {
+            let ws = arg_str("workspace");
+            let focus = arg_str("focus");
+            let mut prompt =
+                String::from("Call Superaligned `recall` to orient yourself before starting work.");
+            if let Some(w) = ws {
+                prompt.push_str(&format!(
+                    " Pass `workspace: \"{w}\"` and `strictWorkspace: true`."
+                ));
+            }
+            if let Some(f) = focus {
+                prompt.push_str(&format!(" Focus the recall query on: {f}."));
+            } else {
+                prompt.push_str(
+                    " Query for standing rules, architecture invariants, preferences, and recent decisions.",
+                );
+            }
+            prompt.push_str(
+                " Summarize only actionable constraints and open decisions; do not restate irrelevant items.",
+            );
+            Some((
+                "Orient session from Superaligned memory before starting work".to_owned(),
+                prompt,
+            ))
+        }
+        "capture-decision" => {
+            let topic = arg_str("topic")?;
+            let ws = arg_str("workspace");
+            let mut prompt = format!(
+                "First call `search` or `recall` to check if an existing memory already covers \"{topic}\". If it supersedes an earlier decision, use `correct`; otherwise call `remember` with `type: \"decision\"`, `origin: \"explicit\"`, and concise rationale."
+            );
+            if let Some(w) = ws {
+                prompt.push_str(&format!(" Tag it with `workspace: \"{w}\"`."));
+            }
+            Some((
+                "Capture a durable decision in Superaligned".to_owned(),
+                prompt,
+            ))
+        }
+        "record-correction" => {
+            let old_belief = arg_str("old_belief")?;
+            let new_truth = arg_str("new_truth")?;
+            let ws = arg_str("workspace");
+            let mut prompt = format!(
+                "Call `search` for \"{old_belief}\" to find the outdated memory id. If found, call `correct` with that `id` and content \"{new_truth}\" so the old memory is superseded. If no prior memory exists, call `remember` with `type: \"correction\"`, `origin: \"explicit\"`, and content \"{new_truth}\"."
+            );
+            if let Some(w) = ws {
+                prompt.push_str(&format!(" Pass `workspace: \"{w}\"`."));
+            }
+            Some((
+                "Supersede an outdated memory with a user correction".to_owned(),
+                prompt,
+            ))
+        }
+        _ => None,
+    }
+}
 
 fn text(s: &str) -> Value {
     Value::String(s.to_owned())
@@ -1061,23 +1217,81 @@ pub async fn dispatch_mcp<B: McpBackend>(
     params: Option<&Value>,
 ) -> Value {
     if method == "initialize" {
+        let negotiated = negotiate_protocol_version(params);
         return reply(
             id,
             obj(vec![
-                ("protocolVersion", text("2025-03-26")),
+                ("protocolVersion", text(negotiated)),
                 (
                     "serverInfo",
                     obj(vec![
                         ("name", text("superaligned")),
+                        ("title", text("Superaligned Memory")),
                         ("version", text(env!("CARGO_PKG_VERSION"))),
+                        (
+                            "description",
+                            text("Persistent local-first memory graph for AI coding agents."),
+                        ),
                     ]),
                 ),
-                ("capabilities", obj(vec![("tools", obj(vec![]))])),
+                (
+                    "capabilities",
+                    obj(vec![("tools", obj(vec![])), ("prompts", obj(vec![]))]),
+                ),
+                ("instructions", text(MCP_INSTRUCTIONS)),
             ]),
         );
     }
     if method == "ping" {
         return reply(id, obj(vec![]));
+    }
+    if method == "prompts/list" {
+        return reply(
+            id,
+            obj(vec![("prompts", Value::Array(prompt_definitions()))]),
+        );
+    }
+    if method == "prompts/get" {
+        let params_obj = params.and_then(Value::as_object);
+        let Some(name) = params_obj
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return fail(
+                id,
+                INVALID_PARAMS,
+                "prompts/get requires a non-empty prompt name",
+                "invalid_request",
+            );
+        };
+        let args = params_obj
+            .and_then(|p| p.get("arguments"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let Some((description, prompt_text)) = render_prompt(name, &args) else {
+            return fail(
+                id,
+                INVALID_PARAMS,
+                &format!("unknown prompt or missing required arguments: {name}"),
+                "invalid_request",
+            );
+        };
+        return reply(
+            id,
+            json!({
+                "description": description,
+                "messages": [{
+                    "role": "user",
+                    "content": {
+                        "type": "text",
+                        "text": prompt_text
+                    }
+                }]
+            }),
+        );
     }
     if method == "tools/list" {
         let access = principal.access;
@@ -1113,7 +1327,7 @@ pub async fn dispatch_mcp<B: McpBackend>(
                 };
                 need_of(tool).is_some_and(|need| need.check(access, target).is_ok())
             })
-            .cloned()
+            .map(public_tool)
             .collect();
         return reply(id, obj(vec![("tools", Value::Array(listed))]));
     }
@@ -1880,7 +2094,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn initialize_reports_superaligned_version_and_ping_returns_empty_object() {
+    async fn initialize_negotiates_version_returns_instructions_and_prompts_work() {
         let default = GraphName::default();
         let access = Access::full("ada");
         let ctx = Ctx {
@@ -1888,11 +2102,69 @@ mod tests {
             graph: &default,
         };
         let init = dispatch_mcp(&DummyBackend, &ctx, &Value::from(1), "initialize", None).await;
+        assert_eq!(init["result"]["protocolVersion"], LATEST_PROTOCOL_VERSION);
         assert_eq!(init["result"]["serverInfo"]["name"], "superaligned");
+        assert_eq!(init["result"]["serverInfo"]["title"], "Superaligned Memory");
         assert_eq!(
             init["result"]["serverInfo"]["version"],
             env!("CARGO_PKG_VERSION")
         );
+        assert_eq!(init["result"]["instructions"], MCP_INSTRUCTIONS);
+        assert!(init["result"]["capabilities"]["tools"].is_object());
+        assert!(init["result"]["capabilities"]["prompts"].is_object());
+
+        let legacy_params = json!({"protocolVersion": "2025-03-26"});
+        let negotiated = dispatch_mcp(
+            &DummyBackend,
+            &ctx,
+            &Value::from(10),
+            "initialize",
+            Some(&legacy_params),
+        )
+        .await;
+        assert_eq!(negotiated["result"]["protocolVersion"], "2025-03-26");
+
+        let prompts =
+            dispatch_mcp(&DummyBackend, &ctx, &Value::from(11), "prompts/list", None).await;
+        let prompt_names: Vec<&str> = prompts["result"]["prompts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("prompts array"))
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .collect();
+        assert_eq!(
+            prompt_names,
+            vec!["memory-brief", "capture-decision", "record-correction"]
+        );
+
+        let brief_params = json!({"name": "memory-brief", "arguments": {"workspace": "superaligned", "focus": "auth"}});
+        let brief = dispatch_mcp(
+            &DummyBackend,
+            &ctx,
+            &Value::from(12),
+            "prompts/get",
+            Some(&brief_params),
+        )
+        .await;
+        let msg_text = brief["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            msg_text.contains("workspace: \"superaligned\""),
+            "{msg_text}"
+        );
+        assert!(msg_text.contains("auth"), "{msg_text}");
+
+        let bad_prompt = json!({"name": "nonexistent"});
+        let err = dispatch_mcp(
+            &DummyBackend,
+            &ctx,
+            &Value::from(13),
+            "prompts/get",
+            Some(&bad_prompt),
+        )
+        .await;
+        assert_eq!(err["error"]["code"], INVALID_PARAMS);
 
         let pong = dispatch_mcp(&DummyBackend, &ctx, &Value::from(2), "ping", None).await;
         assert_eq!(pong["jsonrpc"], "2.0");

@@ -304,3 +304,28 @@ fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
         wildcard.out
     );
 }
+
+#[test]
+fn doctor_reports_installed_managed_harness_instructions() {
+    let env = Env::new();
+    let mut files = installed("claude-code", &env);
+    files.insert(
+        "/home/op/.claude/rules/superaligned.md".to_owned(),
+        crate::harness::instructions::standalone_markdown(),
+    );
+    files.insert(
+        "/home/op/.codex/AGENTS.md".to_owned(),
+        crate::harness::instructions::fenced_block(),
+    );
+    let r = run_harness_doctor_with(&probe(files, env));
+    assert_eq!(r.exit_code, 0, "{:?}", r.err);
+    let text = r.out.join("\n");
+    assert!(
+        text.contains("instructions (claude-code): /home/op/.claude/rules/superaligned.md"),
+        "{text}"
+    );
+    assert!(
+        text.contains("instructions (codex): /home/op/.codex/AGENTS.md"),
+        "{text}"
+    );
+}

@@ -67,6 +67,7 @@ struct StrictWorkerFileConfig {
     inject_max_items: Option<usize>,
     inject_max_tokens: Option<usize>,
     mid_turn_injection: Option<bool>,
+    session_instructions: Option<bool>,
     session_dedup: Option<bool>,
     strict_workspace: Option<bool>,
     min_relevance: Option<f64>,
@@ -1070,6 +1071,25 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
         serde_json::from_str(&show.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(payload["embeddings"]["enabled"], true);
     assert_eq!(payload["learning"]["enabled"], false);
+    assert_eq!(payload["features"]["session_instructions"], true);
+
+    let orient_off = dispatch::main_fn(
+        &strs(&[
+            "--config",
+            &server_cfg_str,
+            "config",
+            "disable",
+            "session-instructions",
+            "--worker-config",
+            &worker_cfg_str,
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(orient_off.exit_code, 0, "{:?}", orient_off.err);
+    let parsed_orient =
+        parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
+    assert_eq!(parsed_orient.session_instructions, Some(false));
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }

@@ -462,6 +462,7 @@ struct Session {
     injected_ids: HashSet<String>,
     injected_order: VecDeque<String>,
     recent_context: VecDeque<(String, String)>,
+    oriented: bool,
 }
 
 #[derive(Default)]
@@ -620,7 +621,19 @@ impl Sessions {
         if let Some(s) = map.get_mut(session) {
             s.injected_ids.clear();
             s.injected_order.clear();
+            s.oriented = false;
         }
+    }
+
+    pub(super) fn claim_orientation(&self, session: &str) -> bool {
+        self.with(session, |s| {
+            if s.oriented {
+                false
+            } else {
+                s.oriented = true;
+                true
+            }
+        })
     }
 
     pub(super) fn push_context(&self, session: &str, kind: &str, text: &str) {
