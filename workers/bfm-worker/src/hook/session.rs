@@ -247,6 +247,37 @@ fn first_non_empty_array_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     })
 }
 
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                decode_hex_nibble(bytes[i + 1]),
+                decode_hex_nibble(bytes[i + 2]),
+            )
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
 fn uri_to_path(uri: &str) -> Option<String> {
     let trimmed = uri.trim();
     if trimmed.is_empty() {
@@ -259,7 +290,7 @@ fn uri_to_path(uri: &str) -> Option<String> {
             }
             let raw_path = parsed.path();
             if !raw_path.is_empty() {
-                return Some(raw_path.to_owned());
+                return Some(percent_decode_path(raw_path));
             }
         }
         return None;
@@ -1055,6 +1086,10 @@ mod tests {
             })
         );
 
+        assert_eq!(
+            percent_decode_path("/Users/alice/my%20repo"),
+            "/Users/alice/my repo"
+        );
         let percent_uri = json!({
             "workspace": {"uri": "file:///Users/alice/my%20repo"}
         });

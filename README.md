@@ -93,7 +93,7 @@ superaligned service install
 superaligned connect --all
 
 superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --workspace backend
-superaligned remember "Use PostgreSQL 18 for primary application storage." --type decision --workspace backend
+superaligned remember "Use PostgreSQL as our primary database." --type decision --workspace backend
 superaligned recall "Which database do we use?" --workspace backend
 superaligned config show
 ```
@@ -123,7 +123,7 @@ const client = createClient({
 });
 
 await client.remember({
-  content: "Use PostgreSQL 18 for primary application storage.",
+  content: "Use PostgreSQL as our primary database.",
   type: "decision",
   workspace: "backend",
 });
@@ -143,7 +143,7 @@ from superaligned import Client
 
 with Client("http://127.0.0.1:8787") as client:
     client.remember(
-        "Use PostgreSQL 18 for primary application storage.",
+        "Use PostgreSQL as our primary database.",
         type="decision",
         workspace="backend",
     )
@@ -162,7 +162,7 @@ async fn main() -> Result<(), superaligned::Error> {
 
     client
         .remember(
-            Remember::new("Use PostgreSQL 18 for primary application storage.")
+            Remember::new("Use PostgreSQL as our primary database.")
                 .kind("decision")
                 .workspace("backend"),
         )

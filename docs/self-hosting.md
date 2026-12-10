@@ -35,7 +35,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/default/apply \
   -d '{
     "idempotency_key": "selfhost-check-1",
     "operations": [
-      {"op": "write", "content": "Use PostgreSQL 18 for primary application storage.", "category": "decision", "entity_ref": "service:api"},
+      {"op": "write", "content": "Use PostgreSQL as our primary database.", "category": "decision", "entity_ref": "service:api"},
       {"op": "write", "content": "Deploy services with zero-downtime rolling updates.", "category": "procedure", "entity_ref": "service:api"}
     ]
   }'

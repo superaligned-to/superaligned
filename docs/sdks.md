@@ -33,7 +33,7 @@ await client.graphs.create({ name: "backend", ontology: "default" });
 const scoped = client.graph("backend");
 
 const committed = await scoped.remember({
-  content: "Use PostgreSQL 18 for primary application storage.",
+  content: "Use PostgreSQL as our primary database.",
   type: "decision",
   about: "service:api",
   idempotencyKey: "storage-decision-1",
@@ -67,7 +67,7 @@ with Client("http://127.0.0.1:8787") as client:
     scoped = client.with_graph("backend")
 
     committed = scoped.remember(
-        "Use PostgreSQL 18 for primary application storage.",
+        "Use PostgreSQL as our primary database.",
         type="decision",
         about="service:api",
         idempotency_key="storage-decision-1",
@@ -101,7 +101,7 @@ async fn main() -> Result<(), superaligned::Error> {
 
     let committed = scoped
         .remember(
-            Remember::new("Use PostgreSQL 18 for primary application storage.")
+            Remember::new("Use PostgreSQL as our primary database.")
                 .kind("decision")
                 .about("service:api")
                 .idempotency_key("storage-decision-1"),
