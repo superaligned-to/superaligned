@@ -214,6 +214,7 @@ async fn graph_api_routes_work_against_a_real_server() {
         name: Some("onto_live".to_owned()),
         node_types: vec![json!({
             "name": "person",
+            "kind": "entity",
             "properties": [{"name": "name", "value_type": "string", "required": true}]
         })],
         edge_types: vec![json!({
@@ -364,7 +365,7 @@ async fn graph_api_routes_work_against_a_real_server() {
             &ApplyBatch::new([BatchOp::write(
                 BatchWrite::new("Ada built the analytical engine.", "fact")
                     .session_key("sess-live")
-                    .entity_ref("ada")
+                    .entity_ref("person:ada")
                     .source(
                         Source::new()
                             .id("obs-live-1")

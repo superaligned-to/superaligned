@@ -18,10 +18,12 @@ use crate::commands::config::{
     resolve_worker_config_path, str_field, validate_curator_base_url,
 };
 use crate::commands::doctor::harness::missing_aclp_hooks;
+#[cfg(unix)]
+use crate::commands::init::write_worker_config_preserving;
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerFeatureOptions, WorkerProviderChoice,
     listen_port_from_config, parse_worker_harness_provider, validate_llm_base_url,
-    write_worker_config_preserving, write_worker_config_preserving_with_options,
+    write_worker_config_preserving_with_options,
 };
 use crate::commands::init_wizard::is_interactive;
 #[cfg(unix)]

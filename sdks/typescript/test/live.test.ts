@@ -106,6 +106,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
   })
 
   it('runs the recall examples against the server', async () => {
+    vi.stubEnv('SUPERALIGNED_URL', baseUrl)
     vi.stubEnv('BFM_URL', baseUrl)
     for (const name of ['recall', 'recall-promise', 'failures']) {
       vi.resetModules()
@@ -132,7 +133,11 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
       client.graphs.ontology.import('onto_ts', {
         name: 'onto_ts',
         node_types: [
-          { name: 'person', properties: [{ name: 'name', value_type: 'string', required: true }] },
+          {
+            name: 'person',
+            kind: 'entity',
+            properties: [{ name: 'name', value_type: 'string', required: true }],
+          },
         ],
         edge_types: [{ name: 'knows', domain: ['person'], range: ['person'] }],
       }),
@@ -208,7 +213,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
             content: 'Ada designed the analytical engine.',
             category: 'fact',
             session_key: 'sess-ts',
-            entity_ref: 'ada',
+            entity_ref: 'person:ada',
             sources: [{ id: 'obs-ts-1', observedAt: '2026-06-01T00:00:00.000Z' }],
           },
         ],

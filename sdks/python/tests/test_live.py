@@ -161,6 +161,7 @@ def test_graph_api_routes_round_trip(server):
                 "node_types": [
                     {
                         "name": "person",
+                        "kind": "entity",
                         "properties": [{"name": "name", "value_type": "string", "required": True}],
                     }
                 ],
@@ -236,7 +237,7 @@ def test_graph_api_routes_round_trip(server):
                     "content": "Ada designed the analytical engine.",
                     "category": "fact",
                     "session_key": "sess-py",
-                    "entity_ref": "ada",
+                    "entity_ref": "person:ada",
                     "sources": [{"id": "obs-py-1", "observedAt": "2026-06-01T00:00:00.000Z"}],
                 }
             ],
