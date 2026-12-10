@@ -13,14 +13,16 @@ Most read, search, query, and traversal endpoints accept two optional point-in-t
 
 Superaligned supports multiple named graphs. Each graph is isolated in its own PostgreSQL schema with its own revision counter, ontology, and per-graph token grants (`read`, `write`, `lifecycle`, `ontology-admin`, `erase`). A graph named `default` is created automatically.
 
-| Method & Path               | Scope          | Purpose                                       |
-| --------------------------- | -------------- | --------------------------------------------- |
-| `GET /v1/graphs`            | `admin`        | List all graphs in the catalog                |
-| `POST /v1/graphs`           | `graph-create` | Create a named graph with an ontology binding |
-| `GET /v1/graphs/{graph}`    | `read`         | Inspect a graph, its ontology, and `revision` |
-| `DELETE /v1/graphs/{graph}` | `admin`        | Drop a graph and its PostgreSQL schema        |
+| Method & Path                  | Scope          | Purpose                                                                            |
+| ------------------------------ | -------------- | ---------------------------------------------------------------------------------- |
+| `GET /v1/graphs`               | `admin`        | List all graphs in the catalog                                                     |
+| `POST /v1/graphs`              | `graph-create` | Create a named graph with an ontology binding                                      |
+| `GET /v1/graphs/{graph}`       | `read`         | Inspect a graph, its ontology, and `revision`                                      |
+| `DELETE /v1/graphs/{graph}`    | `admin`        | Drop a graph and its PostgreSQL schema                                             |
+| `GET /v1/graphs/{graph}/stats` | `read`         | Read exact live node and edge counts grouped by type                               |
+| `POST /v1/graphs/{graph}/gc`   | `erase`        | Prune orphan turns, `co_occurs` edges, prefixed duplicates, and malformed memories |
 
-`POST /v1/graphs` accepts `name` and an optional `ontology` binding: `"default"`, `"none"`, `"metamodel"`, or `{"graph": "<source_graph>", "revision": <n>}` to bind to another graph's ontology.
+`POST /v1/graphs` accepts `name` and an optional `ontology` binding: `"default"`, `"none"`, `"metamodel"`, or `{"graph": "<source_graph>", "revision": <n>}` to bind to another graph's ontology. `POST /v1/graphs/{graph}/gc` accepts an optional `{"dry_run": true}` body to preview cleanup counts without modifying the graph.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs \
@@ -34,10 +36,11 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/orbit
 
 Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension as a JSON document. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
 
-| Method & Path                             | Scope            | Query params   | Purpose                              |
-| ----------------------------------------- | ---------------- | -------------- | ------------------------------------ |
-| `GET /v1/graphs/{graph}/ontology`         | `read`           | `revision=<n>` | Export the graph's ontology document |
-| `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` |                | Import a JSON ontology document      |
+| Method & Path                             | Scope            | Query params   | Purpose                                                          |
+| ----------------------------------------- | ---------------- | -------------- | ---------------------------------------------------------------- |
+| `GET /v1/graphs/{graph}/ontology`         | `read`           | `revision=<n>` | Export the graph's ontology document                             |
+| `PUT /v1/graphs/{graph}/ontology`         | `ontology-admin` |                | Bind or rebind a graph to an ontology profile or schemaless mode |
+| `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` |                | Import a JSON ontology document                                  |
 
 ```bash
 # Export
@@ -64,18 +67,18 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import' \
 
 Supported `operations` entries (`"op"` field):
 
-| `op`                | Key fields                                                                                                                                                          | Behavior                                                                                                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `write`             | `content`, `category`, `entity_ref?`, `subject?`, `structured_attributes?`, `tags?`, `valid_at?`, `observed_at?`, `confidence?`, `sources?`, `links?`, `condition?` | Write a memory node with optional `condition`: `"always"` (default), `"if_absent_by_hash"`, or `"supersede_by_key"` / `{"supersede_by_key": {"cause": "direct"\|"correction"\|"dependency"}}` |
-| `add_node`          | `type`, `ref_id?`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                         | Create a typed graph node. `ref_id` lets later `add_edge` ops in the same batch reference it                                                                                                  |
-| `set_node`          | `id`, `type`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                              | Create a new version of an open node                                                                                                                                                          |
-| `close_node`        | `id`                                                                                                                                                                | Close an open node and its incident edges at this revision                                                                                                                                    |
-| `add_edge`          | `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                      | Create a typed edge between existing node IDs or intra-batch `ref_id`s                                                                                                                        |
-| `set_edge`          | `id`, `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                | Create a new version of an open edge                                                                                                                                                          |
-| `close_edge`        | `id`                                                                                                                                                                | Close an open edge at this revision                                                                                                                                                           |
-| `retract`           | `target_id`, `cause?`, `reason?`, `session_key?`, `trigger?`                                                                                                        | Retract a node (`cause`: `"direct"`, `"correction"`, or `"dependency"`)                                                                                                                       |
-| `add_links`         | `target_id`, `links`                                                                                                                                                | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node                                                                                                |
-| `update_attributes` | `target_id`, `patch`                                                                                                                                                | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                |
+| `op`                | Key fields                                                                                                                                                                                                                                   | Behavior                                                                                                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `write`             | `content`, `category`, `ref_id?`, `entity_ref?`, `subject?`, `session_key?`, `structured_attributes?`, `tags?`, `valid_at?`, `observed_at?`, `confidence?`, `workspace?`, `document_ref?`, `chunk_hash?`, `sources?`, `links?`, `condition?` | Write a memory node with optional intra-batch `ref_id` and `condition`: `"always"` (default), `"if_absent_by_hash"`, or `"supersede_by_key"` / `{"supersede_by_key": {"cause": "direct"\|"correction"\|"dependency"}}` |
+| `add_node`          | `type`, `ref_id?`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                                                                                                  | Create a typed graph node. `ref_id` lets later `add_edge` ops in the same batch reference it                                                                                                                           |
+| `set_node`          | `id`, `type`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                                                                                                       | Create a new version of an open node                                                                                                                                                                                   |
+| `close_node`        | `id`                                                                                                                                                                                                                                         | Close an open node and its incident edges at this revision                                                                                                                                                             |
+| `add_edge`          | `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                                                                                               | Create a typed edge between existing node IDs or intra-batch `ref_id`s                                                                                                                                                 |
+| `set_edge`          | `id`, `type`, `from`, `to`, `properties?`, `valid_at?`, `invalid_at?`, `provenance?`                                                                                                                                                         | Create a new version of an open edge                                                                                                                                                                                   |
+| `close_edge`        | `id`                                                                                                                                                                                                                                         | Close an open edge at this revision                                                                                                                                                                                    |
+| `retract`           | `target_id`, `cause?`, `reason?`, `session_key?`, `trigger?`                                                                                                                                                                                 | Retract a node (`cause`: `"direct"`, `"correction"`, or `"dependency"`)                                                                                                                                                |
+| `add_links`         | `target_id`, `links`                                                                                                                                                                                                                         | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node                                                                                                                         |
+| `update_attributes` | `target_id`, `patch`                                                                                                                                                                                                                         | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                                         |
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
@@ -162,12 +165,12 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
 
 ### Prompt-ready recall
 
-`POST /v1/recalls` (default graph) and `POST /v1/graphs/{graph}/recalls` (named graph) pack relevant context under a token budget into Markdown (`context`) ready for a prompt, with optional `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. From a shell: `superaligned recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
+`POST /v1/recalls` (default graph) and `POST /v1/graphs/{graph}/recalls` (named graph) pack relevant context under a token budget into Markdown (`context`) ready for a prompt. Supported request options include `workspace`, `strictWorkspace` (defaults to `true`; enforces hard workspace scoping while keeping global memories, or `false` for soft same-workspace ranking boost), `minRelevance` (minimum relevance threshold in `[0, 1]`, defaults to `0.42`; `0` disables threshold filtering), `includeArchived` (defaults to `false`; includes retired memories and `archived: true` flags while keeping administratively removed records excluded), `includeSource` (packs cited `source` nodes and same-session neighbors), `includeContext` (defaults to `true`; set `false` with `withMemories: true` to return structured memories only), `limit`, `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Responses include `telemetry` (`tokensInjected`, `filteredByThreshold`, `filteredByWorkspace`, `filteredByArchived`, `filteredByBudget`) and resolved `settings`. From a shell: `superaligned recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
-  -d '{"prompt": "How do we ship Orbit?", "maxHops": 2, "trace": true}'
+  -d '{"prompt": "How do we ship Orbit?", "workspace": "orbit", "strictWorkspace": true, "minRelevance": 0.42, "maxHops": 2, "trace": true}'
 ```
 
 ## Extraction helpers and operations

@@ -9,16 +9,22 @@ listen_port = 8787
 ```
 
 ```bash
-superaligned init               # interactive setup -> ~/.superaligned/bfm.toml (--yes for defaults)
+superaligned init               # interactive setup -> ~/.superaligned/bfm.toml and worker.toml (--yes for defaults)
+superaligned config show        # inspect effective worker feature toggles and curator settings
 superaligned serve              # run the local server
 superaligned doctor             # check local setup
 ```
 
-Every config file of a local install is TOML: `bfm.toml` (default `./bfm.toml` or `~/.superaligned/bfm.toml`, override with `--config <path>` on any command). The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` (fallback `BFM_URL`) and `SUPERALIGNED_TOKEN` (fallback `BFM_TOKEN`) from the environment. Settings live in `bfm.toml` and the environment only.
+Every config file of a local install is TOML:
+
+- Engine config: `bfm.toml` (default `./bfm.toml` or `~/.superaligned/bfm.toml`, override with `--config <path>` on any command).
+- Worker config: `~/.superaligned/worker.toml` (override with `--worker-config <path>` or `SUPERALIGNED_WORKER_CONFIG`). Manage retrieval, mid-turn injection, deduplication, and async curator settings with `superaligned config show|enable|disable|set|reset`; see [worker.md](worker.md#configuration) for every key.
+
+The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` (fallback `BFM_URL`) and `SUPERALIGNED_TOKEN` (fallback `BFM_TOKEN`) from the environment. Settings live in `bfm.toml`, `worker.toml`, and the environment only.
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `bfm.toml`, which harnesses have Superaligned registered as an MCP server (`superaligned`, `superaligned-local`, `bfm`, or `memory`), PostgreSQL binaries, cluster version, and database connectivity, plus launchd service status on macOS. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `bfm.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `bfm`, or `memory`), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `bfm-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 

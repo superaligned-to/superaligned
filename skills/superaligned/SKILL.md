@@ -23,7 +23,7 @@ superaligned service install
 superaligned connect --all
 ```
 
-Verify the engine and worker are healthy:
+Verify the engine, worker, and effective feature toggles (`~/.superaligned/worker.toml`):
 
 ```bash
 curl -fsS http://127.0.0.1:8787/healthz
@@ -31,6 +31,7 @@ curl -fsS http://127.0.0.1:8787/readyz
 superaligned graph list
 superaligned graph stats
 superaligned worker status
+superaligned config show
 ```
 
 For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` before running `superaligned connect` or CLI commands.
@@ -152,10 +153,16 @@ Add Superaligned to OpenHands `settings.json` MCP configuration, copy this skill
 
 ### Generic CLI Agents
 
-Any agent with shell access can call the `superaligned` CLI directly without MCP:
+Any agent with shell access can call the `superaligned` CLI directly without MCP — using `remember`, `memory`, `entity`, and `config` for structured operations without hand-crafting raw JSON, or `graph` for low-level graph batches:
 
 ```bash
-superaligned recall "How do we deploy Orbit?"
+superaligned recall "How do we deploy Orbit?" --workspace orbit
+superaligned remember "Orbit deploys via Coolify." --type fact --about project:orbit --workspace orbit
+superaligned memory list --about project:orbit --limit 10
+superaligned memory correct mem-1 "Orbit now deploys via Fly.io."
+superaligned entity add project orbit --attr owner=platform
+superaligned config show
+superaligned config enable curator --restart
 superaligned graph stats
 superaligned graph search lexical "Coolify" --limit 5
 superaligned graph traverse node-1 --max-hops 2
@@ -163,6 +170,8 @@ superaligned graph apply '[{"op":"write","content":"Orbit deploys via Coolify.",
 superaligned worker status
 superaligned import openclaw
 ```
+
+Worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be toggled with `superaligned config show|enable|disable|set|reset`.
 
 ## Multi-Graph Workflow
 
@@ -205,16 +214,18 @@ Inspect, bind, or update a graph's ontology at runtime:
 ### When to Recall
 
 1. Call `recall_run` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
-2. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
-3. Call `graph_search_lexical` when you have exact entity names, identifiers, repository names, or error strings.
-4. Call `graph_query` for structured property filtering by node type and field predicates.
-5. Call `graph_traverse` from seed node IDs returned by recall or lexical search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
-6. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
+2. Scope recall with `workspace` (`--workspace <ws>`). By default `strictWorkspace` is `true` (excluding memories scoped to other workspaces while keeping global memories); pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
+3. Tune the minimum relevance threshold with `minRelevance` (`--min-relevance <0..1>`, default `0.42`; pass `0` to disable threshold filtering when you want broader recall), and pass `includeArchived: true` (`--include-archived`) only when inspecting retired or archived memories.
+4. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
+5. Call `graph_search_lexical` when you have exact entity names, identifiers, repository names, or error strings.
+6. Call `graph_query` for structured property filtering by node type and field predicates.
+7. Call `graph_traverse` from seed node IDs returned by recall or lexical search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
+8. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
 
 ### When and How to Write
 
-1. Persist durable knowledge with `graph_apply` (or `superaligned graph apply`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
+1. Persist durable knowledge with `graph_apply` (or from the CLI via `superaligned remember`, `superaligned memory`, `superaligned entity`, or `superaligned graph apply`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
 2. Always search (`graph_search_lexical` or `recall_run`) before writing so you link to existing nodes or update outdated facts instead of creating duplicates.
-3. Use atomic batches in `graph_apply` with conditional writes (`if_absent_by_hash`, `supersede_by_key`) and `idempotency_key` for safe retries.
-4. Use the `correction` category and `corrects` edges when superseding previously stored facts so bitemporal history stays auditable.
+3. Use atomic batches in `graph_apply` with conditional writes (`if_absent_by_hash`, `supersede_by_key`) and `idempotency_key` for safe retries (or `--if-absent` / `--supersede-by-key` / `--idempotency-key` with `superaligned remember`).
+4. Use the `correction` category and `corrects` edges (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so bitemporal history stays auditable.
 5. Never write secrets, API keys, bearer tokens, passwords, raw stack dumps, or transient small talk to any graph.

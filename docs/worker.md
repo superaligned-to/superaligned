@@ -1,10 +1,12 @@
 # bfm-worker
 
-`bfm-worker` is a background capture and extraction daemon built on top of the public Superaligned HTTP API. It listens to agent harnesses over ACLP, answers prompts with recalled context, buffers each session, and hands it to an extraction agent that updates the graph through the engine's MCP tools. The engine itself has no worker-specific routes, settings, or coupling, while the `superaligned` CLI manages the worker alongside the server through `superaligned service` and `superaligned worker`. Anything the worker does, another client could do with the same public API.
+`bfm-worker` is a background capture, curation, and extraction daemon built on top of the public Superaligned HTTP API. It listens to agent harnesses over ACLP, answers prompts with workspace-scoped, threshold-filtered, deduplicated recalled context, optionally runs an async context curator that delivers grounded mid-turn guidance on `tool.requested` (`PreToolUse`) and tool hooks, buffers each session, and hands it to an extraction agent that updates the graph through the engine's MCP tools. The engine itself has no worker-specific routes, settings, or coupling, while the `superaligned` CLI manages the worker alongside the server through `superaligned service`, `superaligned worker`, and `superaligned config`. Anything the worker does, another client could do with the same public API.
 
 ```text
 harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm-engine)
-                    │  recall on input.submitted
+                    │  input.submitted: recall (strict_workspace, min_relevance, session_dedup)
+                    │  async curator: out-of-band recall + LLM synthesis ─▶ session outbox
+                    │  mid-turn drain: tool.requested (PreToolUse) / tool.finished / re-invoke
                     │  session buffer + spool
                     └─ agent (openai | harness CLI) ──MCP /mcp──▶ graph tools
                        passthrough ──────────────────────────────▶ apply
@@ -14,15 +16,25 @@ harness ──ACLP──▶ bfm-worker ──HTTP API──▶ superaligned (bfm
 
 When `bfm-worker` is installed beside `superaligned` or on `PATH`, `superaligned service install` installs and starts both the engine (`bfm.service` / `com.superaligned.bfm.server`) and the worker (`bfm-worker.service` / `com.superaligned.bfm.worker`) together. `superaligned service status`, `restart`, and `uninstall` manage both services in lockstep.
 
-Use the `superaligned worker` commands to configure, inspect, and operate the worker:
+Use `superaligned worker` and `superaligned config` to configure, toggle features, inspect, and operate the worker:
 
 ```sh
-superaligned worker setup               # interactive or flag-driven LLM provider setup
-superaligned worker status              # show config, live health, provider, and spool queues
+superaligned worker setup               # interactive or flag-driven provider and feature setup
+superaligned config show                # inspect effective toggles, curator settings, and live daemon state
+superaligned config enable curator --restart
+superaligned config set min-relevance 0.5 --restart
+superaligned worker status              # show config, live health, curator metrics, and spool queues
 superaligned worker check               # verify worker config, engine, daemon, and provider
 superaligned worker logs --lines 100    # print recent worker log lines
 superaligned worker retry               # re-queue failed turns back into the active spool
 ```
+
+`superaligned config` edits `~/.superaligned/worker.toml` in place while preserving existing tables and comments (`--worker-config <path>` overrides the file path, `--restart` restarts the worker service after saving, and API keys are written with mode `600` and never printed):
+
+- `superaligned config [show] [--json]` — print effective feature toggles, `[curator]` settings, environment overrides, and live daemon drift.
+- `superaligned config enable|disable <feature> [--restart]` — toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), or `dm-in-groups` (`allow-dm-in-groups`).
+- `superaligned config set <key> <value> [--restart]` — set validated top-level or `curator.*` keys (kebab-case or snake_case).
+- `superaligned config reset <key> [--restart]` — remove a key so its default applies.
 
 You can also run `bfm-worker` directly in the foreground or under your own service manager:
 
@@ -103,6 +115,15 @@ token = "..."                    # when the engine runs with auth_mode = "tokens
 aclp_port = 8788
 state_dir = "~/.superaligned/worker"
 idle_flush_ms = 30000
+max_concurrency = 4              # optional (defaults: 4 harness CLI, 8 openai/passthrough)
+
+# Smart retrieval & injection defaults
+inject_max_items = 4
+inject_max_tokens = 600
+mid_turn_injection = true
+session_dedup = true
+strict_workspace = true
+min_relevance = 0.42             # omit for engine default (0.42); set 0.0 to disable
 
 provider = "claude-code"         # passthrough, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot
 llm_model = "sonnet"             # optional for a harness CLI, required for openai
@@ -110,30 +131,78 @@ llm_base_url = "https://api.openai.com/v1"   # openai only
 llm_api_key = "sk-..."                       # openai only
 harness_bin = "/opt/bin/claude"              # optional harness CLI path
 
+[curator]
+mode = "async"                   # off | async (auto-enabled when base_url + model resolve)
+base_url = "https://api.openai.com/v1"       # inherits llm_base_url for provider = "openai"
+model = "gpt-4.1-mini"                       # inherits llm_model for provider = "openai"
+api_key = "sk-..."                           # inherits llm_api_key when base_url is inherited
+timeout_ms = 8000
+max_items = 3
+max_tokens = 450
+ttl_secs = 300
+min_interval_ms = 1500
+candidate_limit = 16
+
 [graphs.ops]
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
-| Key                   | Default                       | Flag / environment                             |
-| --------------------- | ----------------------------- | ---------------------------------------------- |
-| config file           | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`       |
-| `server_url`          | `http://127.0.0.1:8787`       | `--server`, `--server-url`, `SUPERALIGNED_URL` |
-| `token`               | none                          | `--token`, `SUPERALIGNED_TOKEN`                |
-| `aclp_listen_address` | `127.0.0.1`                   | `--listen`, `--aclp-listen-address`            |
-| `aclp_port`           | `8788`                        | `--port`, `--aclp-port`                        |
-| `aclp_token`          | none                          | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`    |
-| `state_dir`           | `~/.superaligned/worker`      | `--state-dir`                                  |
-| `idle_flush_ms`       | `30000`                       | `--idle-flush-ms`                              |
-| `default_graph`       | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`        |
-| `allow_dm_in_groups`  | `false`                       | `--allow-dm-in-groups`                         |
-| `provider`            | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`          |
-| `llm_model`           | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`        |
-| `llm_base_url`        | none                          | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`  |
-| `llm_api_key`         | none                          | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`    |
-| `harness_bin`         | the CLI on `PATH`             | `--harness-bin`                                |
-| `[graphs.<g>]`        | none                          | `--graph-instructions <g>=<text>`              |
+### Top-level keys
 
-Flags override the minimal `SUPERALIGNED_*` environment variables (`SUPERALIGNED_WORKER_CONFIG`, `SUPERALIGNED_URL`, `SUPERALIGNED_TOKEN`, `SUPERALIGNED_WORKER_TOKEN`, `SUPERALIGNED_GRAPH`, `SUPERALIGNED_PROVIDER`, `SUPERALIGNED_LLM_MODEL`, `SUPERALIGNED_LLM_BASE_URL`, `SUPERALIGNED_LLM_API_KEY`), which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
+| Key                   | Default                       | Flag / environment                                                                   |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------ |
+| config file           | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`                                             |
+| `server_url`          | `http://127.0.0.1:8787`       | `--server`, `--server-url`, `SUPERALIGNED_URL`                                       |
+| `token`               | none                          | `--token`, `SUPERALIGNED_TOKEN`                                                      |
+| `aclp_listen_address` | `127.0.0.1`                   | `--listen`, `--aclp-listen-address`                                                  |
+| `aclp_port`           | `8788`                        | `--port`, `--aclp-port`                                                              |
+| `aclp_token`          | none                          | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`                                          |
+| `state_dir`           | `~/.superaligned/worker`      | `--state-dir`                                                                        |
+| `idle_flush_ms`       | `30000`                       | `--idle-flush-ms`                                                                    |
+| `max_concurrency`     | `4` (harness), `8` (API/pass) | `--concurrency`, `SUPERALIGNED_WORKER_MAX_CONCURRENCY` (`concurrency` alias in TOML) |
+| `default_graph`       | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`                                              |
+| `allow_dm_in_groups`  | `false`                       | `--allow-dm-in-groups`                                                               |
+| `inject_max_items`    | `4`                           | `--inject-max-items`, `SUPERALIGNED_INJECT_MAX_ITEMS`                                |
+| `inject_max_tokens`   | `600`                         | `--inject-max-tokens`, `SUPERALIGNED_INJECT_MAX_TOKENS`                              |
+| `mid_turn_injection`  | `true`                        | `--mid-turn-injection <bool>`, `SUPERALIGNED_MID_TURN_INJECTION`                     |
+| `session_dedup`       | `true`                        | `--session-dedup <bool>`, `SUPERALIGNED_SESSION_DEDUP`                               |
+| `strict_workspace`    | `true`                        | `--strict-workspace <bool>`, `SUPERALIGNED_STRICT_WORKSPACE`                         |
+| `min_relevance`       | unset (engine default `0.42`) | `--min-relevance <0..1>`, `SUPERALIGNED_MIN_RELEVANCE` (`0` disables threshold)      |
+| `provider`            | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`                                                |
+| `llm_model`           | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                                              |
+| `llm_base_url`        | none                          | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`                                        |
+| `llm_api_key`         | none                          | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`                                          |
+| `harness_bin`         | the CLI on `PATH`             | `--harness-bin`                                                                      |
+| `[graphs.<g>]`        | none                          | `--graph-instructions <g>=<text>`                                                    |
+
+### `[curator]` keys
+
+| Key                       | Default                                           | Flag / environment                                                              |
+| ------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `curator.mode`            | `async` if `base_url`+`model` resolve, else `off` | `--curator-mode`, `SUPERALIGNED_CURATOR_MODE` (`worker setup --curator <mode>`) |
+| `curator.base_url`        | inherits `llm_base_url` (`openai`), else none     | `--curator-base-url`, `SUPERALIGNED_CURATOR_BASE_URL`                           |
+| `curator.model`           | inherits `llm_model` (`openai`), else none        | `--curator-model`, `SUPERALIGNED_CURATOR_MODEL`                                 |
+| `curator.api_key`         | inherits `llm_api_key` if `base_url` inherited    | `--curator-api-key`, `SUPERALIGNED_CURATOR_API_KEY`                             |
+| `curator.timeout_ms`      | `8000`                                            | `--curator-timeout-ms`                                                          |
+| `curator.max_items`       | `3`                                               | `--curator-max-items`                                                           |
+| `curator.max_tokens`      | `450`                                             | `--curator-max-tokens`                                                          |
+| `curator.ttl_secs`        | `300`                                             | `--curator-ttl-secs`                                                            |
+| `curator.min_interval_ms` | `1500`                                            | `--curator-min-interval-ms`                                                     |
+| `curator.candidate_limit` | `16`                                              | `--curator-candidate-limit`                                                     |
+
+Flags override `SUPERALIGNED_*` environment variables, which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `capture_tools`, `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
+
+## Retrieval, deduplication, and async context curator
+
+On every `input.submitted` hook, the worker recalls memories from the routed graph under tight injection budgets (`inject_max_items`, `inject_max_tokens`):
+
+- **Strict workspace scoping (`strict_workspace = true`):** restricts recall to memories in the active workspace plus global memories, preventing cross-project leakage. Group sessions remain isolated to their group scope unless `allow_dm_in_groups = true`.
+- **Minimum relevance threshold (`min_relevance`, engine default `0.42`):** drops low-signal candidates rather than injecting irrelevant noise. Set `min_relevance = 0.0` (or `superaligned config disable relevance-threshold`) to disable threshold filtering.
+- **Per-session deduplication (`session_dedup = true`):** tracks memory IDs (and curated `source_ids`) already injected in the active session so the same memory is not repeated across turns or mid-turn hooks.
+- **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.
+- **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary — including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks — capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
+
+Inspect live feature toggles and curator counters (`runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) via `superaligned worker status`, `superaligned config show`, or `GET http://127.0.0.1:8788/healthz`.
 
 ## Extraction agent
 

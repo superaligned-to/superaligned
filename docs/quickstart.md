@@ -44,7 +44,17 @@ The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopb
 
 You do not need an LLM or API key to use the graph engine: `superaligned serve` makes zero external model calls.
 
-Write nodes and edges atomically into the `default` graph (or create a named graph with `POST /v1/graphs`) and search them immediately:
+Write nodes and edges from the CLI without raw JSON (`remember`, `memory`, `entity`) or via atomic HTTP apply batches, and recall them immediately:
+
+```bash
+superaligned remember "Orbit stores everything in PostgreSQL 18." --type decision --about project:orbit --workspace orbit
+superaligned remember "Orbit deploys go through Coolify." --type fact --about project:orbit --workspace orbit
+superaligned entity add project orbit --attr owner=platform
+superaligned memory list --about project:orbit
+superaligned recall "How do we ship Orbit?" --workspace orbit
+```
+
+Or call the HTTP API directly:
 
 ```bash
 curl -fsS http://127.0.0.1:8787/v1/graphs/default/apply \
@@ -63,10 +73,12 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/default/search/lexical \
 
 curl -fsS http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
-  -d '{"prompt": "How do we ship Orbit?"}'
+  -d '{"prompt": "How do we ship Orbit?", "workspace": "orbit", "strictWorkspace": true, "minRelevance": 0.42}'
 ```
 
-For named graphs, ontologies, and traversals, see [api.md](api.md), [tools.md](tools.md), and [sdks.md](sdks.md). From the CLI, switch active graphs with `superaligned graph create <name> --use`, `superaligned graph use <name>`, and `superaligned graph current`.
+Recall filters out cross-workspace memories by default when `workspace` is set (`strictWorkspace: true`, CLI `--strict-workspace=false` to broaden), drops low-signal matches below the minimum relevance threshold (`minRelevance`, default `0.42`, `0` disables), and excludes retired or archived items unless `includeArchived: true` (`--include-archived`) is passed.
+
+For named graphs, ontologies, and traversals, see [api.md](api.md), [tools.md](tools.md), and [sdks.md](sdks.md). From the CLI, switch active graphs with `superaligned graph create <name> --use`, `superaligned graph use <name>`, and `superaligned graph current`, and inspect or tune worker retrieval and curator settings with `superaligned config show`.
 
 ## Connect an agent harness
 
@@ -85,4 +97,4 @@ Use `superaligned service status` and `superaligned doctor` to check where the s
 
 ## What `superaligned init` configures
 
-`superaligned init` writes `~/.superaligned/bfm.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and makes no model calls. Every key is documented in [configuration.md](configuration.md).
+`superaligned init` writes `~/.superaligned/bfm.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and `~/.superaligned/worker.toml` for the background capture and extraction worker. Engine keys are documented in [configuration.md](configuration.md); worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be managed with `superaligned config` (see [worker.md](worker.md)).

@@ -5,7 +5,7 @@
 ## Supported harnesses and plugins
 
 - **20 Streamable HTTP MCP clients**: `claude-code`, `openclaw`, `codex`, `cursor`, `opencode`, `gemini-cli`, `plasma`, `antigravity`, `droid`, `goose`, `cline-cli`, `roo-code`, `windsurf`, `zed`, `copilot-cli`, `openhands`, `moltis`, `continue`, `zeroclaw`, and `picoclaw`. `connect` registers `http://127.0.0.1:8787/mcp` directly while recognizing and replacing legacy `bfm`, `memory`, and `mcp-bridge` entries without creating duplicates.
-- **27 zero-Node ACLP hook harnesses**: `claude-code`, `codex`, `opencode`, `pi`, `omp`, `openclaw`, `hermes`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`, `qwen-code`, `droid`, `antigravity`, `openhands`, `moltis`, `continue`, `auggie`, `goose`, `windsurf`, `crush`, `claude-desktop`, `chatgpt-desktop`, and `zed`. Installed directly in Rust via `aclp-hooks` (no Node.js or `npx` required) so [bfm-worker](worker.md) injects recalled context before prompts and extracts durable memories in the background. Pass `--mcp-only` to configure MCP without ACLP hooks.
+- **27 zero-Node ACLP hook harnesses**: `claude-code`, `codex`, `opencode`, `pi`, `omp`, `openclaw`, `hermes`, `cursor`, `gemini-cli`, `copilot-cli`, `kiro-cli`, `amp`, `cline-cli`, `devin-cli`, `qwen-code`, `droid`, `antigravity`, `openhands`, `moltis`, `continue`, `auggie`, `goose`, `windsurf`, `crush`, `claude-desktop`, `chatgpt-desktop`, and `zed`. Installed directly in Rust via `aclp-hooks` (no Node.js or `npx` required) so [bfm-worker](worker.md) injects workspace-scoped recalled context before prompts, delivers mid-turn curated context on `PreToolUse` / `tool.requested` and tool hooks, and extracts durable memories in the background. Pass `--mcp-only` to configure MCP without ACLP hooks.
 - **Native memory plugins**: [`@superaligned/openclaw`](../plugins/openclaw/README.md) for OpenClaw exclusive memory slot or companion mode, and [`superaligned-hermes`](../plugins/hermes/README.md) as a native Python `MemoryProvider` for Hermes Agent.
 - **STDIO MCP bridge (`superaligned mcp`)**: `superaligned mcp [harness]` bridges newline-delimited STDIO JSON-RPC 2.0 traffic to `/mcp` for desktop and editor hosts that require a local STDIO command (`claude-desktop`, `chatgpt-desktop`, `zed`, or any STDIO-only MCP client).
 
@@ -24,7 +24,7 @@ Other Streamable HTTP MCP clients connect directly to `http://127.0.0.1:8787/mcp
 }
 ```
 
-MCP clients call recall and graph tools explicitly. For automatic prompt context injection and background session capture over ACLP, run [bfm-worker](worker.md) (managed automatically by `superaligned service install`).
+MCP clients call recall and graph tools explicitly. For automatic prompt context injection, mid-turn curated injection on `PreToolUse` / `tool.requested`, per-session deduplication, and background session capture over ACLP, run [bfm-worker](worker.md) (managed automatically by `superaligned service install` and tuned via `superaligned config`).
 
 ## Backfilling existing memories
 
@@ -39,12 +39,18 @@ superaligned import notes.md runbook.md       # import standalone markdown or te
 
 ## From the command line
 
-An agent with a shell and no MCP client gets the same tools from `superaligned` itself (`bfm` remains available as a compatibility alias). Every MCP tool is a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every tool with its command and HTTP route.
+An agent with a shell and no MCP client gets the same tools from `superaligned` itself (`bfm` remains available as a compatibility alias), plus structured ergonomic commands (`remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON. Every MCP tool is also a command: the tool name with spaces for underscores, and `recall` as the short form of `recall_run`. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every tool and built-in command with its HTTP route.
 
 ```bash
-superaligned recall "How do we ship Orbit?"
+superaligned recall "How do we ship Orbit?" --workspace orbit
+superaligned recall "How do we ship Orbit?" --min-relevance 0.3 --strict-workspace=false
 superaligned recall "How do we ship Orbit?" --json
 superaligned recall "How do we ship Orbit?" --trace          # seeds, graph walk, ranking, selection
+superaligned remember "Orbit deploys go through Coolify." --type fact --about project:orbit --workspace orbit
+superaligned memory list --about project:orbit --limit 10
+superaligned memory correct mem-1 "Orbit now deploys via Fly.io."
+superaligned entity add project orbit --attr owner=platform
+superaligned config show                                      # inspect worker toggles and curator settings
 superaligned graph create ops --use                           # create a graph and make it active
 superaligned graph use ops                                    # switch active graph
 superaligned graph current                                    # print active graph name

@@ -21,7 +21,7 @@ curl -s http://127.0.0.1:8787/v1/graphs -H "authorization: Bearer $SUPERALIGNED_
 
 `bfm` `/readyz` answers `200` with `{"ok":true}` once the database is reachable and migrated. `worker` starts after `bfm` is healthy; `/healthz` reports worker status and spool counters, and `/readyz` checks that `bfm` is reachable with `SUPERALIGNED_TOKEN`.
 
-`--build` builds the images locally as `ghcr.io/superaligned-to/superaligned:local` and `ghcr.io/superaligned-to/superaligned-worker:local`. To run released images instead, set `SUPERALIGNED_VERSION=0.4.1 docker compose up -d --no-build --wait`; releases are published for amd64 and arm64.
+`--build` builds the images locally as `ghcr.io/superaligned-to/superaligned:local` and `ghcr.io/superaligned-to/superaligned-worker:local`. To run released images instead, set `SUPERALIGNED_VERSION=0.5.0 docker compose up -d --no-build --wait`; releases are published for amd64 and arm64.
 
 Both ports are published on loopback (`127.0.0.1:8787` for `bfm` and `127.0.0.1:8788` for `worker`) by default. The engine runs with `SUPERALIGNED_AUTH_MODE=tokens`, so every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. `SUPERALIGNED_ADMIN_TOKEN` declares the `admin` account with full catalog and graph scopes; the server stores only its SHA-256 hash.
 
@@ -155,17 +155,28 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 
 `bfm-worker` uses a minimal set of deployment and secret environment variables in Docker; empty or whitespace-only values count as unset. Listener address, port, and spool directory are set by CLI flags in `Dockerfile.worker` (`--listen 0.0.0.0 --port 8788 --state-dir /var/lib/superaligned`). Put routing, capture, and extraction tuning in a mounted `worker.toml` referenced by `SUPERALIGNED_WORKER_CONFIG`.
 
-| Variable                     | Default                 | Rule                                                                                                                                         |
-| ---------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPERALIGNED_URL`           | `http://127.0.0.1:8787` | Engine base URL (`compose.yml` sets `http://bfm:8787`)                                                                                       |
-| `SUPERALIGNED_TOKEN`         | none                    | Engine bearer token (`compose.yml` uses `SUPERALIGNED_ADMIN_TOKEN`)                                                                          |
-| `SUPERALIGNED_WORKER_TOKEN`  | none                    | Optional bearer token required on `/aclp` and `/aclp/hooks/*`                                                                                |
-| `SUPERALIGNED_PROVIDER`      | `passthrough`           | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `antigravity`, `pi`, `plasma`, `gemini`, `cursor`, `amp`, `goose`, or `copilot` |
-| `SUPERALIGNED_LLM_BASE_URL`  | none                    | Required for `openai`. OpenAI-compatible base URL                                                                                            |
-| `SUPERALIGNED_LLM_MODEL`     | none                    | Required for `openai`; optional for harness CLI providers                                                                                    |
-| `SUPERALIGNED_LLM_API_KEY`   | none                    | Optional bearer API key for `openai`                                                                                                         |
-| `SUPERALIGNED_GRAPH`         | `default`               | Optional default target graph override for recall and writes                                                                                 |
-| `SUPERALIGNED_WORKER_CONFIG` | none                    | Optional path to a mounted `worker.toml` file for routing, `allow_dm_in_groups`, and policies                                                |
+| Variable                              | Default                                           | Rule                                                                                                                                         |
+| ------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPERALIGNED_URL`                    | `http://127.0.0.1:8787`                           | Engine base URL (`compose.yml` sets `http://bfm:8787`)                                                                                       |
+| `SUPERALIGNED_TOKEN`                  | none                                              | Engine bearer token (`compose.yml` uses `SUPERALIGNED_ADMIN_TOKEN`)                                                                          |
+| `SUPERALIGNED_WORKER_TOKEN`           | none                                              | Optional bearer token required on `/aclp` and `/aclp/hooks/*`                                                                                |
+| `SUPERALIGNED_PROVIDER`               | `passthrough`                                     | `passthrough`, `openai`, `claude-code`, `codex`, `opencode`, `antigravity`, `pi`, `plasma`, `gemini`, `cursor`, `amp`, `goose`, or `copilot` |
+| `SUPERALIGNED_LLM_BASE_URL`           | none                                              | Required for `openai`. OpenAI-compatible base URL                                                                                            |
+| `SUPERALIGNED_LLM_MODEL`              | none                                              | Required for `openai`; optional for harness CLI providers                                                                                    |
+| `SUPERALIGNED_LLM_API_KEY`            | none                                              | Optional bearer API key for `openai`                                                                                                         |
+| `SUPERALIGNED_GRAPH`                  | `default`                                         | Optional default target graph override for recall and writes                                                                                 |
+| `SUPERALIGNED_WORKER_CONFIG`          | none                                              | Optional path to a mounted `worker.toml` file for routing, `allow_dm_in_groups`, and policies                                                |
+| `SUPERALIGNED_WORKER_MAX_CONCURRENCY` | `4` (harness), `8` (API/pass)                     | Positive integer maximum concurrent extraction jobs                                                                                          |
+| `SUPERALIGNED_INJECT_MAX_ITEMS`       | `4`                                               | Positive integer maximum memory items injected per hook                                                                                      |
+| `SUPERALIGNED_INJECT_MAX_TOKENS`      | `600`                                             | Positive integer maximum token budget injected per hook                                                                                      |
+| `SUPERALIGNED_MID_TURN_INJECTION`     | `true`                                            | Enable mid-turn outbox draining on `tool.requested` (`PreToolUse`), `tool.finished`, and re-invocation hooks (`true`/`false`)                |
+| `SUPERALIGNED_SESSION_DEDUP`          | `true`                                            | Deduplicate injected memory IDs per session (`true`/`false`)                                                                                 |
+| `SUPERALIGNED_STRICT_WORKSPACE`       | `true`                                            | Restrict recall to the active workspace plus global memories (`true`/`false`)                                                                |
+| `SUPERALIGNED_MIN_RELEVANCE`          | unset (engine default `0.42`)                     | Minimum relevance threshold in `0.0..=1.0` (`0` disables threshold filtering)                                                                |
+| `SUPERALIGNED_CURATOR_MODE`           | `async` if `base_url`+`model` resolve, else `off` | Async context curator mode: `off` or `async` (`on`/`true`/`false`)                                                                           |
+| `SUPERALIGNED_CURATOR_BASE_URL`       | unset (inherits `llm_base_url` for `openai`)      | OpenAI-compatible HTTP(S) base URL for the async curator                                                                                     |
+| `SUPERALIGNED_CURATOR_MODEL`          | unset (inherits `llm_model` for `openai`)         | Model name for the async curator                                                                                                             |
+| `SUPERALIGNED_CURATOR_API_KEY`        | unset (inherits `llm_api_key` if URL inherited)   | Optional bearer API key for the async curator                                                                                                |
 
 ## Postgres
 
@@ -210,10 +221,12 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 
 ### Worker (`bfm-worker`)
 
-| Path       | Meaning                                                                                                     |
-| ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `/healthz` | Liveness and spool stats (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_*`, `failed_turns`) |
-| `/readyz`  | Readiness. Checks engine `/v1/health` and returns `200` `{"ok":true}` or `503` `{"ok":false,"error":"..."}` |
+| Path       | Meaning                                                                                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/healthz` | Liveness, spool stats, active feature flags, and curator metrics (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_sessions`, `spool_turns`, `failed_turns`, `features`, `curator`) |
+| `/readyz`  | Readiness. Checks engine `/v1/health` and returns `200` `{"ok":true}` or `503` `{"ok":false,"error":"..."}`                                                                                      |
+
+`/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.
 
 The worker Docker `HEALTHCHECK` runs `bfm-worker probe` against `http://127.0.0.1:8788/healthz`.
 
