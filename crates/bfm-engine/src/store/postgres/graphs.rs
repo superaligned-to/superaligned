@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
-use tokio::sync::Semaphore;
 
 use super::{
-    BEGIN, Backend, COMMIT, LOCKED_RESERVE, Pool, PostgresStorage, PostgresStore, ROLLBACK,
-    store_error,
+    BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error,
 };
 use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, graph_schema, quote_schema};
@@ -58,9 +57,18 @@ pub(super) async fn open_store(
     graph: &str,
     max: usize,
 ) -> Result<PostgresStore, StoreError> {
+    let pool = Arc::new(Pool::new(url, max));
+    open_with_pool(pool, true, schema, graph).await
+}
+
+async fn open_with_pool(
+    pool: Arc<Pool>,
+    owns_pool: bool,
+    schema: String,
+    graph: &str,
+) -> Result<PostgresStore, StoreError> {
     schema::validate_schema_name(&schema)?;
-    let pool = Arc::new(Pool::new(url, schema.clone(), max));
-    let mut migration = pool.acquire().await?;
+    let mut migration = pool.acquire(&schema).await?;
     migration
         .client()
         .execute(BEGIN, &[])
@@ -86,12 +94,16 @@ pub(super) async fn open_store(
         .map_err(store_error)?;
     migration.keep();
     drop(migration);
+    let locked = Arc::clone(&pool.locked);
     let backend = Arc::new(Backend {
         pool,
+        schema,
+        owns_pool,
+        closed: AtomicBool::new(false),
         graph: graph.to_owned(),
         identity,
         key_turns: std::sync::Mutex::new(HashMap::new()),
-        locked: Arc::new(Semaphore::new(max - LOCKED_RESERVE)),
+        locked,
         changes: crate::store::changes::ChangeLog::default(),
         ontology: std::sync::RwLock::new(None),
     });
@@ -288,6 +300,6 @@ impl Graphs {
 
     async fn sibling(&self, name: &str, schema: String) -> Result<PostgresStore, StoreError> {
         let backend = self.default.backend();
-        open_store(backend.pool.url.clone(), schema, name, backend.pool.max).await
+        open_with_pool(Arc::clone(&backend.pool), false, schema, name).await
     }
 }

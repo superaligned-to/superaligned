@@ -10,7 +10,7 @@ use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
 
 use super::plan::{HARNESS_IDS, is_harness_id};
-use super::settings::read_worker_token;
+use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::commands::hook::hook_env_from_sys;
 use crate::install_paths::mcp_binary_path;
 use crate::sys::Sys;
@@ -103,13 +103,22 @@ pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn resolve_aclp_url(explicit: Option<&str>, home: &str) -> Result<String, String> {
+pub fn resolve_aclp_url_with_env(
+    explicit: Option<&str>,
+    home: &str,
+    env: &Env,
+) -> Result<String, String> {
     let url = match explicit {
         Some(u) => u.trim().to_owned(),
-        None => format!("http://127.0.0.1:{}/aclp", read_worker_aclp_port(home)),
+        None => env_trimmed(env, "SUPERALIGNED_ACLP_URL")
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}/aclp", read_worker_aclp_port(home))),
     };
     validate_endpoint(&url).map_err(|e| e.to_string())?;
     Ok(url)
+}
+
+pub fn resolve_aclp_url(explicit: Option<&str>, home: &str) -> Result<String, String> {
+    resolve_aclp_url_with_env(explicit, home, &Env::new())
 }
 
 pub fn validate_server_name(raw: &str) -> Result<String, String> {

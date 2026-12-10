@@ -485,8 +485,27 @@ pub async fn serve(
                     if let Some(tok) = &token {
                         req = req.bearer_auth(tok);
                     }
-                    if let Err(err) = req.send().await {
-                        eprintln!("superaligned-worker: consolidation on graph {g} failed: {err}");
+                    match req.send().await {
+                        Ok(resp) if resp.status().is_success() => {}
+                        Ok(resp)
+                            if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 =>
+                        {
+                            eprintln!(
+                                "superaligned-worker: consolidation on graph {g} unauthorized (HTTP {}); run `superaligned login` to refresh credentials",
+                                resp.status().as_u16()
+                            );
+                        }
+                        Ok(resp) => {
+                            eprintln!(
+                                "superaligned-worker: consolidation on graph {g} failed: HTTP {}",
+                                resp.status().as_u16()
+                            );
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "superaligned-worker: consolidation on graph {g} failed: {err}"
+                            );
+                        }
                     }
                 }
                 tokio::time::sleep(interval).await;

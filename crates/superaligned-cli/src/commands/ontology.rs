@@ -7,13 +7,13 @@ use serde_json::{Map, Value, json};
 
 use crate::args::{last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name, write_saved_graph};
-use crate::harness::settings::read_settings;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 use super::tool::{
     ALL_FLAG, DEFAULT_PAGE_LIMIT, HELP, JSON_OUT, USE_FLAG, base_of, call_mcp_raw,
     graph_create_help, pagination_hint, parse_limit_flag, parse_offset_flag, pretty_body, text_of,
+    token_of,
 };
 
 pub(crate) const SCHEMA_FLAG: &str = "--schema";
@@ -235,7 +235,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let body = match call_mcp_raw(&base, token.as_deref(), "graph_list", Map::new()).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
@@ -394,7 +394,7 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
 
     if let Some(src) = validated_from {
         let mut get_args = Map::new();
@@ -510,7 +510,7 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
@@ -595,7 +595,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph));
@@ -709,7 +709,7 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let import_body = match import_doc_to_profile(&base, token.as_deref(), &graph, &doc).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -809,7 +809,7 @@ pub async fn run_graph_create(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
 
     if let Some(path) = schema_path {
         let valid_name = match parse_graph_name(&name) {

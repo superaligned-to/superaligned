@@ -1,0 +1,776 @@
+use std::io::Read as _;
+use std::time::Duration;
+
+use bfm_engine::core::access::GraphName;
+use bfm_engine::service::config::{load_config_file, read_config_path};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use url::Url;
+use uuid::Uuid;
+
+use crate::args::{has, last_of, parse_long};
+use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
+use crate::commands::tool::{base_of, token_of};
+use crate::graph_state::{active_graph, write_saved_graph};
+use crate::harness::aclp::read_worker_aclp_port;
+use crate::harness::settings::read_settings;
+use crate::http::{client, failure_text};
+use crate::install_paths::normalize_server_url;
+use crate::result::CommandResult;
+use crate::sys::Sys;
+
+const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(300);
+
+const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn base64url_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i + 3 <= input.len() {
+        let n = (u32::from(input[i]) << 16)
+            | (u32::from(input[i + 1]) << 8)
+            | u32::from(input[i + 2]);
+        out.push(BASE64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[(n & 0x3f) as usize] as char);
+        i += 3;
+    }
+    let rem = input.len() - i;
+    if rem == 1 {
+        let n = u32::from(input[i]) << 16;
+        out.push(BASE64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+    } else if rem == 2 {
+        let n = (u32::from(input[i]) << 16) | (u32::from(input[i + 1]) << 8);
+        out.push(BASE64URL_ALPHABET[((n >> 18) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[((n >> 12) & 0x3f) as usize] as char);
+        out.push(BASE64URL_ALPHABET[((n >> 6) & 0x3f) as usize] as char);
+    }
+    out
+}
+
+fn random_bytes_32() -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    out[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    out
+}
+
+fn pkce_challenge(verifier: &str) -> String {
+    let digest = Sha256::digest(verifier.as_bytes());
+    base64url_encode(&digest)
+}
+
+fn default_device_label() -> String {
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    match host {
+        Some(h) => format!("Superaligned CLI ({h})")
+            .chars()
+            .take(80)
+            .collect::<String>(),
+        None => "Superaligned CLI".to_owned(),
+    }
+}
+
+fn open_browser(url: &str) -> bool {
+    let cmd = if cfg!(target_os = "macos") {
+        ("open", vec![url])
+    } else if cfg!(target_os = "windows") {
+        ("cmd", vec!["/C", "start", "", url])
+    } else {
+        ("xdg-open", vec![url])
+    };
+    std::process::Command::new(cmd.0)
+        .args(cmd.1)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+fn callback_html(title: &str, body: &str) -> String {
+    let doc = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>{title}</h1><p>{body}</p></body></html>"
+    );
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
+        doc.len()
+    )
+}
+
+fn bad_request_html(msg: &str) -> String {
+    let doc = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in failed</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>Sign-in failed</h1><p>{msg}</p></body></html>"
+    );
+    format!(
+        "HTTP/1.1 400 Bad Request\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
+        doc.len()
+    )
+}
+
+async fn await_loopback_code(
+    listener: TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    tokio::time::timeout(timeout, async {
+        loop {
+            let (mut stream, _) = listener
+                .accept()
+                .await
+                .map_err(|e| format!("loopback accept failed: {e}"))?;
+            let mut buf = [0u8; 8192];
+            let n = stream
+                .read(&mut buf)
+                .await
+                .map_err(|e| format!("loopback read failed: {e}"))?;
+            if n == 0 {
+                continue;
+            }
+            let raw = String::from_utf8_lossy(&buf[..n]);
+            let Some(first_line) = raw.lines().next() else {
+                continue;
+            };
+            let mut parts = first_line.split_whitespace();
+            let method = parts.next().unwrap_or("");
+            let target = parts.next().unwrap_or("");
+            if method != "GET" || !target.starts_with("/callback") {
+                let not_found =
+                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                let _ = stream.write_all(not_found.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                continue;
+            }
+            let Ok(parsed) = Url::parse(&format!("http://127.0.0.1{target}")) else {
+                let _ = stream
+                    .write_all(bad_request_html("Malformed callback URL.").as_bytes())
+                    .await;
+                let _ = stream.shutdown().await;
+                return Err("received malformed loopback callback".to_owned());
+            };
+            let mut code: Option<String> = None;
+            let mut state: Option<String> = None;
+            let mut err_param: Option<String> = None;
+            for (k, v) in parsed.query_pairs() {
+                match k.as_ref() {
+                    "code" => code = Some(v.into_owned()),
+                    "state" => state = Some(v.into_owned()),
+                    "error" => err_param = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if state.as_deref() != Some(expected_state) {
+                let _ = stream
+                    .write_all(
+                        bad_request_html("State mismatch. Restart login from your terminal.")
+                            .as_bytes(),
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+                return Err("sign-in state mismatch".to_owned());
+            }
+            if let Some(err_val) = err_param {
+                let _ = stream
+                    .write_all(
+                        callback_html(
+                            "Sign-in cancelled",
+                            "You denied CLI access. You can close this tab.",
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+                return Err(format!("sign-in cancelled: {err_val}"));
+            }
+            if let Some(c) = code.filter(|s| !s.is_empty()) {
+                let _ = stream
+                    .write_all(
+                        callback_html(
+                            "Signed in to Superaligned",
+                            "CLI authentication succeeded. You can close this tab and return to your terminal.",
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+                return Ok(c);
+            }
+            let _ = stream
+                .write_all(bad_request_html("Missing authorization code.").as_bytes())
+                .await;
+            let _ = stream.shutdown().await;
+            return Err("callback did not include an authorization code".to_owned());
+        }
+    })
+    .await
+    .map_err(|_| "timed out waiting for browser sign-in callback".to_owned())?
+}
+
+async fn validate_token(
+    base_url: &str,
+    token: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let http = client()?;
+    let me_url = format!("{base_url}/api/cloud/v1/me");
+    let me_res = http
+        .get(&me_url)
+        .bearer_auth(token)
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| format!("request to {me_url} failed: {}", failure_text(&e)))?;
+    let me_status = me_res.status();
+    if me_status.is_success() {
+        let body: Value = me_res
+            .json()
+            .await
+            .map_err(|e| format!("invalid response from {me_url}: {e}"))?;
+        let email = body
+            .pointer("/user/email")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let name = body
+            .pointer("/user/name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        return Ok((email, name));
+    }
+    if me_status.as_u16() == 401 || me_status.as_u16() == 403 {
+        return Err("authentication failed: token is invalid or revoked".to_owned());
+    }
+    if me_status.as_u16() == 404 {
+        let health_url = format!("{base_url}/v1/health");
+        let health_res = http
+            .get(&health_url)
+            .bearer_auth(token)
+            .timeout(HTTP_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("request to {health_url} failed: {}", failure_text(&e)))?;
+        let health_status = health_res.status();
+        if health_status.is_success() {
+            return Ok((None, None));
+        }
+        if health_status.as_u16() == 401 || health_status.as_u16() == 403 {
+            return Err("authentication failed: token is invalid or revoked".to_owned());
+        }
+        return Err(format!(
+            "server health check failed at {health_url} (HTTP {health_status})"
+        ));
+    }
+    Err(format!(
+        "authentication check failed at {me_url} (HTTP {me_status})"
+    ))
+}
+
+async fn exchange_code(base_url: &str, code: &str, verifier: &str) -> Result<CloudProfile, String> {
+    let http = client()?;
+    let token_url = format!("{base_url}/api/cli/token");
+    let res = http
+        .post(&token_url)
+        .timeout(HTTP_TIMEOUT)
+        .json(&json!({ "code": code, "verifier": verifier }))
+        .send()
+        .await
+        .map_err(|e| format!("request to {token_url} failed: {}", failure_text(&e)))?;
+    let status = res.status();
+    let body: Value = res
+        .json()
+        .await
+        .map_err(|e| format!("invalid JSON from {token_url}: {e}"))?;
+    if !status.is_success() {
+        let msg = body
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("CLI token exchange failed");
+        return Err(format!("{msg} (HTTP {status})"));
+    }
+    let Some(token) = body
+        .get("token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err("token exchange response did not include a token".to_owned());
+    };
+    let user_email = body
+        .pointer("/user/email")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let user_name = body
+        .pointer("/user/name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Ok(CloudProfile {
+        url: base_url.to_owned(),
+        token: token.to_owned(),
+        user_email,
+        user_name,
+        graph: None,
+    })
+}
+
+pub fn login_usage() -> Vec<String> {
+    crate::help::for_topic("login")
+}
+
+pub fn logout_usage() -> Vec<String> {
+    crate::help::for_topic("logout")
+}
+
+pub fn status_usage() -> Vec<String> {
+    crate::help::for_topic("status")
+}
+
+pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(login_usage());
+    }
+    let parsed = match parse_long(
+        argv,
+        &["--url", "--token", "--name", "--graph"],
+        &["--token-stdin", "--no-browser"],
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(login_usage());
+            return CommandResult::fail(err);
+        }
+    };
+    let raw_url = last_of(&parsed, "--url")
+        .map(str::to_owned)
+        .or_else(|| read_settings(&sys.env).url)
+        .or_else(|| cloud::load(&sys.home).map(|c| c.url))
+        .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_owned());
+    let base_url = match normalize_server_url(&raw_url) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let graph = match last_of(&parsed, "--graph") {
+        Some(g) => {
+            if GraphName::parse(g).is_none() {
+                return CommandResult::fail(vec![format!("invalid graph name: {g:?}")]);
+            }
+            Some(g.to_owned())
+        }
+        None => None,
+    };
+    let token_flag = last_of(&parsed, "--token").map(str::to_owned);
+    let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
+    let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
+    if token_flag.is_some() && token_stdin {
+        return CommandResult::fail(vec![
+            "pass either --token or --token-stdin, not both".to_owned(),
+        ]);
+    }
+    let direct_token = if let Some(t) = token_flag {
+        Some(t)
+    } else if token_stdin {
+        let mut buf = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
+            return CommandResult::fail(vec![format!("failed to read token from stdin: {e}")]);
+        }
+        let trimmed = buf.trim().to_owned();
+        if trimmed.is_empty() {
+            return CommandResult::fail(vec!["stdin did not contain a token".to_owned()]);
+        }
+        Some(trimmed)
+    } else {
+        None
+    };
+
+    let mut profile = if let Some(tok) = direct_token {
+        let trimmed = tok.trim().to_owned();
+        if trimmed.is_empty() {
+            return CommandResult::fail(vec!["--token must not be empty".to_owned()]);
+        }
+        let (user_email, user_name) = match validate_token(&base_url, &trimmed).await {
+            Ok(info) => info,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        CloudProfile {
+            url: base_url.clone(),
+            token: trimmed,
+            user_email,
+            user_name,
+            graph: graph.clone(),
+        }
+    } else {
+        let label = last_of(&parsed, "--name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(default_device_label, str::to_owned);
+        match browser_pkce_login(&base_url, &label, !no_browser, LOOPBACK_TIMEOUT).await {
+            Ok(p) => p,
+            Err(e) => return CommandResult::fail(vec![e]),
+        }
+    };
+
+    if graph.is_some() {
+        profile.graph = graph.clone();
+    }
+    let saved_path = match cloud::save(&sys.home, &profile) {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if let Some(g) = &graph
+        && let Err(e) = write_saved_graph(&sys.home, g)
+    {
+        return CommandResult::fail(vec![e]);
+    }
+
+    let mut out = vec![format!("Signed in to {}", profile.url)];
+    if let Some(email) = &profile.user_email {
+        out.push(format!("account: {email}"));
+    }
+    out.push(format!("credentials: {}", saved_path.display()));
+    out.push("Next: run `superaligned status` or `superaligned connect --all`.".to_owned());
+    CommandResult::ok(out)
+}
+
+async fn browser_pkce_login(
+    base_url: &str,
+    label: &str,
+    launch_browser: bool,
+    timeout: Duration,
+) -> Result<CloudProfile, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("failed to bind loopback callback port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("failed to read loopback address: {e}"))?
+        .port();
+    let verifier = base64url_encode(&random_bytes_32());
+    let challenge = pkce_challenge(&verifier);
+    let state = base64url_encode(Uuid::new_v4().as_bytes());
+    let mut authorize = Url::parse(&format!("{base_url}/cli/authorize"))
+        .map_err(|e| format!("invalid authorize URL: {e}"))?;
+    authorize
+        .query_pairs_mut()
+        .append_pair("port", &port.to_string())
+        .append_pair("state", &state)
+        .append_pair("challenge", &challenge)
+        .append_pair("name", label);
+    let auth_url = authorize.to_string();
+
+    if launch_browser {
+        let _ = open_browser(&auth_url);
+    }
+    eprintln!("Open this URL in your browser to sign in:\n  {auth_url}");
+    let code = await_loopback_code(listener, &state, timeout).await?;
+    exchange_code(base_url, &code, &verifier).await
+}
+
+pub fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(logout_usage());
+    }
+    if let Err(e) = parse_long(argv, &[], &[]) {
+        let mut err = vec![e];
+        err.extend(logout_usage());
+        return CommandResult::fail(err);
+    }
+    match cloud::remove(&sys.home) {
+        Ok(true) => CommandResult::ok(vec![format!(
+            "Signed out of Superaligned Cloud (removed {}).",
+            cloud::cloud_config_path(&sys.home).display()
+        )]),
+        Ok(false) => CommandResult::ok(vec!["Not signed in to Superaligned Cloud.".to_owned()]),
+        Err(e) => CommandResult::fail(vec![e]),
+    }
+}
+
+pub async fn run_status(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(status_usage());
+    }
+    let parsed = match parse_long(argv, &["--url"], &["--json"]) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(status_usage());
+            return CommandResult::fail(err);
+        }
+    };
+    let as_json = parsed.iter().any(|(k, _)| k == "--json");
+    let url_flag = last_of(&parsed, "--url");
+    let base_url = match base_of(explicit_config, url_flag, sys) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let cloud_profile = cloud::load(&sys.home);
+    let token = token_of(&base_url, sys);
+    let has_local_config = explicit_config.is_some()
+        || read_config_path(&[], &sys.cwd, &sys.home)
+            .ok()
+            .and_then(|p| load_config_file(&p, &sys.env, false).ok())
+            .is_some();
+    let mode = if cloud_profile
+        .as_ref()
+        .is_some_and(|p| cloud::same_origin(&p.url, &base_url))
+    {
+        "cloud"
+    } else if !base_url.contains("127.0.0.1") && !base_url.contains("localhost") {
+        "remote"
+    } else {
+        "local"
+    };
+    let graph = active_graph(sys).unwrap_or_else(|_| "default".to_owned());
+
+    let http = match client() {
+        Ok(c) => c,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let health_url = format!("{base_url}/v1/health");
+    let mut req = http.get(&health_url).timeout(Duration::from_secs(5));
+    if let Some(tok) = &token {
+        req = req.bearer_auth(tok);
+    }
+    let (healthy, health_detail) = match req.send().await {
+        Ok(r) if r.status().is_success() => (true, "ok".to_owned()),
+        Ok(r) => (false, format!("HTTP {}", r.status())),
+        Err(e) => (false, failure_text(&e)),
+    };
+
+    let worker_port = read_worker_aclp_port(&sys.home);
+    let worker_url = format!("http://127.0.0.1:{worker_port}/healthz");
+    let worker_healthy = http
+        .get(&worker_url)
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+
+    let account = cloud_profile
+        .as_ref()
+        .filter(|p| cloud::same_origin(&p.url, &base_url))
+        .and_then(|p| p.user_email.clone());
+
+    if as_json {
+        let payload = json!({
+            "mode": mode,
+            "url": base_url,
+            "authenticated": token.is_some(),
+            "account": account,
+            "graph": graph,
+            "server": {
+                "healthy": healthy,
+                "detail": health_detail,
+            },
+            "worker": {
+                "healthy": worker_healthy,
+                "port": worker_port,
+            },
+            "local_config": has_local_config,
+        });
+        let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+        return CommandResult {
+            exit_code: u32::from(!healthy),
+            out: vec![text],
+            err: Vec::new(),
+        };
+    }
+
+    let mut out = vec![
+        format!("mode: {mode}"),
+        format!("url: {base_url}"),
+        format!(
+            "auth: {}",
+            if let Some(email) = account {
+                format!("signed in as {email}")
+            } else if token.is_some() {
+                "token configured".to_owned()
+            } else {
+                "none".to_owned()
+            }
+        ),
+        format!("graph: {graph}"),
+        format!(
+            "server: {}",
+            if healthy {
+                "reachable".to_owned()
+            } else {
+                format!("unreachable ({health_detail})")
+            }
+        ),
+        format!(
+            "worker: {}",
+            if worker_healthy {
+                format!("running on 127.0.0.1:{worker_port}")
+            } else {
+                format!("not running (port {worker_port})")
+            }
+        ),
+    ];
+    if mode == "local" && !has_local_config && !healthy {
+        out.push(
+            "Run `superaligned login` for Personal Cloud or `superaligned init` for local mode."
+                .to_owned(),
+        );
+    }
+    CommandResult {
+        exit_code: u32::from(!healthy),
+        out,
+        err: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::test_http::serve;
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-auth-{tag}-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            cwd: h.clone(),
+            home: h,
+            env: bfm_engine::core::compat::Env::new(),
+        }
+    }
+
+    fn strs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn pkce_challenge_matches_rfc7636_vector() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(
+            pkce_challenge(verifier),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[tokio::test]
+    async fn token_login_status_and_logout_round_trip() {
+        let sys = temp_sys("token-rt");
+        let stub = serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                if req.contains("authorization: Bearer sa_pat_good")
+                    || req.contains("Authorization: Bearer sa_pat_good")
+                {
+                    return (
+                        200,
+                        json!({"user": {"id": "u1", "email": "alice@example.com", "name": "Alice"}})
+                            .to_string(),
+                    );
+                }
+                return (401, json!({"error": "unauthorized"}).to_string());
+            }
+            if req.starts_with("GET /v1/health ") {
+                return (200, json!({"ok": true}).to_string());
+            }
+            (404, json!({"error": "not found"}).to_string())
+        })
+        .await;
+
+        let bad = run_login(
+            &strs(&["--url", &stub.url, "--token", "sa_pat_bad"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(bad.exit_code, 1);
+        assert!(cloud::load(&sys.home).is_none());
+
+        let good = run_login(
+            &strs(&["--url", &stub.url, "--token", "sa_pat_good"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(good.exit_code, 0, "{:?}", good.err);
+        assert!(!good.out.join("\n").contains("sa_pat_good"));
+        assert!(good.out.join("\n").contains("alice@example.com"));
+
+        let st = run_status(&strs(&["--json"]), None, &sys).await;
+        assert_eq!(st.exit_code, 0, "{:?}", st.err);
+        let parsed: Value = serde_json::from_str(&st.out.join("\n")).unwrap_or_default();
+        assert_eq!(parsed["mode"], "cloud");
+        assert_eq!(parsed["authenticated"], true);
+        assert_eq!(parsed["account"], "alice@example.com");
+        assert_eq!(parsed["server"]["healthy"], true);
+
+        let out = run_logout(&[], &sys);
+        assert_eq!(out.exit_code, 0, "{:?}", out.err);
+        assert!(cloud::load(&sys.home).is_none());
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn loopback_pkce_callback_exchanges_code_for_token() {
+        let stub = serve(|req| {
+            if req.starts_with("POST /api/cli/token ") {
+                return (
+                    200,
+                    json!({
+                        "token": "sa_pat_pkce_ok",
+                        "tokenId": "tok_1",
+                        "name": "Test CLI",
+                        "user": { "id": "u1", "email": "pkce@example.com", "name": "PKCE" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let port = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .port();
+        let state = "state_test_1234567890";
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+        let sender = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let http = client().unwrap_or_else(|e| panic!("{e}"));
+            let _ = http
+                .get(format!(
+                    "http://127.0.0.1:{port}/callback?code=code_abc&state={state}"
+                ))
+                .send()
+                .await;
+        });
+
+        let code = await_loopback_code(listener, state, Duration::from_secs(5))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(code, "code_abc");
+        let _ = sender.await;
+
+        let profile = exchange_code(&stub.url, &code, verifier)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(profile.token, "sa_pat_pkce_ok");
+        assert_eq!(profile.user_email.as_deref(), Some("pkce@example.com"));
+        let reqs = stub.requests();
+        assert!(reqs.iter().any(|r| r.contains(verifier)));
+    }
+}

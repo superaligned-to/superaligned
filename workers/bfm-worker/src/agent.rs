@@ -631,14 +631,29 @@ pub fn command(
             .arg(&p);
         }
         HarnessKind::Goose => {
-            cmd.args([
-                "run",
-                "--no-session",
-                "--output-format",
-                "stream-json",
-                "--with-remote-extension",
-                mcp.url.as_str(),
-            ]);
+            if let Some(t) = &mcp.token {
+                let goose_dir = dir.join("goose");
+                let cfg_path = goose_dir.join("config.yaml");
+                let yaml = format!(
+                    "extensions:\n  {SERVER}:\n    name: {SERVER}\n    type: streamable_http\n    uri: {}\n    enabled: true\n    headers:\n      Authorization: {}\n",
+                    serde_json::to_string(&mcp.url).unwrap_or_else(|_| format!("\"{}\"", mcp.url)),
+                    serde_json::to_string(&format!("Bearer {t}"))
+                        .unwrap_or_else(|_| format!("\"Bearer {t}\"")),
+                );
+                write_private_file(&cfg_path, &yaml)?;
+                cmd.args(["run", "--no-session", "--output-format", "stream-json"])
+                    .env("XDG_CONFIG_HOME", dir)
+                    .env("GOOSE_CONFIG_DIR", &goose_dir);
+            } else {
+                cmd.args([
+                    "run",
+                    "--no-session",
+                    "--output-format",
+                    "stream-json",
+                    "--with-remote-extension",
+                    mcp.url.as_str(),
+                ]);
+            }
         }
         HarnessKind::Copilot => {
             let mut server = json!({
@@ -1993,6 +2008,20 @@ mod tests {
             "http://127.0.0.1:8787/mcp"
         );
         assert_eq!(after(&args, "-i"), "-");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (args, envs, dir) = built(HarnessKind::Goose, Some("tok"));
+        assert_eq!(&args[..3], ["goose", "run", "--no-session"]);
+        assert!(!args.contains(&"--with-remote-extension".to_owned()));
+        assert_eq!(after(&args, "-i"), "-");
+        let goose_cfg = std::fs::read_to_string(dir.join("goose/config.yaml"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(goose_cfg.contains("type: streamable_http"), "{goose_cfg}");
+        assert!(goose_cfg.contains("Bearer tok"), "{goose_cfg}");
+        assert_eq!(
+            env(&envs, "XDG_CONFIG_HOME"),
+            Some(&Some(dir.to_string_lossy().into_owned()))
+        );
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, _envs, dir) = built(HarnessKind::Copilot, Some("tok"));

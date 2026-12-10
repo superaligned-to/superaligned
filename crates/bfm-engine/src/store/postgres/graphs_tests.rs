@@ -374,3 +374,73 @@ async fn set_graph_ontology_updates_existing_rows_and_reports_missing() {
     assert_eq!(graphs.drop_graph("rebind_me").await.ok(), Some(true));
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn many_graphs_share_a_bounded_pool_without_exhaustion_or_leakage() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let pool_max = 4usize;
+    let store = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        pool_max: Some(pool_max),
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let graphs = Graphs::new(store.clone());
+
+    let mut opened = Vec::new();
+    for idx in 0..25usize {
+        let name = format!("u_{idx:02}");
+        let g = graphs
+            .create_graph(&name)
+            .await
+            .unwrap_or_else(|e| panic!("create {name}: {e}"));
+        opened.push((idx, name, g));
+    }
+
+    let mut writers = tokio::task::JoinSet::new();
+    for (idx, _name, g) in &opened {
+        let idx = *idx;
+        let g = g.clone();
+        writers.spawn(async move {
+            put(&g, "shared-id", &format!("tenant-secret-{idx}")).await;
+        });
+    }
+    while let Some(res) = writers.join_next().await {
+        res.unwrap_or_else(|e| panic!("writer join: {e}"));
+    }
+
+    let mut readers = tokio::task::JoinSet::new();
+    for (idx, _name, g) in &opened {
+        let idx = *idx;
+        let g = g.clone();
+        readers.spawn(async move {
+            let got = content(&g, "shared-id").await;
+            assert_eq!(
+                got.as_deref(),
+                Some(format!("tenant-secret-{idx}").as_str()),
+                "graph {idx} saw wrong content"
+            );
+        });
+    }
+    while let Some(res) = readers.join_next().await {
+        res.unwrap_or_else(|e| panic!("reader join: {e}"));
+    }
+
+    let live = store.backend().pool.live_connections();
+    assert!(
+        live <= pool_max,
+        "shared pool opened {live} connections, exceeding pool_max {pool_max}"
+    );
+
+    for (_idx, name, _g) in opened {
+        assert_eq!(graphs.drop_graph(&name).await.ok(), Some(true));
+    }
+    assert_eq!(
+        graphs.list().await.unwrap_or_else(|e| panic!("{e}")).len(),
+        1
+    );
+    finish(&url, &schema, store).await;
+}

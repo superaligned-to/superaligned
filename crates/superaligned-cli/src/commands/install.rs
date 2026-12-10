@@ -8,7 +8,8 @@ use crate::args::{has, last_of, parse_long};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect, is_hook_installed,
-    is_supported_harness, kind_of, preview_connect, resolve_aclp_url, validate_server_name,
+    is_supported_harness, kind_of, preview_connect, resolve_aclp_url_with_env,
+    validate_server_name,
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
 use crate::harness::install::{apply, is_registered_in_raw};
@@ -91,15 +92,21 @@ fn resolve_connect_args(
         &["--dry-run", "--mcp-only"],
     )?;
     let env_settings = read_settings(&sys.env);
+    let cloud_profile = crate::cloud::load(&sys.home);
     let url = last_of(&parsed, "--url")
         .map(str::to_owned)
         .or(env_settings.url)
+        .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
         .or_else(|| cfg.map(default_url));
     let server = match url {
         Some(u) => Some(normalize_server_url(&u)?),
         None => None,
     };
-    let aclp_url = resolve_aclp_url(last_of(&parsed, "--aclp-url"), &sys.home)?;
+    let token = match server.as_deref() {
+        Some(s) => crate::cloud::token_for_url(&sys.home, &sys.env, s),
+        None => env_settings.token,
+    };
+    let aclp_url = resolve_aclp_url_with_env(last_of(&parsed, "--aclp-url"), &sys.home, &sys.env)?;
     let server_name = validate_server_name(
         last_of(&parsed, "--server-name").unwrap_or(DEFAULT_ACLP_SERVER_NAME),
     )?;
@@ -107,7 +114,7 @@ fn resolve_connect_args(
     let mcp_only = parsed.iter().any(|(k, _)| k == "--mcp-only");
     Ok(ConnectArgs {
         server,
-        token: env_settings.token,
+        token,
         aclp_url,
         server_name,
         mcp_only,

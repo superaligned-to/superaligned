@@ -302,9 +302,10 @@ pub(crate) fn render_config(url: &str) -> String {
 }
 
 #[must_use]
-pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoice) -> String {
+pub fn render_worker_config_for_url(server_url: &str, provider: &WorkerProviderChoice) -> String {
     let mut out = format!(
-        "server_url = \"http://127.0.0.1:{listen_port}\"\naclp_port = 8788\ndefault_graph = \"default\"\n"
+        "server_url = {}\naclp_port = 8788\ndefault_graph = \"default\"\n",
+        toml_str(server_url.trim_end_matches('/'))
     );
     match provider {
         WorkerProviderChoice::Passthrough => {
@@ -327,6 +328,11 @@ pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoi
         }
     }
     out
+}
+
+#[must_use]
+pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoice) -> String {
+    render_worker_config_for_url(&format!("http://127.0.0.1:{listen_port}"), provider)
 }
 
 #[must_use]
@@ -378,9 +384,9 @@ pub fn worker_is_passthrough(home: &str) -> bool {
     }
 }
 
-pub fn ensure_worker_config_with(
+pub fn ensure_cloud_worker_config_with(
     home: &str,
-    listen_port: u16,
+    server_url: &str,
     provider: &WorkerProviderChoice,
     force: bool,
 ) -> Result<Option<String>, String> {
@@ -395,9 +401,23 @@ pub fn ensure_worker_config_with(
             .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
     let path_str = path.to_string_lossy().into_owned();
-    let body = render_worker_config_with(listen_port, provider);
+    let body = render_worker_config_for_url(server_url, provider);
     write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
     Ok(Some(path_str))
+}
+
+pub fn ensure_worker_config_with(
+    home: &str,
+    listen_port: u16,
+    provider: &WorkerProviderChoice,
+    force: bool,
+) -> Result<Option<String>, String> {
+    ensure_cloud_worker_config_with(
+        home,
+        &format!("http://127.0.0.1:{listen_port}"),
+        provider,
+        force,
+    )
 }
 
 pub fn ensure_worker_config(
@@ -728,6 +748,134 @@ pub fn write_worker_config_preserving_with_options(
     Ok(path_str)
 }
 
+async fn run_cloud_init(
+    parsed: &[(String, String)],
+    provider_choice: Option<WorkerProviderChoice>,
+    harness_model: Option<String>,
+    force: bool,
+    sys: &Sys,
+) -> CommandResult {
+    let url_flag = last_of(parsed, "--url");
+    let token_flag = last_of(parsed, "--token");
+    let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
+    let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
+    let no_service = parsed.iter().any(|(k, _)| k == "--no-service");
+    let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
+
+    let mut out = Vec::new();
+    let existing = crate::cloud::load(&sys.home);
+    if existing.is_none() || url_flag.is_some() || token_flag.is_some() || token_stdin {
+        let mut login_args = Vec::new();
+        if let Some(u) = url_flag {
+            login_args.push("--url".to_owned());
+            login_args.push(u.to_owned());
+        }
+        if let Some(t) = token_flag {
+            login_args.push("--token".to_owned());
+            login_args.push(t.to_owned());
+        }
+        if token_stdin {
+            login_args.push("--token-stdin".to_owned());
+        }
+        if no_browser {
+            login_args.push("--no-browser".to_owned());
+        }
+        let login = crate::commands::auth::run_login(&login_args, sys).await;
+        if login.exit_code != 0 {
+            return login;
+        }
+        out.extend(login.out);
+    }
+
+    let Some(profile) = crate::cloud::load(&sys.home) else {
+        return CommandResult::fail(vec![
+            "Cloud credentials were not saved. Run `superaligned login` and retry.".to_owned(),
+        ]);
+    };
+
+    let choice = provider_choice
+        .clone()
+        .unwrap_or(WorkerProviderChoice::Passthrough);
+    let worker_path = crate::harness::aclp::worker_config_path(&sys.home);
+    let worker_exists = worker_path.exists();
+    if worker_exists && (force || provider_choice.is_some()) {
+        if let Err(e) = write_worker_config_preserving(
+            &sys.home,
+            DEFAULT_LISTEN_PORT,
+            Some(&choice),
+            harness_model.as_deref(),
+            None,
+            None,
+        ) {
+            return CommandResult::fail(vec![e]);
+        }
+        if let Ok(raw) = std::fs::read_to_string(&worker_path)
+            && let Ok(mut doc) = raw.parse::<DocumentMut>()
+        {
+            doc["server_url"] = toml_edit::value(profile.url.as_str());
+            let mut body = doc.to_string();
+            if !body.ends_with('\n') {
+                body.push('\n');
+            }
+            let target = worker_path.to_string_lossy().into_owned();
+            if let Err(e) = write_private(&target, &body) {
+                return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
+            }
+        }
+        out.push(format!("updated {}", worker_path.display()));
+    } else if let Err(e) = ensure_cloud_worker_config_with(&sys.home, &profile.url, &choice, force)
+    {
+        return CommandResult::fail(vec![e]);
+    } else if !worker_exists {
+        if let Some(model) = harness_model.as_deref()
+            && matches!(choice, WorkerProviderChoice::Harness(_))
+            && let Err(e) = write_worker_config_preserving(
+                &sys.home,
+                DEFAULT_LISTEN_PORT,
+                Some(&choice),
+                Some(model),
+                None,
+                None,
+            )
+        {
+            return CommandResult::fail(vec![e]);
+        }
+        out.push(format!("wrote {}", worker_path.display()));
+    }
+
+    if matches!(choice, WorkerProviderChoice::Passthrough) && worker_is_passthrough(&sys.home) {
+        out.push(PASSTHROUGH_WARNING.to_owned());
+    }
+
+    if !no_service {
+        let svc =
+            crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys).await;
+        if svc.exit_code == 0 {
+            out.extend(svc.out);
+        } else {
+            out.push(format!(
+                "worker service skipped: {}",
+                svc.err.join("; ")
+            ));
+        }
+    }
+
+    if !no_connect {
+        let conn = crate::commands::install::run_install(None, &["--all".to_owned()], sys);
+        if conn.exit_code == 0 {
+            out.extend(conn.out);
+        } else {
+            out.push(format!(
+                "harness connect skipped: {}",
+                conn.err.join("; ")
+            ));
+        }
+    }
+
+    out.push(format!("Superaligned Cloud initialized ({})", profile.url));
+    CommandResult::ok(out)
+}
+
 pub(crate) async fn plain_pg_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let layout = crate::pg::Layout::local(home);
     let msgs = crate::pg::run_install(&layout).await?;
@@ -756,6 +904,8 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         &normalized,
         &[
             "--database-url",
+            "--url",
+            "--token",
             "--provider",
             "--llm-base-url",
             "--llm-model",
@@ -766,7 +916,16 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             "--embeddings-dimensions",
             "--embeddings-api-key",
         ],
-        &["--force", "--docker", "--yes"],
+        &[
+            "--cloud",
+            "--token-stdin",
+            "--no-browser",
+            "--no-service",
+            "--no-connect",
+            "--force",
+            "--docker",
+            "--yes",
+        ],
     ) {
         Ok(p) => p,
         Err(e) => {
@@ -775,10 +934,16 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             return CommandResult::fail(err);
         }
     };
+    let is_cloud = parsed.iter().any(|(k, _)| k == "--cloud");
     let yes = parsed.iter().any(|(k, _)| k == "--yes");
     let force = parsed.iter().any(|(k, _)| k == "--force");
     let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
     let given = last_of(&parsed, "--database-url").map(str::to_owned);
+    if is_cloud && (use_docker || given.is_some()) {
+        let mut err = vec!["--cloud cannot be combined with --docker or --database-url".to_owned()];
+        err.extend(init_usage());
+        return CommandResult::fail(err);
+    }
     if use_docker && given.is_some() {
         let mut err = vec!["--docker and --database-url cannot be used together".to_owned()];
         err.extend(init_usage());
@@ -798,6 +963,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             return CommandResult::fail(err);
         }
     };
+    if is_cloud {
+        return run_cloud_init(&parsed, provider_choice, harness_model, force, sys).await;
+    }
     let embeddings_choice = match crate::commands::embeddings::EmbeddingsChoice::from_flags(
         last_of(&parsed, "--embeddings"),
         last_of(&parsed, "--embeddings-url"),
@@ -1196,6 +1364,74 @@ mod tests {
                 Ok(Some(WorkerProviderChoice::Harness(canonical.to_owned())))
             );
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cloud_init_saves_cloud_profile_and_worker_config_without_local_postgres() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-cloud-init-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env: bfm_engine::core::compat::Env::new(),
+        };
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let res = run_init(
+            &strs(&[
+                "--cloud",
+                "--url",
+                &stub.url,
+                "--token",
+                "sa_pat_init_123",
+                "--provider",
+                "openai",
+                "--llm-base-url",
+                "https://api.openai.com/v1",
+                "--llm-model",
+                "gpt-4.1-mini",
+                "--llm-api-key",
+                "sk-test",
+                "--no-service",
+                "--no-connect",
+            ]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(!dir.join(".superaligned/bfm.toml").exists());
+        let saved_cloud = crate::cloud::load(&sys.home).unwrap_or_else(|| panic!("missing cloud"));
+        assert_eq!(saved_cloud.url, stub.url);
+        assert_eq!(saved_cloud.token, "sa_pat_init_123");
+        let worker_raw =
+            std::fs::read_to_string(crate::harness::aclp::worker_config_path(&sys.home))
+                .unwrap_or_default();
+        assert!(worker_raw.contains(&stub.url), "{worker_raw}");
+        assert!(worker_raw.contains("provider = \"openai\""), "{worker_raw}");
+        assert!(
+            worker_raw.contains("llm_model = \"gpt-4.1-mini\""),
+            "{worker_raw}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

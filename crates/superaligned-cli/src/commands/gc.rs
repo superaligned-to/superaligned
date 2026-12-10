@@ -2,11 +2,10 @@ use serde_json::{Map, Value};
 
 use crate::args::{last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name};
-use crate::harness::settings::read_settings;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body};
+use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body, token_of};
 
 const DRY_RUN: &str = "--dry-run";
 
@@ -99,7 +98,7 @@ pub(crate) async fn run(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
     if dry_run {
