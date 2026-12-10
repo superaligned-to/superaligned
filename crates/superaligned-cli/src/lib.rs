@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 pub mod args;
+pub mod cloud;
 pub mod commands;
 pub mod daemon;
 pub mod dispatch;

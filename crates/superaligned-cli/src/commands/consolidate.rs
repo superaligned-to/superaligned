@@ -1,12 +1,10 @@
-use std::path::Path;
 use std::time::Duration;
 
 use bfm_engine::core::access::GraphName;
-use bfm_engine::service::config::read_config_path;
 use serde_json::{Value, json};
 
 use crate::args::{has, last_of, parse_long};
-use crate::commands::init::listen_port_from_config;
+use crate::commands::tool::{base_of, token_of};
 use crate::http::client as http_client;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -15,22 +13,6 @@ const CONSOLIDATE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn consolidate_usage() -> Vec<String> {
     crate::help::for_topic("consolidate")
-}
-
-fn resolve_server_url(
-    explicit_url: Option<&str>,
-    explicit_config: Option<&str>,
-    sys: &Sys,
-) -> String {
-    if let Some(u) = explicit_url.map(str::trim).filter(|s| !s.is_empty()) {
-        return u.trim_end_matches('/').to_owned();
-    }
-    let cfg_path = explicit_config
-        .map(str::to_owned)
-        .or_else(|| read_config_path(&[], &sys.cwd, &sys.home).ok())
-        .unwrap_or_else(|| bfm_engine::service::config::home_config_path(&sys.home));
-    let port = listen_port_from_config(Path::new(&cfg_path));
-    format!("http://127.0.0.1:{port}")
 }
 
 pub async fn run_consolidate(
@@ -70,20 +52,25 @@ pub async fn run_consolidate(
     };
     let dry_run = parsed.iter().any(|(k, _)| k == "--dry-run");
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
-    let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
+    let base_url = match base_of(explicit_config, last_of(&parsed, "--url"), sys) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base_url, sys);
     let url = format!("{base_url}/v1/internal/graphs/{graph}/consolidate");
 
     let client = match http_client() {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let resp = match client
+    let mut req = client
         .post(&url)
         .timeout(CONSOLIDATE_TIMEOUT)
-        .json(&json!({ "dryRun": dry_run, "limit": limit }))
-        .send()
-        .await
-    {
+        .json(&json!({ "dryRun": dry_run, "limit": limit }));
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => return CommandResult::fail(vec![format!("request to {url} failed: {e}")]),
     };

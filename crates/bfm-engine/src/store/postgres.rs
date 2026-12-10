@@ -224,8 +224,14 @@ fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientC
     Ok(config)
 }
 
+struct IdleConn {
+    client: Arc<Client>,
+    schema: String,
+}
+
 pub(crate) struct PooledConn {
     pool: Arc<Pool>,
+    schema: String,
     client: Option<Arc<Client>>,
     reusable: bool,
     permit: Option<OwnedSemaphorePermit>,
@@ -256,8 +262,12 @@ impl Drop for PooledConn {
         if let Some(client) = self.client.take()
             && self.reusable
             && !client.is_closed()
+            && !self.pool.is_closed()
         {
-            self.pool.idle().push(client);
+            self.pool.idle().push(IdleConn {
+                client,
+                schema: std::mem::take(&mut self.schema),
+            });
         }
         drop(self.permit.take());
     }
@@ -265,23 +275,21 @@ impl Drop for PooledConn {
 
 struct Pool {
     url: String,
-    schema: String,
-    max: usize,
-    idle: std::sync::Mutex<Vec<Arc<Client>>>,
+    idle: std::sync::Mutex<Vec<IdleConn>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     permits: Arc<Semaphore>,
+    locked: Arc<Semaphore>,
     closed: AtomicBool,
 }
 
 impl Pool {
-    fn new(url: String, schema: String, max: usize) -> Self {
+    fn new(url: String, max: usize) -> Self {
         Self {
             url,
-            schema,
-            max,
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
+            locked: Arc::new(Semaphore::new(max.saturating_sub(LOCKED_RESERVE).max(1))),
             closed: AtomicBool::new(false),
         }
     }
@@ -300,14 +308,37 @@ impl Pool {
         let handle = tokio::spawn(async move {
             let _ = connection.await;
         });
-        self.tasks().push(handle);
+        let mut tasks = self.tasks();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(handle);
     }
 
-    fn idle(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Client>>> {
+    fn idle(&self) -> std::sync::MutexGuard<'_, Vec<IdleConn>> {
         match self.idle.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    fn evict_schema(&self, schema: &str) {
+        self.idle().retain(|entry| entry.schema != schema);
+    }
+
+    #[cfg(test)]
+    pub(super) fn live_connections(&self) -> usize {
+        self.tasks()
+            .iter()
+            .filter(|task| !task.is_finished())
+            .count()
+    }
+
+    fn take_idle(&self, schema: &str) -> Option<IdleConn> {
+        let mut idle = self.idle();
+        idle.retain(|entry| !entry.client.is_closed());
+        if let Some(pos) = idle.iter().position(|entry| entry.schema == schema) {
+            return Some(idle.swap_remove(pos));
+        }
+        idle.pop()
     }
 
     fn is_closed(&self) -> bool {
@@ -317,6 +348,7 @@ impl Pool {
     async fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.permits.close();
+        self.locked.close();
         let idle = std::mem::take(&mut *self.idle());
         drop(idle);
         let tasks = std::mem::take(&mut *self.tasks());
@@ -326,10 +358,11 @@ impl Pool {
         }
     }
 
-    async fn acquire(self: &Arc<Self>) -> Result<PooledConn, StoreError> {
+    async fn acquire(self: &Arc<Self>, schema: &str) -> Result<PooledConn, StoreError> {
         if self.is_closed() {
             return Err(closed_error());
         }
+        schema::validate_schema_name(schema)?;
         let permit =
             tokio::time::timeout(POOL_ACQUIRE_TIMEOUT, self.permits.clone().acquire_owned())
                 .await
@@ -343,26 +376,42 @@ impl Pool {
         if self.is_closed() {
             return Err(closed_error());
         }
-        if let Some(client) = self.idle().pop()
-            && !client.is_closed()
-        {
-            return Ok(PooledConn {
-                pool: Arc::clone(self),
-                client: Some(client),
-                reusable: false,
-                permit: Some(permit),
-            });
+        while let Some(idle) = self.take_idle(schema) {
+            if idle.schema == schema {
+                return Ok(PooledConn {
+                    pool: Arc::clone(self),
+                    schema: schema.to_owned(),
+                    client: Some(idle.client),
+                    reusable: false,
+                    permit: Some(permit),
+                });
+            }
+            let set_path = format!("set search_path to {}", schema::quote_schema(schema));
+            match idle.client.execute(&set_path, &[]).await {
+                Ok(_) => {
+                    return Ok(PooledConn {
+                        pool: Arc::clone(self),
+                        schema: schema.to_owned(),
+                        client: Some(idle.client),
+                        reusable: false,
+                        permit: Some(permit),
+                    });
+                }
+                Err(_) if idle.client.is_closed() => continue,
+                Err(error) => return Err(store_error(error)),
+            }
         }
-        let client = self.connect().await?;
+        let client = self.connect(schema).await?;
         Ok(PooledConn {
             pool: Arc::clone(self),
+            schema: schema.to_owned(),
             client: Some(Arc::new(client)),
             reusable: false,
             permit: Some(permit),
         })
     }
 
-    fn config(&self) -> Result<(Config, bool, Option<PathBuf>), StoreError> {
+    fn config(&self, schema: &str) -> Result<(Config, bool, Option<PathBuf>), StoreError> {
         let (cleaned, declared) = take_param(&self.url, "sslmode");
         let (cleaned, rootcert) = take_param(&cleaned, "sslrootcert");
         let rootcert = match rootcert {
@@ -376,12 +425,12 @@ impl Pool {
         let (ssl_mode, verified) = ssl_mode_for(declared.as_deref())?;
         config.ssl_mode(ssl_mode);
         config.connect_timeout(CONNECT_TIMEOUT);
-        config.options(format!("-c search_path={}", self.schema));
+        config.options(format!("-c search_path={schema}"));
         Ok((config, verified, rootcert))
     }
 
-    async fn connect(&self) -> Result<Client, StoreError> {
-        let (config, verified, rootcert) = self.config()?;
+    async fn connect(&self, schema: &str) -> Result<Client, StoreError> {
+        let (config, verified, rootcert) = self.config(schema)?;
         match config.get_ssl_mode() {
             SslMode::Disable => {
                 let (client, connection) = config.connect(NoTls).await.map_err(store_error)?;
@@ -399,6 +448,7 @@ impl Pool {
 }
 
 struct ActiveTx {
+    schema: String,
     client: Arc<Client>,
     dirty: bool,
     projection: bool,
@@ -432,6 +482,9 @@ impl WorkClient {
 
 pub(crate) struct Backend {
     pool: Arc<Pool>,
+    schema: String,
+    owns_pool: bool,
+    closed: AtomicBool,
     graph: String,
     pub(crate) identity: String,
     key_turns: std::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
@@ -493,11 +546,11 @@ impl Backend {
     }
 
     pub(crate) fn schema(&self) -> &str {
-        &self.pool.schema
+        &self.schema
     }
 
     fn is_closed(&self) -> bool {
-        self.pool.is_closed()
+        self.closed.load(Ordering::SeqCst) || self.pool.is_closed()
     }
 
     fn ensure_open(&self) -> Result<(), StoreError> {
@@ -514,7 +567,15 @@ impl Backend {
 
     fn active_client_if_any(&self) -> Option<Arc<Client>> {
         ACTIVE_TX
-            .try_with(|slot| slot.borrow().as_ref().map(|tx| tx.client.clone()))
+            .try_with(|slot| {
+                slot.borrow().as_ref().and_then(|tx| {
+                    if tx.schema == self.schema {
+                        Some(tx.client.clone())
+                    } else {
+                        None
+                    }
+                })
+            })
             .ok()
             .flatten()
     }
@@ -530,7 +591,9 @@ impl Backend {
 
     pub(crate) fn mark_changed(&self, id: &str) {
         let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
+            if let Some(tx) = slot.borrow_mut().as_mut()
+                && tx.schema == self.schema
+            {
                 tx.changed.push(id.to_owned());
             }
         });
@@ -538,7 +601,9 @@ impl Backend {
 
     pub(crate) fn mark_dirty(&self, projection: bool) {
         let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
+            if let Some(tx) = slot.borrow_mut().as_mut()
+                && tx.schema == self.schema
+            {
                 tx.dirty = true;
                 tx.projection |= projection;
             }
@@ -547,7 +612,9 @@ impl Backend {
 
     pub(crate) fn mark_derived(&self, mark: &str) {
         let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
+            if let Some(tx) = slot.borrow_mut().as_mut()
+                && tx.schema == self.schema
+            {
                 tx.derived = Some(mark.to_owned());
             }
         });
@@ -555,7 +622,9 @@ impl Backend {
 
     pub(crate) fn mark_versions(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
+            if let Some(tx) = slot.borrow_mut().as_mut()
+                && tx.schema == self.schema
+            {
                 tx.versions = true;
             }
         });
@@ -563,7 +632,9 @@ impl Backend {
 
     pub(crate) fn request_rollback(&self) {
         let _ = ACTIVE_TX.try_with(|slot| {
-            if let Some(tx) = slot.borrow_mut().as_mut() {
+            if let Some(tx) = slot.borrow_mut().as_mut()
+                && tx.schema == self.schema
+            {
                 tx.rollback = true;
             }
         });
@@ -584,7 +655,7 @@ impl Backend {
         if let Some(client) = self.active_client_if_any() {
             return Ok(WorkClient::Active(client));
         }
-        let mut conn = self.pool.acquire().await?;
+        let mut conn = self.pool.acquire(&self.schema).await?;
         conn.keep();
         Ok(WorkClient::Pooled(conn))
     }
@@ -599,10 +670,11 @@ impl Backend {
         if self.in_transaction() {
             return Ok(work().await);
         }
-        let mut pooled = self.pool.acquire().await?;
+        let mut pooled = self.pool.acquire(&self.schema).await?;
         let client = pooled.client_arc();
         client.execute(BEGIN, &[]).await.map_err(store_error)?;
         let slot = RefCell::new(Some(ActiveTx {
+            schema: self.schema.clone(),
             client: client.clone(),
             dirty: false,
             projection: false,
@@ -702,7 +774,12 @@ impl Backend {
     }
 
     async fn close(&self) -> Result<(), StoreError> {
-        self.pool.close().await;
+        self.closed.store(true, Ordering::SeqCst);
+        if self.owns_pool {
+            self.pool.close().await;
+        } else {
+            self.pool.evict_schema(&self.schema);
+        }
         Ok(())
     }
 }

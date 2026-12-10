@@ -5,13 +5,12 @@ use serde_json::{Map, Value, json};
 
 use crate::args::{has, last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name};
-use crate::harness::settings::read_settings;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
 use super::tool::{
     ALL_FLAG, ALL_PAGE_SIZE, HELP, JSON_OUT, base_of, call_mcp_raw, pagination_hint,
-    parse_limit_flag, parse_offset_flag, pretty_body,
+    parse_limit_flag, parse_offset_flag, pretty_body, token_of,
 };
 
 const DEFAULT_LIST_LIMIT: u64 = 20;
@@ -547,7 +546,7 @@ async fn run_remember_with_topic(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -794,7 +793,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -888,7 +887,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let category = match non_empty_flag_any(&flags, &["--type", "--category"]) {
@@ -1029,7 +1028,7 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -1127,7 +1126,7 @@ async fn run_update(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -1233,7 +1232,7 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
 
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
@@ -1310,7 +1309,7 @@ async fn run_retract(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -1370,7 +1369,7 @@ async fn run_forget(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -1422,7 +1421,7 @@ pub(crate) async fn run_link_edge(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();
@@ -1559,7 +1558,7 @@ async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
     let mut args = Map::new();

@@ -79,6 +79,54 @@ pub fn run_harness_doctor(sys: &Sys) -> CommandResult {
     run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env))
 }
 
+pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
+    let mut res = run_harness_doctor_with(&real_harness_probe(&sys.home, &sys.env));
+    let Some(profile) = crate::cloud::load(&sys.home) else {
+        return res;
+    };
+    res.out.push(format!("cloud: {}", profile.url));
+    if let Some(email) = &profile.user_email {
+        res.out.push(format!("cloud account: {email}"));
+    }
+    match crate::http::client() {
+        Ok(http) => {
+            let health_url = format!("{}/v1/health", profile.url.trim_end_matches('/'));
+            match http
+                .get(&health_url)
+                .bearer_auth(&profile.token)
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    res.out.push("cloud health: ok".to_owned());
+                }
+                Ok(resp) => {
+                    res.err.push(format!(
+                        "cloud health: HTTP {} at {health_url}",
+                        resp.status()
+                    ));
+                    res.exit_code = 1;
+                }
+                Err(e) => {
+                    res.err.push(format!(
+                        "cloud health: {}",
+                        crate::http::failure_text(&e)
+                    ));
+                    res.exit_code = 1;
+                }
+            }
+        }
+        Err(e) => {
+            res.err.push(format!("cloud health: {e}"));
+            res.exit_code = 1;
+        }
+    }
+    res.out
+        .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
+    res
+}
+
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;

@@ -229,6 +229,7 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
     let path = worker_config_path(home);
     let default_state = Path::new(&state_dir(home)).join("worker");
     let settings = read_settings(env);
+    let cloud_profile = crate::cloud::load(home);
     let env_server_url = settings.url.or_else(|| env_trimmed(env, "BFM_SERVER_URL"));
     let env_token = settings
         .token
@@ -237,11 +238,20 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
     let env_default_graph =
         env_trimmed(env, "SUPERALIGNED_GRAPH").or_else(|| env_trimmed(env, "BFM_DEFAULT_GRAPH"));
     if !path.exists() {
+        let server_url = env_server_url
+            .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
+            .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
+        let token = env_token.or_else(|| {
+            cloud_profile
+                .as_ref()
+                .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
+                .map(|p| p.token.clone())
+        });
         return Ok(WorkerConfigSummary {
             path,
             exists: false,
-            server_url: env_server_url.unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned()),
-            token: env_token,
+            server_url,
+            token,
             provider: "passthrough".to_owned(),
             llm_base_url: None,
             llm_model: None,
@@ -268,8 +278,16 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
 
     let server_url = env_server_url
         .or_else(|| str_field(&doc, "server_url"))
+        .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-    let token = env_token.or_else(|| str_field(&doc, "token"));
+    let token = env_token
+        .or_else(|| str_field(&doc, "token"))
+        .or_else(|| {
+            cloud_profile
+                .as_ref()
+                .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
+                .map(|p| p.token.clone())
+        });
     let llm_base_url = str_field(&doc, "llm_base_url");
     let llm_model = str_field(&doc, "llm_model");
     let llm_api_key = str_field(&doc, "llm_api_key");
@@ -460,18 +478,35 @@ async fn probe_worker_readyz(endpoint: &str, aclp_token: Option<&str>) -> Result
 
 async fn probe_server_healthz(server_url: &str, token: Option<&str>) -> Result<(), String> {
     let http = client()?;
-    let url = format!("{}/healthz", server_url.trim_end_matches('/'));
-    let mut req = http.get(&url).timeout(CHECK_TIMEOUT);
-    if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-    let res = req.send().await.map_err(|e| failure_text(&e))?;
-    let status = res.status().as_u16();
-    if status == 200 {
-        Ok(())
+    let base = server_url.trim_end_matches('/');
+    let tok = token.filter(|t| !t.trim().is_empty());
+    let paths: &[&str] = if tok.is_some() {
+        &["/v1/health", "/healthz"]
     } else {
-        Err(format!("HTTP {status}"))
+        &["/healthz", "/v1/health"]
+    };
+    let mut last_err = String::new();
+    for path in paths {
+        let url = format!("{base}{path}");
+        let mut req = http.get(&url).timeout(CHECK_TIMEOUT);
+        if let Some(t) = tok {
+            req = req.bearer_auth(t);
+        }
+        match req.send().await {
+            Ok(res) => {
+                let status = res.status().as_u16();
+                if status == 200 {
+                    return Ok(());
+                }
+                last_err = format!("HTTP {status}");
+                if status != 404 {
+                    return Err(last_err);
+                }
+            }
+            Err(e) => return Err(failure_text(&e)),
+        }
     }
+    Err(last_err)
 }
 
 pub async fn doctor_report(home: &str) -> Vec<String> {

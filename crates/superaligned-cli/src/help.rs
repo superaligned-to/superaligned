@@ -23,6 +23,8 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Setup",
         &[
+            ("login", "Sign in to Superaligned Personal Cloud"),
+            ("logout", "Sign out of Superaligned Personal Cloud"),
             ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
@@ -84,6 +86,7 @@ const TOP: &[(&str, Rows)] = &[
     (
         "Inspect",
         &[
+            ("status", "Show active mode, cloud account, and health"),
             ("doctor", "Check storage, server, worker, and harnesses"),
             ("update", "Update superaligned to the latest release"),
         ],
@@ -1796,6 +1799,44 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned graph ontology bind default coding_profile"),
+            footer: None,
+        },
+        "login" => Page {
+            usage: &["login [options]"],
+            about: "Sign in to Superaligned Personal Cloud and save credentials in ~/.superaligned/cloud.json.",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--url <url>",
+                        "Cloud server URL (default: https://app.superaligned.to)",
+                    ),
+                    ("--token <token>", "Authenticate with an existing Personal API token"),
+                    ("--token-stdin", "Read a Personal API token from stdin"),
+                    ("--name <label>", "Device label for browser CLI login"),
+                    ("--graph <name>", "Set the default graph after login"),
+                    ("--no-browser", "Print the sign-in URL without launching a browser"),
+                    HELP_ROW,
+                ],
+            )],
+            note: Some("Credentials are stored with 0600 permissions separate from local config.toml."),
+            example: Some("superaligned login"),
+            footer: None,
+        },
+        "logout" => Page {
+            usage: &["logout"],
+            about: "Remove saved Personal Cloud credentials (~/.superaligned/cloud.json).",
+            sections: &[("Options", &[HELP_ROW])],
+            note: Some("Local OSS configuration and data are left untouched."),
+            example: Some("superaligned logout"),
+            footer: None,
+        },
+        "status" => Page {
+            usage: &["status [options]"],
+            about: "Show active mode (cloud or local), target URL, signed-in account, and health.",
+            sections: &[("Options", &[URL_ROW, JSON_ROW, CONFIG_ROW, HELP_ROW])],
+            note: None,
+            example: Some("superaligned status"),
             footer: None,
         },
         _ => return None,

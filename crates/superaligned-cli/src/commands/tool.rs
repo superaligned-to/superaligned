@@ -688,11 +688,18 @@ pub(crate) fn base_of(
         let cfg = load_config_file(path, &sys.env, false).map_err(|e| e.text().to_owned())?;
         return Ok(default_url(&cfg));
     }
+    if let Some(profile) = crate::cloud::load(&sys.home) {
+        return Ok(profile.url.trim_end_matches('/').to_owned());
+    }
     let from_cfg = read_config_path(&[], &sys.cwd, &sys.home)
         .ok()
         .and_then(|path| load_config_file(&path, &sys.env, false).ok())
         .map(|cfg| default_url(&cfg));
     Ok(from_cfg.unwrap_or_else(|| DEFAULT_URL.to_owned()))
+}
+
+pub(crate) fn token_of(base: &str, sys: &Sys) -> Option<String> {
+    crate::cloud::token_for_url(&sys.home, &sys.env, base)
 }
 
 pub(crate) fn pretty_body(body: &str) -> String {
@@ -1027,7 +1034,7 @@ async fn run_graph_use(rest: &[String], explicit_config: Option<&str>, sys: &Sys
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(parsed.as_str()));
     match call_mcp_raw(&base, token.as_deref(), "graph_get", args).await {
@@ -1103,7 +1110,7 @@ async fn run_tool(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let deleted_name = (spec.tool == "graph_delete")
         .then(|| args.get("graph").and_then(Value::as_str).map(str::to_owned))
         .flatten();

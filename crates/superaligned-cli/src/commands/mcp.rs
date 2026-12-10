@@ -4,9 +4,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
 
 use crate::args::has;
-use crate::commands::tool::base_of;
+use crate::commands::tool::{base_of, token_of};
 use crate::harness::plan::mcp_endpoint_url;
-use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -359,7 +358,7 @@ pub async fn run_mcp(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e.0]),
     };
-    let token = read_settings(&sys.env).token;
+    let token = token_of(&base, sys);
     let reader = BufReader::new(tokio::io::stdin());
     let writer = tokio::io::stdout();
     match bridge_io(reader, writer, &endpoint, token.as_deref()).await {

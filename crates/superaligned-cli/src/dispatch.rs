@@ -4,8 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    config, consolidate, doctor, embeddings, entity, hook, import, init, install, mcp, memory,
-    serve, service, tool, uninstall, update, worker,
+    auth, config, consolidate, doctor, embeddings, entity, hook, import, init, install, mcp,
+    memory, serve, service, tool, uninstall, update, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -66,6 +66,15 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return CommandResult::ok(vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]);
     }
     let rest = &stripped[1..];
+    if command == "login" {
+        return auth::run_login(rest, sys).await;
+    }
+    if command == "logout" {
+        return auth::run_logout(rest, sys);
+    }
+    if command == "status" {
+        return auth::run_status(rest, explicit_config.as_deref(), sys).await;
+    }
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
     }
@@ -142,7 +151,13 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         if command == "connect" || command == "install" {
             return install::run_install(None, rest, sys);
         }
+        if command == "service" && crate::cloud::load(&sys.home).is_some() {
+            return service::run_cloud_worker_service(rest, sys).await;
+        }
         if command == "doctor" {
+            if crate::cloud::load(&sys.home).is_some() {
+                return doctor::run_cloud_doctor(sys).await;
+            }
             return doctor::run_harness_doctor(sys);
         }
     }

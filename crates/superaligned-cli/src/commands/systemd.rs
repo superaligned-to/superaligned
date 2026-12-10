@@ -160,6 +160,36 @@ pub fn render_unit(exe: &str, config_path: &str, log_path: &str, env_path: &str)
     .join("\n")
 }
 
+pub fn render_standalone_worker_unit(
+    exe: &str,
+    config_path: &str,
+    log_path: &str,
+    env_path: &str,
+) -> String {
+    let dir = Path::new(config_path)
+        .parent()
+        .map_or_else(|| ".".to_owned(), |p| p.to_string_lossy().into_owned());
+
+    [
+        "[Unit]".to_owned(),
+        "Description=Superaligned ACLP memory worker".to_owned(),
+        String::new(),
+        "[Service]".to_owned(),
+        format!("ExecStart={} --config {}", quoted(exe), quoted(config_path)),
+        format!("WorkingDirectory={}", bare(&dir)),
+        format!("Environment={}", quoted(&format!("PATH={env_path}"))),
+        "Restart=on-failure".to_owned(),
+        "RestartSec=5".to_owned(),
+        format!("StandardOutput=append:{}", bare(log_path)),
+        format!("StandardError=append:{}", bare(log_path)),
+        String::new(),
+        "[Install]".to_owned(),
+        "WantedBy=default.target".to_owned(),
+        String::new(),
+    ]
+    .join("\n")
+}
+
 pub fn render_worker_unit(exe: &str, config_path: &str, log_path: &str, env_path: &str) -> String {
     let dir = Path::new(config_path)
         .parent()
@@ -584,6 +614,124 @@ pub fn real_ctx(sys: &Sys) -> Linux<'static, RealOps> {
         env_path,
         run: &exec,
         ops: &RealOps,
+    }
+}
+
+pub fn run_cloud_worker<O: Ops>(
+    sub: Option<&str>,
+    server_url: &str,
+    c: &Linux<'_, O>,
+) -> CommandResult {
+    match sub {
+        Some("install") => {
+            let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![
+                        "could not find superaligned-worker or bfm-worker binary on PATH"
+                            .to_owned(),
+                    ],
+                );
+            };
+            if let Err(e) = init::ensure_cloud_worker_config_with(
+                &c.home,
+                server_url,
+                &init::WorkerProviderChoice::Passthrough,
+                false,
+            ) {
+                return res(1, Vec::new(), vec![e]);
+            }
+            let raw_cfg = worker_config_path(&c.home).to_string_lossy().into_owned();
+            let worker_cfg = std::path::absolute(&raw_cfg)
+                .unwrap_or_else(|_| raw_cfg.into())
+                .to_string_lossy()
+                .into_owned();
+            let worker_log = worker_log_path(&c.home);
+            let worker_unit = c.worker_unit_path();
+            let worker_existed = Path::new(&worker_unit).exists();
+            for p in [&worker_log, &worker_unit] {
+                if let Some(d) = Path::new(p).parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+            }
+            let body =
+                render_standalone_worker_unit(&worker_exe, &worker_cfg, &worker_log, &c.env_path);
+            if let Err(e) = crate::private_file::write_private(&worker_unit, &body) {
+                return res(1, Vec::new(), vec![e.to_string()]);
+            }
+            for step in [
+                &["daemon-reload"][..],
+                &["enable", WORKER_UNIT],
+                &["restart", WORKER_UNIT],
+            ] {
+                let done = systemctl(c, step);
+                if done.status != Some(0) {
+                    if !worker_existed {
+                        let _ = std::fs::remove_file(&worker_unit);
+                    }
+                    return res(1, Vec::new(), vec![failed(&step.join(" "), &done)]);
+                }
+            }
+            let aclp_port = read_worker_aclp_port(&c.home);
+            res(
+                0,
+                vec![
+                    format!("installed {WORKER_UNIT} (cloud mode -> {server_url})"),
+                    format!("worker unit: {worker_unit}"),
+                    format!("worker config: {worker_cfg}"),
+                    format!("worker log: {worker_log}"),
+                    format!("worker port: {aclp_port}"),
+                ],
+                Vec::new(),
+            )
+        }
+        Some("uninstall") => {
+            let worker_unit = c.worker_unit_path();
+            let disabled = systemctl(c, &["disable", "--now", WORKER_UNIT]);
+            let _ = std::fs::remove_file(&worker_unit);
+            let _ = systemctl(c, &["daemon-reload"]);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            if disabled.status == Some(0) {
+                out.push(format!("removed {WORKER_UNIT}"));
+            } else {
+                err.push(failed(&format!("disable --now {WORKER_UNIT}"), &disabled));
+            }
+            out.push(format!("worker unit: {worker_unit} (deleted)"));
+            res(u32::from(!err.is_empty()), out, err)
+        }
+        Some("restart") => {
+            let done = systemctl(c, &["restart", WORKER_UNIT]);
+            if done.status != Some(0) {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![failed(&format!("restart {WORKER_UNIT}"), &done)],
+                );
+            }
+            res(0, vec![format!("restarted {WORKER_UNIT}")], Vec::new())
+        }
+        Some("status") => {
+            let active = systemctl(c, &["is-active", WORKER_UNIT]);
+            let running = active.status == Some(0);
+            let port = read_worker_aclp_port(&c.home);
+            let out = vec![
+                format!("mode: cloud ({server_url})"),
+                if running {
+                    format!("worker: {WORKER_UNIT} is running (port {port})")
+                } else {
+                    format!("worker: {WORKER_UNIT} is not running (port {port})")
+                },
+                format!("worker log: {}", worker_log_path(&c.home)),
+            ];
+            res(u32::from(!running), out, Vec::new())
+        }
+        _ => res(
+            1,
+            Vec::new(),
+            vec![format!("unknown service command: {}", sub.unwrap_or(""))],
+        ),
     }
 }
 

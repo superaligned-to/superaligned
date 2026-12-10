@@ -599,6 +599,30 @@ fn parse_probe_args(args: &[String]) -> Result<ParseOutcome, String> {
     Ok(ParseOutcome::Probe { url: target })
 }
 
+const DEFAULT_CLOUD_CONFIG: &str = "~/.superaligned/cloud.json";
+
+#[derive(Deserialize)]
+struct CloudFallback {
+    url: Option<String>,
+    token: Option<String>,
+}
+
+fn load_cloud_fallback(env: &BTreeMap<String, String>) -> Option<(String, String)> {
+    let path = expand(DEFAULT_CLOUD_CONFIG, env);
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: CloudFallback = serde_json::from_str(&raw).ok()?;
+    let url = non_empty(parsed.url)?.trim_end_matches('/').to_owned();
+    let token = non_empty(parsed.token)?;
+    Some((url, token))
+}
+
+fn same_origin(left: &str, right: &str) -> bool {
+    let (Ok(a), Ok(b)) = (url::Url::parse(left.trim()), url::Url::parse(right.trim())) else {
+        return false;
+    };
+    a.origin() == b.origin()
+}
+
 pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<ParseOutcome, String> {
     let sub = args.first().map(String::as_str);
     if sub == Some("probe") {
@@ -671,11 +695,19 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         return Err("curator.candidate_limit must be a positive integer".to_owned());
     }
 
+    let cloud_fallback = load_cloud_fallback(env);
     let mut server_url = env_first(env, &["SUPERALIGNED_URL", "BFM_SERVER_URL"])
         .or_else(|| non_empty(file_cfg.server_url))
+        .or_else(|| cloud_fallback.as_ref().map(|(u, _)| u.clone()))
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-    let mut token =
-        env_first(env, &["SUPERALIGNED_TOKEN", "BFM_TOKEN"]).or_else(|| non_empty(file_cfg.token));
+    let mut token = env_first(env, &["SUPERALIGNED_TOKEN", "BFM_TOKEN"])
+        .or_else(|| non_empty(file_cfg.token))
+        .or_else(|| {
+            cloud_fallback
+                .as_ref()
+                .filter(|(u, _)| same_origin(u, &server_url))
+                .map(|(_, t)| t.clone())
+        });
     let mut aclp_listen_address = non_empty(file_cfg.aclp_listen_address)
         .unwrap_or_else(|| DEFAULT_LISTEN_ADDRESS.to_owned());
     let mut aclp_port = file_cfg.aclp_port.unwrap_or(DEFAULT_ACLP_PORT);
@@ -2215,5 +2247,46 @@ model = "local-curator"
                 "{bad_url} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn cloud_json_fallback_populates_server_url_and_origin_matched_token() {
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-worker-cloud-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let sa_dir = dir.join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("cloud.json"),
+            r#"{"url":"https://app.superaligned.to","token":"sa_pat_worker_123"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let home_env = BTreeMap::from([("HOME".to_owned(), dir.to_string_lossy().into_owned())]);
+        let ParseOutcome::Run(cfg) = parse_args(&[], &home_env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.server_url, "https://app.superaligned.to");
+        assert_eq!(cfg.token.as_deref(), Some("sa_pat_worker_123"));
+
+        let other_host_env = BTreeMap::from([
+            ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            (
+                "SUPERALIGNED_URL".to_owned(),
+                "http://127.0.0.1:8787".to_owned(),
+            ),
+        ]);
+        let ParseOutcome::Run(local_cfg) =
+            parse_args(&[], &other_host_env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(local_cfg.server_url, "http://127.0.0.1:8787");
+        assert_eq!(local_cfg.token, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

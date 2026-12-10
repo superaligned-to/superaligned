@@ -9,10 +9,9 @@ use tokio::process::Command;
 
 use crate::args::has;
 use crate::commands::service::find_worker_binary;
-use crate::commands::tool::base_of;
+use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
 use crate::graph_state::{active_graph, parse_graph_name};
-use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
 use crate::install_paths::hook_binary_path;
 use crate::private_file::write_private;
@@ -978,9 +977,7 @@ fn select_execution_mode(
         }
     }
     let server_url = base_of(explicit_config, args.url.as_deref(), sys)?;
-    let token = read_settings(&sys.env)
-        .token
-        .or_else(|| worker_cfg.and_then(|c| c.token.clone()));
+    let token = token_of(&server_url, sys).or_else(|| worker_cfg.and_then(|c| c.token.clone()));
     Ok(ExecutionMode::Passthrough { server_url, token })
 }
 
