@@ -354,6 +354,64 @@ pub fn workspace_admits(
     true
 }
 
+#[must_use]
+pub fn workspace_admits_vector(
+    file: &MemoryFile,
+    target_ws: &str,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> bool {
+    if !workspace_admits(file, target_ws, scope_index, aliases) {
+        return false;
+    }
+    if target_ws.trim().is_empty() {
+        return true;
+    }
+    let target = canonical_workspace(target_ws, aliases);
+    if target.is_empty() {
+        return false;
+    }
+    if let Some(mem_ws) = file
+        .frontmatter
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
+    }
+    if let Some(scope) = file.frontmatter.scope()
+        && matches!(scope, "user" | "org")
+    {
+        return true;
+    }
+    if let Some(entity_ref) = file
+        .frontmatter
+        .get("entityRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let lowered = normalize_entity(entity_ref);
+        let resolved = resolve_entity_ref(&lowered, aliases);
+        if lowered == "user"
+            || resolved == "user"
+            || lowered.starts_with("person:")
+            || resolved.starts_with("person:")
+            || lowered.starts_with("workflow:")
+            || resolved.starts_with("workflow:")
+        {
+            return true;
+        }
+        let canon = canonical_workspace(&resolved, aliases);
+        return !canon.is_empty() && workspace_matches(&canon, &target);
+    }
+    matches!(
+        file.frontmatter.category_name(),
+        Some("principle" | "preference" | "correction")
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn entity_admitted_in_scope(
@@ -536,6 +594,36 @@ pub fn seed_rejection(
     }
     if let Some(ws) = target_ws
         && !workspace_admits(file, ws, scope, aliases)
+    {
+        return Some("workspace_scope");
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn vector_seed_rejection(
+    file: &MemoryFile,
+    as_of_ms: f64,
+    include_archived: bool,
+    filter_candidates: bool,
+    target_ws: Option<&str>,
+    scope: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<&'static str> {
+    if let Some(reason) = seed_rejection(
+        file,
+        as_of_ms,
+        include_archived,
+        filter_candidates,
+        target_ws,
+        scope,
+        aliases,
+    ) {
+        return Some(reason);
+    }
+    if let Some(ws) = target_ws
+        && !workspace_admits_vector(file, ws, scope, aliases)
     {
         return Some("workspace_scope");
     }
@@ -1053,8 +1141,9 @@ fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
     for (idx, hit) in lexical.iter().enumerate() {
         *scores.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + (idx + 1) as f64);
     }
+    let vec_weight = if lexical.is_empty() { 1.0 } else { 0.65 };
     for (idx, hit) in vector.iter().enumerate() {
-        *scores.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + (idx + 1) as f64);
+        *scores.entry(hit.id.clone()).or_insert(0.0) += vec_weight / (RRF_K + (idx + 1) as f64);
     }
     let mut fused: Vec<SearchHit> = scores
         .into_iter()
@@ -1124,24 +1213,12 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
     };
 
     let raw_seeds = if vector_used {
-        let mut passing_vector = Vec::with_capacity(seeded.vector.len());
-        for hit in &seeded.vector {
-            if seeded.min_cosine > 0.0 && hit.cosine < seeded.min_cosine {
-                if dropped_ids.insert(hit.id.clone()) {
-                    dropped.push(DroppedCandidate {
-                        id: hit.id.clone(),
-                        reason: "below_similarity_threshold".to_owned(),
-                    });
-                }
-            } else {
-                passing_vector.push(hit.clone());
-            }
-        }
         if seeded.min_cosine > 0.0 {
+            let lexical_floor = (seeded.min_cosine * 0.78).min(seeded.min_cosine);
             let mut semantically_ok = Vec::with_capacity(passing_lexical.len());
             for hit in passing_lexical {
                 if let Some(&cos) = seeded.lexical_cosines.get(&hit.id)
-                    && cos < seeded.min_cosine
+                    && cos < lexical_floor
                 {
                     if dropped_ids.insert(hit.id.clone()) {
                         dropped.push(DroppedCandidate {
@@ -1154,6 +1231,26 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 semantically_ok.push(hit);
             }
             passing_lexical = semantically_ok;
+        }
+        let vector_floor =
+            if seeded.min_cosine > 0.0 && passing_lexical.is_empty() && request.min_relevance > 0.0
+            {
+                (seeded.min_cosine + 0.07).min(0.95)
+            } else {
+                seeded.min_cosine
+            };
+        let mut passing_vector = Vec::with_capacity(seeded.vector.len());
+        for hit in &seeded.vector {
+            if vector_floor > 0.0 && hit.cosine < vector_floor {
+                if dropped_ids.insert(hit.id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id: hit.id.clone(),
+                        reason: "below_similarity_threshold".to_owned(),
+                    });
+                }
+            } else {
+                passing_vector.push(hit.clone());
+            }
         }
         fuse_rrf(&passing_lexical, &passing_vector)
     } else {

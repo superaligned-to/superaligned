@@ -3,7 +3,7 @@ use std::sync::{Arc, PoisonError};
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::rank::{
-    RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_rejection, seed_stage,
+    RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage, vector_seed_rejection,
 };
 use crate::core::search::bm25::is_acknowledgement_prompt;
 use crate::core::source::MemorySource;
@@ -135,7 +135,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             let Some(file) = proj.snap.get_memory_by_id(id) else {
                                 return false;
                             };
-                            seed_rejection(
+                            vector_seed_rejection(
                                 &file,
                                 as_of_ms,
                                 rreq.include_archived,
@@ -149,14 +149,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         let vec_limit = usize::try_from(rreq.width.max(1))
                             .unwrap_or(16)
                             .saturating_mul(2);
+                        let min_cos = self.embeddings.min_cosine();
                         let guard = index.read().unwrap_or_else(PoisonError::into_inner);
-                        seeded.vector = guard.search_cosine(&query_unit, vec_limit, Some(&allow));
+                        seeded.vector =
+                            guard.search_cosine_min(&query_unit, vec_limit, min_cos, Some(&allow));
                         for lex in &seeded.lexical {
                             if let Some(cos) = guard.cosine_with_id(&lex.id, &query_unit) {
                                 seeded.lexical_cosines.insert(lex.id.clone(), cos);
                             }
                         }
-                        seeded.min_cosine = self.embeddings.min_cosine();
+                        seeded.min_cosine = min_cos;
                         seeded.vector_used = true;
                         seeded.vector_degraded = false;
                     }

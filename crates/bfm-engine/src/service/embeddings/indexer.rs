@@ -14,8 +14,8 @@ use crate::store::port::{MemoryEmbeddingRow, StorageLike, StoreError};
 
 use super::client::EmbeddingClient;
 
-pub const DEFAULT_BACKFILL_BATCH_SIZE: usize = 64;
-const ACTIVE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+pub const DEFAULT_BACKFILL_BATCH_SIZE: usize = 32;
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(30);
 const LATENCY_WINDOW: usize = 128;
 

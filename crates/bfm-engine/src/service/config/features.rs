@@ -9,10 +9,28 @@ use super::validate::{enum_values, issue, type_name};
 
 pub const EMBEDDINGS_API_KEY_ENV: &str = "SUPERALIGNED_EMBEDDINGS_API_KEY";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
-pub const DEFAULT_OLLAMA_MODEL: &str = "embeddinggemma";
-pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 150;
+pub const DEFAULT_OLLAMA_MODEL: &str = "qwen3-embedding:0.6b";
+pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 250;
 pub const DEFAULT_REMOTE_TIMEOUT_MS: u64 = 350;
 pub const DEFAULT_MIN_COSINE: f64 = 0.38;
+pub const DEFAULT_QWEN3_MIN_COSINE: f64 = 0.62;
+
+#[must_use]
+pub fn default_min_cosine_for(mode: EmbeddingMode, model: &str) -> f64 {
+    let effective = if model.trim().is_empty() && mode == EmbeddingMode::Ollama {
+        DEFAULT_OLLAMA_MODEL
+    } else {
+        model.trim()
+    };
+    if effective
+        .to_ascii_lowercase()
+        .starts_with("qwen3-embedding")
+    {
+        DEFAULT_QWEN3_MIN_COSINE
+    } else {
+        DEFAULT_MIN_COSINE
+    }
+}
 pub const DEFAULT_CORROBORATION_THRESHOLD: u32 = 2;
 pub const DEFAULT_DORMANCY_DAYS_EPHEMERAL: f64 = 14.0;
 
@@ -423,10 +441,11 @@ pub(crate) fn embeddings_of(object: &Map<String, Value>) -> EmbeddingsConfig {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
     let timeout_ms = map.get("timeout_ms").and_then(Value::as_u64);
+    let default_cos = default_min_cosine_for(mode, &model);
     let min_cosine = map
         .get("min_cosine")
         .and_then(Value::as_f64)
-        .unwrap_or(DEFAULT_MIN_COSINE);
+        .unwrap_or(default_cos);
     EmbeddingsConfig {
         enabled,
         mode,

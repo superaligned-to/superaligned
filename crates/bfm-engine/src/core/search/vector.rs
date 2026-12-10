@@ -135,10 +135,43 @@ pub fn decode_f16_le(bytes: &[u8], dims: usize) -> Option<Vec<u16>> {
     Some(out)
 }
 
-fn dot_f16_f32(row: &[u16], query: &[f32]) -> f64 {
-    let mut acc = 0.0f64;
-    for (&h, &q) in row.iter().zip(query.iter()) {
-        acc += f64::from(f16_to_f32(h)) * f64::from(q);
+fn quantize_f32_to_i8(values: &[f32]) -> (Vec<i8>, f32) {
+    let mut max_abs = 0.0f32;
+    for &v in values {
+        let a = v.abs();
+        if a.is_finite() && a > max_abs {
+            max_abs = a;
+        }
+    }
+    if max_abs <= 1e-12 {
+        return (vec![0i8; values.len()], 0.0);
+    }
+    let scale = max_abs / 127.0;
+    let inv = 127.0 / max_abs;
+    let mut out = Vec::with_capacity(values.len());
+    for &v in values {
+        let q = if v.is_finite() {
+            (v * inv).round().clamp(-127.0, 127.0) as i8
+        } else {
+            0
+        };
+        out.push(q);
+    }
+    (out, scale)
+}
+
+fn quantize_f16_to_i8(values: &[u16]) -> (Vec<i8>, f32) {
+    let mut floats = Vec::with_capacity(values.len());
+    for &h in values {
+        floats.push(f16_to_f32(h));
+    }
+    quantize_f32_to_i8(&floats)
+}
+
+fn dot_i8_i8(a: &[i8], b: &[i8]) -> i32 {
+    let mut acc = 0i32;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        acc += i32::from(x) * i32::from(y);
     }
     acc
 }
@@ -149,7 +182,8 @@ pub struct VectorIndex {
     dims: usize,
     ids: Vec<String>,
     live: Vec<bool>,
-    data: Vec<u16>,
+    data: Vec<i8>,
+    scales: Vec<f32>,
     at: HashMap<String, usize>,
     alive: usize,
 }
@@ -168,6 +202,7 @@ impl VectorIndex {
             ids: Vec::new(),
             live: Vec::new(),
             data: Vec::new(),
+            scales: Vec::new(),
             at: HashMap::new(),
             alive: 0,
         }
@@ -197,6 +232,7 @@ impl VectorIndex {
         self.ids.clear();
         self.live.clear();
         self.data.clear();
+        self.scales.clear();
         self.at.clear();
         self.alive = 0;
         self.dims = 0;
@@ -217,9 +253,11 @@ impl VectorIndex {
         } else if vec.len() != self.dims {
             return false;
         }
+        let (q, scale) = quantize_f16_to_i8(vec);
         if let Some(&slot) = self.at.get(id) {
             let start = slot * self.dims;
-            self.data[start..start + self.dims].copy_from_slice(vec);
+            self.data[start..start + self.dims].copy_from_slice(&q);
+            self.scales[slot] = scale;
             if !self.live[slot] {
                 self.live[slot] = true;
                 self.alive += 1;
@@ -229,7 +267,8 @@ impl VectorIndex {
         let slot = self.ids.len();
         self.ids.push(id.to_owned());
         self.live.push(true);
-        self.data.extend_from_slice(vec);
+        self.data.extend_from_slice(&q);
+        self.scales.push(scale);
         self.at.insert(id.to_owned(), slot);
         self.alive += 1;
         true
@@ -276,11 +315,84 @@ impl VectorIndex {
         if !self.live[slot] {
             return None;
         }
+        let (q_i8, q_scale) = quantize_f32_to_i8(query_unit);
         let start = slot * self.dims;
-        Some(dot_f16_f32(
-            &self.data[start..start + self.dims],
-            query_unit,
-        ))
+        let dot = dot_i8_i8(&self.data[start..start + self.dims], &q_i8);
+        Some(f64::from(dot) * f64::from(self.scales[slot]) * f64::from(q_scale))
+    }
+
+    #[must_use]
+    pub fn cosine_between_ids(&self, id_a: &str, id_b: &str) -> Option<f64> {
+        if self.dims == 0 {
+            return None;
+        }
+        let slot_a = *self.at.get(id_a)?;
+        let slot_b = *self.at.get(id_b)?;
+        if !self.live[slot_a] || !self.live[slot_b] {
+            return None;
+        }
+        let start_a = slot_a * self.dims;
+        let start_b = slot_b * self.dims;
+        let dot = dot_i8_i8(
+            &self.data[start_a..start_a + self.dims],
+            &self.data[start_b..start_b + self.dims],
+        );
+        let cosine =
+            f64::from(dot) * f64::from(self.scales[slot_a]) * f64::from(self.scales[slot_b]);
+        cosine.is_finite().then_some(cosine)
+    }
+
+    #[must_use]
+    pub fn nearest_among(
+        &self,
+        id: &str,
+        candidate_ids: &[&str],
+        limit: usize,
+        min_cosine: f64,
+    ) -> Vec<VectorHit> {
+        if limit == 0 || self.dims == 0 {
+            return Vec::new();
+        }
+        let Some(&slot_a) = self.at.get(id) else {
+            return Vec::new();
+        };
+        if !self.live[slot_a] {
+            return Vec::new();
+        }
+        let start_a = slot_a * self.dims;
+        let row_a = &self.data[start_a..start_a + self.dims];
+        let scale_a = f64::from(self.scales[slot_a]);
+        let mut scored: Vec<(f64, usize)> = Vec::new();
+        for &cand in candidate_ids {
+            if cand == id {
+                continue;
+            }
+            let Some(&slot_b) = self.at.get(cand) else {
+                continue;
+            };
+            if !self.live[slot_b] {
+                continue;
+            }
+            let start_b = slot_b * self.dims;
+            let dot = dot_i8_i8(row_a, &self.data[start_b..start_b + self.dims]);
+            let cosine = f64::from(dot) * scale_a * f64::from(self.scales[slot_b]);
+            if cosine.is_finite() && cosine >= min_cosine {
+                scored.push((cosine, slot_b));
+            }
+        }
+        scored.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| self.ids[a.1].cmp(&self.ids[b.1]))
+        });
+        scored.truncate(limit);
+        scored
+            .into_iter()
+            .map(|(cosine, slot)| VectorHit {
+                id: self.ids[slot].clone(),
+                cosine,
+            })
+            .collect()
     }
 
     #[must_use]
@@ -290,12 +402,48 @@ impl VectorIndex {
         limit: usize,
         allow: Option<&dyn Fn(&str) -> bool>,
     ) -> Vec<VectorHit> {
+        self.search_cosine_min(query_unit, limit, f64::NEG_INFINITY, allow)
+    }
+
+    #[must_use]
+    pub fn search_cosine_min(
+        &self,
+        query_unit: &[f32],
+        limit: usize,
+        min_cosine: f64,
+        allow: Option<&dyn Fn(&str) -> bool>,
+    ) -> Vec<VectorHit> {
         if limit == 0 || self.alive == 0 || self.dims == 0 || query_unit.len() != self.dims {
             return Vec::new();
         }
+        let (q_i8, q_scale) = quantize_f32_to_i8(query_unit);
+        let q_scale_f64 = f64::from(q_scale);
         let mut scored: Vec<(f64, usize)> = Vec::new();
+        let mut best_below: Vec<(f64, usize)> = Vec::new();
+        let below_cap = limit.min(4);
         for slot in 0..self.ids.len() {
             if !self.live[slot] {
+                continue;
+            }
+            let start = slot * self.dims;
+            let dot = dot_i8_i8(&self.data[start..start + self.dims], &q_i8);
+            let cosine = f64::from(dot) * f64::from(self.scales[slot]) * q_scale_f64;
+            if !cosine.is_finite() {
+                continue;
+            }
+            if cosine < min_cosine {
+                if scored.is_empty() && below_cap > 0 {
+                    if best_below.len() < below_cap {
+                        best_below.push((cosine, slot));
+                    } else if let Some((min_idx, &(min_cos, _))) = best_below
+                        .iter()
+                        .enumerate()
+                        .min_by(|a, b| a.1.0.partial_cmp(&b.1.0).unwrap_or(Ordering::Equal))
+                        && cosine > min_cos
+                    {
+                        best_below[min_idx] = (cosine, slot);
+                    }
+                }
                 continue;
             }
             let id = self.ids[slot].as_str();
@@ -304,10 +452,13 @@ impl VectorIndex {
             {
                 continue;
             }
-            let start = slot * self.dims;
-            let cosine = dot_f16_f32(&self.data[start..start + self.dims], query_unit);
-            if cosine.is_finite() {
-                scored.push((cosine, slot));
+            scored.push((cosine, slot));
+        }
+        if scored.is_empty() {
+            for (cosine, slot) in best_below {
+                if allow.is_none_or(|check| check(self.ids[slot].as_str())) {
+                    scored.push((cosine, slot));
+                }
             }
         }
         scored.sort_by(|a, b| {
@@ -342,9 +493,10 @@ impl VectorIndex {
             return Vec::new();
         }
         let start = slot * self.dims;
+        let scale = self.scales[slot];
         let query: Vec<f32> = self.data[start..start + self.dims]
             .iter()
-            .map(|&h| f16_to_f32(h))
+            .map(|&v| f32::from(v) * scale)
             .collect();
         let Some(unit) = l2_normalize(&query) else {
             return Vec::new();
@@ -361,7 +513,8 @@ impl VectorIndex {
 
     #[must_use]
     pub fn byte_size(&self) -> u64 {
-        let matrix = (self.data.capacity() as u64).saturating_mul(2);
+        let matrix = self.data.capacity() as u64;
+        let scale_bytes = (self.scales.capacity() as u64).saturating_mul(4);
         let id_bytes: u64 = self
             .ids
             .iter()
@@ -370,6 +523,7 @@ impl VectorIndex {
         let live_bytes = self.live.capacity() as u64;
         let map_bytes = (self.at.capacity() as u64).saturating_mul(48);
         matrix
+            .saturating_add(scale_bytes)
             .saturating_add(id_bytes)
             .saturating_add(live_bytes)
             .saturating_add(map_bytes)
@@ -427,6 +581,16 @@ mod tests {
         let near = idx.nearest_by_id("mem-a", 2, None);
         assert_eq!(near.len(), 2);
         assert_eq!(near[0].id, "mem-b");
+
+        let cos_ab = idx.cosine_between_ids("mem-a", "mem-b").unwrap_or(0.0);
+        let cos_ac = idx.cosine_between_ids("mem-a", "mem-c").unwrap_or(1.0);
+        assert!(cos_ab > 0.90, "expected high cosine, got {cos_ab}");
+        assert!(cos_ac.abs() < 0.05, "expected orthogonal, got {cos_ac}");
+        assert!(idx.cosine_between_ids("mem-a", "missing").is_none());
+
+        let among = idx.nearest_among("mem-a", &["mem-a", "mem-b", "mem-c"], 2, 0.5);
+        assert_eq!(among.len(), 1);
+        assert_eq!(among[0].id, "mem-b");
 
         assert!(idx.remove("mem-a"));
         assert!(!idx.contains("mem-a"));

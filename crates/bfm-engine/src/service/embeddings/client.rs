@@ -8,6 +8,27 @@ use crate::service::config::EmbeddingsConfig;
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_BATCH_TIMEOUT_MS: u64 = 30_000;
+const MAX_EMBED_INPUT_CHARS: usize = 6000;
+const QWEN3_QUERY_PREFIX: &str = "Instruct: Given a user prompt, retrieve directly relevant memories about the user's projects, decisions, and rules\nQuery: ";
+
+fn format_query_input(model: &str, text: &str) -> String {
+    if model.to_ascii_lowercase().starts_with("qwen3-embedding") {
+        format!("{QWEN3_QUERY_PREFIX}{text}")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn truncate_embed_input(text: &str) -> String {
+    if text.len() <= MAX_EMBED_INPUT_CHARS {
+        return text.to_owned();
+    }
+    let mut end = MAX_EMBED_INPUT_CHARS;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
 
 #[derive(Serialize)]
 struct EmbedRequest<'a> {
@@ -117,8 +138,9 @@ impl EmbeddingClient {
     }
 
     pub async fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
+        let formatted = format_query_input(&self.model, text);
         let mut results = self
-            .embed_with_timeout(&[text.to_owned()], self.query_timeout)
+            .embed_with_timeout(&[formatted], self.query_timeout)
             .await?;
         results
             .pop()
@@ -137,9 +159,10 @@ impl EmbeddingClient {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
+        let clipped: Vec<String> = texts.iter().map(|t| truncate_embed_input(t)).collect();
         let payload = EmbedRequest {
             model: &self.model,
-            input: texts,
+            input: &clipped,
             dimensions: self.dimensions,
         };
         let mut req = self
@@ -228,5 +251,35 @@ impl EmbeddingClient {
             out.push(unit);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MAX_EMBED_INPUT_CHARS, QWEN3_QUERY_PREFIX, format_query_input, truncate_embed_input,
+    };
+
+    #[test]
+    fn truncate_embed_input_preserves_short_text_and_clips_multibyte_safely() {
+        assert_eq!(truncate_embed_input("hello"), "hello");
+        let long = "a".repeat(MAX_EMBED_INPUT_CHARS + 500);
+        assert_eq!(truncate_embed_input(&long).len(), MAX_EMBED_INPUT_CHARS);
+        let unicode = format!("{}ééé", "x".repeat(MAX_EMBED_INPUT_CHARS - 1));
+        let clipped = truncate_embed_input(&unicode);
+        assert!(clipped.len() <= MAX_EMBED_INPUT_CHARS);
+        assert!(clipped.is_char_boundary(clipped.len()));
+    }
+
+    #[test]
+    fn format_query_input_prefixes_qwen3_only() {
+        assert_eq!(
+            format_query_input("qwen3-embedding:0.6b", "hello"),
+            format!("{QWEN3_QUERY_PREFIX}hello")
+        );
+        assert_eq!(
+            format_query_input("text-embedding-3-small", "hello"),
+            "hello"
+        );
     }
 }
