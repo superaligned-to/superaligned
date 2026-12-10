@@ -23,6 +23,7 @@ use crate::sys::Sys;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(300);
+const CONN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -82,10 +83,15 @@ fn default_device_label() -> String {
 }
 
 fn open_browser(url: &str) -> bool {
+    if url.chars().any(char::is_control)
+        || crate::inference::validate_endpoint_url("browser URL", url).is_err()
+    {
+        return false;
+    }
     let cmd = if cfg!(target_os = "macos") {
         ("open", vec![url])
     } else if cfg!(target_os = "windows") {
-        ("cmd", vec!["/C", "start", "", url])
+        ("rundll32.exe", vec!["url.dll,FileProtocolHandler", url])
     } else {
         ("xdg-open", vec![url])
     };
@@ -103,7 +109,7 @@ fn callback_html(title: &str, body: &str) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>{title}</h1><p>{body}</p></body></html>"
     );
     format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
         doc.len()
     )
 }
@@ -113,7 +119,7 @@ fn bad_request_html(msg: &str) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in failed</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>Sign-in failed</h1><p>{msg}</p></body></html>"
     );
     format!(
-        "HTTP/1.1 400 Bad Request\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
+        "HTTP/1.1 400 Bad Request\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
         doc.len()
     )
 }
@@ -130,10 +136,11 @@ async fn await_loopback_code(
                 .await
                 .map_err(|e| format!("loopback accept failed: {e}"))?;
             let mut buf = [0u8; 8192];
-            let n = stream
-                .read(&mut buf)
-                .await
-                .map_err(|e| format!("loopback read failed: {e}"))?;
+            let Ok(Ok(n)) = tokio::time::timeout(CONN_READ_TIMEOUT, stream.read(&mut buf)).await
+            else {
+                let _ = stream.shutdown().await;
+                continue;
+            };
             if n == 0 {
                 continue;
             }
@@ -144,19 +151,17 @@ async fn await_loopback_code(
             let mut parts = first_line.split_whitespace();
             let method = parts.next().unwrap_or("");
             let target = parts.next().unwrap_or("");
-            if method != "GET" || !target.starts_with("/callback") {
+            let parsed = if method == "GET" && target.starts_with('/') {
+                Url::parse(&format!("http://127.0.0.1{target}")).ok()
+            } else {
+                None
+            };
+            let Some(parsed) = parsed.filter(|u| u.path() == "/callback") else {
                 let not_found =
-                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                    "HTTP/1.1 404 Not Found\r\ncache-control: no-store\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
                 let _ = stream.write_all(not_found.as_bytes()).await;
                 let _ = stream.shutdown().await;
                 continue;
-            }
-            let Ok(parsed) = Url::parse(&format!("http://127.0.0.1{target}")) else {
-                let _ = stream
-                    .write_all(bad_request_html("Malformed callback URL.").as_bytes())
-                    .await;
-                let _ = stream.shutdown().await;
-                return Err("received malformed loopback callback".to_owned());
             };
             let mut code: Option<String> = None;
             let mut state: Option<String> = None;
@@ -169,15 +174,15 @@ async fn await_loopback_code(
                     _ => {}
                 }
             }
-            if state.as_deref() != Some(expected_state) {
+            if !crate::inference::ct_eq(state.as_deref().unwrap_or(""), expected_state) {
                 let _ = stream
                     .write_all(
-                        bad_request_html("State mismatch. Restart login from your terminal.")
+                        bad_request_html("State mismatch. Return to the browser tab started by Superaligned.")
                             .as_bytes(),
                     )
                     .await;
                 let _ = stream.shutdown().await;
-                return Err("sign-in state mismatch".to_owned());
+                continue;
             }
             if let Some(err_val) = err_param {
                 let _ = stream

@@ -7,6 +7,7 @@ pub mod entity;
 pub mod gc;
 pub mod hook;
 pub mod import;
+pub mod inference;
 pub mod init;
 pub mod init_wizard;
 pub mod install;
