@@ -35,15 +35,15 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/default/apply \
   -d '{
     "idempotency_key": "selfhost-check-1",
     "operations": [
-      {"op": "write", "content": "Orbit stores everything in PostgreSQL 18.", "category": "decision", "entity_ref": "project:orbit"},
-      {"op": "write", "content": "Orbit deploys go through Coolify.", "category": "fact", "entity_ref": "project:orbit"}
+      {"op": "write", "content": "Use PostgreSQL 18 for primary application storage.", "category": "decision", "entity_ref": "service:api"},
+      {"op": "write", "content": "Deploy services with zero-downtime rolling updates.", "category": "procedure", "entity_ref": "service:api"}
     ]
   }'
 
 curl -fsS http://127.0.0.1:8787/v1/graphs/default/edges -H "$auth" | jq '.edges'
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -H "$auth" -H 'content-type: application/json' \
-  -d '{"prompt": "How do we ship Orbit?"}' | jq -r .context
+  -d '{"prompt": "How do we deploy services?"}' | jq -r .context
 ```
 
 See [api.md](api.md) for creating named graphs, importing ontologies, and querying with `revision` / `as_of`.
@@ -105,7 +105,7 @@ Test the OpenClaw worker endpoint directly from the VPS:
 curl -fsS -X POST "http://127.0.0.1:8788/aclp/hooks/openclaw?event=before_prompt_build" \
   -H "authorization: Bearer $SUPERALIGNED_WORKER_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"sessionId":"agent:main:whatsapp:dm:owner","prompt":"How do we ship Orbit?"}'
+  -d '{"sessionId":"agent:main:whatsapp:dm:owner","prompt":"How do we deploy services?"}'
 ```
 
 By default (`allow_dm_in_groups = false`), group and channel sessions (detected from OpenClaw `sessionKey` / `sessionId` or `chatType: "group"` / `"channel"` / `isGroup: true`) are scoped to `openclaw:group:<channel>:<peer>` for both capture and recall, preventing private DM memories from leaking into group chats. For custom worker routing, `allow_dm_in_groups`, `capture_tools`, `idle_flush_ms`, or per-graph instructions, mount a `worker.toml` file into the `worker` container and set `SUPERALIGNED_WORKER_CONFIG=/etc/superaligned/worker.toml`:

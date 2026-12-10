@@ -8,7 +8,6 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parent.parent / "src" / "superaligned"
 
 PAIRS = {
-    "_resources_async.py": "_resources_sync.py",
     "_graphs_async.py": "_graphs_sync.py",
     "_client_async.py": "_client_sync.py",
 }

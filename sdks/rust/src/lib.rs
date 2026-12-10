@@ -11,6 +11,7 @@ mod health;
 mod ops;
 mod recalls;
 mod transport;
+mod verbs;
 
 pub use client::{Client, ClientBuilder};
 pub use error::{Error, ErrorKind};
@@ -27,5 +28,6 @@ pub use graphs::{
 pub use health::Health;
 pub use recalls::{
     IncludedMemory, Recall, RecallResult, RecallSettings, RecallTelemetry, RecalledMemory,
-    RecalledRelation, Recalls, ScoredId, Trace,
+    RecalledRelation, ScoredId, Trace,
 };
+pub use verbs::{Correct, Entity, LinkEdge, Remember, Retract, Update};

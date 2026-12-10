@@ -1,22 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::client::Client;
-use crate::error::Error;
-use crate::ops;
-use crate::transport::Call;
-
-#[derive(Debug, Clone, Copy)]
-pub struct Recalls<'a> {
-    client: &'a Client,
-}
-
-impl Client {
-    pub fn recalls(&self) -> Recalls<'_> {
-        Recalls { client: self }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recall {
@@ -220,6 +204,24 @@ impl Recall {
     }
 }
 
+impl From<&str> for Recall {
+    fn from(prompt: &str) -> Self {
+        Self::new(prompt)
+    }
+}
+
+impl From<String> for Recall {
+    fn from(prompt: String) -> Self {
+        Self::new(prompt)
+    }
+}
+
+impl From<&Recall> for Recall {
+    fn from(recall: &Recall) -> Self {
+        recall.clone()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -347,14 +349,6 @@ pub struct RecallSettings {
     pub strict_workspace: Option<bool>,
 }
 
-impl Recalls<'_> {
-    pub async fn run(&self, recall: &Recall) -> Result<RecallResult, Error> {
-        self.client
-            .send(Call::new(ops::RECALLS_RUN).json(recall)?)
-            .await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,7 +368,7 @@ mod tests {
             "id": "m2",
             "content": "uses postgres",
             "category": "decision",
-            "entityRef": "repository:orbit",
+            "entityRef": "repository:backend",
             "workspace": "chat:ops",
             "relations": [
                 { "edge": "depends_on", "target": "m1", "targetLabel": "storage layer" }
@@ -382,7 +376,7 @@ mod tests {
         }))
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(enriched.category.as_deref(), Some("decision"));
-        assert_eq!(enriched.entity_ref.as_deref(), Some("repository:orbit"));
+        assert_eq!(enriched.entity_ref.as_deref(), Some("repository:backend"));
         assert_eq!(enriched.workspace.as_deref(), Some("chat:ops"));
         assert_eq!(enriched.relations.len(), 1);
         assert_eq!(enriched.relations[0].edge, "depends_on");

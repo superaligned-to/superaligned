@@ -1,17 +1,14 @@
-import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
+import { createClient } from '@superaligned/sdk'
 
-const client = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
-)
+const client = createClient({
+  baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
+})
 
-await runPromise(
-  client.graphs.apply('default', {
-    idempotency_key: 'datastore-decision',
-    operations: [
-      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
-    ],
-  }),
-)
+await client.remember({
+  content: 'Use PostgreSQL for primary application storage.',
+  type: 'decision',
+  idempotencyKey: 'datastore-decision',
+})
 
-const recall = await runPromise(client.recalls.run({ prompt: 'Which datastore do we use?' }))
+const recall = await client.recall('Which database do we use?')
 console.log(recall.context)

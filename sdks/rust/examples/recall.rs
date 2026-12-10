@@ -1,25 +1,17 @@
 #![expect(clippy::print_stdout, reason = "an example prints its result")]
 
-use superaligned::{ApplyBatch, BatchOp, BatchWrite, Client, Recall};
+use superaligned::{Client, Recall, Remember};
 
 #[tokio::main]
 async fn main() -> Result<(), superaligned::Error> {
-    let client = Client::builder("http://127.0.0.1:8787").build()?;
+    let client = Client::new("http://127.0.0.1:8787")?;
 
     client
-        .graphs()
-        .apply(
-            "default",
-            &ApplyBatch::new([BatchOp::write(BatchWrite::new(
-                "Use PostgreSQL for the project datastore.",
-                "decision",
-            ))]),
-        )
+        .remember(Remember::new("Use PostgreSQL for primary application storage.").kind("decision"))
         .await?;
 
     let recall = client
-        .recalls()
-        .run(&Recall::new("Which datastore do we use?").with_memories(true))
+        .recall(Recall::new("Which database do we use?").with_memories(true))
         .await?;
 
     println!("{}", recall.context);

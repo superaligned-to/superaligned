@@ -87,7 +87,7 @@ describe('documented examples', () => {
         id: 'm2',
         content: 'uses postgres',
         category: 'decision',
-        entityRef: 'repository:orbit',
+        entityRef: 'repository:backend',
         workspace: 'chat:ops',
         relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
       }),
@@ -95,7 +95,7 @@ describe('documented examples', () => {
       id: 'm2',
       content: 'uses postgres',
       category: 'decision',
-      entityRef: 'repository:orbit',
+      entityRef: 'repository:backend',
       workspace: 'chat:ops',
       relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
     })

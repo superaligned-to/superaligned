@@ -409,23 +409,14 @@ def recall_for_input(
     if prepared is None:
         return {"context": []}
     prompt, session_key, workspace, limit = prepared
-    if cfg.graph is not None:
-        result = client.graphs.recall(
-            cfg.graph,
-            prompt,
-            session_key=session_key,
-            limit=limit,
-            with_memories=True,
-            workspace=workspace,
-        )
-    else:
-        result = client.recalls.run(
-            prompt,
-            session_key=session_key,
-            limit=limit,
-            with_memories=True,
-            workspace=workspace,
-        )
+    result = client.recall(
+        prompt,
+        graph=cfg.graph,
+        session_key=session_key,
+        limit=limit,
+        with_memories=True,
+        workspace=workspace,
+    )
     return _pack_recall(result, cfg)
 
 
@@ -439,23 +430,14 @@ async def recall_for_input_async(
     if prepared is None:
         return {"context": []}
     prompt, session_key, workspace, limit = prepared
-    if cfg.graph is not None:
-        result = await client.graphs.recall(
-            cfg.graph,
-            prompt,
-            session_key=session_key,
-            limit=limit,
-            with_memories=True,
-            workspace=workspace,
-        )
-    else:
-        result = await client.recalls.run(
-            prompt,
-            session_key=session_key,
-            limit=limit,
-            with_memories=True,
-            workspace=workspace,
-        )
+    result = await client.recall(
+        prompt,
+        graph=cfg.graph,
+        session_key=session_key,
+        limit=limit,
+        with_memories=True,
+        workspace=workspace,
+    )
     return _pack_recall(result, cfg)
 
 

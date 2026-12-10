@@ -48,12 +48,12 @@ RECALL_REPLY = {
 }
 
 
-def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
+def test_recall_sends_the_prompt_and_decodes_the_context(kind):
     result, seen = run(
         kind,
         json_reply(RECALL_REPLY),
-        lambda c: c.recalls.run(
-            "Which datastore?",
+        lambda c: c.recall(
+            "Which database?",
             trace=True,
             with_memories=True,
             limit=3,
@@ -67,7 +67,7 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
     assert seen.last.method == "POST"
     assert seen.last.url.path == "/v1/recalls"
     assert body_of(seen.last) == {
-        "prompt": "Which datastore?",
+        "prompt": "Which database?",
         "trace": True,
         "withMemories": True,
         "limit": 3,
@@ -95,16 +95,22 @@ def test_recall_run_sends_the_prompt_and_decodes_the_context(kind):
 
 def test_invalid_arguments_fail_before_anything_is_sent(kind):
     with pytest.raises(superaligned.InvalidRequestError):
-        run(kind, json_reply({}), lambda c: c.recalls.run("p", limit=-1))
+        run(kind, json_reply({}), lambda c: c.recall("p", limit=-1))
     with pytest.raises(superaligned.InvalidRequestError):
         run(kind, json_reply({}), lambda c: c.graphs.apply("default", []))
+    with pytest.raises(superaligned.InvalidRequestError):
+        run(
+            kind,
+            json_reply({}),
+            lambda c: c.remember("x", if_absent=True, supersede_by_key=True),
+        )
 
 
 def test_a_request_over_the_size_limit_is_refused_before_sending(kind):
     seen_requests: list[object] = []
 
     def call(client):
-        return client.recalls.run("x" * 1_000_001)
+        return client.recall("x" * 1_000_001)
 
     with pytest.raises(superaligned.TooLargeError) as info:
         run(kind, lambda request: seen_requests.append(request) or httpx.Response(200), call)
@@ -143,7 +149,7 @@ def test_rate_limit_carries_retry_after(kind):
         {"error": {"code": "rate_limited", "message": "slow"}}, 429, {"retry-after": "30"}
     )
     with pytest.raises(superaligned.RateLimitedError) as info:
-        run(kind, reply, lambda c: c.recalls.run("p"))
+        run(kind, reply, lambda c: c.recall("p"))
     assert info.value.retry_after == 30.0
 
 
@@ -157,7 +163,7 @@ def test_unstructured_failures_still_raise_the_base_family(kind):
 
 def test_a_response_that_does_not_match_raises_decode_error(kind):
     with pytest.raises(superaligned.DecodeError):
-        run(kind, json_reply({"unexpected": True}), lambda c: c.recalls.run("p"))
+        run(kind, json_reply({"unexpected": True}), lambda c: c.recall("p"))
     with pytest.raises(superaligned.DecodeError):
         run(kind, httpx.Response(200, text="not json"), lambda c: c.health())
 
@@ -200,9 +206,151 @@ def test_an_httpx_timeout_becomes_a_client_timeout(kind):
         {"base_url": "bfm.test"},
         {"base_url": "http://bfm.test", "timeout": 0},
         {"base_url": "http://bfm.test", "bearer": ""},
+        {"base_url": "http://bfm.test", "graph": "  "},
     ],
 )
 def test_invalid_configuration_is_rejected_at_construction(bad):
     for factory in (superaligned.Client, superaligned.AsyncClient):
         with pytest.raises(superaligned.ConfigError):
             factory(**bad)
+
+
+def test_elemental_verbs_and_with_graph_emit_expected_requests(kind):
+    apply_ok = {"revision": 2, "idempotent_replay": False, "results": []}
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.with_graph("work").remember(
+            "Use PostgreSQL 18.",
+            type="decision",
+            about="service:api",
+            workspace="backend",
+            relations=[{"type": "depends_on", "target": "ent-1"}],
+            if_absent=True,
+            idempotency_key="k-rem",
+        ),
+    )
+    assert seen.last.url.path == "/v1/graphs/work/apply"
+    assert body_of(seen.last) == {
+        "idempotency_key": "k-rem",
+        "operations": [
+            {
+                "op": "write",
+                "ref_id": "m1",
+                "content": "Use PostgreSQL 18.",
+                "category": "decision",
+                "entity_ref": "service:api",
+                "workspace": "backend",
+                "condition": "if_absent_by_hash",
+            },
+            {"op": "add_edge", "type": "depends_on", "from": "m1", "to": "ent-1"},
+        ],
+    }
+
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.correct(
+            "mem-old",
+            "Use PostgreSQL 18 with replicas.",
+            reason="scaled",
+        ),
+    )
+    assert seen.last.url.path == "/v1/graphs/default/apply"
+    assert body_of(seen.last)["operations"][0]["supersedes"] == ["mem-old"]
+    assert body_of(seen.last)["operations"][1] == {
+        "op": "add_edge",
+        "type": "corrects",
+        "from": "c1",
+        "to": "mem-old",
+    }
+
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.update("mem-1", attrs={"owner": "platform"}, confirm=True),
+    )
+    assert body_of(seen.last)["operations"] == [
+        {"op": "update_attributes", "target_id": "mem-1", "patch": {"owner": "platform"}},
+        {"op": "update_lifecycle", "target_id": "mem-1", "confirm": True},
+    ]
+
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.retract("mem-1", cause="direct", reason="outdated"),
+    )
+    assert body_of(seen.last)["operations"] == [
+        {"op": "retract", "target_id": "mem-1", "cause": "direct", "reason": "outdated"}
+    ]
+
+    _, seen = run(kind, json_reply({"id": "mem-1", "erased": True}), lambda c: c.forget("mem-1"))
+    assert seen.last.method == "DELETE"
+    assert seen.last.url.path == "/v1/graphs/default/nodes/mem-1"
+
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.link("mem-1", "supports", "mem-2"),
+    )
+    assert body_of(seen.last)["operations"] == [
+        {"op": "add_edge", "type": "supports", "from": "mem-1", "to": "mem-2"}
+    ]
+
+    _, seen = run(
+        kind,
+        json_reply(apply_ok),
+        lambda c: c.create_entity("service", "billing-api", attrs={"owner": "platform"}),
+    )
+    assert body_of(seen.last)["operations"] == [
+        {
+            "op": "add_node",
+            "ref_id": "e1",
+            "type": "service",
+            "properties": {"owner": "platform", "name": "billing-api"},
+        }
+    ]
+
+    _, seen = run(kind, json_reply(apply_ok), lambda c: c.close_entity("ent-1"))
+    assert body_of(seen.last)["operations"] == [{"op": "close_node", "id": "ent-1"}]
+
+    _, seen = run(
+        kind,
+        json_reply({"graph": "default", "revision": 2, "hits": []}),
+        lambda c: c.search("PostgreSQL", limit=5),
+    )
+    assert seen.last.url.path == "/v1/graphs/default/search/lexical"
+
+    _, seen = run(
+        kind,
+        json_reply({"graph": "default", "revision": 2, "nodes": []}),
+        lambda c: c.list(about="service:api", workspace="backend", limit=5),
+    )
+    assert seen.last.url.path == "/v1/graphs/default/query"
+    assert body_of(seen.last)["where"] == {"entityRef": "service:api", "workspace": "backend"}
+
+    _, seen = run(
+        kind,
+        json_reply(
+            {
+                "graph": "default",
+                "revision": 2,
+                "as_of": "2026-12-10T00:00:00Z",
+                "hits": [],
+                "telemetry": {
+                    "deepest_hop": 0,
+                    "exhausted": True,
+                    "nodes_visited": 1,
+                    "edges_walked": 0,
+                    "skipped_by_max_nodes": 0,
+                    "capped_by_max_nodes": 0,
+                    "stopped_by_max_edges": False,
+                    "culled_by_score": [],
+                    "evicted_by_beam": [],
+                },
+            }
+        ),
+        lambda c: c.neighbors("mem-1", max_hops=2),
+    )
+    assert seen.last.url.path == "/v1/graphs/default/traverse"
+    assert body_of(seen.last) == {"seeds": ["mem-1"], "max_hops": 2}

@@ -7,7 +7,7 @@ const program = Effect.gen(function* () {
     timeoutMs: 5_000,
   })
 
-  const recall = yield* client.recalls.run({ prompt: 'Which datastore do we use?' }).pipe(
+  const recall = yield* client.recall('Which database do we use?').pipe(
     Effect.catchTags({
       Unavailable: () => Effect.succeed(undefined),
       TimeoutError: () => Effect.succeed(undefined),

@@ -14,7 +14,7 @@
   <a href="docs/ontologies/README.md">Ontologies</a> |
   <a href="docs/api.md">API</a> |
   <a href="docs/sdks.md">SDKs</a> |
-  <a href="docs/configuration.md">Configuration</a> |
+  <a href="https://github.com/superaligned-to/aclp">ACLP Protocol</a> |
   <a href="docs/self-hosting.md">Self-hosting</a>
 </p>
 
@@ -36,7 +36,7 @@
     <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Gemini CLI, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
   <br>
-  <sub>27 harnesses via zero-Node ACLP hooks, 26 Streamable HTTP MCP clients, native OpenClaw &amp; Hermes plugins, and any SDK or HTTP caller.</sub>
+  <sub>27 harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, 26 Streamable HTTP MCP clients, native OpenClaw &amp; Hermes plugins, and official TypeScript, Python, and Rust SDKs.</sub>
 </p>
 
 ## Install
@@ -53,7 +53,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
-For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + ACLP worker background service, and auto-connecting every installed agent harness):
+For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + [ACLP](https://github.com/superaligned-to/aclp) worker background service, and auto-connecting every installed agent harness):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
@@ -80,9 +80,10 @@ Install and set up Superaligned as my local persistent memory graph:
 - **Named graphs & YAML ontologies:** Isolated PostgreSQL schemas per graph with versioned [YAML ontology profiles](docs/ontologies/README.md) (`default`, `none`, or custom schemas).
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with zero model calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
-- **Background capture & curation worker:** [`superaligned-worker`](docs/worker.md) listens on `/aclp` and `/aclp/hooks/*`, captures prompts, assistant replies, and tool calls, isolates DM vs group chat recall, deduplicates injected memories per session, runs an optional async context curator with mid-turn injection (`tool.requested` / `PreToolUse`), and extracts memories via your configured LLM (`superaligned worker setup`, `superaligned config`).
-- **27 harnesses & native plugins:** Zero-Node ACLP hooks, 20+ MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
-- **Local or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), or isolated in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
+- **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
+- **27 harnesses, 26 MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, 26 Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
+- **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`), [Python](sdks/python/README.md) (`superaligned`), and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
+- **Local, Personal Cloud, or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Quickstart
 
@@ -91,9 +92,9 @@ superaligned init
 superaligned service install
 superaligned connect --all
 
-superaligned remember "Orbit deploys go through Coolify." --type fact --about project:orbit
-superaligned graph apply '[{"op":"write","content":"Orbit stores everything in PostgreSQL 18.","category":"decision"}]'
-superaligned recall "How do we ship Orbit?"
+superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --workspace backend
+superaligned remember "Use PostgreSQL 18 for primary application storage." --type decision --workspace backend
+superaligned recall "Which database do we use?" --workspace backend
 superaligned config show
 ```
 
@@ -107,37 +108,106 @@ superaligned worker status
 superaligned import openclaw
 ```
 
+## SDKs
+
+Connect any custom or production agent directly to a local engine or Personal Cloud graph using the same elemental verbs (`remember`, `recall`, `search`, `correct`, `retract`, `forget`, `link`, `neighbors`). See [docs/sdks.md](docs/sdks.md) for the full API reference.
+
+### TypeScript (`@superaligned/sdk`)
+
+```ts
+import { createClient } from "@superaligned/sdk";
+
+const client = createClient({
+  baseUrl: process.env.SUPERALIGNED_URL ?? "http://127.0.0.1:8787",
+  bearer: process.env.SUPERALIGNED_TOKEN,
+});
+
+await client.remember({
+  content: "Use PostgreSQL 18 for primary application storage.",
+  type: "decision",
+  workspace: "backend",
+});
+
+const result = await client.recall({
+  prompt: "Which database do we use?",
+  workspace: "backend",
+  withMemories: true,
+});
+console.log(result.context);
+```
+
+### Python (`superaligned`)
+
+```python
+from superaligned import Client
+
+with Client("http://127.0.0.1:8787") as client:
+    client.remember(
+        "Use PostgreSQL 18 for primary application storage.",
+        type="decision",
+        workspace="backend",
+    )
+    result = client.recall("Which database do we use?", workspace="backend", with_memories=True)
+    print(result.context)
+```
+
+### Rust (`superaligned`)
+
+```rust
+use superaligned::{Client, Recall, Remember};
+
+#[tokio::main]
+async fn main() -> Result<(), superaligned::Error> {
+    let client = Client::new("http://127.0.0.1:8787")?;
+
+    client
+        .remember(
+            Remember::new("Use PostgreSQL 18 for primary application storage.")
+                .kind("decision")
+                .workspace("backend"),
+        )
+        .await?;
+
+    let result = client
+        .recall(Recall::new("Which database do we use?").workspace("backend").with_memories(true))
+        .await?;
+    println!("{}", result.context);
+    Ok(())
+}
+```
+
 ## Cheatsheet
 
 ### CLI Commands
 
-| Command                                                                                           | Description                                                                       |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `superaligned init`                                                                               | Set up local PostgreSQL storage, `config.toml`, and `worker.toml`                 |
-| `superaligned config [show\|enable\|disable\|set\|reset]`                                         | Inspect, toggle, and tune worker retrieval, injection, and curator settings       |
-| `superaligned serve`                                                                              | Run the local HTTP and MCP memory server in the foreground                        |
-| `superaligned service <install\|uninstall\|restart\|status>`                                      | Manage background server and worker services (launchd / systemd)                  |
-| `superaligned connect <harness\|--all\|--list>`                                                   | Connect one or all detected agent harnesses (MCP and ACLP hooks)                  |
-| `superaligned disconnect <harness\|--all>`                                                        | Remove MCP entries and ACLP hooks from one or all agent harnesses                 |
-| `superaligned worker <status\|setup\|check\|logs\|retry>`                                         | Configure, inspect, check, and retry the background extraction worker             |
-| `superaligned import <openclaw\|file...>`                                                         | Backfill OpenClaw memory/sessions or ingest local markdown/text files             |
-| `superaligned recall <prompt>`                                                                    | Recall token-budgeted ontology-aware memories for a prompt                        |
-| `superaligned remember <content>`                                                                 | Store a structured memory without hand-crafting raw JSON                          |
-| `superaligned memory <add\|get\|list\|search\|update\|correct\|retract\|forget\|link\|neighbors>` | Add, inspect, list, search, update, correct, retract, link, and traverse memories |
-| `superaligned entity <add\|get\|list\|link\|close>`                                               | Create, inspect, list, link, and close graph entity nodes                         |
-| `superaligned graph <list\|create\|get\|delete\|stats\|gc\|use\|current>`                         | Manage named graphs, stats, GC, and the active CLI graph                          |
-| `superaligned graph ontology <list\|create\|get\|import\|bind>`                                   | Manage and bind YAML/JSON ontology profiles                                       |
-| `superaligned graph apply <operations>`                                                           | Apply an atomic batch of graph and memory mutations                               |
-| `superaligned graph <nodes list\|node get\|node erase>`                                           | List, inspect, or permanently erase graph nodes                                   |
-| `superaligned graph <edges list\|edge get>`                                                       | List or inspect directed graph edges                                              |
-| `superaligned graph search lexical <text>`                                                        | Run BM25 lexical search over nodes                                                |
-| `superaligned graph query`                                                                        | Run a structured property query over nodes                                        |
-| `superaligned graph traverse <seeds>`                                                             | Traverse a bounded k-hop neighborhood from seed nodes                             |
-| `superaligned mcp [harness]`                                                                      | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server                    |
-| `superaligned hook <harness> <event>`                                                             | Execute an ACLP lifecycle hook for an agent harness                               |
-| `superaligned doctor`                                                                             | Check PostgreSQL storage, server, background services, worker, and harnesses      |
-| `superaligned update`                                                                             | Download and atomically install the latest release binaries                       |
-| `superaligned help [command...]`                                                                  | Show grouped command help or version                                              |
+| Command                                                                                           | Description                                                                                                 |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `superaligned init`                                                                               | Set up local PostgreSQL storage, `config.toml`, and `worker.toml`                                           |
+| `superaligned login` / `logout`                                                                   | Authenticate the CLI and worker with Superaligned Personal Cloud                                            |
+| `superaligned config [show\|enable\|disable\|set\|reset]`                                         | Inspect, toggle, and tune worker retrieval, injection, and curator settings                                 |
+| `superaligned serve`                                                                              | Run the local HTTP and MCP memory server in the foreground                                                  |
+| `superaligned service <install\|uninstall\|restart\|status>`                                      | Manage background server and worker services (launchd / systemd)                                            |
+| `superaligned connect <harness\|--all\|--list>`                                                   | Connect one or all detected agent harnesses (MCP and [ACLP](https://github.com/superaligned-to/aclp) hooks) |
+| `superaligned disconnect <harness\|--all>`                                                        | Remove MCP entries and ACLP hooks from one or all agent harnesses                                           |
+| `superaligned worker <status\|setup\|check\|logs\|retry>`                                         | Configure, inspect, check, and retry the background extraction worker                                       |
+| `superaligned import <openclaw\|file...>`                                                         | Backfill OpenClaw memory/sessions or ingest local markdown/text files                                       |
+| `superaligned recall <prompt>`                                                                    | Recall token-budgeted ontology-aware memories for a prompt                                                  |
+| `superaligned remember <content>`                                                                 | Store a structured memory without hand-crafting raw JSON                                                    |
+| `superaligned memory <add\|get\|list\|search\|update\|correct\|retract\|forget\|link\|neighbors>` | Add, inspect, list, search, update, correct, retract, link, and traverse memories                           |
+| `superaligned entity <add\|get\|list\|link\|close>`                                               | Create, inspect, list, link, and close graph entity nodes                                                   |
+| `superaligned graph <list\|create\|get\|delete\|stats\|gc\|use\|current>`                         | Manage named graphs, stats, GC, and the active CLI graph                                                    |
+| `superaligned graph ontology <list\|create\|get\|import\|bind>`                                   | Manage and bind YAML/JSON ontology profiles                                                                 |
+| `superaligned graph apply <operations>`                                                           | Apply an atomic batch of graph and memory mutations                                                         |
+| `superaligned graph <nodes list\|node get\|node erase>`                                           | List, inspect, or permanently erase graph nodes                                                             |
+| `superaligned graph <edges list\|edge get>`                                                       | List or inspect directed graph edges                                                                        |
+| `superaligned graph search lexical <text>`                                                        | Run BM25 lexical search over nodes                                                                          |
+| `superaligned graph query`                                                                        | Run a structured property query over nodes                                                                  |
+| `superaligned graph traverse <seeds>`                                                             | Traverse a bounded k-hop neighborhood from seed nodes                                                       |
+| `superaligned mcp [harness]`                                                                      | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server                                              |
+| `superaligned hook <harness> <event>`                                                             | Execute an [ACLP](https://github.com/superaligned-to/aclp) lifecycle hook for an agent harness              |
+| `superaligned doctor`                                                                             | Check PostgreSQL storage, server, background services, worker, and harnesses                                |
+| `superaligned update`                                                                             | Download and atomically install the latest release binaries                                                 |
+| `superaligned help [command...]`                                                                  | Show grouped command help or version                                                                        |
 
 ### MCP Tools
 
@@ -169,6 +239,6 @@ superaligned import openclaw
 
 See [docs/cheatsheet.md](docs/cheatsheet.md) for the full table reference with flags, schemas, extraction providers, and environment variables.
 
-Full docs live in [docs/](docs/quickstart.md): [cheatsheet](docs/cheatsheet.md), [tools](docs/tools.md), [API](docs/api.md), [SDKs](docs/sdks.md), [agents](docs/agents.md), [worker](docs/worker.md), and [self-hosting](docs/self-hosting.md).
+Full docs live in [docs/](docs/quickstart.md): [cheatsheet](docs/cheatsheet.md), [tools](docs/tools.md), [API](docs/api.md), [SDKs](docs/sdks.md), [agents](docs/agents.md), [worker](docs/worker.md), and [self-hosting](docs/self-hosting.md). For the lifecycle hook specification and standalone hook SDKs, see [superaligned-to/aclp](https://github.com/superaligned-to/aclp) and [superaligned-to/aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 
 MIT licensed. See [LICENSE](LICENSE).

@@ -28,7 +28,7 @@ T = TypeVar("T")
 
 MAX_BODY_BYTES = 1_000_000
 DEFAULT_TIMEOUT = 30.0
-USER_AGENT = "superaligned-py/0.2.0"
+USER_AGENT = "superaligned-py/0.4.0"
 
 QueryValue = str | int | float | bool | None
 _OK = frozenset({200})
@@ -92,12 +92,13 @@ class Settings:
     bearer: str | None
     on_behalf_of: str | None
     timeout: float
+    graph: str | None = None
 
     def __repr__(self) -> str:
         token = "'***'" if self.bearer else "None"
         return (
             f"Settings(base_url={self.base_url!r}, bearer={token},"
-            f" on_behalf_of={self.on_behalf_of!r}, timeout={self.timeout})"
+            f" on_behalf_of={self.on_behalf_of!r}, graph={self.graph!r}, timeout={self.timeout})"
         )
 
 
@@ -111,6 +112,7 @@ def settings(
     timeout: float,
     *,
     on_behalf_of: str | None = None,
+    graph: str | None = None,
 ) -> Settings:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -121,9 +123,11 @@ def settings(
         raise ConfigError(
             "on_behalf_of must be a non-empty token id without spaces or control characters"
         )
+    if graph is not None and not graph.strip():
+        raise ConfigError("graph must not be empty")
     if timeout <= 0:
         raise ConfigError("timeout must be positive")
-    return Settings(base_url.rstrip("/"), bearer, on_behalf_of, timeout)
+    return Settings(base_url.rstrip("/"), bearer, on_behalf_of, timeout, graph)
 
 
 @cache

@@ -1,12 +1,33 @@
 # @superaligned/sdk
 
-TypeScript client for the Superaligned HTTP API, built on [Effect](https://effect.website). Apply graphs and recall with a prompt.
+TypeScript client for the [Superaligned](https://github.com/superaligned-to/superaligned) HTTP API. Use `createClient` for direct `async`/`await` calls or `makeSuperalignedClient` for native [Effect](https://effect.website) pipelines.
 
-Install with `pnpm add @superaligned/sdk`. It needs Node 24 or newer and one runtime dependency, `effect`.
+Install with `pnpm add @superaligned/sdk` (or `npm install @superaligned/sdk`). Requires Node 24+ and has one runtime dependency (`effect`).
 
-## Recall
+## Quickstart
 
-Start a Superaligned server (`superaligned serve`), then write a memory and recall it with a prompt:
+Start a local server (`superaligned serve`) or pass your Personal Cloud URL (`https://app.superaligned.to`) and `bearer` API key:
+
+```ts
+import { createClient } from '@superaligned/sdk'
+
+const client = createClient({
+  baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
+})
+
+await client.remember({
+  content: 'Use PostgreSQL for primary application storage.',
+  type: 'decision',
+  idempotencyKey: 'datastore-decision',
+})
+
+const recall = await client.recall('Which database do we use?')
+console.log(recall.context)
+```
+
+`recall` returns packed `context` ready for a prompt plus `includedMemories`. Pass an object (`{ prompt, trace: true, withMemories: true, limit: 8, budgetTokens: 2000 }`) to shape retrieval or scope by `workspace` / `graph`.
+
+With Effect (`makeSuperalignedClient`):
 
 ```ts
 import { makeSuperalignedClient } from '@superaligned/sdk'
@@ -17,51 +38,24 @@ const program = Effect.gen(function* () {
     baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
   })
 
-  yield* client.graphs.apply('default', {
-    idempotency_key: 'datastore-decision',
-    operations: [
-      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
-    ],
+  yield* client.remember({
+    content: 'Use PostgreSQL for primary application storage.',
+    type: 'decision',
+    idempotencyKey: 'datastore-decision',
   })
 
-  const recall = yield* client.recalls.run({ prompt: 'Which datastore do we use?' })
+  const recall = yield* client.recall('Which database do we use?')
   console.log(recall.context)
 })
 
 await Effect.runPromise(program)
 ```
 
-`recalls.run` returns the packed `context` to put in a prompt and the `includedMemories` it came from. Pass `trace: true` to get the ranking, `withMemories: true` to get the memory text, and `limit`, `budgetTokens` or `minScore` to shape the result.
-
-The same call without Effect:
-
-```ts
-import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
-
-const client = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
-)
-
-await runPromise(
-  client.graphs.apply('default', {
-    idempotency_key: 'datastore-decision',
-    operations: [
-      { op: 'write', content: 'Use PostgreSQL for the project datastore.', category: 'decision' },
-    ],
-  }),
-)
-
-const recall = await runPromise(client.recalls.run({ prompt: 'Which datastore do we use?' }))
-console.log(recall.context)
-```
-
-`runPromise` resolves with the value, or rejects with the typed failure described below.
-
-A `write` of content the graph already holds is not an error: its result names the memory it kept. The `idempotency_key` makes a retry of the same batch a replay, so the examples above can run more than once.
+A `remember` call for content the graph already holds deduplicates cleanly. Passing `idempotencyKey` makes retries safe replays.
 
 ## Failures
 
-Every method returns `Effect<A, SuperalignedError>`. Each failure has a `_tag`, so you can handle one kind and let the rest through:
+Every Effect method returns `Effect<A, SuperalignedError>` (and `createClient` rejects with the same tagged `SuperalignedError`). Handle specific tags and let the rest propagate:
 
 ```ts
 import { makeSuperalignedClient } from '@superaligned/sdk'
@@ -73,7 +67,7 @@ const program = Effect.gen(function* () {
     timeoutMs: 5_000,
   })
 
-  const recall = yield* client.recalls.run({ prompt: 'Which datastore do we use?' }).pipe(
+  const recall = yield* client.recall('Which database do we use?').pipe(
     Effect.catchTags({
       Unavailable: () => Effect.succeed(undefined),
       TimeoutError: () => Effect.succeed(undefined),
@@ -98,33 +92,34 @@ await Effect.runPromise(program)
 | `TransportError`, `TimeoutError`, `CancelledError`                    | No usable response. `sent` says whether the request left the client.                                     |
 | `DecodeError`                                                         | The response did not match the expected shape.                                                           |
 
-An error's message never contains the bearer token, a request body or a prompt.
+An error's message never contains the bearer token, a request body, or a prompt.
 
 ## What it covers
 
-| Group     | Methods                                                                                      |
-| --------- | -------------------------------------------------------------------------------------------- |
-| `health`  | `health()`                                                                                   |
-| `recalls` | `run`                                                                                        |
-| `graphs`  | Catalog CRUD, `nodes`, `edges`, `apply`, `search`, `query`, `ontology`, `traverse`, `recall` |
+All elemental verbs live directly on the client (matching Superaligned's CLI and MCP tools) and target the client's default graph (`'default'`, configurable via `{ graph: 'work' }` or `client.graph('work')`):
 
-`graphs.apply` applies one atomic batch. A `write` operation takes `sources`, where the claim came from, and `links`, edges to stored memories; `add_links` and `update_attributes` change a stored memory in the same batch.
+| Surface                  | Methods                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memories & retrieval     | `remember`, `recall`, `search`, `get`, `getEdge`, `list`, `listEdges`, `update`, `correct`, `retract`, `forget`                                         |
+| Graph & entities         | `link`, `neighbors`, `createEntity`, `closeEntity`, `batch`, `graph(name)`                                                                              |
+| Graph admin & ontologies | `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, `ontology.{export,bind,import}`, low-level `nodes`/`edges`/`apply`/`query`/`traverse`/`recall` |
+| Health                   | `health()`                                                                                                                                              |
 
-A call takes `timeoutMs` (30 seconds by default), an optional `onBehalfOf` token id for `BFM-On-Behalf-Of` delegation (also configurable on `makeSuperalignedClient`), and an `AbortSignal` as `signal`. Interrupting the fiber aborts the request. The client makes one request per call, with no retries, polling or logging.
+Every call accepts `{ timeoutMs, signal, onBehalfOf }` (`BFM-On-Behalf-Of` delegation is also configurable at client creation). Interrupting an Effect fiber aborts the underlying request. The client makes one request per call, with no retries, polling, or logging.
 
 ## ACLP
 
-Pair `@superaligned/sdk/aclp` with `@superaligned/aclp` to serve ACLP `input.submitted` recalls and optional turn capture or compaction flush callbacks:
+Pair `@superaligned/sdk/aclp` with [`@superaligned/aclp`](https://github.com/superaligned-to/aclp-sdk) ([ACLP protocol](https://github.com/superaligned-to/aclp)) to serve `input.submitted` recalls and optional turn capture or compaction flush callbacks:
 
 ```ts
 import { once } from 'node:events'
-import { createClient, createServer } from '@superaligned/aclp'
-import { makeSuperalignedClient, runPromise } from '@superaligned/sdk'
+import { createClient as createAclpClient, createServer } from '@superaligned/aclp'
+import { createClient } from '@superaligned/sdk'
 import { contextResult, createAclpMemoryHandler } from '@superaligned/sdk/aclp'
 
-const memory = await runPromise(
-  makeSuperalignedClient({ baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787' }),
-)
+const memory = createClient({
+  baseUrl: process.env.SUPERALIGNED_URL ?? 'http://127.0.0.1:8787',
+})
 
 const server = createServer(createAclpMemoryHandler(memory))
 server.listen(0, '127.0.0.1')
@@ -136,12 +131,12 @@ if (address === null || typeof address === 'string') {
 }
 
 try {
-  const aclp = createClient({ url: `http://127.0.0.1:${address.port}/aclp` })
+  const aclp = createAclpClient({ url: `http://127.0.0.1:${address.port}/aclp` })
   const reply = await aclp.request(
     'input.submitted',
     {
       sessionId: 'session-1',
-      content: [{ type: 'text', text: 'Which datastore do we use?' }],
+      content: [{ type: 'text', text: 'Which database do we use?' }],
     },
     contextResult,
   )
@@ -155,11 +150,11 @@ try {
 
 `@superaligned/sdk/aclp` has no required runtime dependency on `@superaligned/aclp` and exports `CONTEXT_RESULT_SCHEMA`, `contextResult`, `recallContext`, `recallContextEffect`, `applyFact`, `applyFactEffect`, and `createAclpMemoryHandler` (aliased as `createMemoryCallbacks`). For custom agent frameworks:
 
-- **Mastra**: call `recallContext(client, { sessionId, content: [{ type: 'text', text: prompt }] })` inside a Mastra input processor to inject retrieved items before generation, and call `applyFact(client, { content, sessionKey })` from an output processor or tool.
-- **ElizaOS**: wrap `recallContext` in a `Provider.get` implementation to return graph memories for the current room, and invoke `applyFact` from an `Evaluator` to persist durable facts after each turn.
+- **Mastra**: call `recallContext(client, { sessionId, content: [{ type: 'text', text: prompt }] })` inside an input processor and `client.remember(...)` from an output processor or tool.
+- **ElizaOS**: wrap `recallContext` in a `Provider.get` implementation and call `client.remember(...)` from an `Evaluator`.
 
 ## Compatibility
 
-The schemas follow the server's `docs/openapi.json`, copied into `contracts/` with the commit and hash recorded in `contracts/bfm.json` and checked by the tests. The package is `0.x`: a minor release may change the API. Unknown fields in a response are dropped.
+Schemas follow `docs/openapi.json` (vendored in `contracts/` and verified by contract tests). The package is `0.x`: minor releases may adjust the API. Unknown response fields are ignored.
 
-Exports: the client (`makeSuperalignedClient`, with `makeBfmClient` compat alias) and `runPromise` from `@superaligned/sdk`, ACLP helpers from `@superaligned/sdk/aclp`, the schemas from `@superaligned/sdk/schemas`, the error classes from `@superaligned/sdk/errors`.
+Exports: `createClient`, `makeSuperalignedClient` (`makeBfmClient` compat alias), and `runPromise` from `@superaligned/sdk`; ACLP helpers from `@superaligned/sdk/aclp`; Effect schemas from `@superaligned/sdk/schemas`; error classes from `@superaligned/sdk/errors`.

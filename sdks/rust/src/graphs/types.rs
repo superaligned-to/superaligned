@@ -468,6 +468,24 @@ impl LexicalSearch {
     }
 }
 
+impl From<&str> for LexicalSearch {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<String> for LexicalSearch {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&LexicalSearch> for LexicalSearch {
+    fn from(search: &LexicalSearch) -> Self {
+        search.clone()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphSearchResponse {
@@ -519,6 +537,16 @@ impl NodeQuery {
     pub fn node_type(mut self, node_type: impl Into<String>) -> Self {
         self.node_type = Some(node_type.into());
         self
+    }
+
+    #[must_use]
+    pub fn about(self, entity_ref: impl Into<String>) -> Self {
+        self.filter("entityRef", Value::String(entity_ref.into()))
+    }
+
+    #[must_use]
+    pub fn workspace(self, workspace: impl Into<String>) -> Self {
+        self.filter("workspace", Value::String(workspace.into()))
     }
 
     #[must_use]

@@ -170,6 +170,24 @@ impl GraphTraverse {
     }
 }
 
+impl From<&str> for GraphTraverse {
+    fn from(seed: &str) -> Self {
+        Self::new([seed])
+    }
+}
+
+impl From<String> for GraphTraverse {
+    fn from(seed: String) -> Self {
+        Self::new([seed])
+    }
+}
+
+impl From<&GraphTraverse> for GraphTraverse {
+    fn from(req: &GraphTraverse) -> Self {
+        req.clone()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct GraphTraversalHit {

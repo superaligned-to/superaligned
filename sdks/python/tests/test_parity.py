@@ -9,16 +9,32 @@ from hypothesis import strategies as st
 import superaligned
 from superaligned._requests import RecallRequest, body
 
-GROUPS = ("recalls", "graphs")
+TOP_VERBS = (
+    "health",
+    "recall",
+    "remember",
+    "search",
+    "get",
+    "get_edge",
+    "list",
+    "list_edges",
+    "update",
+    "correct",
+    "retract",
+    "forget",
+    "link",
+    "neighbors",
+    "create_entity",
+    "close_entity",
+    "batch",
+)
 
 
 def public_methods(client: Any) -> dict[str, Any]:
-    out: dict[str, Any] = {"health": client.health}
-    for group in GROUPS:
-        target = getattr(client, group)
-        for name in dir(target):
-            if not name.startswith("_"):
-                out[f"{group}.{name}"] = getattr(target, name)
+    out: dict[str, Any] = {name: getattr(client, name) for name in TOP_VERBS}
+    for name in dir(client.graphs):
+        if not name.startswith("_"):
+            out[f"graphs.{name}"] = getattr(client.graphs, name)
     return out
 
 

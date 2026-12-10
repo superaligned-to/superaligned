@@ -7,11 +7,17 @@ use crate::harness::plan::{InstallOpts, plan_for_env};
 
 const HOME: &str = "/home/op";
 
+fn norm(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
 fn probe(files: BTreeMap<String, String>, env: Env) -> HarnessProbe {
+    let normalized: BTreeMap<String, String> =
+        files.into_iter().map(|(k, v)| (norm(&k), v)).collect();
     HarnessProbe {
         home: HOME.to_owned(),
         env,
-        read_text: Box::new(move |p| files.get(p).cloned()),
+        read_text: Box::new(move |p| normalized.get(&norm(p)).cloned()),
         hook_version: Box::new(|_| Some(format!("aclp-hook {}", aclp_hooks::VERSION))),
         dir_exists: Box::new(|_| false),
     }
@@ -141,7 +147,7 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
     );
     let r = run_harness_doctor_with(&probe(files, env.clone()));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    let text = r.out.join("\n");
+    let text = norm(&r.out.join("\n"));
     assert!(
         text.contains("mcp server (claude-code): superaligned in /home/op/.claude.json"),
         "{text}"
@@ -213,8 +219,8 @@ fn doctor_warns_about_legacy_commands_stale_binary_and_runtime_dir() {
     );
     let mut deps = probe(files, env);
     deps.hook_version = Box::new(|_| Some("aclp-hook 0.0.1".to_owned()));
-    deps.dir_exists = Box::new(|p| p == "/home/op/.config/aclp/runtime");
-    let text = run_harness_doctor_with(&deps).out.join("\n");
+    deps.dir_exists = Box::new(|p| norm(p) == "/home/op/.config/aclp/runtime");
+    let text = norm(&run_harness_doctor_with(&deps).out.join("\n"));
     assert!(
         text.contains("warning: aclp hook (claude-code) still uses a legacy command in /home/op/.claude/settings.json"),
         "{text}"
@@ -319,7 +325,7 @@ fn doctor_reports_installed_managed_harness_instructions() {
     );
     let r = run_harness_doctor_with(&probe(files, env));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    let text = r.out.join("\n");
+    let text = norm(&r.out.join("\n"));
     assert!(
         text.contains("instructions (claude-code): /home/op/.claude/rules/superaligned.md"),
         "{text}"
@@ -358,7 +364,7 @@ fn doctor_recognizes_native_superaligned_openclaw_plugin_entry() {
     );
     let r = run_harness_doctor_with(&probe(files, env));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    let text = r.out.join("\n");
+    let text = norm(&r.out.join("\n"));
     assert!(
         text.contains("aclp hook (openclaw): /home/op/.openclaw/openclaw.json"),
         "{text}"

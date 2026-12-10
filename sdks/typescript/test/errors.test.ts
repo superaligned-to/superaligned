@@ -70,9 +70,9 @@ describe('client failures', () => {
     const c = await clientOf(m.fetch)
     const bad: ReadonlyArray<Effect.Effect<unknown, BfmError>> = [
       c.health({ onBehalfOf: 'bad token' }),
-      c.recalls.run({ prompt: 'x', limit: -1 }),
+      c.recall({ prompt: 'x', limit: -1 }),
       c.graphs.apply('default', { operations: [] }),
-      c.recalls.run({ prompt: 'x', budgetTokens: 0 }),
+      c.recall({ prompt: 'x', budgetTokens: 0 }),
     ]
     for (const effect of bad) {
       expect((await failureOf(effect))._tag).toBe('InvalidRequest')
@@ -91,7 +91,7 @@ describe('client failures', () => {
       }),
     )
     const c = await clientOf(m.fetch)
-    const turn = (n: number) => c.recalls.run({ prompt: 'a'.repeat(n) })
+    const turn = (n: number) => c.recall({ prompt: 'a'.repeat(n) })
     const big = await failureOf(turn(1_000_001))
     expect(big._tag).toBe('TooLarge')
     expect(m.calls).toHaveLength(0)
@@ -101,7 +101,7 @@ describe('client failures', () => {
 
   it('reports a response that does not match its schema as DecodeError', async () => {
     const m = mockFetch(() => json({ context: 0, truncated: 'a private prompt' }))
-    const err = await failureOf((await clientOf(m.fetch)).recalls.run({ prompt: 'x' }))
+    const err = await failureOf((await clientOf(m.fetch)).recall('x'))
     expect(err._tag).toBe('DecodeError')
     expect(String(err)).not.toContain('private prompt')
   })
@@ -155,7 +155,7 @@ describe('client failures', () => {
   it('never puts the token or the prompt in an error message', async () => {
     const m = mockFetch(() => json(envelope('internal', 'failed'), { status: 500 }))
     const c = await clientOf(m.fetch, { bearer: 'secret-token' })
-    const err = await failureOf(c.recalls.run({ prompt: 'my private prompt' }))
+    const err = await failureOf(c.recall('my private prompt'))
     expect(String(err)).not.toContain('secret-token')
     expect(String(err)).not.toContain('private prompt')
     expect(err.message).not.toContain('secret-token')

@@ -1,9 +1,14 @@
 import { Effect } from 'effect'
-import type { SuperalignedClient } from './client.ts'
+import type { SuperalignedClient, SuperalignedPromiseClient } from './client.ts'
 import type { RequestOptions } from './config.ts'
 import type { SuperalignedError } from './errors.ts'
 import { runPromise } from './promise.ts'
 import type { ApplyBatchRequest, ApplyBatchResponse, RecallRequest } from './schemas/index.ts'
+
+type AnyClient = SuperalignedClient | SuperalignedPromiseClient
+
+const toEffectClient = (client: AnyClient): SuperalignedClient =>
+  'effect' in client ? client.effect : client
 
 export const DEFAULT_MAX_ITEMS = 8
 export const DEFAULT_MAX_BYTES = 8192
@@ -479,10 +484,11 @@ export const buildContextItems = (
 }
 
 export const recallContextEffect = (
-  client: SuperalignedClient,
+  client: AnyClient,
   params: AclpInputSubmittedParams,
   opts?: RecallContextOptions,
 ): Effect.Effect<ContextReply, SuperalignedError> => {
+  const eff = toEffectClient(client)
   const prompt = extractPrompt(params)
   const skipFiller = opts?.skipFiller ?? true
   if (prompt.trim().length === 0 || (skipFiller && isFillerPrompt(prompt))) {
@@ -501,8 +507,8 @@ export const recallContextEffect = (
   }
   const call =
     opts?.graph !== undefined
-      ? client.graphs.recall(opts.graph, request, opts.requestOptions)
-      : client.recalls.run(request, opts?.requestOptions)
+      ? eff.graphs.recall(opts.graph, request, opts.requestOptions)
+      : eff.recall(request, opts?.requestOptions)
   return call.pipe(
     Effect.map((result) => {
       const rawItems: ContextItem[] =
@@ -521,7 +527,7 @@ export const recallContextEffect = (
 }
 
 export const recallContext = (
-  client: SuperalignedClient,
+  client: AnyClient,
   params: AclpInputSubmittedParams,
   opts?: RecallContextOptions,
 ): Promise<ContextReply> =>
@@ -531,10 +537,11 @@ export const recallContext = (
   )
 
 export const applyFactEffect = (
-  client: SuperalignedClient,
+  client: AnyClient,
   fact: ApplyFactInput,
   opts?: RequestOptions,
 ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
+  const eff = toEffectClient(client)
   const writeOp: Record<string, unknown> = {
     op: 'write',
     content: fact.content,
@@ -548,11 +555,11 @@ export const applyFactEffect = (
     ...(fact.idempotencyKey === undefined ? {} : { idempotency_key: fact.idempotencyKey }),
     ...(fact.sessionKey === undefined ? {} : { session_key: fact.sessionKey }),
   }
-  return client.graphs.apply(fact.graph ?? 'default', batch, opts)
+  return eff.graphs.apply(fact.graph ?? 'default', batch, opts)
 }
 
 export const applyFact = (
-  client: SuperalignedClient,
+  client: AnyClient,
   fact: ApplyFactInput,
   opts?: RequestOptions,
 ): Promise<ApplyBatchResponse> =>
@@ -562,7 +569,7 @@ export const applyFact = (
   )
 
 export const createAclpMemoryHandler = (
-  client: SuperalignedClient,
+  client: AnyClient,
   opts?: AclpMemoryHandlerOptions,
 ): AclpMemoryCallbacks => {
   const onCapture = opts?.onCapture

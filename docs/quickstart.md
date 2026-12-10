@@ -47,11 +47,11 @@ You do not need an LLM or API key to use the graph engine: `superaligned serve` 
 Write nodes and edges from the CLI without raw JSON (`remember`, `memory`, `entity`) or via atomic HTTP apply batches, and recall them immediately:
 
 ```bash
-superaligned remember "Orbit stores everything in PostgreSQL 18." --type decision --about project:orbit --workspace orbit
-superaligned remember "Orbit deploys go through Coolify." --type fact --about project:orbit --workspace orbit
-superaligned entity add project orbit --attr owner=platform
-superaligned memory list --about project:orbit
-superaligned recall "How do we ship Orbit?" --workspace orbit
+superaligned remember "Use PostgreSQL 18 for primary application storage." --type decision --about service:api --workspace backend
+superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --about service:api --workspace backend
+superaligned entity add project backend --attr owner=platform
+superaligned memory list --about service:api
+superaligned recall "How do we deploy services?" --workspace backend
 ```
 
 Or call the HTTP API directly:
@@ -62,18 +62,18 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/default/apply \
   -d '{
     "idempotency_key": "quickstart-1",
     "operations": [
-      {"op": "write", "content": "Orbit stores everything in PostgreSQL 18.", "category": "decision", "entity_ref": "project:orbit"},
-      {"op": "write", "content": "Orbit deploys go through Coolify.", "category": "fact", "entity_ref": "project:orbit"}
+      {"op": "write", "content": "Use PostgreSQL 18 for primary application storage.", "category": "decision", "entity_ref": "service:api"},
+      {"op": "write", "content": "Deploy services with zero-downtime rolling updates.", "category": "procedure", "entity_ref": "service:api"}
     ]
   }'
 
 curl -fsS http://127.0.0.1:8787/v1/graphs/default/search/lexical \
   -H 'Content-Type: application/json' \
-  -d '{"text": "Orbit Coolify"}'
+  -d '{"text": "rolling updates"}'
 
 curl -fsS http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
-  -d '{"prompt": "How do we ship Orbit?", "workspace": "orbit", "strictWorkspace": true, "minRelevance": 0.42}'
+  -d '{"prompt": "How do we deploy services?", "workspace": "backend", "strictWorkspace": true, "minRelevance": 0.42}'
 ```
 
 Recall filters out cross-workspace memories by default when `workspace` is set (`strictWorkspace: true`, CLI `--strict-workspace=false` to broaden), drops low-signal matches below the minimum relevance threshold (`minRelevance`, default `0.42`, `0` disables), and excludes retired or archived items unless `includeArchived: true` (`--include-archived`) is passed.

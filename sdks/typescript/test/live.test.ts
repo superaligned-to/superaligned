@@ -80,7 +80,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     expect((await run(client.graphs.apply('default', batch))).idempotent_replay).toBe(true)
 
     const recall = await run(
-      client.recalls.run({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
+      client.recall({ prompt: 'Which datastore do we use?', withMemories: true, trace: true }),
     )
     expect(recall.includedMemories.map((m) => m.id)).toContain(id)
     expect(recall.context).toContain('PostgreSQL')

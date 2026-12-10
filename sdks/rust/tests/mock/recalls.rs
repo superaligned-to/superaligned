@@ -1,11 +1,14 @@
 use serde_json::json;
-use superaligned::{Client, ErrorKind, Recall};
+use superaligned::{
+    Client, Correct, Entity, ErrorKind, Link, LinkEdge, LinkKind, NodeQuery, Recall, Remember,
+    Retract, SupersessionCause, Update,
+};
 
 use crate::support::{Mock, Reply, client};
 
 fn result_body() -> serde_json::Value {
     json!({
-        "context": "## Relevant memories\n\n- Use PostgreSQL for the project datastore.",
+        "context": "## Relevant memories\n\n- Use PostgreSQL for primary application storage.",
         "truncated": false,
         "includedMemories": [{"id": "mem-c54d", "locator": "memories/a.md"}],
         "omitted": [],
@@ -19,18 +22,21 @@ fn result_body() -> serde_json::Value {
             "filteredByBudget": 0
         },
         "settings": {"budgetTokens": 4000, "limit": 0, "maxHops": 3, "beamWidth": 16, "minScore": 0.08, "hopDecay": 0.75, "mmrLambda": 0.7, "minRelevance": 0.42, "strictWorkspace": true},
-        "memories": [{"id": "mem-c54d", "content": "Use PostgreSQL for the project datastore."}]
+        "memories": [{"id": "mem-c54d", "content": "Use PostgreSQL for primary application storage."}]
     })
 }
 
+fn apply_ok() -> serde_json::Value {
+    json!({"revision": 2, "idempotent_replay": false, "results": []})
+}
+
 #[tokio::test]
-async fn run_posts_the_prompt_and_decodes_the_packed_context() {
+async fn recall_posts_the_prompt_and_decodes_the_packed_context() {
     let mock = Mock::start(vec![Reply::json(200, &result_body())]).await;
-    let c = Client::builder(&mock.url).build().unwrap();
+    let c = Client::new(&mock.url).unwrap();
     let res = c
-        .recalls()
-        .run(
-            &Recall::new("Which datastore do we use?")
+        .recall(
+            Recall::new("Which database do we use?")
                 .trace(true)
                 .with_memories(true),
         )
@@ -41,7 +47,7 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
     assert_eq!(res.included_memories[0].id, "mem-c54d");
     assert_eq!(
         res.memories.as_ref().unwrap()[0].content,
-        "Use PostgreSQL for the project datastore."
+        "Use PostgreSQL for primary application storage."
     );
     assert_eq!(res.settings.budget_tokens, Some(4000));
     assert_eq!(res.settings.hop_decay, Some(0.75));
@@ -60,7 +66,7 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
     assert!(seen.query_pairs().is_empty());
     assert_eq!(
         seen.json(),
-        json!({"prompt": "Which datastore do we use?", "trace": true, "withMemories": true})
+        json!({"prompt": "Which database do we use?", "trace": true, "withMemories": true})
     );
 }
 
@@ -68,9 +74,8 @@ async fn run_posts_the_prompt_and_decodes_the_packed_context() {
 async fn every_option_reaches_the_wire_in_camel_case() {
     let mock = Mock::start(vec![Reply::json(200, &result_body())]).await;
     client(&mock)
-        .recalls()
-        .run(
-            &Recall::new("p")
+        .recall(
+            Recall::new("p")
                 .session_key("s1")
                 .as_of("2026-11-01T00:00:00.000Z")
                 .limit(5)
@@ -115,14 +120,31 @@ async fn workspace_reaches_the_wire_and_is_omitted_when_unset() {
     ])
     .await;
     let c = client(&mock);
-    c.recalls()
-        .run(&Recall::new("p").workspace("atlas"))
+    c.recall(Recall::new("p").workspace("backend"))
         .await
         .unwrap();
-    c.recalls().run(&Recall::new("p")).await.unwrap();
+    c.recall("p").await.unwrap();
     let seen = mock.seen();
-    assert_eq!(seen[0].json(), json!({"prompt": "p", "workspace": "atlas"}));
+    assert_eq!(
+        seen[0].json(),
+        json!({"prompt": "p", "workspace": "backend"})
+    );
     assert_eq!(seen[1].json(), json!({"prompt": "p"}));
+}
+
+#[tokio::test]
+async fn with_graph_routes_recall_and_verbs_to_named_graph() {
+    let mock = Mock::start(vec![
+        Reply::json(200, &result_body()),
+        Reply::json(200, &apply_ok()),
+    ])
+    .await;
+    let scoped = client(&mock).with_graph("work");
+    scoped.recall("Which database do we use?").await.unwrap();
+    scoped.remember("Use PostgreSQL 18.").await.unwrap();
+    let seen = mock.seen();
+    assert_eq!(seen[0].path, "/v1/graphs/work/recalls");
+    assert_eq!(seen[1].path, "/v1/graphs/work/apply");
 }
 
 #[tokio::test]
@@ -138,8 +160,7 @@ async fn a_trace_decodes_every_stage() {
     });
     let mock = Mock::start(vec![Reply::json(200, &body)]).await;
     let res = client(&mock)
-        .recalls()
-        .run(&Recall::new("p").trace(true))
+        .recall(Recall::new("p").trace(true))
         .await
         .unwrap();
     let trace = res.trace.unwrap();
@@ -155,11 +176,7 @@ async fn an_empty_recall_is_a_normal_result() {
     body["includedMemories"] = json!([]);
     body.as_object_mut().unwrap().remove("memories");
     let mock = Mock::start(vec![Reply::json(200, &body)]).await;
-    let res = client(&mock)
-        .recalls()
-        .run(&Recall::new("p"))
-        .await
-        .unwrap();
+    let res = client(&mock).recall("p").await.unwrap();
     assert!(res.context.is_empty());
     assert!(res.included_memories.is_empty());
     assert!(res.memories.is_none());
@@ -169,8 +186,7 @@ async fn an_empty_recall_is_a_normal_result() {
 async fn a_prompt_over_the_limit_is_refused_before_sending() {
     let mock = Mock::start(vec![Reply::json(200, &result_body())]).await;
     let err = client(&mock)
-        .recalls()
-        .run(&Recall::new("x".repeat(1_000_001)))
+        .recall(Recall::new("x".repeat(1_000_001)))
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::TooLarge);
@@ -186,12 +202,135 @@ async fn a_refused_recall_keeps_the_prompt_out_of_the_message() {
         "bad prompt: my-private-prompt",
     )])
     .await;
-    let err = client(&mock)
-        .recalls()
-        .run(&Recall::new("my-private-prompt"))
-        .await
-        .unwrap_err();
+    let err = client(&mock).recall("my-private-prompt").await.unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidRequest);
     assert!(!err.to_string().contains("my-private-prompt"));
     assert!(!format!("{err:?}").contains("my-private-prompt"));
+}
+
+#[tokio::test]
+async fn elemental_verbs_emit_expected_graph_operations() {
+    let mock = Mock::start(vec![
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &json!({"id": "mem-1", "erased": true})),
+        Reply::json(
+            200,
+            &json!({"graph": "default", "revision": 2, "hits": []}),
+        ),
+        Reply::json(
+            200,
+            &json!({"graph": "default", "revision": 2, "nodes": []}),
+        ),
+        Reply::json(
+            200,
+            &json!({
+                "graph": "default",
+                "revision": 2,
+                "as_of": "2026-12-10T00:00:00Z",
+                "hits": [],
+                "telemetry": {
+                    "deepest_hop": 0, "exhausted": true, "nodes_visited": 1, "edges_walked": 0,
+                    "skipped_by_max_nodes": 0, "capped_by_max_nodes": 0, "stopped_by_max_edges": false,
+                    "culled_by_score": [], "evicted_by_beam": []
+                }
+            }),
+        ),
+    ])
+    .await;
+
+    let c = client(&mock);
+    c.remember(
+        Remember::new("Use PostgreSQL 18.")
+            .kind("decision")
+            .about("service:api")
+            .workspace("backend")
+            .relation("depends_on", "ent-1")
+            .if_absent()
+            .idempotency_key("k-rem"),
+    )
+    .await
+    .unwrap();
+    c.correct(
+        "mem-old",
+        Correct::new("Use PostgreSQL 18 with read replicas.").reason("scaled reads"),
+    )
+    .await
+    .unwrap();
+    c.update(
+        "mem-1",
+        &Update::new()
+            .attr("owner", "platform")
+            .link(Link::new(LinkKind::Supports, "mem-2"))
+            .confirm(true),
+    )
+    .await
+    .unwrap();
+    c.retract_with(
+        "mem-1",
+        &Retract::new()
+            .cause(SupersessionCause::Direct)
+            .reason("outdated"),
+    )
+    .await
+    .unwrap();
+    c.link_with(&LinkEdge::new("mem-1", "depends_on", "mem-2"))
+        .await
+        .unwrap();
+    c.create_entity_with(&Entity::new("service", "billing-api").attr("owner", "platform"))
+        .await
+        .unwrap();
+    c.close_entity("ent-1").await.unwrap();
+    c.forget("mem-1").await.unwrap();
+    c.search("PostgreSQL").await.unwrap();
+    c.list(&NodeQuery::new().about("service:api").workspace("backend"))
+        .await
+        .unwrap();
+    c.neighbors("mem-1").await.unwrap();
+
+    let seen = mock.seen();
+    assert_eq!(seen[0].path, "/v1/graphs/default/apply");
+    assert_eq!(seen[0].json()["operations"][0]["op"], "write");
+    assert_eq!(seen[0].json()["operations"][0]["ref_id"], "m1");
+    assert_eq!(
+        seen[0].json()["operations"][0]["condition"],
+        "if_absent_by_hash"
+    );
+    assert_eq!(seen[0].json()["operations"][1]["op"], "add_edge");
+    assert_eq!(seen[0].json()["operations"][1]["from"], "m1");
+
+    assert_eq!(
+        seen[1].json()["operations"][0]["supersedes"],
+        json!(["mem-old"])
+    );
+    assert_eq!(seen[1].json()["operations"][1]["type"], "corrects");
+    assert_eq!(seen[1].json()["operations"][1]["to"], "mem-old");
+
+    assert_eq!(seen[2].json()["operations"][0]["op"], "update_attributes");
+    assert_eq!(seen[2].json()["operations"][1]["op"], "add_links");
+    assert_eq!(seen[2].json()["operations"][2]["op"], "update_lifecycle");
+    assert_eq!(seen[2].json()["operations"][2]["confirm"], true);
+
+    assert_eq!(seen[3].json()["operations"][0]["op"], "retract");
+    assert_eq!(seen[3].json()["operations"][0]["reason"], "outdated");
+
+    assert_eq!(seen[4].json()["operations"][0]["op"], "add_edge");
+    assert_eq!(seen[5].json()["operations"][0]["op"], "add_node");
+    assert_eq!(
+        seen[5].json()["operations"][0]["properties"]["name"],
+        "billing-api"
+    );
+    assert_eq!(seen[6].json()["operations"][0]["op"], "close_node");
+    assert_eq!(seen[7].method, "DELETE");
+    assert_eq!(seen[7].path, "/v1/graphs/default/nodes/mem-1");
+    assert_eq!(seen[8].path, "/v1/graphs/default/search/lexical");
+    assert_eq!(seen[9].path, "/v1/graphs/default/query");
+    assert_eq!(seen[9].json()["where"]["entityRef"], "service:api");
+    assert_eq!(seen[10].path, "/v1/graphs/default/traverse");
+    assert_eq!(seen[10].json()["seeds"], json!(["mem-1"]));
 }

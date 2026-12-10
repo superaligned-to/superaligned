@@ -215,7 +215,7 @@ pub async fn recall_for_input(
     }
     let res = match cfg.graph.as_deref() {
         Some(graph) => client.graphs().recall(graph, &req).await?,
-        None => client.recalls().run(&req).await?,
+        None => client.recall(req).await?,
     };
     let items = match res.memories {
         Some(memories) => memories

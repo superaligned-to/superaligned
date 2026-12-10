@@ -26,6 +26,7 @@ pub(crate) struct Config {
     pub(crate) base: Url,
     pub(crate) bearer: Option<String>,
     pub(crate) on_behalf_of: Option<String>,
+    pub(crate) graph: Option<String>,
     pub(crate) timeout: Duration,
 }
 
@@ -45,12 +46,37 @@ pub struct Client {
 }
 
 impl Client {
+    pub fn new(base_url: impl Into<String>) -> Result<Self, Error> {
+        Self::builder(base_url).build()
+    }
+
     pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
         ClientBuilder {
             base_url: base_url.into(),
             bearer: None,
             on_behalf_of: None,
+            graph: None,
             timeout: DEFAULT_TIMEOUT,
+        }
+    }
+
+    #[must_use]
+    pub fn default_graph(&self) -> &str {
+        self.cfg.graph.as_deref().unwrap_or("default")
+    }
+
+    #[must_use]
+    pub fn with_graph(&self, graph: impl Into<String>) -> Self {
+        let cfg = Config {
+            base: self.cfg.base.clone(),
+            bearer: self.cfg.bearer.clone(),
+            on_behalf_of: self.cfg.on_behalf_of.clone(),
+            graph: Some(graph.into()),
+            timeout: self.cfg.timeout,
+        };
+        Self {
+            http: self.http.clone(),
+            cfg: Arc::new(cfg),
         }
     }
 
@@ -60,6 +86,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: self.cfg.on_behalf_of.clone(),
+            graph: self.cfg.graph.clone(),
             timeout,
         };
         Self {
@@ -75,6 +102,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: Some(token_id),
+            graph: self.cfg.graph.clone(),
             timeout: self.cfg.timeout,
         };
         Ok(Self {
@@ -89,6 +117,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: None,
+            graph: self.cfg.graph.clone(),
             timeout: self.cfg.timeout,
         };
         Self {
@@ -103,6 +132,7 @@ impl fmt::Debug for Client {
         f.debug_struct("Client")
             .field("base", &self.cfg.base.as_str())
             .field("timeout", &self.cfg.timeout)
+            .field("graph", &self.cfg.graph)
             .field("bearer", &self.cfg.bearer.as_ref().map(|_| "<redacted>"))
             .field("on_behalf_of", &self.cfg.on_behalf_of)
             .finish()
@@ -114,6 +144,7 @@ pub struct ClientBuilder {
     base_url: String,
     bearer: Option<String>,
     on_behalf_of: Option<String>,
+    graph: Option<String>,
     timeout: Duration,
 }
 
@@ -127,6 +158,12 @@ impl ClientBuilder {
     #[must_use]
     pub fn on_behalf_of(mut self, token_id: impl Into<String>) -> Self {
         self.on_behalf_of = Some(token_id.into());
+        self
+    }
+
+    #[must_use]
+    pub fn graph(mut self, graph: impl Into<String>) -> Self {
+        self.graph = Some(graph.into());
         self
     }
 
@@ -155,6 +192,11 @@ impl ClientBuilder {
         if let Some(token_id) = &self.on_behalf_of {
             validate_on_behalf_of(token_id)?;
         }
+        if let Some(graph) = &self.graph
+            && graph.trim().is_empty()
+        {
+            return Err(Error::config("the graph name is empty"));
+        }
         if self.timeout.is_zero() {
             return Err(Error::config("the timeout is zero"));
         }
@@ -170,6 +212,7 @@ impl ClientBuilder {
                 base,
                 bearer: self.bearer,
                 on_behalf_of: self.on_behalf_of,
+                graph: self.graph,
                 timeout: self.timeout,
             }),
         })
@@ -180,6 +223,7 @@ impl fmt::Debug for ClientBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClientBuilder")
             .field("timeout", &self.timeout)
+            .field("graph", &self.graph)
             .field("bearer", &self.bearer.as_ref().map(|_| "<redacted>"))
             .field("on_behalf_of", &self.on_behalf_of)
             .finish_non_exhaustive()

@@ -131,9 +131,8 @@ async fn write_then_recall_against_a_real_server() {
     assert!(again.idempotent_replay);
 
     let recall = client
-        .recalls()
-        .run(
-            &Recall::new("Which datastore do we use?")
+        .recall(
+            Recall::new("Which datastore do we use?")
                 .with_memories(true)
                 .trace(true),
         )

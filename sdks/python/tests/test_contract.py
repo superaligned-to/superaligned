@@ -13,7 +13,7 @@ import superaligned
 
 OPERATIONS: dict[str, str] = {
     "health": "health",
-    "recalls.run": "recalls.run",
+    "recall": "recalls.run",
     "graphs.list": "graphs.list",
     "graphs.create": "graphs.create",
     "graphs.get": "graphs.get",
@@ -37,7 +37,7 @@ OPERATIONS: dict[str, str] = {
 
 CALLS = {
     "health": lambda c: c.health(),
-    "recalls.run": lambda c: c.recalls.run("p", trace=True, with_memories=True),
+    "recall": lambda c: c.recall("p", trace=True, with_memories=True),
     "graphs.list": lambda c: c.graphs.list(),
     "graphs.create": lambda c: c.graphs.create("team"),
     "graphs.get": lambda c: c.graphs.get("team"),
@@ -67,7 +67,7 @@ CALLS = {
 
 MODELS = {
     "health": superaligned.Health,
-    "recalls.run": superaligned.RecallResult,
+    "recall": superaligned.RecallResult,
     "graphs.list": superaligned.GraphList,
     "graphs.create": superaligned.GraphInfo,
     "graphs.get": superaligned.GraphInfo,
@@ -122,11 +122,10 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
     assert graph_ops <= set(OPERATIONS.values())
 
     client = superaligned.Client("http://bfm.test")
-    found = {"health"}
-    for group in ("recalls", "graphs"):
-        for name in dir(getattr(client, group)):
-            if not name.startswith("_"):
-                found.add(f"{group}.{name}")
+    found = {"health", "recall"}
+    for name in dir(client.graphs):
+        if not name.startswith("_"):
+            found.add(f"graphs.{name}")
     client.close()
     assert found == set(OPERATIONS)
     assert set(CALLS) == set(OPERATIONS)
@@ -138,7 +137,7 @@ EDGE_REC = {"id": "e1", "type": "knows", "from": "n1", "to": "n2", "properties":
 
 REPLIES = {
     "health": {"ok": True},
-    "recalls.run": {
+    "recall": {
         "context": "c",
         "truncated": False,
         "includedMemories": [],
@@ -289,13 +288,13 @@ def test_recalled_memory_decodes_minimal_and_enriched_fields():
             "id": "m2",
             "content": "uses postgres",
             "category": "decision",
-            "entityRef": "repository:orbit",
+            "entityRef": "repository:backend",
             "workspace": "chat:ops",
             "relations": [{"edge": "depends_on", "target": "m1", "targetLabel": "storage layer"}],
         }
     )
     assert enriched.category == "decision"
-    assert enriched.entity_ref == "repository:orbit"
+    assert enriched.entity_ref == "repository:backend"
     assert enriched.workspace == "chat:ops"
     assert enriched.relations == [
         superaligned.RecalledRelation(edge="depends_on", target="m1", target_label="storage layer")
@@ -307,7 +306,7 @@ def test_recall_request_covers_all_openapi_properties(openapi):
     expected_snake = {re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower() for key in props}
     client = superaligned.Client("http://bfm.test")
     try:
-        recalls_params = set(inspect.signature(client.recalls.run).parameters)
+        recalls_params = set(inspect.signature(client.recall).parameters)
         graphs_params = set(inspect.signature(client.graphs.recall).parameters)
     finally:
         client.close()

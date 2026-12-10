@@ -93,7 +93,7 @@ def test_write_then_recall_round_trip(server):
         assert mem_id
         repeat = client.graphs.apply("default", ops, idempotency_key="live-k1")
         assert repeat.idempotent_replay is True
-        recall = client.recalls.run("Which datastore do we use?", with_memories=True, trace=True)
+        recall = client.recall("Which datastore do we use?", with_memories=True, trace=True)
         assert "PostgreSQL" in recall.context
         assert recall.memories is not None
         assert mem_id in [m.id for m in recall.memories]
@@ -121,7 +121,7 @@ def test_the_async_client_round_trips_too(server):
                 "default",
                 [{"op": "write", "content": "Deploys run on Fridays.", "category": "fact"}],
             )
-            recall = await client.recalls.run("When do deploys run?", with_memories=True)
+            recall = await client.recall("When do deploys run?", with_memories=True)
             assert written.results[0]["id"] in [m.id for m in recall.memories or []]
 
     asyncio.run(main())

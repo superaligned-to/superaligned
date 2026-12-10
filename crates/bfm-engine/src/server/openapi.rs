@@ -325,8 +325,9 @@ mod tests {
     #[test]
     fn the_committed_file_is_what_the_route_table_generates() {
         let fresh = render().unwrap_or_else(|e| panic!("{e}"));
+        let committed = COMMITTED.replace("\r\n", "\n");
         assert!(
-            COMMITTED == fresh,
+            committed == fresh,
             "docs/openapi.json is stale: run `cargo run -p bfm-engine --example openapi > docs/openapi.json`"
         );
     }

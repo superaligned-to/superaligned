@@ -27,9 +27,9 @@ Superaligned supports multiple named graphs. Each graph is isolated in its own P
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs \
   -H 'Content-Type: application/json' \
-  -d '{"name": "orbit", "ontology": "default"}'
+  -d '{"name": "backend", "ontology": "default"}'
 
-curl -fsS http://127.0.0.1:8787/v1/graphs/orbit
+curl -fsS http://127.0.0.1:8787/v1/graphs/backend
 ```
 
 ## Ontologies
@@ -44,13 +44,13 @@ Each graph has its own versioned ontology defining node types, edge types, prope
 
 ```bash
 # Export
-curl -fsS 'http://127.0.0.1:8787/v1/graphs/orbit/ontology'
+curl -fsS 'http://127.0.0.1:8787/v1/graphs/backend/ontology'
 
 # Import a custom ontology
-curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/orbit/ontology/import' \
+curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/backend/ontology/import' \
   -H 'Content-Type: application/json' \
   -d '{
-    "name": "orbit-ops",
+    "name": "backend-ops",
     "node_types": [
       {"name": "service", "description": "A deployed service"},
       {"name": "incident", "description": "A production incident"}
@@ -81,16 +81,16 @@ Supported `operations` entries (`"op"` field):
 | `update_attributes` | `target_id`, `patch`                                                                                                                                                                                                                         | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                                         |
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/apply \
   -H 'Content-Type: application/json' \
   -d '{
-    "idempotency_key": "orbit-init-1",
+    "idempotency_key": "backend-init-1",
     "operations": [
       {
         "op": "add_node",
         "ref_id": "svc-api",
         "type": "service",
-        "properties": {"name": "orbit-api", "owner": "platform"}
+        "properties": {"name": "billing-api", "owner": "platform"}
       },
       {
         "op": "add_node",
@@ -106,12 +106,12 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/apply \
       },
       {
         "op": "write",
-        "content": "Orbit moved its job queue from Redis to PostgreSQL 18.",
+        "content": "Background job queues run on PostgreSQL 18 instead of Redis.",
         "category": "decision",
-        "entity_ref": "project:orbit",
+        "entity_ref": "project:backend",
         "structured_attributes": {"owner": "platform"},
         "condition": {"supersede_by_key": {"cause": "direct"}},
-        "sources": [{"kind": "slack", "url": "https://example.test/p17", "quote": "moving Orbit off Redis"}]
+        "sources": [{"kind": "slack", "url": "https://example.test/p17", "quote": "move job queue off Redis"}]
       }
     ]
   }'
@@ -138,7 +138,7 @@ Every retrieval route is graph-scoped and supports `revision` and `as_of` (and `
 `POST /v1/graphs/{graph}/search/lexical` searches node text with BM25 full-text ranking.
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/lexical \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/search/lexical \
   -H 'Content-Type: application/json' \
   -d '{"text": "PostgreSQL job queue", "limit": 10}'
 ```
@@ -148,7 +148,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/search/lexical \
 `POST /v1/graphs/{graph}/query` filters nodes by `type` and property predicates in `where`, with `order_by`, `order` (`"asc"` or `"desc"`), and `limit`.
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/query \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/query \
   -H 'Content-Type: application/json' \
   -d '{"type": "service", "where": {"owner": "platform"}, "order_by": "name", "order": "asc", "limit": 20}'
 ```
@@ -158,7 +158,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/query \
 - `POST /v1/graphs/{graph}/traverse`: Best-first neighborhood traversal from `seeds` (array of node IDs or `{"id": "...", "score": 1.0}`), with `edge_types`, `edge_weights`, `direction` (`"outgoing"`, `"incoming"`, `"both"`), `max_hops`, `beam_width`, `min_score`, `hop_decay`, `max_nodes`, `max_edges`.
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
+curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/traverse \
   -H 'Content-Type: application/json' \
   -d '{"seeds": ["node_1"], "edge_types": ["affects"], "direction": "both", "max_hops": 2, "beam_width": 20}'
 ```
@@ -170,7 +170,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/orbit/traverse \
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
-  -d '{"prompt": "How do we ship Orbit?", "workspace": "orbit", "strictWorkspace": true, "minRelevance": 0.42, "maxHops": 2, "trace": true}'
+  -d '{"prompt": "How do we deploy services?", "workspace": "backend", "strictWorkspace": true, "minRelevance": 0.42, "maxHops": 2, "trace": true}'
 ```
 
 ## Extraction helpers and operations

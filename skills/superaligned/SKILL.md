@@ -156,17 +156,17 @@ Add Superaligned to OpenHands `settings.json` MCP configuration, copy this skill
 Any agent with shell access can call the `superaligned` CLI directly without MCP: use `remember`, `memory`, `entity`, and `config` for structured operations without hand-crafting raw JSON, or `graph` for low-level graph batches:
 
 ```bash
-superaligned recall "How do we deploy Orbit?" --workspace orbit
-superaligned remember "Orbit deploys via Coolify." --type fact --about project:orbit --workspace orbit
-superaligned memory list --about project:orbit --limit 10
-superaligned memory correct mem-1 "Orbit now deploys via Fly.io."
-superaligned entity add project orbit --attr owner=platform
+superaligned recall "How do we deploy services?" --workspace backend
+superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --about service:api --workspace backend
+superaligned memory list --about service:api --limit 10
+superaligned memory correct mem-1 "Deploy services with blue-green cutovers."
+superaligned entity add project backend --attr owner=platform
 superaligned config show
 superaligned config enable curator --restart
 superaligned graph stats
-superaligned graph search lexical "Coolify" --limit 5
+superaligned graph search lexical "rolling updates" --limit 5
 superaligned graph traverse node-1 --max-hops 2
-superaligned graph apply '[{"op":"write","content":"Orbit deploys via Coolify.","category":"fact"}]'
+superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure"}]'
 superaligned worker status
 superaligned import openclaw
 ```

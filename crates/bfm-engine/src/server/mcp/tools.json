@@ -167,7 +167,7 @@
         },
         "about": {
           "type": "string",
-          "description": "typed entity reference such as person:alice or project:orbit"
+          "description": "typed entity reference such as person:alice or project:backend"
         },
         "workspace": {
           "type": "string",
@@ -1007,7 +1007,7 @@
                   },
                   "entity_ref": {
                     "type": "string",
-                    "description": "typed entity reference such as person:alice or repository:orbit"
+                    "description": "typed entity reference such as person:alice or repository:backend"
                   },
                   "structured_attributes": {
                     "type": "object",

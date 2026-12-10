@@ -516,8 +516,10 @@ mod tests {
 
         let hooks =
             std::fs::read_to_string(format!("{}/.cursor/hooks.json", sys.home)).unwrap_or_default();
+        let hooks_normalized = hooks.replace("\\\\", "/").replace('\\', "/");
         assert!(
-            hooks.contains("/.config/aclp/bin/aclp-hook' cursor "),
+            hooks_normalized.contains("/.config/aclp/bin/aclp-hook")
+                && hooks_normalized.contains(" cursor "),
             "{hooks}"
         );
 

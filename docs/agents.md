@@ -43,27 +43,27 @@ superaligned import notes.md runbook.md       # import standalone markdown or te
 An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself, including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
 
 ```bash
-superaligned recall "How do we ship Orbit?" --workspace orbit
-superaligned recall "Who are my co-founders?" --principal person:alice
-superaligned recall "How do we ship Orbit?" --min-relevance 0.3 --strict-workspace=false
-superaligned recall "How do we ship Orbit?" --json
-superaligned recall "How do we ship Orbit?" --trace          # seeds, graph walk, ranking, selection
-superaligned remember "Orbit deploys go through Coolify." --type fact --about project:orbit --workspace orbit
-superaligned memory list --about project:orbit --limit 10
-superaligned memory correct mem-1 "Orbit now deploys via Fly.io."
-superaligned entity add project orbit --attr owner=platform
-superaligned config show                                      # inspect worker toggles and curator settings
-superaligned graph create ops --use                           # create a graph and make it active
-superaligned graph use ops                                    # switch active graph
-superaligned graph current                                    # print active graph name
-superaligned graph stats                                      # node and edge counts by type
-superaligned graph search lexical "Orbit Coolify" --limit 5
-superaligned graph apply '[{"op":"write","content":"Orbit deploys go through Coolify.","category":"fact"}]'
+superaligned recall "How do we deploy services?" --workspace backend
+superaligned recall "Who owns the billing service?" --principal person:alice
+superaligned recall "How do we deploy services?" --min-relevance 0.3 --strict-workspace=false
+superaligned recall "How do we deploy services?" --json
+superaligned recall "How do we deploy services?" --trace        # seeds, graph walk, ranking, selection
+superaligned remember "Deploy services with rolling updates." --type procedure --about service:api --workspace backend
+superaligned memory list --about service:api --limit 10
+superaligned memory correct mem-1 "Deploy services with blue-green cutovers."
+superaligned entity add project backend --attr owner=platform
+superaligned config show                                        # inspect worker toggles and curator settings
+superaligned graph create ops --use                             # create a graph and make it active
+superaligned graph use ops                                      # switch active graph
+superaligned graph current                                      # print active graph name
+superaligned graph stats                                        # node and edge counts by type
+superaligned graph search lexical "rolling updates" --limit 5
+superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure"}]'
 superaligned graph query --type project --where '{"status":"active"}'
 superaligned graph traverse mem-1,mem-2 --max-hops 2
 superaligned graph node get mem-1
-superaligned graph --help                                     # every graph command
-superaligned graph apply --help                               # its arguments
+superaligned graph --help                                       # every graph command
+superaligned graph apply --help                                 # its arguments
 ```
 
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `graph get` and `graph delete` also accept an optional positional graph name.
