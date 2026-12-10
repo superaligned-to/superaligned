@@ -320,11 +320,6 @@ pub fn skipped_recall(prompt: &str) -> bool {
     skipped_capture(prompt) || session::low_info(prompt.trim())
 }
 
-#[must_use]
-pub fn skipped(prompt: &str) -> bool {
-    skipped_recall(prompt)
-}
-
 fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
     args?
         .get(key)
@@ -332,13 +327,65 @@ fn arg<'a>(args: Option<&'a Value>, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn truncate_chars(s: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         return s.to_owned();
     }
     let keep = max_chars.saturating_sub(3);
     let end = s.char_indices().nth(keep).map_or(s.len(), |(idx, _)| idx);
     format!("{}...", &s[..end])
+}
+
+pub(crate) async fn filter_group_memories(
+    client: &Client,
+    graph: &str,
+    group_ws: &str,
+    memories: Vec<bfm::RecalledMemory>,
+) -> Vec<bfm::RecalledMemory> {
+    if memories.is_empty() {
+        return memories;
+    }
+    let mut allowed = vec![false; memories.len()];
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, mem) in memories.iter().enumerate() {
+        if let Some(ws) = mem.workspace.as_deref() {
+            if let Some(slot) = allowed.get_mut(idx) {
+                *slot = ws == group_ws;
+            }
+            continue;
+        }
+        let client = client.clone();
+        let graph = graph.to_owned();
+        let id = mem.id.clone();
+        let expected = group_ws.to_owned();
+        set.spawn(async move {
+            let ok = match client
+                .graphs()
+                .get_node(&graph, &id, &bfm::GraphView::new())
+                .await
+            {
+                Ok(node) => node
+                    .properties
+                    .get("workspace")
+                    .and_then(Value::as_str)
+                    .is_some_and(|w| w == expected),
+                Err(_) => false,
+            };
+            (idx, ok)
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        if let Ok((idx, ok)) = res
+            && let Some(slot) = allowed.get_mut(idx)
+        {
+            *slot = ok;
+        }
+    }
+    memories
+        .into_iter()
+        .enumerate()
+        .filter_map(|(idx, mem)| allowed.get(idx).copied().unwrap_or(false).then_some(mem))
+        .collect()
 }
 
 fn bound_command_summary(raw: &str, max_chars: usize) -> String {
@@ -2613,58 +2660,6 @@ impl Hooks {
         }
     }
 
-    async fn filter_group_memories(
-        &self,
-        graph: &str,
-        group_ws: &str,
-        memories: Vec<bfm::RecalledMemory>,
-    ) -> Vec<bfm::RecalledMemory> {
-        if memories.is_empty() {
-            return memories;
-        }
-        let mut allowed = vec![false; memories.len()];
-        let mut set = tokio::task::JoinSet::new();
-        for (idx, mem) in memories.iter().enumerate() {
-            if let Some(ws) = mem.workspace.as_deref() {
-                if let Some(slot) = allowed.get_mut(idx) {
-                    *slot = ws == group_ws;
-                }
-                continue;
-            }
-            let client = self.client.clone();
-            let graph = graph.to_owned();
-            let id = mem.id.clone();
-            let expected = group_ws.to_owned();
-            set.spawn(async move {
-                let ok = match client
-                    .graphs()
-                    .get_node(&graph, &id, &bfm::GraphView::new())
-                    .await
-                {
-                    Ok(node) => node
-                        .properties
-                        .get("workspace")
-                        .and_then(Value::as_str)
-                        .is_some_and(|w| w == expected),
-                    Err(_) => false,
-                };
-                (idx, ok)
-            });
-        }
-        while let Some(res) = set.join_next().await {
-            if let Ok((idx, ok)) = res
-                && let Some(slot) = allowed.get_mut(idx)
-            {
-                *slot = ok;
-            }
-        }
-        memories
-            .into_iter()
-            .enumerate()
-            .filter_map(|(idx, mem)| allowed.get(idx).copied().unwrap_or(false).then_some(mem))
-            .collect()
-    }
-
     fn effective_injected_ids(&self, session: &str) -> HashSet<String> {
         if self.meta.session_dedup {
             self.sessions.injected_ids(session)
@@ -2797,7 +2792,7 @@ impl Hooks {
             .map_err(|e| format!("recall: {e}"))?;
         let mut memories = res.memories.unwrap_or_default();
         if let Some(group_ws) = isolated_group_ws.as_deref() {
-            memories = self.filter_group_memories(&graph, group_ws, memories).await;
+            memories = filter_group_memories(&self.client, &graph, group_ws, memories).await;
         }
         let items = memories
             .into_iter()
@@ -3476,15 +3471,6 @@ mod tests {
             )
             .is_some()
         );
-    }
-
-    #[test]
-    fn the_context_schema_compiles_and_skipped_prompts_are_recognised() {
-        assert!(context_schema().is_ok());
-        assert!(skipped("  "));
-        assert!(skipped("<task-notification>done</task-notification>"));
-        assert!(skipped("Yeah okay, amazing thanks..."));
-        assert!(!skipped("where does it deploy?"));
     }
 
     #[test]

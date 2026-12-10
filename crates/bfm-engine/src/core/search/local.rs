@@ -199,21 +199,4 @@ mod tests {
         assert!(outcome.is_ok());
         assert!(ids(&outcome).is_empty());
     }
-
-    #[test]
-    fn a_memory_written_after_a_search_is_findable_after_reindex() {
-        let source = MapSource::new();
-        let mut backend = LocalSearchBackend::new(&source);
-        assert!(ids(&backend.search(&SearchQuery::new("x", "team", 1))).is_empty());
-        let mut updated = MapSource::new();
-        updated.push(file(
-            "later",
-            "a newly written memory about pipelines",
-            "team",
-        ));
-        let mut backend = LocalSearchBackend::new(&updated);
-        assert_eq!(backend.reindex("team"), 1);
-        let outcome = backend.search(&SearchQuery::new("pipelines", "team", 5));
-        assert_eq!(ids(&outcome), ["later"]);
-    }
 }

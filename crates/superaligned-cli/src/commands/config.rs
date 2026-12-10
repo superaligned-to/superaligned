@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::{Env, env_value};
+use bfm_engine::core::compat::Env;
 use bfm_engine::core::rank::DEFAULT_MIN_RELEVANCE;
 use bfm_engine::service::config::read_config_path;
 use serde_json::{Value, json};
@@ -12,8 +12,8 @@ use crate::args::{has, parse_long, parse_mixed};
 use crate::commands::init::{DEFAULT_LISTEN_PORT, listen_port_from_config};
 use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
 use crate::commands::{service, systemd};
-use crate::harness::aclp::{DEFAULT_ACLP_PORT, worker_config_path};
-use crate::harness::settings::read_worker_token;
+use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint, worker_config_path};
+use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -73,7 +73,6 @@ impl CuratorMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedCuratorConfig {
     pub mode: CuratorMode,
-    pub explicit_mode: Option<CuratorMode>,
     pub base_url: Option<String>,
     pub base_url_inherited: bool,
     pub model: Option<String>,
@@ -112,16 +111,7 @@ pub struct ResolvedWorkerConfig {
 impl ResolvedWorkerConfig {
     #[must_use]
     pub fn aclp_endpoint(&self) -> String {
-        let host = match self.aclp_listen_address.trim() {
-            "" | "0.0.0.0" => "127.0.0.1",
-            "::" | "::0" => "::1",
-            other => other,
-        };
-        if host.contains(':') {
-            format!("http://[{host}]:{}", self.aclp_port)
-        } else {
-            format!("http://{host}:{}", self.aclp_port)
-        }
+        aclp_endpoint(&self.aclp_listen_address, self.aclp_port)
     }
 
     fn has_env(&self, key: &str) -> bool {
@@ -393,12 +383,6 @@ pub(crate) fn on_off(flag: bool) -> &'static str {
     if flag { "on" } else { "off" }
 }
 
-fn env_trimmed(env: &Env, name: &str) -> Option<String> {
-    env_value(env, name)
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-}
-
 fn env_first(env: &Env, names: &[&str]) -> Option<(String, String)> {
     names
         .iter()
@@ -486,7 +470,7 @@ pub(crate) fn resolve_worker_config_path(worker_config: Option<&str>, sys: &Sys)
     worker_config_path(&sys.home)
 }
 
-fn str_field(doc: &Value, key: &str) -> Option<String> {
+pub(crate) fn str_field(doc: &Value, key: &str) -> Option<String> {
     doc.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -722,7 +706,6 @@ pub fn load_effective_worker_config(
 
     let curator = ResolvedCuratorConfig {
         mode: curator_mode,
-        explicit_mode: explicit_curator_mode,
         base_url,
         base_url_inherited,
         model,

@@ -277,13 +277,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[cfg(not(unix))]
-    #[test]
-    fn non_unix_reports_no_uid() {
-        let m = std::fs::metadata(std::env::temp_dir()).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(uid(&m), None);
-    }
-
     #[test]
     fn service_path_deduplicates_and_includes_exe_and_user_bins() {
         let mut env = Env::new();

@@ -14,7 +14,7 @@ use tokio::process::Command;
 use crate::args::{has, last_of, parse_long};
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
-    parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
+    parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize, str_field,
     validate_curator_base_url,
 };
 use crate::commands::doctor::harness::missing_aclp_hooks;
@@ -28,8 +28,8 @@ use crate::commands::init_wizard::is_interactive;
 use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, prompt_worker_provider};
 use crate::commands::service::find_worker_binary;
 use crate::daemon::worker_log_path;
-use crate::harness::aclp::{DEFAULT_ACLP_PORT, worker_config_path};
-use crate::harness::settings::{read_settings, read_worker_token};
+use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint, worker_config_path};
+use crate::harness::settings::{env_trimmed, read_settings, read_worker_token};
 use crate::http::{client, failure_text};
 use crate::install_paths::hook_binary_path;
 use crate::platform;
@@ -103,16 +103,7 @@ pub struct WorkerConfigSummary {
 impl WorkerConfigSummary {
     #[must_use]
     pub fn aclp_endpoint(&self) -> String {
-        let host = match self.aclp_listen_address.trim() {
-            "" | "0.0.0.0" => "127.0.0.1",
-            "::" | "::0" => "::1",
-            other => other,
-        };
-        if host.contains(':') {
-            format!("http://[{host}]:{}", self.aclp_port)
-        } else {
-            format!("http://{host}:{}", self.aclp_port)
-        }
+        aclp_endpoint(&self.aclp_listen_address, self.aclp_port)
     }
 
     #[must_use]
@@ -209,14 +200,6 @@ fn expand_home(raw: &str, home: &str) -> PathBuf {
     }
 }
 
-fn str_field(doc: &Value, key: &str) -> Option<String> {
-    doc.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
 fn table_keys(doc: &Value, key: &str) -> BTreeSet<String> {
     doc.get(key)
         .and_then(Value::as_object)
@@ -236,12 +219,6 @@ fn table_string_values(doc: &Value, key: &str) -> BTreeSet<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn env_trimmed(env: &Env, name: &str) -> Option<String> {
-    env_value(env, name)
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
 }
 
 pub fn load_worker_config_summary(home: &str) -> Result<WorkerConfigSummary, String> {

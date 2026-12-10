@@ -730,7 +730,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn exec_batch_write(
         &self,
         op: &BatchWriteOp,

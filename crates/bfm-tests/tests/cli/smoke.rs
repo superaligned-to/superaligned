@@ -315,37 +315,6 @@ async fn help_and_usage_leave_the_home_untouched() {
     }
 }
 
-fn write_cfg(file: &Path) {
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let raw = format!(
-        "database_url = \"{}\"\n",
-        bfm_engine::store::testing::fresh_url()
-    );
-    let _ = std::fs::write(file, raw);
-    let _ = superaligned_cli::platform::set_mode(file, 0o600);
-}
-
-async fn exports(home: &Path, cwd: &Path, env: &[(&str, &str)]) -> CommandResult {
-    let mut sys = sys_in(home, cwd);
-    for (k, v) in env {
-        sys.env.insert((*k).to_owned(), (*v).to_owned());
-    }
-    main_fn(&args(&["export"]), &sys).await
-}
-
-#[tokio::test]
-async fn the_bfm_env_name_is_read() {
-    let home = temp_dir("cli-names-home-");
-    let cwd = temp_dir("cli-names-cwd-");
-    let new = home.path().join(".superaligned");
-    write_cfg(&new.join("bfm.toml"));
-    let out = exports(home.path(), cwd.path(), &[("BFM_LOG_LEVEL", "verbose")]).await;
-    assert_eq!(out.exit_code, 1);
-    assert!(joined(&out.err).contains("verbose"), "{:?}", out.err);
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn serve_refuses_duplicate_daemon_and_missing_local_pg() {

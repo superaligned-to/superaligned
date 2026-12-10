@@ -6,7 +6,7 @@ pub struct HarnessSettings {
     pub token: Option<String>,
 }
 
-fn env_trimmed(env: &Env, name: &str) -> Option<String> {
+pub(crate) fn env_trimmed(env: &Env, name: &str) -> Option<String> {
     env_value(env, name)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())

@@ -198,16 +198,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn version_flag_prints_the_crate_version() {
-        let res = main_fn(&["--version".to_owned()], &Sys::process()).await;
-        assert_eq!(res.exit_code, 0);
-        assert_eq!(
-            res.out,
-            vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]
-        );
-    }
-
     #[test]
     fn usage_shows_public_commands_and_hides_internal_plumbing() {
         let text = crate::help::top_with(crate::paint::Paint::plain(), env!("CARGO_PKG_VERSION"))

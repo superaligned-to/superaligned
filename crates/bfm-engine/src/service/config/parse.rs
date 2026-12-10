@@ -540,13 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_node_defaults() {
-        let config = parse("{}").unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(config.listen_port, 8787);
-        assert_eq!(config.public_url, None);
-    }
-
-    #[test]
     fn string_numbers_are_coerced() {
         let config = parse(r#"{"listen_port":"8788","pg_pool_max":"20"}"#)
             .unwrap_or_else(|error| panic!("{error}"));

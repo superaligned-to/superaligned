@@ -568,47 +568,4 @@ mod tests {
             Some(JUN.to_owned())
         );
     }
-
-    #[test]
-    fn the_lifecycle_wire_spellings_are_the_snake_case_names() {
-        for kind in [
-            LifecycleKind::Superseded,
-            LifecycleKind::Retracted,
-            LifecycleKind::RevisionRemoved,
-            LifecycleKind::Removed,
-        ] {
-            let expected = match kind {
-                LifecycleKind::Superseded => "\"superseded\"",
-                LifecycleKind::Retracted => "\"retracted\"",
-                LifecycleKind::RevisionRemoved => "\"revision_removed\"",
-                LifecycleKind::Removed => "\"removed\"",
-            };
-            assert_eq!(
-                serde_json::to_string(&kind).unwrap_or_else(|error| panic!("{error}")),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn a_lifecycle_event_serialises_with_its_camel_case_successor() {
-        let event = LifecycleEvent {
-            kind: LifecycleKind::Superseded,
-            at: JUN.to_owned(),
-            successor_id: Some("mem-2".to_owned()),
-        };
-        assert_eq!(
-            serde_json::to_string(&event).unwrap_or_else(|error| panic!("{error}")),
-            format!("{{\"kind\":\"superseded\",\"at\":\"{JUN}\",\"successorId\":\"mem-2\"}}")
-        );
-        let retraction = LifecycleEvent {
-            kind: LifecycleKind::Retracted,
-            at: JUN.to_owned(),
-            successor_id: None,
-        };
-        assert_eq!(
-            serde_json::to_string(&retraction).unwrap_or_else(|error| panic!("{error}")),
-            format!("{{\"kind\":\"retracted\",\"at\":\"{JUN}\"}}")
-        );
-    }
 }

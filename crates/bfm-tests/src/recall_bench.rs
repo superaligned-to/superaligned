@@ -36,7 +36,7 @@ pub async fn open_bench(work: &Path, ns: &str, clock: Clock) -> Result<Bench, St
     })
 }
 
-pub async fn open_service<S: StorageLike + 'static>(
+async fn open_service<S: StorageLike + 'static>(
     storage: Arc<S>,
     clock: Clock,
 ) -> Result<Arc<MemoryService<S>>, String> {

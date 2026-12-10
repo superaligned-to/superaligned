@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::config::{CuratorConfig, CuratorMode};
+use crate::hook::{filter_group_memories, truncate_chars};
 
 const MAX_SESSIONS: usize = 1024;
 const MAX_ITEMS_PER_SESSION: usize = 8;
@@ -421,18 +422,6 @@ enum HttpBodyError {
     Error,
 }
 
-fn truncate_chars(raw: &str, max_chars: usize) -> String {
-    if raw.chars().count() <= max_chars {
-        return raw.to_owned();
-    }
-    let keep = max_chars.saturating_sub(3);
-    let end = raw
-        .char_indices()
-        .nth(keep)
-        .map_or(raw.len(), |(idx, _)| idx);
-    format!("{}...", &raw[..end])
-}
-
 fn strip_json_fences(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("```") {
@@ -512,58 +501,6 @@ async fn read_bounded_response(
         Ok(inner) => inner,
         Err(_) => Err(HttpBodyError::Timeout),
     }
-}
-
-async fn filter_group_memories(
-    client: &Client,
-    graph: &str,
-    group_ws: &str,
-    memories: Vec<RecalledMemory>,
-) -> Vec<RecalledMemory> {
-    if memories.is_empty() {
-        return memories;
-    }
-    let mut allowed = vec![false; memories.len()];
-    let mut set = tokio::task::JoinSet::new();
-    for (idx, mem) in memories.iter().enumerate() {
-        if let Some(ws) = mem.workspace.as_deref() {
-            if let Some(slot) = allowed.get_mut(idx) {
-                *slot = ws == group_ws;
-            }
-            continue;
-        }
-        let client = client.clone();
-        let graph = graph.to_owned();
-        let id = mem.id.clone();
-        let expected = group_ws.to_owned();
-        set.spawn(async move {
-            let ok = match client
-                .graphs()
-                .get_node(&graph, &id, &bfm::GraphView::new())
-                .await
-            {
-                Ok(node) => node
-                    .properties
-                    .get("workspace")
-                    .and_then(Value::as_str)
-                    .is_some_and(|w| w == expected),
-                Err(_) => false,
-            };
-            (idx, ok)
-        });
-    }
-    while let Some(res) = set.join_next().await {
-        if let Ok((idx, ok)) = res
-            && let Some(slot) = allowed.get_mut(idx)
-        {
-            *slot = ok;
-        }
-    }
-    memories
-        .into_iter()
-        .enumerate()
-        .filter_map(|(idx, mem)| allowed.get(idx).copied().unwrap_or(false).then_some(mem))
-        .collect()
 }
 
 fn build_user_prompt(

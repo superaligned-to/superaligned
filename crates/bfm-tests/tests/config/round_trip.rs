@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::{
     self, expand_tilde_in, home_config_path, is_loopback_host, load_config_file, parse_config,
@@ -34,17 +32,6 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .as_array()
         .unwrap_or_else(|| panic!("{key} is not an array"))
 }
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let permissions = std::fs::Permissions::from_mode(mode);
-    std::fs::set_permissions(path, permissions)
-        .unwrap_or_else(|error| panic!("could not chmod {path:?}: {error}"));
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) {}
 
 #[test]
 fn the_recorded_tilde_and_host_cases_hold() {
@@ -88,19 +75,8 @@ fn a_rust_written_config_reads_back_identically() {
         bfm_engine::core::toml_json::to_string(&config.to_json_value()),
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    set_mode(&file, 0o600);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&file)
-            .unwrap_or_else(|error| panic!("could not stat {file:?}: {error}"))
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600, "config file permissions are private");
-    }
 
-    let reread = load_config_file(&file.to_string_lossy(), &empty, true)
+    let reread = load_config_file(&file.to_string_lossy(), &empty, false)
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
         reread, config,

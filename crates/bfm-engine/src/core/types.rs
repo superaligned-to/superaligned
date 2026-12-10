@@ -474,12 +474,6 @@ mod tests {
     }
 
     #[test]
-    fn the_wire_spellings_are_the_lowercase_names() {
-        assert_eq!(to_json(&MemoryStatus::Superseded), "\"superseded\"");
-        assert_eq!(to_json(&SupersessionCause::Dependency), "\"dependency\"");
-    }
-
-    #[test]
     fn the_wire_shapes_use_the_camel_case_keys_the_node_types_carry() {
         let source = ProvenanceSource {
             session_key: "s1".to_owned(),

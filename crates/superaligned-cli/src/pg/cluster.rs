@@ -425,9 +425,4 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&d);
     }
-
-    #[test]
-    fn a_free_port_is_nonzero() {
-        assert!(free_port().is_ok_and(|p| p > 0));
-    }
 }

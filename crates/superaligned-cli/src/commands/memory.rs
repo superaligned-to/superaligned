@@ -57,7 +57,7 @@ pub(crate) fn parse_typed_scalar(raw: &str) -> Value {
     }
 }
 
-pub(crate) fn parse_link_spec(raw: &str) -> Result<Value, String> {
+fn parse_link_spec(raw: &str) -> Result<Value, String> {
     let Some((raw_kind, raw_rest)) = raw.split_once(':') else {
         return Err("--link requires <kind>:<target_id>".to_owned());
     };
@@ -86,7 +86,7 @@ pub(crate) fn parse_link_spec(raw: &str) -> Result<Value, String> {
     }))
 }
 
-pub(crate) fn parse_relation_spec(raw: &str) -> Result<(String, String), String> {
+fn parse_relation_spec(raw: &str) -> Result<(String, String), String> {
     let Some((raw_type, raw_target)) = raw.split_once(':') else {
         return Err("--rel requires <type>:<target_id>".to_owned());
     };
@@ -98,7 +98,7 @@ pub(crate) fn parse_relation_spec(raw: &str) -> Result<(String, String), String>
     Ok((rel_type.to_owned(), target.to_owned()))
 }
 
-pub(crate) fn parse_tags(flags: &[(String, String)]) -> Result<Vec<String>, String> {
+fn parse_tags(flags: &[(String, String)]) -> Result<Vec<String>, String> {
     let mut tags: Vec<String> = Vec::new();
     for (k, v) in flags {
         if k == "--tag" {
@@ -129,7 +129,7 @@ pub(crate) fn parse_tags(flags: &[(String, String)]) -> Result<Vec<String>, Stri
     Ok(tags)
 }
 
-pub(crate) fn parse_source_spec(raw: &str) -> Result<Value, String> {
+fn parse_source_spec(raw: &str) -> Result<Value, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("--source requires a non-empty value".to_owned());
@@ -141,7 +141,7 @@ pub(crate) fn parse_source_spec(raw: &str) -> Result<Value, String> {
     }
 }
 
-pub(crate) fn read_content_with<F>(pos: &[String], read_stdin: F) -> Result<String, String>
+fn read_content_with<F>(pos: &[String], read_stdin: F) -> Result<String, String>
 where
     F: FnOnce() -> Result<String, String>,
 {
@@ -205,7 +205,7 @@ pub(crate) fn format_inline_value(v: &Value) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn fetch_paginated_array(
+async fn fetch_paginated_array(
     base: &str,
     token: Option<&str>,
     tool_name: &str,
@@ -328,7 +328,7 @@ pub(crate) fn non_empty_flag(
     }
 }
 
-pub(crate) fn non_empty_flag_any(
+fn non_empty_flag_any(
     flags: &[(String, String)],
     names: &[&str],
 ) -> Result<Option<String>, String> {
@@ -623,7 +623,7 @@ async fn run_remember_with_topic(
     )])
 }
 
-pub(crate) fn format_memory_card(body: &str) -> Vec<String> {
+fn format_memory_card(body: &str) -> Vec<String> {
     let Ok(node) = serde_json::from_str::<Value>(body) else {
         return vec![body.to_owned()];
     };

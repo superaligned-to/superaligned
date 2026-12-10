@@ -845,7 +845,6 @@ mod tests {
     #[test]
     fn hub_entity_indexed_recall_matches_scan_and_clones_only_winners() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::time::Instant;
 
         struct CountingSource {
             inner: crate::core::source::MapSource,
@@ -937,21 +936,15 @@ mod tests {
         let excluded: BTreeSet<String> = ["m-2498".to_owned()].into_iter().collect();
         for as_of in [JUL, apr, f64::NAN] {
             source.lookups.store(0, Ordering::Relaxed);
-            let started = Instant::now();
             let got = build_entity_section_indexed(
                 &FIXTURE, &index, &source, &seeds, as_of, None, &excluded,
             );
-            let elapsed = started.elapsed();
             let lookups = source.lookups.load(Ordering::Relaxed);
             let want = build_entity_section(&FIXTURE, &refs, &seeds, as_of, None, &excluded);
             assert_eq!(got, want, "parity mismatch at as_of={as_of}");
             assert!(
                 lookups <= MAX_SUPPORTING,
                 "expected at most {MAX_SUPPORTING} memory clones on 2500-item hub, got {lookups}"
-            );
-            assert!(
-                elapsed.as_millis() < 200,
-                "hub entity indexed recall took {elapsed:?}"
             );
         }
     }

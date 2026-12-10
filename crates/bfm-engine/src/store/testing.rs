@@ -189,7 +189,7 @@ pub fn temp_dir(prefix: &str) -> TempDir {
 }
 
 #[must_use]
-pub fn bound_at(path: PathBuf) -> TempDir {
+fn bound_at(path: PathBuf) -> TempDir {
     let bound = Bound::open(&path);
     TempDir {
         path,
@@ -213,7 +213,7 @@ pub fn store_at(dir: &Path) -> PostgresStorage {
 }
 
 #[must_use]
-pub fn fresh_dir(prefix: &str) -> PathBuf {
+fn fresh_dir(prefix: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
     if let Err(error) = std::fs::create_dir_all(&path) {
         panic!("failed to create {}: {error}", path.display());

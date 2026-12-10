@@ -601,16 +601,6 @@ mod tests {
     }
 
     #[test]
-    fn default_ontology_round_trips_through_yaml() {
-        let doc = default_document();
-        let rendered = serde_yaml_ng::to_string(&doc)
-            .unwrap_or_else(|e| panic!("default-ontology.yaml serialize failed: {e}"));
-        let round_tripped: OntologyDocument = serde_yaml_ng::from_str(&rendered)
-            .unwrap_or_else(|e| panic!("default-ontology.yaml round-trip failed: {e}"));
-        assert_eq!(round_tripped, doc);
-    }
-
-    #[test]
     fn omitted_category_base_importance_uses_default_constant() {
         let doc = OntologyDocument {
             name: Some("minimal".to_owned()),

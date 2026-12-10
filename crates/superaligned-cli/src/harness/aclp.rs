@@ -58,6 +58,20 @@ pub fn worker_config_path(home: &str) -> PathBuf {
 }
 
 #[must_use]
+pub(crate) fn aclp_endpoint(listen_address: &str, port: u16) -> String {
+    let host = match listen_address.trim() {
+        "" | "0.0.0.0" => "127.0.0.1",
+        "::" | "::0" => "::1",
+        other => other,
+    };
+    if host.contains(':') {
+        format!("http://[{host}]:{port}")
+    } else {
+        format!("http://{host}:{port}")
+    }
+}
+
+#[must_use]
 pub fn read_worker_aclp_port(home: &str) -> u16 {
     let path = worker_config_path(home);
     let Ok(raw) = std::fs::read_to_string(path) else {

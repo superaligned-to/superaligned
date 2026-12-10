@@ -209,6 +209,10 @@ async fn until(f: impl Fn() -> bool) -> bool {
     false
 }
 
+async fn until_spooled(dir: &std::path::Path, needle: &str) -> bool {
+    until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.contains(needle))).await
+}
+
 #[tokio::test]
 async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
     let (url, calls) = engine().await;
@@ -245,10 +249,12 @@ async fn a_prompt_gets_context_and_the_session_is_written_when_it_ends() {
         "outcome": {"status": "succeeded", "output": {"content": [{"type": "text", "text": "It deploys behind the copper gateway."}]}}
     }));
     let end: SessionEndedParams = event(json!({"sessionId": "s1"}));
-    for r in [live.client.notify(&tool), live.client.notify(&model)] {
-        r.unwrap_or_else(|e| panic!("{e}"));
-    }
+    live.client.notify(&tool).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
+    assert!(until_spooled(&dir, "src/gateway.rs").await);
+    live.client.notify(&model).unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+    assert!(until_spooled(&dir, "It deploys behind the copper gateway.").await);
     live.client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
 
@@ -299,6 +305,7 @@ async fn compaction_flushes_spooled_turns_immediately_while_keeping_session_work
     }));
     live.client.notify(&model).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
+    assert!(until_spooled(&dir, "Behind the copper gateway.").await);
     assert!(seen(&calls, "/apply").is_empty());
 
     let compact: ContextCompactionRequestedParams = event(json!({
@@ -322,6 +329,8 @@ async fn compaction_flushes_spooled_turns_immediately_while_keeping_session_work
     }));
     let end: SessionEndedParams = event(json!({"sessionId": "s-compact"}));
     live.client.notify(&after).unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+    assert!(until_spooled(&dir, "Confirmed post-compaction.").await);
     live.client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
 
@@ -369,6 +378,7 @@ async fn workspace_routing_sends_both_recall_and_flushed_writes_to_the_routed_gr
     let _ = live.client.flush().await;
 
     assert!(until(|| seen(&calls, "/v1/graphs/acme/apply").len() == 1).await);
+    assert!(until(|| std::fs::read_to_string(dir.join(SPOOL)).is_ok_and(|s| s.is_empty())).await);
 
     let after: ModelFinishedParams = event(json!({
         "sessionId": "s-acme",
@@ -376,6 +386,8 @@ async fn workspace_routing_sends_both_recall_and_flushed_writes_to_the_routed_gr
     }));
     let end: SessionEndedParams = event(json!({"sessionId": "s-acme"}));
     live.client.notify(&after).unwrap_or_else(|e| panic!("{e}"));
+    let _ = live.client.flush().await;
+    assert!(until_spooled(&dir, "Still in acme after compaction.").await);
     live.client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
     let _ = live.client.flush().await;
 
