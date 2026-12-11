@@ -205,9 +205,12 @@ const startMockSuperalignedServer = async (options?: {
   readonly nodeWorkspaces?: Readonly<Record<string, string>>;
   readonly nodeContents?: Readonly<Record<string, string>>;
   readonly missingNodes?: ReadonlySet<string>;
+  readonly errorNodes?: ReadonlySet<string>;
   readonly recallMemories?: readonly Record<string, unknown>[];
   readonly searchHits?: readonly Record<string, unknown>[];
+  readonly traverseHits?: readonly Record<string, unknown>[];
   readonly recallDelayMs?: number;
+  readonly nodeDelayMs?: number;
 }) => {
   const calls: RecordedHttpCall[] = [];
   const server = createHttpServer(async (req, res) => {
@@ -277,11 +280,12 @@ const startMockSuperalignedServer = async (options?: {
 
     if (method === "POST" && /^\/v1\/graphs\/[^/]+\/traverse$/.test(path)) {
       const graph = decodeURIComponent(path.split("/")[3] ?? "default");
+      const hits = options?.traverseHits ?? [{ id: "node-2", score: 0.75, hops: 1, via: "about", from: "node-1" }];
       sendJson(res, 200, {
         graph,
         revision: 3,
         as_of: "2026-12-03T00:00:00Z",
-        hits: [{ id: "node-2", score: 0.75, hops: 1, via: "about", from: "node-1" }],
+        hits,
         telemetry: {
           deepest_hop: 1,
           exhausted: true,
@@ -298,7 +302,17 @@ const startMockSuperalignedServer = async (options?: {
     }
 
     if (method === "GET" && /^\/v1\/graphs\/[^/]+\/nodes\/[^/]+$/.test(path)) {
+      if (options?.nodeDelayMs !== undefined && options.nodeDelayMs > 0) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, options.nodeDelayMs));
+        if (res.writableEnded || req.destroyed) {
+          return;
+        }
+      }
       const id = decodeURIComponent(path.split("/")[5] ?? "");
+      if (options?.errorNodes?.has(id)) {
+        sendJson(res, 500, { error: { code: "internal", message: `node ${id} lookup failed` } });
+        return;
+      }
       if (options?.missingNodes?.has(id)) {
         sendJson(res, 404, { error: { code: "not_found", message: `node ${id} not found` } });
         return;
@@ -811,6 +825,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         strictWorkspace: false,
         asOf: "2026-11-01T00:00:00Z",
         includeCandidates: true,
+        includeContext: false,
       });
       const recallDetails = assertAgentToolResult(recallEnvelope) as { memories: unknown[] };
       assert.equal(recallDetails.memories.length, 2);
@@ -824,6 +839,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.equal(recallReqBody.strictWorkspace, false);
       assert.equal(recallReqBody.asOf, "2026-11-01T00:00:00Z");
       assert.equal(recallReqBody.includeCandidates, true);
+      assert.equal(recallReqBody.includeContext, false);
 
       const searchEnvelope = await searchTool.execute("call-2", { text: "Coolify", limit: 5 });
       const searchDetails = assertAgentToolResult(searchEnvelope) as { hits: unknown[] };
@@ -863,12 +879,9 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       const legacyTools = harness.resolveTools({});
       const legacyRecall = legacyTools.get("superaligned_recall");
       assert.ok(legacyRecall);
-      const legacyExecute = legacyRecall.execute as unknown as (
-        args: Record<string, unknown>,
-        ctx: Record<string, unknown>,
-      ) => Promise<OpenClawAgentToolResult<{ memories: unknown[] }>>;
-      const legacyRes = await legacyExecute({ prompt: "Orbit deploy", limit: 2 }, { sessionId: "legacy-sess" });
-      assert.equal(assertAgentToolResult(legacyRes).memories.length, 2);
+      const legacyRes = await legacyRecall.execute({ prompt: "Orbit deploy", limit: 2 }, { sessionId: "legacy-sess" });
+      const legacyDetails = assertAgentToolResult(legacyRes) as { memories: unknown[] };
+      assert.equal(legacyDetails.memories.length, 2);
       const legacyReq = engine.calls.filter((c) => c.path === "/v1/graphs/engineering/recalls").at(-1)?.body as Record<
         string,
         unknown
@@ -899,6 +912,10 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       nodeWorkspaces: {
         "mem-1": groupWorkspace,
         "mem-2": "personal-dm",
+        "node-group": groupWorkspace,
+        "node-group-neighbor": groupWorkspace,
+        "node-dm-seed": "personal-dm",
+        "node-dm-neighbor": "personal-dm",
       },
       searchHits: [
         {
@@ -913,6 +930,17 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
           score: 0.8,
           node: { id: "node-dm", type: "fact", properties: { workspace: "personal-dm" }, provenance: {} },
         },
+        {
+          id: "node-unscoped",
+          type: "fact",
+          score: 0.75,
+          node: { id: "node-unscoped", type: "fact", properties: { category: "fact" }, provenance: {} },
+        },
+      ],
+      traverseHits: [
+        { id: "node-group-neighbor", score: 0.85, hops: 1, via: "about", from: "node-group" },
+        { id: "node-dm-neighbor", score: 0.7, hops: 1, via: "about", from: "node-group" },
+        { id: "node-unscoped-neighbor", score: 0.65, hops: 1, via: "about", from: "node-group" },
       ],
     });
     const aclp = await startMockAclpHookServer();
@@ -1060,11 +1088,28 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         ["node-group"],
       );
 
-      await groupTraverse.execute("call-g-traverse", {
-        seeds: ["node-group"],
+      const traverseRes = await groupTraverse.execute("call-g-traverse", {
+        seeds: ["node-group", "node-dm-seed", "node-unscoped-seed"],
         graph: "private-graph",
       });
-      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/traverse");
+      const traverseDetails = assertAgentToolResult(traverseRes) as { hits: Array<{ id: string }> };
+      const traverseCall = engine.calls.filter((call) => call.path.endsWith("/traverse")).at(-1);
+      assert.ok(traverseCall !== undefined);
+      assert.equal(traverseCall.path, "/v1/graphs/default/traverse");
+      assert.deepEqual((traverseCall.body as { seeds?: string[] }).seeds, ["node-group"]);
+      assert.deepEqual(
+        traverseDetails.hits.map((h) => h.id),
+        ["node-group-neighbor"],
+      );
+
+      const traverseCallsBeforeRejected = engine.calls.filter((call) => call.path.endsWith("/traverse")).length;
+      const rejectedTraverseRes = await groupTraverse.execute("call-g-traverse-dm", {
+        seeds: ["node-dm-seed", "node-unscoped-seed"],
+        graph: "private-graph",
+      });
+      const rejectedTraverseDetails = assertAgentToolResult(rejectedTraverseRes) as { hits: Array<{ id: string }> };
+      assert.deepEqual(rejectedTraverseDetails.hits, []);
+      assert.equal(engine.calls.filter((call) => call.path.endsWith("/traverse")).length, traverseCallsBeforeRejected);
 
       await groupApply.execute("call-g-apply-short", {
         content: "Group decision",
@@ -1375,7 +1420,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.ok(recallTool && searchTool && traverseTool && applyTool);
 
       await assert.rejects(
-        () => recallTool.execute("c1", undefined as unknown as Record<string, unknown>),
+        async () => Reflect.apply(recallTool.execute, recallTool, ["c1", undefined]),
         /requires a parameters object/,
       );
       await assert.rejects(() => recallTool.execute("c2", { prompt: "x", limit: 0 }), /between 1 and 50/);
@@ -1555,6 +1600,111 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       await enrichedEngine.close();
     }
   });
+
+  it("infers group isolation when only sessionId carries the group marker and handles lookup failures", async () => {
+    const groupWorkspace = "openclaw:group:whatsapp:120363999@g.us";
+    const groupSessionId = "agent:main:whatsapp:group:120363999@g.us";
+    const engine = await startMockSuperalignedServer({
+      recallMemories: [
+        { id: "mem-group", content: "Group fact.", workspace: groupWorkspace },
+        { id: "mem-dm", content: "DM secret.", workspace: "personal-dm" },
+        { id: "mem-missing", content: "Deleted fact." },
+      ],
+      missingNodes: new Set(["mem-missing"]),
+    });
+    const slowLookupEngine = await startMockSuperalignedServer({
+      recallMemories: [{ id: "mem-slow", content: "Slow legacy node." }],
+      nodeWorkspaces: { "mem-slow": groupWorkspace },
+      nodeDelayMs: 250,
+    });
+    const errorLookupEngine = await startMockSuperalignedServer({
+      recallMemories: [{ id: "mem-500", content: "Failing legacy node." }],
+      errorNodes: new Set(["mem-500"]),
+    });
+    const aclp = await startMockAclpHookServer();
+
+    try {
+      const harness = createMockApi({
+        url: engine.url,
+        aclpUrl: aclp.url,
+        graph: "engineering",
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(harness.api);
+
+      const hookRes = await harness.hooks.before_prompt_build?.(
+        {
+          prompt: "What happened in the group?",
+          sessionId: groupSessionId,
+          repo: "personal-dm",
+        },
+        { sessionId: groupSessionId },
+      );
+      assert.ok(hookRes?.prependContext?.includes("Group fact."));
+      assert.ok(!hookRes?.prependContext?.includes("DM secret."));
+      assert.ok(!hookRes?.prependContext?.includes("Deleted fact."));
+
+      const hookRecallBody = engine.calls.filter((c) => c.path.endsWith("/recalls")).at(-1)?.body as {
+        workspace?: string;
+        strictWorkspace?: boolean;
+      };
+      assert.equal(hookRecallBody.workspace, groupWorkspace);
+      assert.equal(hookRecallBody.strictWorkspace, true);
+
+      const lastCapture = aclp.captures.at(-1)?.body;
+      assert.equal(lastCapture?.workspace, groupWorkspace);
+      assert.equal(lastCapture?.channel, "whatsapp");
+      assert.equal(lastCapture?.peer, "120363999@g.us");
+      assert.equal(lastCapture?.isGroup, true);
+      assert.equal(Object.hasOwn(lastCapture ?? {}, "sessionKey"), false);
+
+      const tools = harness.resolveTools({ sessionId: groupSessionId });
+      const recallTool = tools.get("superaligned_recall");
+      assert.ok(recallTool);
+      const recallRes = await recallTool.execute("c-sid", { prompt: "group?" });
+      const recallDetails = assertAgentToolResult(recallRes) as { memories: Array<{ id: string }> };
+      assert.deepEqual(
+        recallDetails.memories.map((m) => m.id),
+        ["mem-group"],
+      );
+
+      const slowHarness = createMockApi({
+        url: slowLookupEngine.url,
+        aclpUrl: aclp.url,
+        graph: "engineering",
+        mode: "exclusive",
+        timeoutMs: 2000,
+      });
+      createSuperalignedPlugin({ env: {} }).register(slowHarness.api);
+      const slowTools = slowHarness.resolveTools({ sessionId: groupSessionId });
+      const slowRecall = slowTools.get("superaligned_recall");
+      assert.ok(slowRecall);
+      const abortController = new AbortController();
+      setTimeout(() => abortController.abort(), 20);
+      await assert.rejects(() => slowRecall.execute("c-abort-lookup", { prompt: "group?" }, abortController.signal));
+
+      const errHarness = createMockApi({
+        url: errorLookupEngine.url,
+        aclpUrl: aclp.url,
+        graph: "engineering",
+        mode: "exclusive",
+      });
+      createSuperalignedPlugin({ env: {} }).register(errHarness.api);
+      const errTools = errHarness.resolveTools({ sessionId: groupSessionId });
+      const errRecall = errTools.get("superaligned_recall");
+      assert.ok(errRecall);
+      const errDetails = assertAgentToolResult(await errRecall.execute("c-err-lookup", { prompt: "group?" })) as {
+        unavailable?: boolean;
+      };
+      assert.equal(errDetails.unavailable, true);
+      assert.ok(errHarness.warnings.some((w) => w.includes("superaligned_recall failed")));
+    } finally {
+      await aclp.close();
+      await errorLookupEngine.close();
+      await slowLookupEngine.close();
+      await engine.close();
+    }
+  });
 });
 
 describe("@superaligned/openclaw memory flush plan contract", () => {
@@ -1632,5 +1782,12 @@ describe("@superaligned/openclaw memory flush plan contract", () => {
     assert.ok(kiritimati.systemPrompt.includes("2026-12-06"));
     assert.ok(!kiritimati.prompt.includes("YYYY-MM-DD"));
     assert.ok(!kiritimati.systemPrompt.includes("YYYY-MM-DD"));
+
+    const badTz = flushResolverFor()({
+      cfg: { agents: { defaults: { userTimezone: "Invalid/Not_A_Zone" } } },
+      nowMs: Date.UTC(2026, 11, 6, 9, 30),
+    });
+    assert.ok(badTz !== null);
+    assert.match(badTz.relativePath, /^memory\/\d{4}-\d{2}-\d{2}\.md$/);
   });
 });

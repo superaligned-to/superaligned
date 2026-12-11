@@ -129,8 +129,14 @@ fn owns_file(text: &str, harness: &str) -> bool {
 
 pub fn file_ready(edit: &FileEdit) -> Result<bool, HookError> {
     let Some(current) = read_text(&edit.path)? else {
+        if edit.content.is_empty() {
+            return Ok(!is_empty_managed_parent(&edit.path));
+        }
         return Ok(false);
     };
+    if edit.content.is_empty() {
+        return Ok(false);
+    }
     if current != edit.content {
         return Ok(false);
     }
@@ -141,6 +147,9 @@ pub fn file_ready(edit: &FileEdit) -> Result<bool, HookError> {
 }
 
 pub fn apply_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> {
+    if edit.content.is_empty() {
+        return remove_file(edit, harness);
+    }
     let current = read_text(&edit.path)?;
     if current.as_deref() == Some(edit.content.as_str())
         && (!edit.executable || is_executable(&edit.path))
@@ -158,6 +167,17 @@ pub fn apply_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> {
     let mode = if edit.executable { 0o755 } else { 0o644 };
     write_atomic(&edit.path, &edit.content, mode)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Write))
+}
+
+fn is_empty_managed_parent(file_path: &std::path::Path) -> bool {
+    let Some(dir) = file_path.parent() else {
+        return false;
+    };
+    dir.file_name().and_then(|n| n.to_str()) == Some("aclp")
+        && dir.is_dir()
+        && std::fs::read_dir(dir)
+            .ok()
+            .is_some_and(|mut entries| entries.next().is_none())
 }
 
 fn is_managed_plugin_dir(dir: &std::path::Path) -> bool {
@@ -188,6 +208,10 @@ fn prune_managed_plugin_dirs(file_path: &std::path::Path) {
 
 pub fn remove_file(edit: &FileEdit, harness: &str) -> Result<Change, HookError> {
     let Some(current) = read_text(&edit.path)? else {
+        if edit.content.is_empty() && is_empty_managed_parent(&edit.path) {
+            prune_managed_plugin_dirs(&edit.path);
+            return Ok(Change::new(edit.path.clone(), ChangeAction::Remove));
+        }
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
     };
     if !owns_file(&current, harness) {
@@ -452,9 +476,12 @@ fn owns_json_entry(edit: &JsonEdit, value: &Value, harness: &str) -> bool {
 
 pub fn json_ready(edit: &JsonEdit) -> Result<bool, HookError> {
     let Some(doc) = read_plain_json(&edit.path)? else {
-        return Ok(false);
+        return Ok(edit.value.is_empty());
     };
     let current = json_section(edit, &doc)?;
+    if edit.value.is_empty() {
+        return Ok(!current.contains_key(&edit.key));
+    }
     let expected = Value::Object(edit.value.clone());
     if is_openclaw_plugin_entry(edit) {
         if doc_has_openclaw_secret(&doc) && !file_mode_is_private(&edit.path) {
@@ -469,6 +496,9 @@ pub fn json_ready(edit: &JsonEdit) -> Result<bool, HookError> {
 }
 
 pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
+    if edit.value.is_empty() {
+        return remove_json(edit, harness);
+    }
     let mut doc = read_plain_json(&edit.path)?.unwrap_or_default();
     let mut current = json_section(edit, &doc)?;
     let expected = Value::Object(edit.value.clone());

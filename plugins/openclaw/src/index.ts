@@ -70,6 +70,7 @@ export type {
   OpenClawScopeFields,
   OpenClawSessionEndEvent,
   OpenClawToolDefinition,
+  OpenClawToolExecute,
   ResolvedSuperalignedConfig,
   SuperalignedPluginConfig,
 } from "./types.ts";

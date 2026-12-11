@@ -91,7 +91,6 @@ pub fn log_hook(env: &HookEnv, entry: &HookLogEntry<'_>) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use serde_json::Value;
@@ -124,10 +123,14 @@ mod tests {
         );
         log_hook(&env, &entry(HookRunOutcome::Ok, None));
 
-        let raw = fs::read_to_string(env.hook_log_path()).unwrap();
+        let raw = fs::read_to_string(env.hook_log_path())
+            .unwrap_or_else(|err| panic!("read hook log failed: {err}"));
         let lines: Vec<Value> = raw
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|l| {
+                serde_json::from_str(l)
+                    .unwrap_or_else(|err| panic!("parse hook log line failed: {err}"))
+            })
             .collect();
 
         assert_eq!(lines.len(), 2);
@@ -151,7 +154,8 @@ mod tests {
             log_hook(&env, &entry(HookRunOutcome::Failed, Some(&long)));
         }
 
-        let raw = fs::read_to_string(env.hook_log_path()).unwrap();
+        let raw = fs::read_to_string(env.hook_log_path())
+            .unwrap_or_else(|err| panic!("read hook log failed: {err}"));
 
         assert!(!raw.is_empty());
         assert!(raw.len() as u64 <= MAX_LOG_BYTES + 1_024);
@@ -168,18 +172,30 @@ mod tests {
 
         log_hook(&env, &entry(HookRunOutcome::Failed, Some(&long)));
 
-        let raw = fs::read_to_string(env.hook_log_path()).unwrap();
-        let line: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+        let raw = fs::read_to_string(env.hook_log_path())
+            .unwrap_or_else(|err| panic!("read hook log failed: {err}"));
+        let Some(first_line) = raw.lines().next() else {
+            panic!("expected a log line");
+        };
+        let line: Value = serde_json::from_str(first_line)
+            .unwrap_or_else(|err| panic!("parse hook log line failed: {err}"));
+        let Some(err_text) = line["error"].as_str() else {
+            panic!("expected string error field");
+        };
 
-        assert_eq!(line["error"].as_str().unwrap().len(), MAX_ERROR_CHARS);
+        assert_eq!(err_text.len(), MAX_ERROR_CHARS);
     }
 
     #[test]
     fn never_fails_when_the_path_is_unwritable() {
         let dir = std::env::temp_dir().join(format!("aclp-hook-log-bad-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("cfg"), "not a directory").unwrap();
+        if let Err(err) = fs::create_dir_all(&dir) {
+            panic!("mkdir failed: {err}");
+        }
+        if let Err(err) = fs::write(dir.join("cfg"), "not a directory") {
+            panic!("write failed: {err}");
+        }
         let env = HookEnv::with_paths(&dir, &dir)
             .with_var("XDG_CONFIG_HOME", dir.join("cfg").to_string_lossy());
 

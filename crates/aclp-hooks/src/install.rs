@@ -212,8 +212,14 @@ fn edit_ready(edit: &Edit, harness: &str) -> Result<bool, HookError> {
 fn revert_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {
     match edit {
         Edit::Hooks(e) => remove_hooks(e, harness),
+        Edit::File(e) if e.content.is_empty() => {
+            Ok(Change::new(e.path.clone(), ChangeAction::Unchanged))
+        }
         Edit::File(e) => remove_file(e, harness),
         Edit::Block(e) => remove_block(e, harness),
+        Edit::Json(e) if e.value.is_empty() => {
+            Ok(Change::new(e.path.clone(), ChangeAction::Unchanged))
+        }
         Edit::Json(e) => remove_json(e, harness),
         Edit::Toml(e) => remove_toml(e, harness),
         Edit::YamlList(e) => remove_yaml_list(e),
@@ -280,12 +286,16 @@ pub fn describe(plan: &Plan) -> Vec<String> {
                     e.path.display()
                 )
             }
+            Edit::File(e) if e.content.is_empty() => format!("remove {}", e.path.display()),
             Edit::File(e) => format!("write {}", e.path.display()),
             Edit::Block(e) => format!(
                 "add a managed block to {}:\n{}",
                 e.path.display(),
                 e.content.trim_end()
             ),
+            Edit::Json(e) if e.value.is_empty() => {
+                format!("remove {}.{} from {}", e.section, e.key, e.path.display())
+            }
             Edit::Json(e) => format!(
                 "set {}.{} in {} to {}",
                 e.section,

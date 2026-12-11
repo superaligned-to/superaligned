@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
+
+## [openclaw-plugin-v0.3.0] - 2026-12-11
+
+### Fixes
+
+- Align openclaw plugin contracts and resolve engine, worker, cli, and sdk bugs
+
+### Refactors
+
+- Remove recall abstain concept and BM25 floor
+
+### Chores
+
+- Prune dead code, unused deps, and stale docs (#14)
+- **worker:** Prune dead code, duplicate helpers, and obsolete tests
+- **cleanup:** Remove dead code, obsolete shims, and vacuous tests
+
+## [openclaw-plugin-v0.2.0] - 2026-12-07
+
+### Features
+
+- **openclaw:** Make recall abstention configurable in the plugin
+- **openclaw:** Add an eval script for picking a recall abstain floor
+
+### Chores
+
+- **release:** @superaligned/sdk 0.2.1, @superaligned/openclaw 0.2.0
+
+## [openclaw-plugin-v0.1.1] - 2026-12-06
+
+### Features
+
+- **plugins:** Add openclaw plugin, hermes memory provider, and agent skills
+- **harnesses:** Fix capture, cwd routing, and tests across all 27 harnesses
+- **cli:** Add graph stats endpoint/cli, live-loop recall framing, and concise setup prompt
+- **recall:** Add ontology-aware recall, indexed lookups, cached search, and pagination
+
+### Fixes
+
+- **openclaw:** Return a core-shaped MemoryFlushPlan from flushPlanResolver
+
+### Chores
+
+- **release:** Prepare @superaligned/openclaw 0.1.1

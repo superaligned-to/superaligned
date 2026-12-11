@@ -68,3 +68,12 @@ cd plugins/openclaw
 pnpm install
 pnpm run check
 ```
+
+## Support and License
+
+- Issues and source: [superaligned-to/superaligned](https://github.com/superaligned-to/superaligned) ([issue tracker](https://github.com/superaligned-to/superaligned/issues))
+- Support: <support@superaligned.to>
+- Security reports: see [SECURITY.md](https://github.com/superaligned-to/superaligned/blob/main/SECURITY.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+
+MIT licensed. See [LICENSE](LICENSE).

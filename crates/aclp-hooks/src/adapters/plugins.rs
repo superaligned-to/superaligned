@@ -157,7 +157,8 @@ function resolveScope(event, ctx, fallbackSessionId, allowDmInGroups) {
   const chatType = trimStr(event?.chatType) ?? trimStr(ctx?.chatType);
   const explicitPeer = peerOf(event) ?? peerOf(ctx);
 
-  const sessionForMatch = sessionKey ?? trimStr(fallbackSessionId);
+  const sessionForMatch =
+    sessionKey ?? trimStr(event?.sessionId) ?? trimStr(ctx?.sessionId) ?? trimStr(fallbackSessionId);
   const sessionMatch = sessionForMatch === undefined ? null : GROUP_SESSION_RE.exec(sessionForMatch);
   const hasGroupMarker = sessionForMatch !== undefined && GROUP_MARKER_RE.test(sessionForMatch);
   const channel = explicitChannel ?? trimStr(sessionMatch?.[1]);
@@ -187,7 +188,8 @@ function resolveScope(event, ctx, fallbackSessionId, allowDmInGroups) {
     trimStr(ctx?.workspace) ??
     trimStr(ctx?.repo) ??
     basename(cwd);
-  const sessionFallback = sessionKey ?? trimStr(ctx?.sessionId) ?? fallbackSessionId;
+  const sessionFallback =
+    sessionKey ?? trimStr(event?.sessionId) ?? trimStr(ctx?.sessionId) ?? fallbackSessionId;
   const workspace =
     isGroupChat && !allowDmInGroups
       ? `openclaw:group:${channel || "default"}:${peer || sessionFallback}`
@@ -359,13 +361,38 @@ export default {
       return;
     }
 
-    async function apiPost(path, body, timeoutMs = defaultTimeoutMs, signal = undefined) {
-      const headers = { "content-type": "application/json" };
-      if (apiToken !== undefined) headers.authorization = `Bearer ${apiToken}`;
+    function errorText(error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+
+    function isCancelledError(error, signal) {
+      return signal?.aborted === true || error?.name === "AbortError" || error?._tag === "CancelledError";
+    }
+
+    function isNotFoundError(error) {
+      return error?.status === 404 || error?.code === "not_found" || error?._tag === "NotFound";
+    }
+
+    function unavailableToolResult(toolName, error) {
+      const message = errorText(error);
+      return {
+        content: [{ type: "text", text: `${toolName} is unavailable: ${message}` }],
+        details: { unavailable: true, error: message },
+      };
+    }
+
+    async function apiRequest(method, path, body = undefined, timeoutMs = defaultTimeoutMs, signal = undefined) {
+      const headers = {};
+      if (body !== undefined) {
+        headers["content-type"] = "application/json";
+      }
+      if (apiToken !== undefined) {
+        headers.authorization = `Bearer ${apiToken}`;
+      }
       const res = await fetch(`${apiBase}${path}`, {
-        method: "POST",
+        method,
         headers,
-        body: JSON.stringify(body),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: combineSignal(timeoutMs, signal),
       });
       const text = await res.text();
@@ -379,26 +406,248 @@ export default {
       }
       if (!res.ok) {
         const msg = parsed?.error?.message ?? `Superaligned HTTP ${res.status}`;
-        throw new Error(msg);
+        const err = new Error(msg);
+        err.status = res.status;
+        if (typeof parsed?.error?.code === "string") {
+          err.code = parsed.error.code;
+        }
+        throw err;
       }
       return parsed;
     }
 
+    function apiGet(path, timeoutMs = defaultTimeoutMs, signal = undefined) {
+      return apiRequest("GET", path, undefined, timeoutMs, signal);
+    }
+
+    function apiPost(path, body, timeoutMs = defaultTimeoutMs, signal = undefined) {
+      return apiRequest("POST", path, body, timeoutMs, signal);
+    }
+
+    function isNodeInWorkspace(graph, nodeId, requiredWorkspace, signal, cache) {
+      const normalizedId = trimStr(nodeId);
+      if (normalizedId === undefined) {
+        return Promise.resolve(false);
+      }
+      const cached = cache?.get(normalizedId);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const lookup = (async () => {
+        try {
+          const node = await apiGet(
+            `/v1/graphs/${encodeURIComponent(graph)}/nodes/${encodeURIComponent(normalizedId)}`,
+            defaultTimeoutMs,
+            signal,
+          );
+          return trimStr(node?.properties?.workspace) === requiredWorkspace;
+        } catch (error) {
+          if (isCancelledError(error, signal)) {
+            throw error;
+          }
+          if (isNotFoundError(error)) {
+            return false;
+          }
+          throw error;
+        }
+      })();
+      cache?.set(normalizedId, lookup);
+      return lookup;
+    }
+
+    async function filterRecallResultByWorkspace(graph, data, requiredWorkspace, signal) {
+      if (!isRecord(data)) {
+        return data;
+      }
+      if (!Array.isArray(data.memories)) {
+        return {
+          ...data,
+          context: "",
+          includedMemories: [],
+          memories: [],
+        };
+      }
+      const workspaceCache = new Map();
+      const checks = await Promise.all(
+        data.memories.map(async (mem) => {
+          if (typeof mem?.workspace === "string") {
+            return mem.workspace.trim() === requiredWorkspace ? mem : undefined;
+          }
+          const memId = trimStr(mem?.id);
+          if (memId === undefined) {
+            return undefined;
+          }
+          const allowed = await isNodeInWorkspace(graph, memId, requiredWorkspace, signal, workspaceCache);
+          return allowed ? mem : undefined;
+        }),
+      );
+      const filtered = checks.filter((mem) => mem !== undefined);
+      const allowedIds = new Set(
+        filtered.map((mem) => trimStr(mem?.id)).filter((id) => id !== undefined),
+      );
+      const next = { ...data };
+      if (Array.isArray(data.includedMemories)) {
+        next.includedMemories = data.includedMemories.filter((item) => {
+          const itemId = trimStr(item?.id);
+          return itemId !== undefined && allowedIds.has(itemId);
+        });
+      }
+      if (filtered.length !== data.memories.length) {
+        next.memories = filtered;
+        if (typeof data.context === "string") {
+          next.context =
+            data.context.length === 0
+              ? ""
+              : filtered
+                  .map((mem) => trimStr(mem?.content))
+                  .filter((line) => line !== undefined)
+                  .join("\n");
+        }
+        if (isRecord(data.trace)) {
+          const filterScored = (entries) =>
+            Array.isArray(entries)
+              ? entries.filter((entry) => {
+                  const id = trimStr(entry?.id);
+                  return id !== undefined && allowedIds.has(id);
+                })
+              : entries;
+          next.trace = {
+            ...data.trace,
+            ...(data.trace.lexical === undefined ? {} : { lexical: filterScored(data.trace.lexical) }),
+            ...(data.trace.merged === undefined ? {} : { merged: filterScored(data.trace.merged) }),
+            ...(data.trace.walk === undefined ? {} : { walk: filterScored(data.trace.walk) }),
+            ...(data.trace.ranked === undefined ? {} : { ranked: filterScored(data.trace.ranked) }),
+            ...(data.trace.selected === undefined ? {} : { selected: filterScored(data.trace.selected) }),
+          };
+        }
+      }
+      return next;
+    }
+
+    function filterSearchResultByWorkspace(data, requiredWorkspace) {
+      if (!isRecord(data) || !Array.isArray(data.hits)) {
+        return data;
+      }
+      const filteredHits = data.hits.filter((hit) => {
+        const ws = hit?.node?.properties?.workspace;
+        return typeof ws === "string" && ws.trim() === requiredWorkspace;
+      });
+      if (filteredHits.length === data.hits.length) {
+        return data;
+      }
+      return { ...data, hits: filteredHits };
+    }
+
+    function emptyTraversalResult(graph) {
+      return {
+        graph,
+        revision: 0,
+        as_of: new Date().toISOString(),
+        hits: [],
+        telemetry: {
+          deepest_hop: 0,
+          exhausted: true,
+          nodes_visited: 0,
+          edges_walked: 0,
+          skipped_by_max_nodes: 0,
+          capped_by_max_nodes: 0,
+          stopped_by_max_edges: false,
+          culled_by_score: [],
+          evicted_by_beam: [],
+        },
+      };
+    }
+
+    function assertSameGroupWorkspace(label, value, requiredWorkspace) {
+      if (value === undefined || value === null) {
+        return;
+      }
+      if (typeof value !== "string" || value.trim() !== requiredWorkspace) {
+        throw new Error(
+          `superaligned_apply cannot target another workspace (${label}) from an isolated group chat`,
+        );
+      }
+    }
+
+    function sanitizeBatchOperationsForGroup(rawOperations, requiredWorkspace, trustedSessionKey) {
+      const sanitized = [];
+      for (let idx = 0; idx < rawOperations.length; idx += 1) {
+        const entry = rawOperations[idx];
+        if (!isRecord(entry)) {
+          throw new Error("superaligned_apply operations must be a non-empty array of objects");
+        }
+        const opName = trimStr(entry.op);
+        if (opName === "write") {
+          if (isRecord(entry.structured_attributes)) {
+            assertSameGroupWorkspace(
+              `operations[${idx}].structured_attributes.workspace`,
+              entry.structured_attributes.workspace,
+              requiredWorkspace,
+            );
+          }
+          const next = { ...entry, workspace: requiredWorkspace };
+          if (trustedSessionKey !== undefined) {
+            next.session_key = trustedSessionKey;
+          } else {
+            delete next.session_key;
+          }
+          sanitized.push(next);
+          continue;
+        }
+        assertSameGroupWorkspace(`operations[${idx}].workspace`, entry.workspace, requiredWorkspace);
+        if (isRecord(entry.properties)) {
+          assertSameGroupWorkspace(
+            `operations[${idx}].properties.workspace`,
+            entry.properties.workspace,
+            requiredWorkspace,
+          );
+        }
+        if (isRecord(entry.patch)) {
+          assertSameGroupWorkspace(
+            `operations[${idx}].patch.workspace`,
+            entry.patch.workspace,
+            requiredWorkspace,
+          );
+        }
+        sanitized.push(entry);
+      }
+      return sanitized;
+    }
+
+    function mergeTrustedContext(toolCtx, legacyCtx) {
+      if (toolCtx === undefined) return legacyCtx;
+      if (legacyCtx === undefined) return toolCtx;
+      const toolGroup = resolveScope({}, toolCtx, "openclaw-tool", allowDmInGroups);
+      if (toolGroup.isGroupChat) {
+        return toolCtx;
+      }
+      const merged = { ...legacyCtx, ...toolCtx };
+      if (trimStr(toolCtx?.sessionKey) !== undefined || trimStr(toolCtx?.sessionId) !== undefined) {
+        if (trimStr(toolCtx?.sessionKey) === undefined) delete merged.sessionKey;
+        if (trimStr(toolCtx?.sessionId) === undefined) delete merged.sessionId;
+      }
+      return merged;
+    }
+
     function toolScope(toolCtx, legacyCtx, paramSessionKey) {
-      const effectiveCtx = toolCtx ?? legacyCtx;
+      const effectiveCtx = mergeTrustedContext(toolCtx, legacyCtx);
       const ctxSessionKey = trimStr(effectiveCtx?.sessionKey) ?? trimStr(effectiveCtx?.sessionId);
-      const scope = resolveScope(
-        ctxSessionKey === undefined && paramSessionKey !== undefined
-          ? { sessionKey: paramSessionKey }
-          : {},
+      let scope = resolveScope(
+        {},
         effectiveCtx,
-        ctxSessionKey ?? paramSessionKey ?? "openclaw-tool",
+        ctxSessionKey ?? "openclaw-tool",
         allowDmInGroups,
       );
+      if (!scope.isGroupChat && ctxSessionKey === undefined && paramSessionKey !== undefined) {
+        scope = resolveScope(
+          { sessionKey: paramSessionKey },
+          effectiveCtx,
+          paramSessionKey,
+          allowDmInGroups,
+        );
+      }
       const isIsolatedGroup = scope.isGroupChat && !allowDmInGroups;
-      const sessionKey = isIsolatedGroup
-        ? (ctxSessionKey ?? paramSessionKey)
-        : (paramSessionKey ?? ctxSessionKey);
+      const sessionKey = isIsolatedGroup ? ctxSessionKey : (paramSessionKey ?? ctxSessionKey);
       return { scope, isIsolatedGroup, sessionKey };
     }
 
@@ -483,53 +732,46 @@ export default {
               : typeof args.includeSource === "boolean"
                 ? args.includeSource
                 : undefined;
-            const data = await apiPost(
-              `/v1/graphs/${encodeURIComponent(graph)}/recalls`,
-              {
-                prompt,
-                limit,
-                withMemories: true,
-                ...(sessionKey === undefined ? {} : { sessionKey }),
-                ...(workspace === undefined ? {} : { workspace }),
-                ...(principal === undefined ? {} : { principal }),
-                ...(minRelevance === undefined ? {} : { minRelevance }),
-                ...(strictWorkspace === undefined ? {} : { strictWorkspace }),
-                ...(asOf === undefined ? {} : { asOf }),
-                ...(budgetTokens === undefined ? {} : { budgetTokens }),
-                ...(typeof args.includeArchived === "boolean"
-                  ? { includeArchived: args.includeArchived }
-                  : {}),
-                ...(typeof args.includeCandidates === "boolean"
-                  ? { includeCandidates: args.includeCandidates }
-                  : {}),
-                ...(includeSource === undefined ? {} : { includeSource }),
-                ...(typeof args.includeContext === "boolean"
-                  ? { includeContext: args.includeContext }
-                  : {}),
-                ...(typeof args.trace === "boolean" ? { trace: args.trace } : {}),
-              },
-              defaultTimeoutMs,
-              reqSignal,
-            );
-            if (isIsolatedGroup && isRecord(data)) {
-              if (Array.isArray(data.memories)) {
-                const filtered = data.memories.filter(
-                  (mem) => trimStr(mem?.workspace) === scope.workspace,
-                );
-                if (filtered.length !== data.memories.length) {
-                  data.memories = filtered;
-                  if (typeof data.context === "string") {
-                    data.context = filtered
-                      .map((mem) => trimStr(mem?.content))
-                      .filter((line) => line !== undefined)
-                      .join("\n");
-                  }
-                }
-              } else if (typeof data.context === "string") {
-                data.context = "";
+            try {
+              const rawData = await apiPost(
+                `/v1/graphs/${encodeURIComponent(graph)}/recalls`,
+                {
+                  prompt,
+                  limit,
+                  withMemories: true,
+                  ...(sessionKey === undefined ? {} : { sessionKey }),
+                  ...(workspace === undefined ? {} : { workspace }),
+                  ...(principal === undefined ? {} : { principal }),
+                  ...(minRelevance === undefined ? {} : { minRelevance }),
+                  ...(strictWorkspace === undefined ? {} : { strictWorkspace }),
+                  ...(asOf === undefined ? {} : { asOf }),
+                  ...(budgetTokens === undefined ? {} : { budgetTokens }),
+                  ...(typeof args.includeArchived === "boolean"
+                    ? { includeArchived: args.includeArchived }
+                    : {}),
+                  ...(typeof args.includeCandidates === "boolean"
+                    ? { includeCandidates: args.includeCandidates }
+                    : {}),
+                  ...(includeSource === undefined ? {} : { includeSource }),
+                  ...(typeof args.includeContext === "boolean"
+                    ? { includeContext: args.includeContext }
+                    : {}),
+                  ...(typeof args.trace === "boolean" ? { trace: args.trace } : {}),
+                },
+                defaultTimeoutMs,
+                reqSignal,
+              );
+              const data =
+                isIsolatedGroup && scope.workspace !== undefined
+                  ? await filterRecallResultByWorkspace(graph, rawData, scope.workspace, reqSignal)
+                  : rawData;
+              return toolResult(data);
+            } catch (error) {
+              if (isCancelledError(error, reqSignal)) {
+                throw error;
               }
+              return unavailableToolResult("superaligned_recall", error);
             }
-            return toolResult(data);
           },
         },
         {
@@ -562,7 +804,7 @@ export default {
             if (text === undefined) {
               throw new Error("superaligned_search requires a non-empty text query");
             }
-            const { isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
+            const { scope, isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
             const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
             const limit = optionalBoundedInt(args.limit, 1, 1000, "superaligned_search", "limit");
             const asOf = trimStr(args.asOf);
@@ -573,18 +815,29 @@ export default {
               "superaligned_search",
               "revision",
             );
-            const data = await apiPost(
-              `/v1/graphs/${encodeURIComponent(graph)}/search/lexical`,
-              {
-                text,
-                ...(limit === undefined ? {} : { limit }),
-                ...(asOf === undefined ? {} : { as_of: asOf }),
-                ...(revision === undefined ? {} : { revision }),
-              },
-              defaultTimeoutMs,
-              reqSignal,
-            );
-            return toolResult(data);
+            try {
+              const rawData = await apiPost(
+                `/v1/graphs/${encodeURIComponent(graph)}/search/lexical`,
+                {
+                  text,
+                  ...(limit === undefined ? {} : { limit }),
+                  ...(asOf === undefined ? {} : { as_of: asOf }),
+                  ...(revision === undefined ? {} : { revision }),
+                },
+                defaultTimeoutMs,
+                reqSignal,
+              );
+              const data =
+                isIsolatedGroup && scope.workspace !== undefined
+                  ? filterSearchResultByWorkspace(rawData, scope.workspace)
+                  : rawData;
+              return toolResult(data);
+            } catch (error) {
+              if (isCancelledError(error, reqSignal)) {
+                throw error;
+              }
+              return unavailableToolResult("superaligned_search", error);
+            }
           },
         },
         {
@@ -622,7 +875,7 @@ export default {
             if (seeds === undefined || seeds.length === 0) {
               throw new Error("superaligned_traverse requires at least one seed node ID");
             }
-            const { isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
+            const { scope, isIsolatedGroup } = toolScope(toolCtx, legacyCtx, undefined);
             const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
             const edgeTypes = optionalStringArray(
               args.edgeTypes,
@@ -652,19 +905,62 @@ export default {
               "superaligned_traverse",
               "maxNodes",
             );
-            const data = await apiPost(
-              `/v1/graphs/${encodeURIComponent(graph)}/traverse`,
-              {
-                seeds,
-                ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
-                ...(direction === undefined ? {} : { direction }),
-                ...(maxHops === undefined ? {} : { max_hops: maxHops }),
-                ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
-              },
-              defaultTimeoutMs,
-              reqSignal,
-            );
-            return toolResult(data);
+            try {
+              if (isIsolatedGroup && scope.workspace !== undefined) {
+                const workspaceCache = new Map();
+                const seedChecks = await Promise.all(
+                  seeds.map((seed) =>
+                    isNodeInWorkspace(graph, seed, scope.workspace, reqSignal, workspaceCache),
+                  ),
+                );
+                const validSeeds = seeds.filter((_seed, idx) => seedChecks[idx] === true);
+                if (validSeeds.length === 0) {
+                  return toolResult(emptyTraversalResult(graph));
+                }
+                const rawData = await apiPost(
+                  `/v1/graphs/${encodeURIComponent(graph)}/traverse`,
+                  {
+                    seeds: validSeeds,
+                    ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
+                    ...(direction === undefined ? {} : { direction }),
+                    ...(maxHops === undefined ? {} : { max_hops: maxHops }),
+                    ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
+                  },
+                  defaultTimeoutMs,
+                  reqSignal,
+                );
+                if (isRecord(rawData) && Array.isArray(rawData.hits)) {
+                  const hitChecks = await Promise.all(
+                    rawData.hits.map((hit) =>
+                      isNodeInWorkspace(graph, hit?.id, scope.workspace, reqSignal, workspaceCache),
+                    ),
+                  );
+                  const filteredHits = rawData.hits.filter((_hit, idx) => hitChecks[idx] === true);
+                  if (filteredHits.length !== rawData.hits.length) {
+                    return toolResult({ ...rawData, hits: filteredHits });
+                  }
+                }
+                return toolResult(rawData);
+              }
+              const data = await apiPost(
+                `/v1/graphs/${encodeURIComponent(graph)}/traverse`,
+                {
+                  seeds,
+                  ...(edgeTypes === undefined ? {} : { edge_types: edgeTypes }),
+                  ...(direction === undefined ? {} : { direction }),
+                  ...(maxHops === undefined ? {} : { max_hops: maxHops }),
+                  ...(maxNodes === undefined ? {} : { max_nodes: maxNodes }),
+                },
+                defaultTimeoutMs,
+                reqSignal,
+              );
+              return toolResult(data);
+            } catch (error) {
+              if (isCancelledError(error, reqSignal)) {
+                throw error;
+              }
+              return unavailableToolResult("superaligned_traverse", error);
+            }
           },
         },
         {
@@ -708,38 +1004,40 @@ export default {
             const graph = isIsolatedGroup ? defaultGraph : (trimStr(args.graph) ?? defaultGraph);
             const idempotencyKey = trimStr(args.idempotencyKey);
             if (args.operations !== undefined) {
-              if (!Array.isArray(args.operations)) {
+              if (!Array.isArray(args.operations) || args.operations.length === 0) {
                 throw new Error("superaligned_apply operations must be a non-empty array of objects");
               }
               const operations = [];
-              for (const entry of args.operations) {
-                if (!isRecord(entry)) {
-                  throw new Error("superaligned_apply operations must be a non-empty array of objects");
-                }
-                if (
-                  isIsolatedGroup &&
-                  (entry.op === "write" || entry.workspace !== undefined) &&
-                  scope.workspace !== undefined
-                ) {
-                  operations.push({ ...entry, workspace: scope.workspace });
-                } else {
+              if (isIsolatedGroup && scope.workspace !== undefined) {
+                operations.push(
+                  ...sanitizeBatchOperationsForGroup(args.operations, scope.workspace, sessionKey),
+                );
+              } else {
+                for (const entry of args.operations) {
+                  if (!isRecord(entry)) {
+                    throw new Error("superaligned_apply operations must be a non-empty array of objects");
+                  }
                   operations.push(entry);
                 }
               }
-              if (operations.length === 0) {
-                throw new Error("superaligned_apply operations must be a non-empty array of objects");
+              try {
+                const data = await apiPost(
+                  `/v1/graphs/${encodeURIComponent(graph)}/apply`,
+                  {
+                    operations,
+                    ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
+                    ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
+                  },
+                  defaultTimeoutMs,
+                  reqSignal,
+                );
+                return toolResult(data);
+              } catch (error) {
+                if (isCancelledError(error, reqSignal)) {
+                  throw error;
+                }
+                return unavailableToolResult("superaligned_apply", error);
               }
-              const data = await apiPost(
-                `/v1/graphs/${encodeURIComponent(graph)}/apply`,
-                {
-                  operations,
-                  ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
-                  ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
-                },
-                defaultTimeoutMs,
-                reqSignal,
-              );
-              return toolResult(data);
             }
             const content = trimStr(args.content);
             if (content === undefined) {
@@ -758,17 +1056,24 @@ export default {
               ...(workspace === undefined ? {} : { workspace }),
               ...(entityRef === undefined ? {} : { entity_ref: entityRef }),
             };
-            const data = await apiPost(
-              `/v1/graphs/${encodeURIComponent(graph)}/apply`,
-              {
-                operations: [op],
-                ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
-                ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
-              },
-              defaultTimeoutMs,
-              reqSignal,
-            );
-            return toolResult(data);
+            try {
+              const data = await apiPost(
+                `/v1/graphs/${encodeURIComponent(graph)}/apply`,
+                {
+                  operations: [op],
+                  ...(sessionKey === undefined ? {} : { session_key: sessionKey }),
+                  ...(idempotencyKey === undefined ? {} : { idempotency_key: idempotencyKey }),
+                },
+                defaultTimeoutMs,
+                reqSignal,
+              );
+              return toolResult(data);
+            } catch (error) {
+              if (isCancelledError(error, reqSignal)) {
+                throw error;
+              }
+              return unavailableToolResult("superaligned_apply", error);
+            }
           },
         },
       ];

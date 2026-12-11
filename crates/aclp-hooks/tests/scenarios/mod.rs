@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use aclp_hooks::HarnessId;
 use serde_json::{Value, json};
 

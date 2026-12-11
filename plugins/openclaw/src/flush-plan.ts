@@ -33,8 +33,11 @@ const resolveTimeZone = (raw: unknown): string => {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: candidate });
     return candidate;
-  } catch {
-    return fallback;
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return fallback;
+    }
+    throw error;
   }
 };
 

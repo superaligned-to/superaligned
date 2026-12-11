@@ -827,6 +827,146 @@ fn openclaw_persists_config_with_0600_mode_and_respects_native_superaligned_plug
 }
 
 #[test]
+fn openclaw_native_upgrade_removes_stale_aclp_entry_and_extension_dir() {
+    let tmp = TempDir::new("native-upgrade");
+    let env = tmp.env();
+    let legacy_plan = plan(HarnessId::Openclaw, &env, &PlanOptions::default());
+    if let Err(err) = install(&legacy_plan) {
+        panic!("legacy openclaw install failed: {err}");
+    }
+
+    let cfg_path = env.home.join(".openclaw").join("openclaw.json");
+    let ext_dir = env.home.join(".openclaw").join("extensions").join("aclp");
+    assert!(ext_dir.join("package.json").exists());
+    assert!(ext_dir.join("openclaw.plugin.json").exists());
+    assert!(ext_dir.join("index.js").exists());
+
+    let mut doc: Value = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| panic!("invalid openclaw.json"));
+    doc["plugins"]["slots"]["memory"] = json!("superaligned");
+    doc["plugins"]["entries"]["superaligned"] = json!({
+        "enabled": true,
+        "config": { "mode": "exclusive", "graph": "work" }
+    });
+    fs::write(
+        &cfg_path,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&doc).unwrap_or_default()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("write openclaw.json failed: {e}"));
+
+    let opts = PlanOptions {
+        runtime: HookRuntime::stable("/bin/aclp-hook", "/bin/superaligned").with_openclaw_config(
+            OpenclawPluginConfig {
+                url: Some("https://remote.example:8787".to_owned()),
+                aclp_url: Some("http://127.0.0.1:9788/aclp".to_owned()),
+                token: Some("secret-upgrade-tok".to_owned()),
+                aclp_token: None,
+            },
+        ),
+        ..PlanOptions::default()
+    };
+
+    let upgrade_plan = plan(HarnessId::Openclaw, &env, &opts);
+    let described = describe(&upgrade_plan).join("\n");
+    assert!(
+        described.contains("remove plugins.entries.aclp"),
+        "{described}"
+    );
+    assert!(described.contains("index.js"), "{described}");
+    assert!(!described.contains("secret-upgrade-tok"), "{described}");
+
+    let before = status(&upgrade_plan).unwrap_or_else(|e| panic!("status before failed: {e}"));
+    assert!(!before.installed);
+
+    let changes = install(&upgrade_plan).unwrap_or_else(|e| panic!("upgrade install failed: {e}"));
+    assert!(changes.iter().any(|c| c.action == ChangeAction::Merge));
+    assert!(changes.iter().any(|c| c.action == ChangeAction::Remove));
+
+    assert!(
+        !ext_dir.exists(),
+        "stale extensions/aclp dir should be pruned"
+    );
+    let after: Value = fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| panic!("invalid openclaw.json after upgrade"));
+    assert!(after["plugins"]["entries"].get("aclp").is_none());
+    assert_eq!(
+        after["plugins"]["entries"]["superaligned"]["config"]["graph"],
+        json!("work")
+    );
+    assert_eq!(
+        after["plugins"]["entries"]["superaligned"]["config"]["token"],
+        json!("secret-upgrade-tok")
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&cfg_path)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let after_status = status(&upgrade_plan).unwrap_or_else(|e| panic!("status after failed: {e}"));
+    assert!(after_status.installed);
+
+    let second = install(&upgrade_plan).unwrap_or_else(|e| panic!("reinstall failed: {e}"));
+    assert!(second.iter().all(|c| c.action == ChangeAction::Unchanged));
+
+    let clean_plan = plan(HarnessId::Openclaw, &env, &opts);
+    assert_eq!(clean_plan.edits.len(), 1);
+
+    let tmp_slot = TempDir::new("native-slot-only");
+    let slot_env = tmp_slot.env();
+    let slot_cfg = slot_env.home.join(".openclaw").join("openclaw.json");
+    let slot_ext = slot_env
+        .home
+        .join(".openclaw")
+        .join("extensions")
+        .join("aclp");
+    fs::create_dir_all(&slot_ext).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(slot_ext.join("custom.txt"), "keep user note\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &slot_cfg,
+        r#"{
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "aclp": { "enabled": true }
+    }
+  }
+}
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let slot_plan = plan(HarnessId::Openclaw, &slot_env, &PlanOptions::default());
+    install(&slot_plan).unwrap_or_else(|e| panic!("slot install failed: {e}"));
+    let slot_after: Value = fs::read_to_string(&slot_cfg)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| panic!("invalid slot openclaw.json"));
+    assert!(slot_after["plugins"]["entries"].get("aclp").is_none());
+    assert!(
+        slot_after["plugins"]["entries"]
+            .get("superaligned")
+            .is_some()
+    );
+    assert!(
+        slot_ext.join("custom.txt").exists(),
+        "unmanaged user file must stay"
+    );
+}
+
+#[test]
 fn openclaw_generated_plugin_executes_tools_and_enforces_group_isolation_in_node() {
     let node_ok = std::process::Command::new("node")
         .arg("--version")
@@ -844,25 +984,111 @@ fn openclaw_generated_plugin_executes_tools_and_enforces_group_isolation_in_node
     let smoke = r#"import assert from "node:assert/strict";
 import plugin from "./plugin.mjs";
 
+const groupWs = "openclaw:group:whatsapp:123@g.us";
 const calls = [];
+let failGraph = null;
+const nodeWorkspaces = {
+  "m-dm": "personal-dm",
+  "m-legacy-grp": groupWs,
+  "m-grp": groupWs,
+  "node-group": groupWs,
+  "node-group-neighbor": groupWs,
+  "node-dm-seed": "personal-dm",
+  "node-dm-neighbor": "personal-dm",
+};
+
 globalThis.fetch = async (url, init) => {
-  const body = JSON.parse(init.body);
-  calls.push({ url: String(url), body });
-  if (String(url).endsWith("/recalls")) {
+  const urlStr = String(url);
+  const method = init?.method ?? "GET";
+  const body = init?.body ? JSON.parse(init.body) : undefined;
+  calls.push({ method, url: urlStr, body });
+
+  if (init?.signal?.aborted) {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    throw err;
+  }
+
+  if (failGraph !== null && urlStr.includes(`/graphs/${failGraph}/`)) {
+    return new Response(JSON.stringify({ error: { code: "internal", message: "engine down" } }), { status: 500 });
+  }
+
+  if (method === "GET" && /\/nodes\/[^/]+$/.test(urlStr)) {
+    const id = decodeURIComponent(urlStr.split("/").pop());
+    if (id === "m-missing") {
+      return new Response(JSON.stringify({ error: { code: "not_found", message: "missing" } }), { status: 404 });
+    }
+    const ws = nodeWorkspaces[id];
     return new Response(JSON.stringify({
-      context: "DM secret\nGroup fact",
+      id,
+      type: "fact",
+      properties: ws === undefined ? { category: "fact" } : { category: "fact", workspace: ws },
+    }), { status: 200 });
+  }
+
+  if (urlStr.endsWith("/recalls")) {
+    return new Response(JSON.stringify({
+      context: "DM secret\nGlobal secret\nDeleted secret\nLegacy group fact\nGroup fact",
+      includedMemories: [
+        { id: "m-dm" },
+        { id: "m-global" },
+        { id: "m-missing" },
+        { id: "m-legacy-grp" },
+        { id: "m-grp" },
+        { id: "m-extra-dm" }
+      ],
       memories: [
         { id: "m-dm", content: "DM secret", workspace: "personal-dm" },
         { id: "m-global", content: "Global secret" },
-        { id: "m-grp", content: "Group fact", workspace: "openclaw:group:whatsapp:123@g.us" }
+        { id: "m-missing", content: "Deleted secret" },
+        { id: "m-legacy-grp", content: "Legacy group fact" },
+        { id: "m-grp", content: "Group fact", workspace: groupWs }
       ]
     }), { status: 200 });
   }
-  return new Response(JSON.stringify({ ok: true, revision: 1, hits: [] }), { status: 200 });
+
+  if (urlStr.endsWith("/search/lexical")) {
+    return new Response(JSON.stringify({
+      graph: "main-graph",
+      revision: 1,
+      hits: [
+        { id: "node-group", type: "fact", score: 0.9, node: { id: "node-group", type: "fact", properties: { workspace: groupWs } } },
+        { id: "node-dm", type: "fact", score: 0.8, node: { id: "node-dm", type: "fact", properties: { workspace: "personal-dm" } } },
+        { id: "node-unscoped", type: "fact", score: 0.7, node: { id: "node-unscoped", type: "fact", properties: { category: "fact" } } }
+      ]
+    }), { status: 200 });
+  }
+
+  if (urlStr.endsWith("/traverse")) {
+    return new Response(JSON.stringify({
+      graph: "main-graph",
+      revision: 1,
+      as_of: "2026-12-03T00:00:00Z",
+      hits: [
+        { id: "node-group-neighbor", score: 0.8, hops: 1, via: "about", from: "node-group" },
+        { id: "node-dm-neighbor", score: 0.7, hops: 1, via: "about", from: "node-group" },
+        { id: "node-unscoped-neighbor", score: 0.6, hops: 1, via: "about", from: "node-group" }
+      ],
+      telemetry: {
+        deepest_hop: 1,
+        exhausted: true,
+        nodes_visited: 3,
+        edges_walked: 2,
+        skipped_by_max_nodes: 0,
+        capped_by_max_nodes: 0,
+        stopped_by_max_edges: false,
+        culled_by_score: [0],
+        evicted_by_beam: [0]
+      }
+    }), { status: 200 });
+  }
+
+  return new Response(JSON.stringify({ ok: true, revision: 1, results: [] }), { status: 200 });
 };
 
 let registeredFactory;
 let registeredOpts;
+const hooks = {};
 const api = {
   config: {
     plugins: {
@@ -878,7 +1104,9 @@ const api = {
       }
     }
   },
-  on() {},
+  on(event, fn) {
+    hooks[event] = fn;
+  },
   registerTool(factory, opts) {
     registeredFactory = factory;
     registeredOpts = opts;
@@ -915,32 +1143,102 @@ const recallRes = await recallTool.execute("call-1", {
   workspace: "personal-dm",
   principal: "person:alice",
   minRelevance: 0.2,
-  strictWorkspace: false
+  strictWorkspace: false,
+  includeContext: false
 });
 assert.equal(recallRes.content[0].type, "text");
-assert.equal(recallRes.details.memories.length, 1);
-assert.equal(recallRes.details.memories[0].id, "m-grp");
-assert.equal(calls[0].url, "http://127.0.0.1:9999/v1/graphs/main-graph/recalls");
-assert.equal(calls[0].body.workspace, "openclaw:group:whatsapp:123@g.us");
-assert.equal(calls[0].body.strictWorkspace, true);
-assert.equal(calls[0].body.principal, "person:alice");
-assert.equal(calls[0].body.minRelevance, 0.2);
+assert.deepEqual(recallRes.details.memories.map((m) => m.id), ["m-legacy-grp", "m-grp"]);
+assert.deepEqual(recallRes.details.includedMemories.map((m) => m.id), ["m-legacy-grp", "m-grp"]);
+assert.equal(recallRes.details.context, "Legacy group fact\nGroup fact");
+const recallCall = calls.find((c) => c.url.endsWith("/recalls"));
+assert.equal(recallCall.url, "http://127.0.0.1:9999/v1/graphs/main-graph/recalls");
+assert.equal(recallCall.body.workspace, groupWs);
+assert.equal(recallCall.body.strictWorkspace, true);
+assert.equal(recallCall.body.principal, "person:alice");
+assert.equal(recallCall.body.minRelevance, 0.2);
+assert.equal(recallCall.body.includeContext, false);
+
+const searchTool = groupTools.find((t) => t.name === "superaligned_search");
+const searchRes = await searchTool.execute("call-search", { text: "fact", graph: "secret-graph" });
+assert.deepEqual(searchRes.details.hits.map((h) => h.id), ["node-group"]);
+
+const travTool = groupTools.find((t) => t.name === "superaligned_traverse");
+const travRes = await travTool.execute("call-trav", {
+  seeds: ["node-group", "node-dm-seed", "node-unscoped-seed"],
+  graph: "secret-graph"
+});
+const travCall = calls.filter((c) => c.url.endsWith("/traverse")).at(-1);
+assert.deepEqual(travCall.body.seeds, ["node-group"]);
+assert.deepEqual(travRes.details.hits.map((h) => h.id), ["node-group-neighbor"]);
+
+const travCountBefore = calls.filter((c) => c.url.endsWith("/traverse")).length;
+const rejectedTravRes = await travTool.execute("call-trav-dm", {
+  seeds: ["node-dm-seed", "node-unscoped-seed"]
+});
+assert.deepEqual(rejectedTravRes.details.hits, []);
+assert.equal(calls.filter((c) => c.url.endsWith("/traverse")).length, travCountBefore);
 
 const applyTool = groupTools.find((t) => t.name === "superaligned_apply");
 await applyTool.execute("call-2", {
   graph: "secret-graph",
-  operations: [{ op: "write", content: "Group note", workspace: "personal-dm" }]
+  sessionKey: "dm-session",
+  operations: [{ op: "write", content: "Group note", workspace: "personal-dm", session_key: "dm-session" }]
 });
-assert.equal(calls[1].url, "http://127.0.0.1:9999/v1/graphs/main-graph/apply");
-assert.equal(calls[1].body.operations[0].workspace, "openclaw:group:whatsapp:123@g.us");
+const applyCall = calls.filter((c) => c.url.endsWith("/apply")).at(-1);
+assert.equal(applyCall.url, "http://127.0.0.1:9999/v1/graphs/main-graph/apply");
+assert.equal(applyCall.body.session_key, "agent:main:whatsapp:group:123@g.us");
+assert.equal(applyCall.body.operations[0].workspace, groupWs);
+assert.equal(applyCall.body.operations[0].session_key, "agent:main:whatsapp:group:123@g.us");
 
-const travTool = groupTools.find((t) => t.name === "superaligned_traverse");
+await assert.rejects(
+  () => applyTool.execute("call-bad-attr", { operations: [{ op: "write", content: "x", structured_attributes: { workspace: "personal-dm" } }] }),
+  /isolated group chat/,
+);
+await assert.rejects(
+  () => applyTool.execute("call-bad-node", { operations: [{ op: "add_node", type: "fact", properties: { workspace: "personal-dm" } }] }),
+  /isolated group chat/,
+);
+await assert.rejects(
+  () => applyTool.execute("call-bad-patch", { operations: [{ op: "update_attributes", target_id: "m1", patch: { workspace: "personal-dm" } }] }),
+  /isolated group chat/,
+);
+
+const sidOnlyTools = registeredFactory({ sessionId: "agent:main:whatsapp:group:123@g.us" });
+const sidRecallTool = sidOnlyTools.find((t) => t.name === "superaligned_recall");
+await sidRecallTool.execute("call-sid", { prompt: "group?" });
+const sidRecallCall = calls.filter((c) => c.url.endsWith("/recalls")).at(-1);
+assert.equal(sidRecallCall.body.workspace, groupWs);
+assert.equal(sidRecallCall.body.strictWorkspace, true);
+
+await hooks.before_prompt_build({ sessionId: "agent:main:whatsapp:group:123@g.us", prompt: "hi" });
+const hookCapture = calls.find((c) => c.url.includes("/hooks/openclaw"));
+assert.equal(hookCapture.body.channel, "whatsapp");
+assert.equal(hookCapture.body.isGroup, true);
+assert.equal(hookCapture.body.peer, "123@g.us");
+assert.equal(Object.hasOwn(hookCapture.body, "sessionKey"), false);
+
 await assert.rejects(() => travTool.execute("call-3", { seeds: ["n1"], direction: "sideways" }));
 await assert.rejects(() => recallTool.execute("call-4", undefined));
 await assert.rejects(() => recallTool.execute("call-5", { prompt: "x", limit: 0 }));
 
 const legacyRes = await recallTool.execute({ prompt: "legacy call" });
 assert.equal(legacyRes.content[0].type, "text");
+
+failGraph = "main-graph";
+for (const [tool, args] of [
+  [recallTool, { prompt: "down" }],
+  [searchTool, { text: "down" }],
+  [travTool, { seeds: ["node-group"] }],
+  [applyTool, { content: "down" }],
+]) {
+  const res = await tool.execute("call-down", args);
+  assert.equal(res.details.unavailable, true);
+  assert.equal(typeof res.details.error, "string");
+}
+
+const abortCtrl = new AbortController();
+abortCtrl.abort();
+await assert.rejects(() => recallTool.execute("call-abort", { prompt: "aborted" }, abortCtrl.signal));
 "#;
     fs::write(&test_path, smoke).unwrap_or_else(|e| panic!("{e}"));
     let out = std::process::Command::new("node")

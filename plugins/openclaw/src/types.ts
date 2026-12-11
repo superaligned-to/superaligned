@@ -288,17 +288,26 @@ export interface OpenClawAgentToolResult<TDetails = unknown> {
   readonly details: TDetails;
 }
 
+export interface OpenClawToolExecute<TDetails = unknown> {
+  (
+    toolCallId: string,
+    params: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+    onUpdate?: unknown,
+  ): Promise<OpenClawAgentToolResult<TDetails>>;
+  (
+    params: Readonly<Record<string, unknown>>,
+    legacyCtx?: OpenClawHookContext,
+    signal?: AbortSignal,
+  ): Promise<OpenClawAgentToolResult<TDetails>>;
+}
+
 export interface OpenClawToolDefinition<TDetails = unknown> {
   readonly name: string;
   readonly label: string;
   readonly description: string;
   readonly parameters: Readonly<Record<string, unknown>>;
-  readonly execute: (
-    toolCallId: string,
-    params: Readonly<Record<string, unknown>>,
-    signal?: AbortSignal,
-    onUpdate?: unknown,
-  ) => Promise<OpenClawAgentToolResult<TDetails>>;
+  readonly execute: OpenClawToolExecute<TDetails>;
 }
 
 export type OpenClawPluginToolFactory = (

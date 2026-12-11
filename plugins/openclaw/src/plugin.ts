@@ -3,6 +3,7 @@ import {
   type GraphDirection,
   type GraphSearchResponse,
   type GraphTraverseRequest,
+  type GraphTraverseResponse,
   type LexicalSearchRequest,
   makeSuperalignedClient,
   type RecalledMemory,
@@ -188,6 +189,7 @@ const resolveScope = (
   allowDmInGroups: boolean,
 ): ResolvedOpenClawScope => {
   const sessionKey = trimmed(event.sessionKey) ?? trimmed(ctx?.sessionKey);
+  const scopeSession = sessionKey ?? trimmed(event.sessionId) ?? trimmed(ctx?.sessionId) ?? trimmed(fallbackSessionId);
   const agentId = trimmed(event.agentId) ?? trimmed(ctx?.agentId);
   const explicitChannel =
     trimmed(event.channel) ??
@@ -201,8 +203,8 @@ const resolveScope = (
   const chatType = trimmed(event.chatType) ?? trimmed(ctx?.chatType);
   const explicitPeer = peerOf(event) ?? peerOf(ctx);
 
-  const sessionMatch = sessionKey === undefined ? null : GROUP_SESSION_RE.exec(sessionKey);
-  const hasGroupMarker = sessionKey !== undefined && GROUP_MARKER_RE.test(sessionKey);
+  const sessionMatch = scopeSession === undefined ? null : GROUP_SESSION_RE.exec(scopeSession);
+  const hasGroupMarker = scopeSession !== undefined && GROUP_MARKER_RE.test(scopeSession);
   const channel = explicitChannel ?? trimmed(sessionMatch?.[1]);
   const peer = explicitPeer ?? trimmed(sessionMatch?.[2]);
 
@@ -361,6 +363,16 @@ const isAbortSignal = (value: unknown): value is AbortSignal =>
 
 const isCancelledError = (error: unknown, signal?: AbortSignal): boolean =>
   signal?.aborted === true || (isRecord(error) && error._tag === "CancelledError");
+
+const isNotFoundError = (error: unknown): boolean => isRecord(error) && error._tag === "NotFound";
+
+const readResponseDetail = async (response: Response): Promise<string> => {
+  try {
+    return (await response.text()).trim();
+  } catch (readError) {
+    return errorText(readError);
+  }
+};
 
 const textToolResult = <TDetails>(text: string, details: TDetails): OpenClawAgentToolResult<TDetails> => ({
   content: [{ type: "text", text }],
@@ -537,6 +549,40 @@ const mergeTrustedContext = (
   return merged as OpenClawScopeFields;
 };
 
+const isNodeInWorkspace = (
+  client: SuperalignedClient,
+  graph: string,
+  nodeId: string,
+  requiredWorkspace: string,
+  reqOpts?: { readonly signal?: AbortSignal },
+  cache?: Map<string, Promise<boolean>>,
+): Promise<boolean> => {
+  const normalizedId = nodeId.trim();
+  if (normalizedId.length === 0) {
+    return Promise.resolve(false);
+  }
+  const cached = cache?.get(normalizedId);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const lookup = (async (): Promise<boolean> => {
+    try {
+      const node = await runPromise(client.graphs.nodes.get(graph, normalizedId, reqOpts), reqOpts);
+      return trimmed(node.properties?.workspace) === requiredWorkspace;
+    } catch (error) {
+      if (isCancelledError(error, reqOpts?.signal)) {
+        throw error;
+      }
+      if (isNotFoundError(error)) {
+        return false;
+      }
+      throw error;
+    }
+  })();
+  cache?.set(normalizedId, lookup);
+  return lookup;
+};
+
 const filterMemoriesByWorkspace = async (
   client: SuperalignedClient,
   graph: string,
@@ -547,21 +593,14 @@ const filterMemoriesByWorkspace = async (
   if (memories.length === 0) {
     return [];
   }
+  const workspaceCache = new Map<string, Promise<boolean>>();
   const checked = await Promise.all(
     memories.map(async (mem): Promise<RecalledMemory | undefined> => {
       if (mem.workspace !== undefined) {
         return mem.workspace.trim() === requiredWorkspace ? mem : undefined;
       }
-      if (mem.id.trim().length === 0) {
-        return undefined;
-      }
-      try {
-        const node = await runPromise(client.graphs.nodes.get(graph, mem.id, reqOpts), reqOpts);
-        const ws = typeof node.properties?.workspace === "string" ? node.properties.workspace.trim() : undefined;
-        return ws === requiredWorkspace ? mem : undefined;
-      } catch {
-        return undefined;
-      }
+      const allowed = await isNodeInWorkspace(client, graph, mem.id, requiredWorkspace, reqOpts, workspaceCache);
+      return allowed ? mem : undefined;
     }),
   );
   return checked.filter((mem): mem is RecalledMemory => mem !== undefined);
@@ -588,7 +627,7 @@ const filterRecallResultByWorkspace = async (
   }
   const allowedIds = new Set(filteredMemories.map((mem) => mem.id));
   const includedMemories = result.includedMemories.filter((item) => allowedIds.has(item.id));
-  const context = filteredMemories.map(formatRecalledMemory).join("\n");
+  const context = result.context.length === 0 ? "" : filteredMemories.map(formatRecalledMemory).join("\n");
   const filterScored = <T extends { readonly id: string }>(entries: readonly T[]): T[] =>
     entries.filter((entry) => allowedIds.has(entry.id));
   const trace =
@@ -614,7 +653,7 @@ const filterRecallResultByWorkspace = async (
 const filterSearchResultByWorkspace = (result: GraphSearchResponse, requiredWorkspace: string): GraphSearchResponse => {
   const filteredHits = result.hits.filter((hit) => {
     const ws = hit.node.properties?.workspace;
-    return typeof ws !== "string" || ws.trim() === requiredWorkspace;
+    return typeof ws === "string" && ws.trim() === requiredWorkspace;
   });
   if (filteredHits.length === result.hits.length) {
     return result;
@@ -624,6 +663,24 @@ const filterSearchResultByWorkspace = (result: GraphSearchResponse, requiredWork
     hits: filteredHits,
   };
 };
+
+const emptyTraversalResult = (graph: string): GraphTraverseResponse => ({
+  graph,
+  revision: 0,
+  as_of: new Date().toISOString(),
+  hits: [],
+  telemetry: {
+    deepest_hop: 0,
+    exhausted: true,
+    nodes_visited: 0,
+    edges_walked: 0,
+    skipped_by_max_nodes: 0,
+    capped_by_max_nodes: 0,
+    stopped_by_max_edges: false,
+    culled_by_score: [],
+    evicted_by_beam: [],
+  },
+});
 
 const assertSameGroupWorkspace = (label: string, value: unknown, requiredWorkspace: string): void => {
   if (value === undefined || value === null) {
@@ -726,7 +783,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           signal: AbortSignal.timeout(cfg.timeoutMs),
         });
         if (!response.ok) {
-          const detail = (await response.text().catch(() => "")).trim();
+          const detail = await readResponseDetail(response);
           warn(api, `aclp hook ${event} returned HTTP ${response.status}`, detail || response.statusText);
         }
       } catch (error) {
@@ -835,8 +892,8 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             manager: null,
             error: "Superaligned manages memory via hooks and superaligned_* tools.",
           }),
-          closeMemorySearchManager: async () => {},
-          closeAllMemorySearchManagers: async () => {},
+          closeMemorySearchManager: async () => undefined,
+          closeAllMemorySearchManagers: async () => undefined,
         },
       };
       api.registerMemoryCapability?.(capability);
@@ -1115,6 +1172,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
               includeArchived: { type: "boolean" },
               includeCandidates: { type: "boolean" },
               includeSource: { type: "boolean" },
+              includeContext: { type: "boolean" },
               trace: { type: "boolean" },
             },
           },
@@ -1142,6 +1200,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
               params.includeCandidates,
             );
             const paramIncludeSource = optionalBoolean("superaligned_recall", "includeSource", params.includeSource);
+            const includeContext = optionalBoolean("superaligned_recall", "includeContext", params.includeContext);
             const trace = optionalBoolean("superaligned_recall", "trace", params.trace);
 
             const { scope, ctxSessionKey } = resolveEffectiveScope(legacyCtx, paramSessionKey);
@@ -1166,6 +1225,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
               ...(includeArchived === undefined ? {} : { includeArchived }),
               ...(includeCandidates === undefined ? {} : { includeCandidates }),
               ...(includeSource === undefined ? {} : { includeSource }),
+              ...(includeContext === undefined ? {} : { includeContext }),
               ...(trace === undefined ? {} : { trace }),
             };
 
@@ -1298,6 +1358,32 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
             const reqOpts = signal === undefined ? undefined : { signal };
             try {
               const client = await getClient();
+              if (isolated && scope.workspace !== undefined) {
+                const requiredWorkspace = scope.workspace;
+                const workspaceCache = new Map<string, Promise<boolean>>();
+                const seedChecks = await Promise.all(
+                  seeds.map((seed) =>
+                    isNodeInWorkspace(client, graph, seed, requiredWorkspace, reqOpts, workspaceCache),
+                  ),
+                );
+                const validSeeds = seeds.filter((_seed, idx) => seedChecks[idx] === true);
+                if (validSeeds.length === 0) {
+                  return jsonToolResult(emptyTraversalResult(graph));
+                }
+                const rawResult = await runPromise(
+                  client.graphs.traverse(graph, { ...request, seeds: validSeeds }, reqOpts),
+                  reqOpts,
+                );
+                const hitChecks = await Promise.all(
+                  rawResult.hits.map((hit) =>
+                    isNodeInWorkspace(client, graph, hit.id, requiredWorkspace, reqOpts, workspaceCache),
+                  ),
+                );
+                const filteredHits = rawResult.hits.filter((_hit, idx) => hitChecks[idx] === true);
+                const result =
+                  filteredHits.length === rawResult.hits.length ? rawResult : { ...rawResult, hits: filteredHits };
+                return jsonToolResult(result);
+              }
               const result = await runPromise(client.graphs.traverse(graph, request, reqOpts), reqOpts);
               return jsonToolResult(result);
             } catch (error) {

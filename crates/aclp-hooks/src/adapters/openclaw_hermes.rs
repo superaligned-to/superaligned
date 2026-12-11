@@ -300,17 +300,30 @@ fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
     entry
 }
 
-fn openclaw_has_native_superaligned(env: &HookEnv) -> bool {
+struct OpenclawNativeState {
+    has_native_superaligned: bool,
+    has_stale_aclp_entry: bool,
+}
+
+fn openclaw_native_state(env: &HookEnv) -> OpenclawNativeState {
     let cfg_path = env.home.join(".openclaw").join("openclaw.json");
     let Ok(Some(doc)) = read_json_object(&cfg_path) else {
-        return false;
+        return OpenclawNativeState {
+            has_native_superaligned: false,
+            has_stale_aclp_entry: false,
+        };
     };
     let root = Value::Object(doc);
-    root.pointer("/plugins/entries/superaligned").is_some()
+    let has_native_superaligned = root.pointer("/plugins/entries/superaligned").is_some()
         || root
             .pointer("/plugins/slots/memory")
             .and_then(Value::as_str)
-            == Some("superaligned")
+            == Some("superaligned");
+    let has_stale_aclp_entry = root.pointer("/plugins/entries/aclp").is_some();
+    OpenclawNativeState {
+        has_native_superaligned,
+        has_stale_aclp_entry,
+    }
 }
 
 impl Adapter for OpenclawAdapter {
@@ -337,16 +350,51 @@ impl Adapter for OpenclawAdapter {
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
         let openclaw_json = env.home.join(".openclaw").join("openclaw.json");
         let entry = openclaw_plugin_entry(&opts.runtime.openclaw_config);
-        if openclaw_has_native_superaligned(env) {
+        let dir = env.home.join(".openclaw").join("extensions").join("aclp");
+        let native = openclaw_native_state(env);
+        if native.has_native_superaligned {
+            let mut edits = vec![Edit::Json(JsonEdit {
+                path: openclaw_json.clone(),
+                section: "plugins.entries".to_owned(),
+                key: "superaligned".to_owned(),
+                value: entry,
+            })];
+            if native.has_stale_aclp_entry {
+                edits.push(Edit::Json(JsonEdit {
+                    path: openclaw_json,
+                    section: "plugins.entries".to_owned(),
+                    key: "aclp".to_owned(),
+                    value: Map::new(),
+                }));
+            }
+            let mut queued_stale_file = false;
+            for name in ["package.json", "openclaw.plugin.json", "index.js"] {
+                let file_path = dir.join(name);
+                if file_path.exists() {
+                    edits.push(Edit::File(FileEdit {
+                        path: file_path,
+                        content: String::new(),
+                        executable: false,
+                    }));
+                    queued_stale_file = true;
+                }
+            }
+            if !queued_stale_file
+                && dir.is_dir()
+                && std::fs::read_dir(&dir)
+                    .ok()
+                    .is_some_and(|mut entries| entries.next().is_none())
+            {
+                edits.push(Edit::File(FileEdit {
+                    path: dir.join("index.js"),
+                    content: String::new(),
+                    executable: false,
+                }));
+            }
             return Plan {
                 harness: HarnessId::Openclaw,
                 scope: Scope::User,
-                edits: vec![Edit::Json(JsonEdit {
-                    path: openclaw_json,
-                    section: "plugins.entries".to_owned(),
-                    key: "superaligned".to_owned(),
-                    value: entry,
-                })],
+                edits,
                 notes: vec![
                     "Detected @superaligned/openclaw; updated plugins.entries.superaligned instead of installing the standalone aclp extension.".to_owned(),
                     "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
@@ -354,7 +402,6 @@ impl Adapter for OpenclawAdapter {
                 ],
             };
         }
-        let dir = env.home.join(".openclaw").join("extensions").join("aclp");
         let pkg = serde_json::to_string_pretty(&json!({
             "name": "aclp-openclaw",
             "version": VERSION,

@@ -8,6 +8,10 @@ use aclp_hooks::{
 };
 use serde_json::Value;
 
+#[expect(
+    dead_code,
+    reason = "shared scenario helpers are selectively used across integration test crates"
+)]
 mod scenarios;
 
 use scenarios::scenarios_for_all_24;
