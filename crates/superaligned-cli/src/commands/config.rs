@@ -13,8 +13,8 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, parse_long, parse_mixed};
 use crate::commands::init::{DEFAULT_LISTEN_PORT, listen_port_from_config};
+use crate::commands::service;
 use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
-use crate::commands::{service, systemd};
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint, worker_config_path};
 use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::private_file::write_private;
@@ -1045,16 +1045,6 @@ fn load_server_features(path: &Path, env: &Env) -> (EmbeddingsConfig, LearningCo
     }
 }
 
-fn restart_server_process(sys: &Sys) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        service::restart_server_only(&service::real_ctx(sys))
-    } else if cfg!(target_os = "linux") {
-        systemd::restart_server_only(&systemd::real_ctx(sys))
-    } else {
-        Err("background service management is not supported on this platform; restart `superaligned serve` manually".to_owned())
-    }
-}
-
 pub(crate) fn validate_curator_enable_prereqs(doc: &DocumentMut) -> Result<(), String> {
     if let Some(item) = doc.get("curator")
         && item.as_table_like().is_none()
@@ -1158,24 +1148,58 @@ fn wrote_line(path: &str) -> String {
     }
 }
 
-fn restart_worker_process(sys: &Sys) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        service::restart_worker_only(&service::real_ctx(sys))
-    } else if cfg!(target_os = "linux") {
-        systemd::restart_worker_only(&systemd::real_ctx(sys))
-    } else {
-        Err("background service management is not supported on this platform; restart `superaligned-worker` manually".to_owned())
+#[derive(Clone, Copy)]
+enum RestartTarget<'a> {
+    Real {
+        server_config: Option<&'a str>,
+    },
+    #[cfg(test)]
+    Stub(&'a (dyn Fn(&Sys) -> Result<(), String> + Sync)),
+}
+
+#[derive(Clone, Copy)]
+enum RestartKind {
+    Worker,
+    Server,
+    ServerAndWorker,
+}
+
+async fn run_restart(
+    sys: &Sys,
+    target: RestartTarget<'_>,
+    kind: RestartKind,
+) -> Result<(), String> {
+    match target {
+        #[cfg(test)]
+        RestartTarget::Stub(restart_fn) => match kind {
+            RestartKind::Worker | RestartKind::ServerAndWorker => restart_fn(sys),
+            RestartKind::Server => Ok(()),
+        },
+        RestartTarget::Real { server_config } => match kind {
+            RestartKind::Worker => service::restart_worker_or_migrate(server_config, sys).await,
+            RestartKind::Server => service::restart_server_or_migrate(server_config, sys).await,
+            RestartKind::ServerAndWorker => {
+                let (server_legacy, worker_legacy) = service::migration_state(sys);
+                if server_legacy || worker_legacy {
+                    service::restart_server_or_migrate(server_config, sys).await
+                } else {
+                    let _ = service::restart_server_or_migrate(server_config, sys).await;
+                    service::restart_worker_or_migrate(server_config, sys).await
+                }
+            }
+        },
     }
 }
 
-fn finish_mutation(
+async fn finish_mutation(
     mut out: Vec<String>,
     restart: bool,
     sys: &Sys,
-    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+    target: RestartTarget<'_>,
+    kind: RestartKind,
 ) -> CommandResult {
     if restart {
-        match restart_fn(sys) {
+        match run_restart(sys, target, kind).await {
             Ok(()) => {
                 out.push("restarted worker service".to_owned());
                 CommandResult::ok(out)
@@ -1589,14 +1613,14 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
     CommandResult::ok(out)
 }
 
-fn run_toggle(
+async fn run_toggle(
     enable: bool,
     argv: &[String],
     path: &Path,
     server_path: &Path,
     listen_port: u16,
     sys: &Sys,
-    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+    target: RestartTarget<'_>,
 ) -> CommandResult {
     let sub = if enable { "enable" } else { "disable" };
     if has(argv, "--help") || has(argv, "-h") {
@@ -1702,7 +1726,7 @@ fn run_toggle(
             Err(e) => return CommandResult::fail(vec![e]),
         };
         let out = vec![wrote_line(&written), detail];
-        return finish_mutation(out, restart, sys, &restart_server_process);
+        return finish_mutation(out, restart, sys, target, RestartKind::Server).await;
     }
 
     let mut doc = match load_doc_for_edit(path, true, listen_port) {
@@ -1831,24 +1855,21 @@ fn run_toggle(
         out.push(sp);
     }
     out.push(detail);
-    if restart && matches!(feature, Feature::Learning | Feature::LearningCorroboration) {
-        let combined = |s: &Sys| {
-            let _ = restart_server_process(s);
-            restart_fn(s)
-        };
-        finish_mutation(out, true, sys, &combined)
+    let kind = if matches!(feature, Feature::Learning | Feature::LearningCorroboration) {
+        RestartKind::ServerAndWorker
     } else {
-        finish_mutation(out, restart, sys, restart_fn)
-    }
+        RestartKind::Worker
+    };
+    finish_mutation(out, restart, sys, target, kind).await
 }
 
-fn run_set(
+async fn run_set(
     argv: &[String],
     path: &Path,
     server_path: &Path,
     listen_port: u16,
     sys: &Sys,
-    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+    target: RestartTarget<'_>,
 ) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(config_sub_usage("set"));
@@ -2041,7 +2062,7 @@ fn run_set(
             wrote_line(&written),
             format!("set {} = {display_val}", key.display_name()),
         ];
-        return finish_mutation(out, restart, sys, &restart_server_process);
+        return finish_mutation(out, restart, sys, target, RestartKind::Server).await;
     }
 
     let mut doc = match load_doc_for_edit(path, true, listen_port) {
@@ -2354,16 +2375,16 @@ fn run_set(
         }
     }
     out.push(format!("set {} = {display_val}", key.display_name()));
-    finish_mutation(out, restart, sys, restart_fn)
+    finish_mutation(out, restart, sys, target, RestartKind::Worker).await
 }
 
-fn run_reset(
+async fn run_reset(
     argv: &[String],
     path: &Path,
     server_path: &Path,
     listen_port: u16,
     sys: &Sys,
-    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+    target: RestartTarget<'_>,
 ) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(config_sub_usage("reset"));
@@ -2425,7 +2446,7 @@ fn run_reset(
             wrote_line(&written),
             format!("reset {} to default", key.display_name()),
         ];
-        return finish_mutation(out, restart, sys, &restart_server_process);
+        return finish_mutation(out, restart, sys, target, RestartKind::Server).await;
     }
 
     if !path.exists() {
@@ -2435,7 +2456,7 @@ fn run_reset(
             path.display()
         )];
         return if restart {
-            finish_mutation(out, true, sys, restart_fn)
+            finish_mutation(out, true, sys, target, RestartKind::Worker).await
         } else {
             CommandResult::ok(out)
         };
@@ -2458,7 +2479,7 @@ fn run_reset(
     if !removed {
         let out = vec![format!("{} is already at default", key.display_name())];
         return if restart {
-            finish_mutation(out, true, sys, restart_fn)
+            finish_mutation(out, true, sys, target, RestartKind::Worker).await
         } else {
             CommandResult::ok(out)
         };
@@ -2479,14 +2500,14 @@ fn run_reset(
         out.push(format!("warning: {warn}"));
     }
 
-    finish_mutation(out, restart, sys, restart_fn)
+    finish_mutation(out, restart, sys, target, RestartKind::Worker).await
 }
 
-async fn run_config_with_restart(
+async fn run_config_inner(
     argv: &[String],
     server_config: Option<&str>,
     sys: &Sys,
-    restart_fn: &dyn Fn(&Sys) -> Result<(), String>,
+    target: RestartTarget<'_>,
 ) -> CommandResult {
     let (worker_config, stripped) = match strip_worker_config(argv) {
         Ok(v) => v,
@@ -2507,26 +2528,10 @@ async fn run_config_with_restart(
     let rest = &stripped[1..];
     match first {
         "show" => run_show(rest, &path, &server_path, sys).await,
-        "enable" => run_toggle(
-            true,
-            rest,
-            &path,
-            &server_path,
-            listen_port,
-            sys,
-            restart_fn,
-        ),
-        "disable" => run_toggle(
-            false,
-            rest,
-            &path,
-            &server_path,
-            listen_port,
-            sys,
-            restart_fn,
-        ),
-        "set" => run_set(rest, &path, &server_path, listen_port, sys, restart_fn),
-        "reset" => run_reset(rest, &path, &server_path, listen_port, sys, restart_fn),
+        "enable" => run_toggle(true, rest, &path, &server_path, listen_port, sys, target).await,
+        "disable" => run_toggle(false, rest, &path, &server_path, listen_port, sys, target).await,
+        "set" => run_set(rest, &path, &server_path, listen_port, sys, target).await,
+        "reset" => run_reset(rest, &path, &server_path, listen_port, sys, target).await,
         other => {
             let mut err = vec![format!("unknown config command: {other}")];
             err.extend(config_usage());
@@ -2535,8 +2540,24 @@ async fn run_config_with_restart(
     }
 }
 
+#[cfg(test)]
+async fn run_config_with_restart(
+    argv: &[String],
+    server_config: Option<&str>,
+    sys: &Sys,
+    restart_fn: &(dyn Fn(&Sys) -> Result<(), String> + Sync),
+) -> CommandResult {
+    run_config_inner(argv, server_config, sys, RestartTarget::Stub(restart_fn)).await
+}
+
 pub async fn run_config(argv: &[String], server_config: Option<&str>, sys: &Sys) -> CommandResult {
-    run_config_with_restart(argv, server_config, sys, &restart_worker_process).await
+    run_config_inner(
+        argv,
+        server_config,
+        sys,
+        RestartTarget::Real { server_config },
+    )
+    .await
 }
 
 #[cfg(test)]

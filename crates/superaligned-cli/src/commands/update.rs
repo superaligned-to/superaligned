@@ -267,64 +267,92 @@ pub enum ServiceHook {
     Stub(fn() -> ServiceRestart),
 }
 
-async fn restart_service_if_loaded(
-    explicit_config: Option<&str>,
-    sys: &Sys,
-    hook: ServiceHook,
-) -> ServiceRestart {
-    if let ServiceHook::Stub(f) = hook {
-        return f();
+trait ServiceRestartOps {
+    fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool);
+    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String>;
+    fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
+    fn run_local_service(
+        &self,
+        cfg: &bfm_engine::service::config::Config,
+        action: &str,
+        config_path: &str,
+        sys: &Sys,
+    ) -> impl std::future::Future<Output = CommandResult>;
+}
+
+struct RealServiceRestartOps;
+
+impl ServiceRestartOps for RealServiceRestartOps {
+    fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool) {
+        if cfg!(target_os = "macos") {
+            service::detect_loaded(&service::real_ctx(sys))
+        } else if cfg!(target_os = "linux") {
+            systemd::detect_loaded(&systemd::real_ctx(sys))
+        } else {
+            (false, false, false)
+        }
     }
-    let (server_loaded, worker_loaded, needs_migration) = if cfg!(target_os = "macos") {
-        let ctx = service::real_ctx(sys);
-        let plist = service::plist_path(&sys.home);
-        let legacy_plist = service::plist_of(&sys.home, service::LEGACY_LABEL);
-        let worker_plist = service::worker_plist_path(&sys.home);
-        let legacy_worker_plist = service::plist_of(&sys.home, service::LEGACY_WORKER_LABEL);
-        let srv = service::find(&ctx);
-        let worker = service::locate_worker(&ctx.uid, ctx.run);
-        let srv_loaded =
-            (Path::new(&plist).exists() || Path::new(&legacy_plist).exists()) && srv.is_some();
-        let worker_loaded = (Path::new(&worker_plist).exists()
-            || Path::new(&legacy_worker_plist).exists())
-            && worker.is_some();
-        let legacy = srv.is_some_and(|(_, l)| l == service::LEGACY_LABEL)
-            || worker.is_some_and(|(_, l)| l == service::LEGACY_WORKER_LABEL);
-        (srv_loaded, worker_loaded, legacy)
-    } else if cfg!(target_os = "linux") {
-        let unit = systemd::unit_path_in(&sys.home, &sys.env);
-        let worker_unit = systemd::worker_unit_path_in(&sys.home, &sys.env);
-        let is_active = |u: &str| {
-            let active = systemd::exec("systemctl", &["--user", "is-active", u]);
-            active.status == Some(0) && active.stdout.trim() == "active"
-        };
-        let srv_new = Path::new(&unit).exists() && is_active(systemd::UNIT);
-        let srv_legacy = !srv_new && is_active(systemd::LEGACY_UNIT);
-        let worker_new = Path::new(&worker_unit).exists() && is_active(systemd::WORKER_UNIT);
-        let worker_legacy = !worker_new && is_active(systemd::LEGACY_WORKER_UNIT);
-        (
-            srv_new || srv_legacy,
-            worker_new || worker_legacy,
-            srv_legacy || worker_legacy,
-        )
-    } else {
-        (false, false, false)
-    };
-    if !server_loaded && !worker_loaded {
-        return ServiceRestart::NotLoaded;
-    }
-    if !server_loaded && !needs_migration {
-        let worker_res = if cfg!(target_os = "macos") {
+
+    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String> {
+        if cfg!(target_os = "macos") {
             service::restart_worker_only(&service::real_ctx(sys))
         } else if cfg!(target_os = "linux") {
             systemd::restart_worker_only(&systemd::real_ctx(sys))
         } else {
-            return ServiceRestart::NotLoaded;
+            Err("background service management is not supported on this platform".to_owned())
+        }
+    }
+
+    async fn install_cloud_worker(&self, sys: &Sys) -> CommandResult {
+        service::run_cloud_worker_service(&["install".to_owned()], sys).await
+    }
+
+    async fn run_local_service(
+        &self,
+        cfg: &bfm_engine::service::config::Config,
+        action: &str,
+        config_path: &str,
+        sys: &Sys,
+    ) -> CommandResult {
+        service::run_service(cfg, &[action.to_owned()], config_path, sys).await
+    }
+}
+
+fn command_result_to_restart(res: CommandResult) -> ServiceRestart {
+    if res.exit_code == 0 {
+        ServiceRestart::Restarted
+    } else {
+        let msg = if res.err.is_empty() {
+            res.out.join("; ")
+        } else {
+            res.err.join("; ")
         };
-        return match worker_res {
+        ServiceRestart::Failed(msg)
+    }
+}
+
+async fn restart_service_with<R: ServiceRestartOps>(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+    ops: &R,
+) -> ServiceRestart {
+    let (server_loaded, worker_loaded, needs_migration) = ops.detect_loaded(sys);
+    if !server_loaded && !worker_loaded {
+        return ServiceRestart::NotLoaded;
+    }
+    if !server_loaded && !needs_migration {
+        return match ops.restart_worker_only(sys) {
             Ok(()) => ServiceRestart::Restarted,
             Err(msg) => ServiceRestart::Failed(msg),
         };
+    }
+    if !server_loaded
+        && worker_loaded
+        && needs_migration
+        && explicit_config.is_none()
+        && crate::cloud::load(&sys.home).is_some()
+    {
+        return command_result_to_restart(ops.install_cloud_worker(sys).await);
     }
     let config_path = match explicit_config {
         Some(p) => p.to_owned(),
@@ -342,17 +370,21 @@ async fn restart_service_if_loaded(
     } else {
         "restart"
     };
-    let res = service::run_service(&cfg, &[action.to_owned()], &config_path, sys).await;
-    if res.exit_code == 0 {
-        ServiceRestart::Restarted
-    } else {
-        let msg = if res.err.is_empty() {
-            res.out.join("; ")
-        } else {
-            res.err.join("; ")
-        };
-        ServiceRestart::Failed(msg)
+    command_result_to_restart(ops.run_local_service(&cfg, action, &config_path, sys).await)
+}
+
+async fn restart_service_if_loaded(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+    hook: ServiceHook,
+) -> ServiceRestart {
+    if let ServiceHook::Stub(f) = hook {
+        return f();
     }
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return ServiceRestart::NotLoaded;
+    }
+    restart_service_with(explicit_config, sys, &RealServiceRestartOps).await
 }
 
 pub struct UpdateRuntime {

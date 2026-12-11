@@ -203,16 +203,19 @@ pub(crate) fn format_inline_value(v: &Value) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PageSpec<'a> {
+    default_limit: u64,
+    array_key: &'a str,
+    label: &'a str,
+}
+
 async fn fetch_paginated_array(
     base: &str,
     token: Option<&str>,
     tool_name: &str,
     mut args: Map<String, Value>,
     flags: &[(String, String)],
-    default_limit: u64,
-    array_key: &str,
-    label: &str,
+    spec: PageSpec<'_>,
 ) -> Result<(Value, Vec<String>), String> {
     let show_all = flags.iter().any(|(k, _)| k == ALL_FLAG);
     let has_limit = last_of(flags, "--limit").is_some();
@@ -239,7 +242,7 @@ async fn fetch_paginated_array(
                 return Err("unexpected non-object server response".to_owned());
             };
             let page_items = obj
-                .get(array_key)
+                .get(spec.array_key)
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
@@ -255,14 +258,14 @@ async fn fetch_paginated_array(
             }
             current_offset = next_offset;
         };
-        out_obj.insert(array_key.to_owned(), Value::Array(merged));
+        out_obj.insert(spec.array_key.to_owned(), Value::Array(merged));
         out_obj.insert("has_more".to_owned(), Value::Bool(false));
         out_obj.remove("next_offset");
         return Ok((Value::Object(out_obj), Vec::new()));
     }
     let limit = match last_of(flags, "--limit") {
         Some(raw) => parse_limit_flag(raw)?,
-        None => default_limit,
+        None => spec.default_limit,
     };
     args.insert("limit".to_owned(), Value::from(limit));
     if offset > 0 {
@@ -276,14 +279,14 @@ async fn fetch_paginated_array(
     let mut err = Vec::new();
     if doc.get("has_more").and_then(Value::as_bool) == Some(true) {
         let count = doc
-            .get(array_key)
+            .get(spec.array_key)
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
         let next_offset = doc
             .get("next_offset")
             .and_then(Value::as_u64)
             .unwrap_or_else(|| offset.saturating_add(count as u64));
-        err.push(pagination_hint(count, label, offset, next_offset));
+        err.push(pagination_hint(count, spec.label, offset, next_offset));
     }
     Ok((doc, err))
 }
@@ -303,9 +306,11 @@ pub(crate) async fn fetch_paginated_nodes(
         tool_name,
         args,
         flags,
-        default_limit,
-        "nodes",
-        label,
+        PageSpec {
+            default_limit,
+            array_key: "nodes",
+            label,
+        },
     )
     .await
 }
@@ -1041,9 +1046,11 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         "search",
         args,
         &flags,
-        DEFAULT_SEARCH_LIMIT,
-        "hits",
-        "hits",
+        PageSpec {
+            default_limit: DEFAULT_SEARCH_LIMIT,
+            array_key: "hits",
+            label: "hits",
+        },
     )
     .await
     {

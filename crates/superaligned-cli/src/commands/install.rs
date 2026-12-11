@@ -329,6 +329,10 @@ fn connect_one(
     Ok(())
 }
 
+fn installs_mcp_config(harness: &str, mcp_only: bool) -> bool {
+    is_harness_id(harness) && (mcp_only || harness != "openclaw")
+}
+
 fn install_all_with(
     cfg: Option<&Config>,
     rest: &[String],
@@ -349,7 +353,9 @@ fn install_all_with(
             format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
         ]));
     }
-    let needs_mcp_url = detected.iter().any(|&h| is_harness_id(h));
+    let needs_mcp_url = detected
+        .iter()
+        .any(|&h| installs_mcp_config(h, args.mcp_only));
     if needs_mcp_url && args.server.is_none() {
         let mut e = vec!["--url is required when no config file is present".to_owned()];
         e.extend(install_usage());
@@ -358,7 +364,7 @@ fn install_all_with(
 
     let mut planned: Vec<(&'static str, Option<InstallPlan>)> = Vec::with_capacity(detected.len());
     for harness in detected {
-        let mcp_plan = if is_harness_id(harness) {
+        let mcp_plan = if installs_mcp_config(harness, args.mcp_only) {
             let server = args
                 .server
                 .clone()
@@ -417,13 +423,14 @@ fn install_inner(
 ) -> Result<CommandResult, String> {
     let args = resolve_connect_args(cfg, rest, sys)?;
     let has_mcp = is_harness_id(harness);
+    let install_mcp = installs_mcp_config(harness, args.mcp_only);
     let has_aclp = HarnessId::parse(harness).is_some();
     if args.mcp_only && !has_mcp {
         return Ok(fail(vec![format!(
             "{harness} has no MCP config target; omit --mcp-only to install ACLP hooks"
         )]));
     }
-    let mcp_plan = if has_mcp {
+    let mcp_plan = if install_mcp {
         let Some(ref server) = args.server else {
             let mut e = vec!["--url is required when no config file is present".to_owned()];
             e.extend(install_usage());
@@ -450,7 +457,7 @@ fn install_inner(
 
     out.push(String::new());
     if let Some(ref server) = args.server
-        && has_mcp
+        && install_mcp
     {
         out.push(format!("local service: {server}"));
     }
@@ -722,7 +729,14 @@ mod tests {
             assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
             if is_harness_id(h) {
                 let p = mcp_config_path_in(h, &sys.home, &sys.env);
-                assert!(Path::new(&p).exists(), "{h} missing MCP file {p}");
+                assert!(Path::new(&p).exists(), "{h} missing config file {p}");
+                if h == "openclaw" {
+                    let raw = std::fs::read_to_string(&p).unwrap_or_default();
+                    let doc: serde_json::Value =
+                        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+                    assert!(doc.get("mcp").is_none(), "{raw}");
+                    assert!(doc["plugins"]["entries"]["aclp"]["enabled"].as_bool() == Some(true));
+                }
             }
         }
 
@@ -1208,6 +1222,7 @@ mod tests {
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
                 .unwrap_or_else(|e| panic!("{e}"));
+        assert!(parsed.get("mcp").is_none(), "{parsed}");
         assert_eq!(
             parsed["plugins"]["entries"]["aclp"]["config"]["url"],
             serde_json::json!("https://remote.example:8787")
@@ -1267,6 +1282,7 @@ mod tests {
             &std::fs::read_to_string(native_oc.join("openclaw.json")).unwrap_or_default(),
         )
         .unwrap_or_else(|e| panic!("{e}"));
+        assert!(native_doc.get("mcp").is_none(), "{native_doc}");
         assert!(native_doc["plugins"]["entries"].get("aclp").is_none());
         assert_eq!(
             native_doc["plugins"]["entries"]["superaligned"]["config"]["url"],
@@ -1280,5 +1296,61 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&sys.home);
         let _ = std::fs::remove_dir_all(&native_sys.home);
+    }
+
+    #[test]
+    fn connect_openclaw_mcp_only_injects_mcp_and_connect_all_skips_openclaw_raw_mcp() {
+        let mcp_sys = home("openclaw-mcp-only");
+        let mcp_res = run_install(
+            None,
+            &args(&["openclaw", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &mcp_sys,
+        );
+        assert_eq!(mcp_res.exit_code, 0, "{:?}", mcp_res.err);
+        let mcp_cfg = Path::new(&mcp_sys.home)
+            .join(".openclaw")
+            .join("openclaw.json");
+        let mcp_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&mcp_cfg).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            mcp_doc["mcp"]["servers"]["superaligned"]["url"],
+            serde_json::json!("http://127.0.0.1:8787/mcp")
+        );
+        assert!(mcp_doc.get("plugins").is_none(), "{mcp_doc}");
+        assert!(
+            !Path::new(&mcp_sys.home)
+                .join(".openclaw")
+                .join("extensions")
+                .join("aclp")
+                .exists()
+        );
+
+        let all_sys = home("openclaw-all");
+        let apps = Path::new(&all_sys.home).join("apps");
+        std::fs::create_dir_all(&apps).unwrap_or_else(|e| panic!("{e}"));
+        let oc_dir = Path::new(&all_sys.home).join(".openclaw");
+        std::fs::create_dir_all(&oc_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            oc_dir.join("openclaw.json"),
+            r#"{"plugins":{"slots":{"memory":"superaligned"},"entries":{"superaligned":{"enabled":true}}}}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let all_res =
+            install_all_with(None, &[], &all_sys, &[apps], "").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(all_res.exit_code, 0, "{:?}", all_res.err);
+        let all_doc: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(oc_dir.join("openclaw.json")).unwrap_or_default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(all_doc.get("mcp").is_none(), "{all_doc}");
+        assert_eq!(
+            all_doc["plugins"]["entries"]["superaligned"]["config"]["aclpUrl"],
+            serde_json::json!("http://127.0.0.1:8788/aclp")
+        );
+
+        let _ = std::fs::remove_dir_all(&mcp_sys.home);
+        let _ = std::fs::remove_dir_all(&all_sys.home);
     }
 }

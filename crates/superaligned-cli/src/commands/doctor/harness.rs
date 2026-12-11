@@ -326,10 +326,52 @@ fn check_aclp_registry(
     failed
 }
 
+fn openclaw_aclp_conflict_warning(
+    home: &str,
+    env: &Env,
+    read: &dyn Fn(&str) -> Option<String>,
+    dir_exists: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let hook_env = hook_env_for(home, env);
+    let openclaw_dir = hook_env.home.join(".openclaw");
+    let openclaw_cfg = openclaw_dir
+        .join("openclaw.json")
+        .to_string_lossy()
+        .into_owned();
+    let raw = read(&openclaw_cfg)?;
+    if !openclaw_native_superaligned_ready(&raw) {
+        return None;
+    }
+    let doc = serde_json::from_str::<Value>(&strip_jsonc(&raw)).ok()?;
+    let has_aclp_entry = doc
+        .pointer("/plugins/entries/aclp")
+        .is_some_and(|v| v.get("enabled").and_then(Value::as_bool) != Some(false));
+    let aclp_ext_dir = openclaw_dir.join("extensions").join("aclp");
+    let aclp_ext_str = aclp_ext_dir.to_string_lossy().into_owned();
+    let has_aclp_dir = dir_exists(&aclp_ext_str)
+        || ["index.js", "openclaw.plugin.json", "package.json"]
+            .iter()
+            .any(|file| read(&aclp_ext_dir.join(file).to_string_lossy()).is_some());
+    let mut conflicts = Vec::new();
+    if has_aclp_entry {
+        conflicts.push(format!("plugins.entries.aclp in {openclaw_cfg}"));
+    }
+    if has_aclp_dir {
+        conflicts.push(aclp_ext_str);
+    }
+    (!conflicts.is_empty()).then(|| {
+        format!(
+            "warning: openclaw has native @superaligned/openclaw enabled alongside legacy aclp extension ({}); remove the duplicate aclp extension so tools/hooks do not double-register",
+            conflicts.join(" and ")
+        )
+    })
+}
+
 pub fn check_mcp(
     home: &str,
     env: &Env,
     read: &dyn Fn(&str) -> Option<String>,
+    dir_exists: &dyn Fn(&str) -> bool,
     out: &mut Vec<String>,
     err: &mut Vec<String>,
 ) -> bool {
@@ -371,6 +413,9 @@ pub fn check_mcp(
             "warning: aclp hook ({h}) still uses a legacy command in {} (run: superaligned connect {h})",
             paths.join(", ")
         ));
+    }
+    if let Some(conflict) = openclaw_aclp_conflict_warning(home, env, read, dir_exists) {
+        out.push(conflict);
     }
     reg_failed
 }

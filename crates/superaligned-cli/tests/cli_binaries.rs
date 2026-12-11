@@ -278,9 +278,24 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
 
         let path = t.config_path(h);
         let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_single_superaligned_entry(h, &raw);
-        if idx == 0 {
-            assert!(raw.contains(&format!("Bearer {token}")), "{raw}");
+        if h == "openclaw" {
+            let doc: Value =
+                serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{h} JSON parse: {e}\n{raw}"));
+            assert!(doc.get("mcp").is_none(), "{raw}");
+            assert_eq!(doc["plugins"]["entries"]["aclp"]["enabled"], true);
+            assert!(
+                t.home()
+                    .join(".openclaw")
+                    .join("extensions")
+                    .join("aclp")
+                    .join("index.js")
+                    .exists()
+            );
+        } else {
+            assert_single_superaligned_entry(h, &raw);
+            if idx == 0 {
+                assert!(raw.contains(&format!("Bearer {token}")), "{raw}");
+            }
         }
     }
 
@@ -304,27 +319,49 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
 
         let path = t.config_path(h);
         let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_single_superaligned_entry(h, &raw);
+        if h == "openclaw" {
+            let doc: Value =
+                serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{h} JSON parse: {e}\n{raw}"));
+            assert!(doc.get("mcp").is_none(), "{raw}");
+            assert_eq!(doc["plugins"]["entries"]["aclp"]["enabled"], true);
+        } else {
+            assert_single_superaligned_entry(h, &raw);
+        }
     }
 
     let doc = t.run(sa, &["doctor"]);
     assert!(doc.status.success(), "{sa}: {}", stderr_str(&doc));
     let text = stdout_str(&doc);
     for &h in &HARNESS_IDS {
-        assert!(
-            text.contains(&format!("mcp server ({h}): superaligned in ")),
-            "{sa} missing {h}: {text}"
-        );
+        if h == "openclaw" {
+            assert!(
+                text.contains("aclp hook (openclaw): "),
+                "{sa} missing openclaw aclp hook: {text}"
+            );
+        } else {
+            assert!(
+                text.contains(&format!("mcp server ({h}): superaligned in ")),
+                "{sa} missing {h}: {text}"
+            );
+        }
     }
 
     let dry_all = t.run(sa, &["disconnect", "--all", "--dry-run"]);
     assert!(dry_all.status.success(), "{}", stderr_str(&dry_all));
     for &h in &HARNESS_IDS {
-        assert!(
-            stdout_str(&dry_all).contains(&format!("would disconnect {h}")),
-            "{h}: {}",
-            stdout_str(&dry_all)
-        );
+        if h == "openclaw" {
+            assert!(
+                stdout_str(&dry_all).contains("would remove ACLP hook for openclaw"),
+                "{h}: {}",
+                stdout_str(&dry_all)
+            );
+        } else {
+            assert!(
+                stdout_str(&dry_all).contains(&format!("would disconnect {h}")),
+                "{h}: {}",
+                stdout_str(&dry_all)
+            );
+        }
     }
 
     let off_one = t.run(sa, &["uninstall", "claude-code"]);
@@ -334,6 +371,22 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     let reg_after = fs::read_to_string(&aclp_registry).unwrap_or_default();
     assert!(!reg_after.contains("\"superaligned\""), "{reg_after}");
     assert!(!reg_after.contains("\"bfm\""), "{reg_after}");
+
+    let oc_mcp = t.run(
+        sa,
+        &[
+            "install",
+            "openclaw",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--mcp-only",
+        ],
+    );
+    assert!(oc_mcp.status.success(), "{}", stderr_str(&oc_mcp));
+    let oc_mcp_raw = fs::read_to_string(t.config_path("openclaw")).unwrap_or_default();
+    assert_single_superaligned_entry("openclaw", &oc_mcp_raw);
+    let oc_off = t.run(sa, &["disconnect", "openclaw"]);
+    assert!(oc_off.status.success(), "{}", stderr_str(&oc_off));
 
     let doc_after = t.run(sa, &["doctor"]);
     assert!(!doc_after.status.success());

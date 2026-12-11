@@ -179,31 +179,48 @@ mod tests {
         let sys = temp_sys("one");
         let r = run_install(
             None,
-            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+            &strs(&["cursor", "--url", "http://127.0.0.1:8787"]),
             &sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert!(Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.cursor/mcp.json", sys.home)).exists());
+        assert!(Path::new(&format!("{}/.cursor/hooks.json", sys.home)).exists());
 
-        let dry = run_uninstall(&strs(&["openclaw", "--dry-run"]), &sys);
+        let dry = run_uninstall(&strs(&["cursor", "--dry-run"]), &sys);
         assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
         let dry_text = dry.out.join("\n");
-        assert!(dry_text.contains("would disconnect openclaw"), "{dry_text}");
+        assert!(dry_text.contains("would disconnect cursor"), "{dry_text}");
         assert!(
-            dry_text.contains("would remove ACLP hook for openclaw"),
+            dry_text.contains("would remove ACLP hook for cursor"),
             "{dry_text}"
         );
 
-        let off = run_uninstall(&strs(&["openclaw"]), &sys);
+        let off = run_uninstall(&strs(&["cursor"]), &sys);
         assert_eq!(off.exit_code, 0, "{:?}", off.err);
         let off_text = off.out.join("\n");
-        assert!(off_text.contains("disconnected openclaw"), "{off_text}");
+        assert!(off_text.contains("disconnected cursor"), "{off_text}");
         assert!(
-            off_text.contains("removed ACLP hook for openclaw"),
+            off_text.contains("removed ACLP hook for cursor"),
             "{off_text}"
         );
-        assert!(!Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
         let env = hook_env_from_sys(&sys);
+        assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
+
+        let oc_r = run_install(
+            None,
+            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(oc_r.exit_code, 0, "{:?}", oc_r.err);
+        assert!(Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
+        let oc_off = run_uninstall(&strs(&["openclaw"]), &sys);
+        assert_eq!(oc_off.exit_code, 0, "{:?}", oc_off.err);
+        let oc_off_text = oc_off.out.join("\n");
+        assert!(
+            oc_off_text.contains("removed ACLP hook for openclaw"),
+            "{oc_off_text}"
+        );
+        assert!(!Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
         assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
 
         let again = run_uninstall(&strs(&["openclaw"]), &sys);

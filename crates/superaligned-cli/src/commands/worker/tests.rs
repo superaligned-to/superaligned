@@ -500,13 +500,13 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     std::fs::write(
         &log_file,
         concat!(
-            "bfm-worker listening on 127.0.0.1:8788\n",
-            "bfm-worker started with provider openai\n",
-            "bfm-worker ready (connection ok)\n",
+            "superaligned-worker listening on 127.0.0.1:8788\n",
+            "superaligned-worker started with provider openai\n",
+            "superaligned-worker ready (connection ok)\n",
             "flushed 4 turns for session s0\n",
-            "bfm-worker: session s1: parse extraction JSON: expected value\n",
-            "bfm-worker: session s2: upstream returned status 502 bad gateway\n",
-            "bfm-worker: session s3: request timed out after 30s\n"
+            "superaligned-worker: session s1: parse extraction JSON: expected value\n",
+            "superaligned-worker: session s2: upstream returned status 502 bad gateway\n",
+            "superaligned-worker: session s3: request timed out after 30s\n"
         ),
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -532,7 +532,7 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     );
     assert!(
         human.contains(
-            "has 3 recent error(s); last: bfm-worker: session s3: request timed out after 30s"
+            "has 3 recent error(s); last: superaligned-worker: session s3: request timed out after 30s"
         ),
         "{human}"
     );
@@ -550,7 +550,7 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     assert_eq!(doc["log_errors"], 3);
     assert_eq!(
         doc["last_log_error"],
-        "bfm-worker: session s3: request timed out after 30s"
+        "superaligned-worker: session s3: request timed out after 30s"
     );
     assert_eq!(doc["missing_aclp_hooks"], json!(["antigravity"]));
     assert_eq!(
@@ -592,7 +592,7 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     );
     assert!(
         doc_text.contains(
-            "has 3 recent error(s); last: bfm-worker: session s3: request timed out after 30s"
+            "has 3 recent error(s); last: superaligned-worker: session s3: request timed out after 30s"
         ),
         "{doc_text}"
     );
@@ -610,11 +610,14 @@ async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_un
     if let Some(parent) = Path::new(&primary).parent() {
         std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
     }
-    std::fs::write(&primary, "bfm-worker listening on 127.0.0.1:8788\n")
-        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &primary,
+        "superaligned-worker listening on 127.0.0.1:8788\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(
         state_dir.join("worker.log"),
-        "bfm-worker: session s9: failed to write batch (connection refused)\n",
+        "superaligned-worker: session s9: failed to write batch (connection refused)\n",
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
@@ -622,7 +625,7 @@ async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_un
     assert_eq!(summary.error_count, 1);
     assert_eq!(
         summary.last_error.as_deref(),
-        Some("bfm-worker: session s9: failed to write batch (connection refused)")
+        Some("superaligned-worker: session s9: failed to write batch (connection refused)")
     );
     assert_eq!(
         summary.path.as_deref(),

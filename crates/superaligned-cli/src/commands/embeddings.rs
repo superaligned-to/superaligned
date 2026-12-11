@@ -11,7 +11,7 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::init::listen_port_from_config;
-use crate::commands::{service, systemd};
+use crate::commands::service;
 use crate::harness::settings::read_settings;
 use crate::http::client as http_client;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -361,16 +361,6 @@ fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> Strin
         .map(str::to_owned)
         .or_else(|| read_config_path(&[], &sys.cwd, &sys.home).ok())
         .unwrap_or_else(|| bfm_engine::service::config::home_config_path(&sys.home))
-}
-
-fn restart_server_process(sys: &Sys) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        service::restart_server_only(&service::real_ctx(sys))
-    } else if cfg!(target_os = "linux") {
-        systemd::restart_server_only(&systemd::real_ctx(sys))
-    } else {
-        Err("restart `superaligned serve` manually on this platform".to_owned())
-    }
 }
 
 async fn api_get_status(
@@ -734,7 +724,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         }
     }
     if restart {
-        match restart_server_process(sys) {
+        match service::restart_server_or_migrate(explicit_config, sys).await {
             Ok(()) => out.push("restarted server service".to_owned()),
             Err(e) => {
                 return CommandResult {

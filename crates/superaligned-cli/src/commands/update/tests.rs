@@ -817,3 +817,106 @@ async fn force_on_desktop_app_symlink_replaces_symlink_without_touching_app_bund
 
     let _ = fs::remove_dir_all(&root);
 }
+
+struct FakeRestartOps {
+    state: (bool, bool, bool),
+    calls: std::sync::Mutex<Vec<&'static str>>,
+}
+
+impl FakeRestartOps {
+    fn new(state: (bool, bool, bool)) -> Self {
+        Self {
+            state,
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn record(&self, name: &'static str) {
+        if let Ok(mut list) = self.calls.lock() {
+            list.push(name);
+        }
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+}
+
+impl ServiceRestartOps for FakeRestartOps {
+    fn detect_loaded(&self, _sys: &Sys) -> (bool, bool, bool) {
+        self.state
+    }
+
+    fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
+        self.record("restart_worker_only");
+        Ok(())
+    }
+
+    async fn install_cloud_worker(&self, _sys: &Sys) -> CommandResult {
+        self.record("install_cloud_worker");
+        CommandResult::ok(vec!["installed cloud worker".to_owned()])
+    }
+
+    async fn run_local_service(
+        &self,
+        _cfg: &bfm_engine::service::config::Config,
+        action: &str,
+        _config_path: &str,
+        _sys: &Sys,
+    ) -> CommandResult {
+        if action == "install" {
+            self.record("local_install");
+        } else {
+            self.record("local_restart");
+        }
+        CommandResult::ok(vec![action.to_owned()])
+    }
+}
+
+#[tokio::test]
+async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
+    let root = temp_dir("cloud-mig");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    let sys = sys_for(&home, None);
+
+    crate::cloud::save(
+        &sys.home,
+        &crate::cloud::CloudProfile {
+            url: "https://app.superaligned.to".to_owned(),
+            token: "tok_cloud_1".to_owned(),
+            user_email: None,
+            user_name: None,
+            graph: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let cloud_mig_ops = FakeRestartOps::new((false, true, true));
+    let migrated = restart_service_with(None, &sys, &cloud_mig_ops).await;
+    assert_eq!(migrated, ServiceRestart::Restarted);
+    assert_eq!(cloud_mig_ops.calls(), vec!["install_cloud_worker"]);
+
+    let cloud_normal_ops = FakeRestartOps::new((false, true, false));
+    let restarted = restart_service_with(None, &sys, &cloud_normal_ops).await;
+    assert_eq!(restarted, ServiceRestart::Restarted);
+    assert_eq!(cloud_normal_ops.calls(), vec!["restart_worker_only"]);
+
+    let local_root = temp_dir("local-mig");
+    let local_home = local_root.join("home");
+    let sa_dir = local_home.join(".superaligned");
+    fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    crate::private_file::write_private(
+        &sa_dir.join("config.toml").to_string_lossy(),
+        "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let local_sys = sys_for(&local_home, None);
+    let local_mig_ops = FakeRestartOps::new((false, true, true));
+    let local_res = restart_service_with(None, &local_sys, &local_mig_ops).await;
+    assert_eq!(local_res, ServiceRestart::Restarted);
+    assert_eq!(local_mig_ops.calls(), vec!["local_install"]);
+
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&local_root);
+}

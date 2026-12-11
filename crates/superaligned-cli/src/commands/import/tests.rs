@@ -357,7 +357,7 @@ async fn generic_file_import_chunks_and_applies_and_rejects_openclaw_only_flags(
 
 #[cfg(unix)]
 #[tokio::test]
-async fn configured_llm_worker_invokes_bfm_worker_import_with_session_key_and_workspace() {
+async fn configured_llm_worker_invokes_superaligned_worker_import_with_session_key_and_workspace() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let mut sys = temp_sys("worker-exec");

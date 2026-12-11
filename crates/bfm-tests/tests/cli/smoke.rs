@@ -179,9 +179,12 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
 
     let claw_raw = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
     assert!(
-        claw_raw.contains("\"gateway\"") && claw_raw.contains(&format!("{url}/mcp")),
+        claw_raw.contains("\"gateway\"")
+            && claw_raw.contains("\"aclp\"")
+            && claw_raw.contains(&format!("\"{url}\"")),
         "{claw_raw}"
     );
+    assert!(!claw_raw.contains(&format!("{url}/mcp")), "{claw_raw}");
     assert!(!claw_raw.contains("mcp-bridge"), "{claw_raw}");
 
     let dry = main_fn(
@@ -196,10 +199,12 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
     assert_eq!(doc.exit_code, 0, "{:?}", doc.err);
     let doc_out = joined(&doc.out);
     for h in superaligned_cli::harness::HARNESS_IDS {
-        assert!(
-            doc_out.contains(&format!("mcp server ({h})")),
-            "{h}: {doc_out}"
-        );
+        let expected = if h == "openclaw" {
+            "aclp hook (openclaw)".to_owned()
+        } else {
+            format!("mcp server ({h})")
+        };
+        assert!(doc_out.contains(&expected), "{h}: {doc_out}");
     }
 
     let off_one = cli(&["uninstall", "cursor"], ws.home.path(), cwd.path()).await;

@@ -372,3 +372,76 @@ fn doctor_recognizes_native_superaligned_openclaw_plugin_entry() {
     assert!(!text.contains("partial"), "{text}");
     assert!(!text.contains("warning:"), "{text}");
 }
+
+#[test]
+fn doctor_warns_when_native_openclaw_and_legacy_aclp_coexist() {
+    let env = Env::new();
+    let mut files = BTreeMap::new();
+    files.insert(
+        "/home/op/.openclaw/openclaw.json".to_owned(),
+        r#"{
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "superaligned": { "enabled": true, "config": { "mode": "exclusive" } },
+      "aclp": { "enabled": true }
+    }
+  }
+}"#
+        .to_owned(),
+    );
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["openclaw"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+
+    let mut deps = probe(files.clone(), env.clone());
+    deps.dir_exists = Box::new(|p| norm(p) == "/home/op/.openclaw/extensions/aclp");
+    let both = run_harness_doctor_with(&deps);
+    assert_eq!(both.exit_code, 0, "{:?}", both.err);
+    let both_text = norm(&both.out.join("\n"));
+    assert!(
+        both_text.contains("warning: openclaw has native @superaligned/openclaw enabled alongside legacy aclp extension"),
+        "{both_text}"
+    );
+    assert!(
+        both_text.contains("plugins.entries.aclp in /home/op/.openclaw/openclaw.json"),
+        "{both_text}"
+    );
+    assert!(
+        both_text.contains("/home/op/.openclaw/extensions/aclp"),
+        "{both_text}"
+    );
+    assert!(both_text.contains("double-register"), "{both_text}");
+
+    let mut ext_only_files = BTreeMap::new();
+    ext_only_files.insert(
+        "/home/op/.openclaw/openclaw.json".to_owned(),
+        r#"{
+  "plugins": {
+    "slots": { "memory": "superaligned" },
+    "entries": {
+      "superaligned": { "enabled": true }
+    }
+  }
+}"#
+        .to_owned(),
+    );
+    ext_only_files.insert(
+        "/home/op/.openclaw/extensions/aclp/index.js".to_owned(),
+        "export default {};\n".to_owned(),
+    );
+    ext_only_files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["openclaw"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let ext_only = run_harness_doctor_with(&probe(ext_only_files, env));
+    assert_eq!(ext_only.exit_code, 0, "{:?}", ext_only.err);
+    let ext_text = norm(&ext_only.out.join("\n"));
+    assert!(
+        ext_text.contains("warning: openclaw has native @superaligned/openclaw enabled alongside legacy aclp extension (/home/op/.openclaw/extensions/aclp)"),
+        "{ext_text}"
+    );
+}

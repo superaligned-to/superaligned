@@ -255,6 +255,101 @@ pub fn locate_worker(
     locate_label(uid, WORKER_LABEL, run).or_else(|| locate_label(uid, LEGACY_WORKER_LABEL, run))
 }
 
+fn unescape_xml(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn first_xml_string(after: &str) -> Option<String> {
+    let start = after.find("<string>")? + "<string>".len();
+    let rest = &after[start..];
+    let end = rest.find("</string>")?;
+    Some(unescape_xml(rest[..end].trim()))
+}
+
+fn plist_program(raw: &str) -> Option<String> {
+    if let Some(pa) = raw.find("<key>ProgramArguments</key>") {
+        let after_pa = &raw[pa + "<key>ProgramArguments</key>".len()..];
+        if let Some(arr_start) = after_pa.find("<array>") {
+            let inside = &after_pa[arr_start + "<array>".len()..];
+            let block = inside.find("</array>").map_or(inside, |end| &inside[..end]);
+            if let Some(prog) = first_xml_string(block) {
+                return Some(prog);
+            }
+        }
+    }
+    let pk = raw.find("<key>Program</key>")?;
+    let after_pk = &raw[pk + "<key>Program</key>".len()..];
+    let block = after_pk
+        .find("<key>")
+        .map_or(after_pk, |end| &after_pk[..end]);
+    first_xml_string(block)
+}
+
+pub(crate) fn is_legacy_binary_path(bin: &str) -> bool {
+    let name = Path::new(bin.trim()).file_name().and_then(|s| s.to_str());
+    matches!(
+        name,
+        Some("bfm" | "bfm.exe" | "bfm-worker" | "bfm-worker.exe")
+    )
+}
+
+fn plist_uses_legacy_binary(path: &str) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| plist_program(&raw))
+        .is_some_and(|p| is_legacy_binary_path(&p))
+}
+
+fn print_program(stdout: &str) -> Option<String> {
+    stdout.lines().find_map(|l| {
+        l.trim_start()
+            .strip_prefix("program = ")
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+fn loaded_agent_uses_legacy_binary<O: Ops>(c: &SvcCtx<'_, O>, domain: &str, label: &str) -> bool {
+    if plist_uses_legacy_binary(&plist_of(&c.home, label)) {
+        return true;
+    }
+    let info = printed(c.run, &format!("{domain}/{label}")).stdout;
+    print_plist_path(&info).is_some_and(|p| plist_uses_legacy_binary(&p))
+        || print_program(&info).is_some_and(|p| is_legacy_binary_path(&p))
+}
+
+pub fn needs_server_migration<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+    locate_label(&c.uid, LEGACY_LABEL, c.run).is_some()
+        || locate(&c.uid, c.run)
+            .is_some_and(|(d, l)| l == LEGACY_LABEL || loaded_agent_uses_legacy_binary(c, &d, l))
+}
+
+pub fn needs_worker_migration<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+    locate_label(&c.uid, LEGACY_WORKER_LABEL, c.run).is_some()
+        || locate_worker(&c.uid, c.run).is_some_and(|(d, l)| {
+            l == LEGACY_WORKER_LABEL || loaded_agent_uses_legacy_binary(c, &d, l)
+        })
+}
+
+pub fn detect_loaded<O: Ops>(c: &SvcCtx<'_, O>) -> (bool, bool, bool) {
+    let plist = plist_path(&c.home);
+    let legacy_plist = plist_of(&c.home, LEGACY_LABEL);
+    let worker_plist = worker_plist_path(&c.home);
+    let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+    let srv = find(c);
+    let worker = locate_worker(&c.uid, c.run);
+    let srv_loaded =
+        (Path::new(&plist).exists() || Path::new(&legacy_plist).exists()) && srv.is_some();
+    let worker_loaded = (Path::new(&worker_plist).exists()
+        || Path::new(&legacy_worker_plist).exists())
+        && worker.is_some();
+    let legacy = needs_server_migration(c) || needs_worker_migration(c);
+    (srv_loaded, worker_loaded, legacy)
+}
+
 pub fn find<O: Ops>(c: &SvcCtx<'_, O>) -> Option<(String, &'static str)> {
     locate(&c.uid, c.run)
 }
@@ -376,10 +471,26 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
     if result.exit_code != 0 {
         return result;
     }
-    if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path)
-        && let Err(e) = install_worker(cfg, &worker_exe, &domain, c, &mut result.out).await
-    {
-        return res(1, result.out, vec![e]);
+    if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) {
+        if let Err(e) = install_worker(cfg, &worker_exe, &domain, c, &mut result.out).await {
+            return res(1, result.out, vec![e]);
+        }
+    } else {
+        let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+        if locate_label(&c.uid, LEGACY_WORKER_LABEL, c.run).is_some()
+            || Path::new(&legacy_worker_plist).exists()
+        {
+            if !bootout_all_domains(c, LEGACY_WORKER_LABEL).await {
+                return res(
+                    1,
+                    result.out,
+                    vec![format!(
+                        "the previous {LEGACY_WORKER_LABEL} did not unload in time"
+                    )],
+                );
+            }
+            let _ = std::fs::remove_file(&legacy_worker_plist);
+        }
     }
     result
 }
@@ -481,8 +592,18 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
     res(u32::from(!err.is_empty()), out, err)
 }
 
-async fn restart<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
-    let Some((domain, label)) = find(c) else {
+async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
+    let srv = find(c);
+    let worker = locate_worker(&c.uid, c.run);
+    let worker_plist = worker_plist_path(&c.home);
+    let pending_worker_legacy = srv.is_some()
+        && worker.is_none()
+        && Path::new(&worker_plist).exists()
+        && plist_uses_legacy_binary(&worker_plist);
+    if needs_server_migration(c) || needs_worker_migration(c) || pending_worker_legacy {
+        return install(cfg, config_path, c).await;
+    }
+    let Some((domain, label)) = srv else {
         return res(
             1,
             Vec::new(),
@@ -725,7 +846,7 @@ pub async fn run_service_with<O: Ops>(
     match argv.first().map(String::as_str) {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c).await,
-        Some("restart") => restart(cfg, c).await,
+        Some("restart") => restart(cfg, config_path, c).await,
         Some("status") => status(cfg, c).await,
         other => {
             let mut e = vec![format!("unknown service command: {}", other.unwrap_or(""))];
@@ -736,6 +857,12 @@ pub async fn run_service_with<O: Ops>(
 }
 
 pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
+    if needs_worker_migration(c) {
+        return Err(
+            "legacy worker service requires migration; run `superaligned service install`"
+                .to_owned(),
+        );
+    }
     let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) else {
         return Err(format!("{WORKER_LABEL} is not loaded"));
     };
@@ -755,6 +882,12 @@ pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
 }
 
 pub fn restart_server_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
+    if needs_server_migration(c) {
+        return Err(
+            "legacy server service requires migration; run `superaligned service install`"
+                .to_owned(),
+        );
+    }
     let Some((domain, label)) = locate(&c.uid, c.run) else {
         return Err(format!("{LABEL} is not loaded"));
     };
@@ -786,6 +919,85 @@ pub fn real_ctx(sys: &Sys) -> SvcCtx<'static, RealOps> {
     }
 }
 
+async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> CommandResult {
+    let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
+        return res(
+            1,
+            Vec::new(),
+            vec!["could not find superaligned-worker or bfm-worker binary on PATH".to_owned()],
+        );
+    };
+    if let Err(e) = init::ensure_cloud_worker_config_with(
+        &c.home,
+        server_url,
+        &init::WorkerProviderChoice::Passthrough,
+        false,
+    ) {
+        return res(1, Vec::new(), vec![e]);
+    }
+    let worker_cfg = absolute(&worker_config_path(&c.home).to_string_lossy());
+    let worker_log = worker_log_path(&c.home);
+    let worker_plist = worker_plist_path(&c.home);
+    for p in [&worker_log, &worker_plist] {
+        if let Some(d) = Path::new(p).parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+    }
+    let body = render_worker_plist(&Unit {
+        exe: &worker_exe,
+        config: &worker_cfg,
+        log: &worker_log,
+        path: &c.env_path,
+        home: &c.home,
+    });
+    if let Err(e) = crate::private_file::write_private(&worker_plist, &body) {
+        return res(1, Vec::new(), vec![e.to_string()]);
+    }
+    if !bootout_all_domains(c, WORKER_LABEL).await {
+        return res(
+            1,
+            vec![format!("wrote {worker_plist}")],
+            vec![format!(
+                "the previous {WORKER_LABEL} did not unload in time"
+            )],
+        );
+    }
+    if !bootout_all_domains(c, LEGACY_WORKER_LABEL).await {
+        return res(
+            1,
+            vec![format!("wrote {worker_plist}")],
+            vec![format!(
+                "the previous {LEGACY_WORKER_LABEL} did not unload in time"
+            )],
+        );
+    }
+    let _ = std::fs::remove_file(plist_of(&c.home, LEGACY_WORKER_LABEL));
+    let domain = agent_domain(c);
+    let boot = (c.run)(&["bootstrap".to_owned(), domain.clone(), worker_plist.clone()]);
+    if !ok(&boot) {
+        return res(
+            1,
+            vec![format!("wrote {worker_plist}")],
+            vec![format!(
+                "launchctl bootstrap {domain} ({WORKER_LABEL}) failed: {}",
+                boot.stderr.trim()
+            )],
+        );
+    }
+    let aclp_port = read_worker_aclp_port(&c.home);
+    res(
+        0,
+        vec![
+            format!("installed {WORKER_LABEL} (cloud mode -> {server_url})"),
+            format!("worker agent: {worker_plist}"),
+            format!("worker config: {worker_cfg}"),
+            format!("worker log: {worker_log}"),
+            format!("worker port: {aclp_port}"),
+        ],
+        Vec::new(),
+    )
+}
+
 pub async fn run_cloud_worker_service_with<O: Ops>(
     argv: &[String],
     server_url: &str,
@@ -796,85 +1008,23 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
     }
     let sub = argv.first().map(String::as_str).unwrap_or("");
     match sub {
-        "install" => {
-            let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
-                return res(
-                    1,
-                    Vec::new(),
-                    vec![
-                        "could not find superaligned-worker or bfm-worker binary on PATH"
-                            .to_owned(),
-                    ],
-                );
-            };
-            if let Err(e) = init::ensure_cloud_worker_config_with(
-                &c.home,
-                server_url,
-                &init::WorkerProviderChoice::Passthrough,
-                false,
-            ) {
-                return res(1, Vec::new(), vec![e]);
-            }
-            let worker_cfg = absolute(&worker_config_path(&c.home).to_string_lossy());
-            let worker_log = worker_log_path(&c.home);
-            let worker_plist = worker_plist_path(&c.home);
-            for p in [&worker_log, &worker_plist] {
-                if let Some(d) = Path::new(p).parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-            }
-            let body = render_worker_plist(&Unit {
-                exe: &worker_exe,
-                config: &worker_cfg,
-                log: &worker_log,
-                path: &c.env_path,
-                home: &c.home,
-            });
-            if let Err(e) = crate::private_file::write_private(&worker_plist, &body) {
-                return res(1, Vec::new(), vec![e.to_string()]);
-            }
-            if !bootout_all_domains(c, WORKER_LABEL).await {
-                return res(
-                    1,
-                    vec![format!("wrote {worker_plist}")],
-                    vec![format!(
-                        "the previous {WORKER_LABEL} did not unload in time"
-                    )],
-                );
-            }
-            let domain = agent_domain(c);
-            let boot = (c.run)(&["bootstrap".to_owned(), domain.clone(), worker_plist.clone()]);
-            if !ok(&boot) {
-                return res(
-                    1,
-                    vec![format!("wrote {worker_plist}")],
-                    vec![format!(
-                        "launchctl bootstrap {domain} ({WORKER_LABEL}) failed: {}",
-                        boot.stderr.trim()
-                    )],
-                );
-            }
-            let aclp_port = read_worker_aclp_port(&c.home);
-            res(
-                0,
-                vec![
-                    format!("installed {WORKER_LABEL} (cloud mode -> {server_url})"),
-                    format!("worker agent: {worker_plist}"),
-                    format!("worker config: {worker_cfg}"),
-                    format!("worker log: {worker_log}"),
-                    format!("worker port: {aclp_port}"),
-                ],
-                Vec::new(),
-            )
-        }
+        "install" => install_cloud_worker(server_url, c).await,
         "uninstall" => {
             let worker_plist = worker_plist_path(&c.home);
-            let gone = bootout_all_domains(c, WORKER_LABEL).await;
+            let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+            let had_legacy = Path::new(&legacy_worker_plist).exists()
+                || locate_label(&c.uid, LEGACY_WORKER_LABEL, c.run).is_some();
+            let mut gone = bootout_all_domains(c, WORKER_LABEL).await;
+            gone &= bootout_all_domains(c, LEGACY_WORKER_LABEL).await;
             let _ = std::fs::remove_file(&worker_plist);
+            let _ = std::fs::remove_file(&legacy_worker_plist);
             let mut out = Vec::new();
             let mut err = Vec::new();
             if gone {
                 out.push(format!("removed {WORKER_LABEL}"));
+                if had_legacy {
+                    out.push(format!("removed {LEGACY_WORKER_LABEL}"));
+                }
             } else {
                 err.push(format!(
                     "{WORKER_LABEL} is still loaded; it will not return after a reboot"
@@ -885,6 +1035,13 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
         }
         "restart" => {
             let worker_plist = worker_plist_path(&c.home);
+            let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+            if needs_worker_migration(c)
+                || Path::new(&legacy_worker_plist).exists()
+                || (Path::new(&worker_plist).exists() && plist_uses_legacy_binary(&worker_plist))
+            {
+                return install_cloud_worker(server_url, c).await;
+            }
             if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
                 let kicked = (c.run)(&[
                     "kickstart".to_owned(),
@@ -998,6 +1155,91 @@ pub async fn run_service(
         "background service management is only supported on macOS (launchd) and Linux (systemd); run `superaligned serve` and `superaligned-worker` directly"
     };
     CommandResult::fail(vec![msg.to_owned()])
+}
+
+pub(crate) fn command_ok(res: CommandResult) -> Result<(), String> {
+    if res.exit_code == 0 {
+        Ok(())
+    } else if res.err.is_empty() {
+        Err(res.out.join("; "))
+    } else {
+        Err(res.err.join("; "))
+    }
+}
+
+pub fn migration_state(sys: &Sys) -> (bool, bool) {
+    if cfg!(target_os = "macos") {
+        let ctx = real_ctx(sys);
+        (needs_server_migration(&ctx), needs_worker_migration(&ctx))
+    } else if cfg!(target_os = "linux") {
+        let ctx = super::systemd::real_ctx(sys);
+        (
+            super::systemd::needs_server_migration(&ctx),
+            super::systemd::needs_worker_migration(&ctx),
+        )
+    } else {
+        (false, false)
+    }
+}
+
+fn load_server_cfg(explicit_config: Option<&str>, sys: &Sys) -> Result<(String, Config), String> {
+    let config_path = match explicit_config {
+        Some(p) => p.to_owned(),
+        None => bfm_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
+            .map_err(|e| e.text().to_owned())?,
+    };
+    let cfg = bfm_engine::service::config::load_config_file(&config_path, &sys.env, true)
+        .map_err(|e| e.text().to_owned())?;
+    Ok((config_path, cfg))
+}
+
+pub async fn restart_server_or_migrate(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Result<(), String> {
+    let (server_legacy, worker_legacy) = migration_state(sys);
+    if server_legacy || worker_legacy {
+        let (config_path, cfg) = load_server_cfg(explicit_config, sys)?;
+        return command_ok(run_service(&cfg, &["install".to_owned()], &config_path, sys).await);
+    }
+    if cfg!(target_os = "macos") {
+        restart_server_only(&real_ctx(sys))
+    } else if cfg!(target_os = "linux") {
+        super::systemd::restart_server_only(&super::systemd::real_ctx(sys))
+    } else {
+        Err(
+            "background service management is not supported on this platform; restart `superaligned serve` manually"
+                .to_owned(),
+        )
+    }
+}
+
+pub async fn restart_worker_or_migrate(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Result<(), String> {
+    let (server_legacy, worker_legacy) = migration_state(sys);
+    if server_legacy || worker_legacy {
+        let server_config_exists = explicit_config.is_some_and(|p| Path::new(p).exists())
+            || bfm_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
+                .ok()
+                .is_some_and(|p| Path::new(&p).exists());
+        if !server_legacy && !server_config_exists && crate::cloud::load(&sys.home).is_some() {
+            return command_ok(run_cloud_worker_service(&["install".to_owned()], sys).await);
+        }
+        let (config_path, cfg) = load_server_cfg(explicit_config, sys)?;
+        return command_ok(run_service(&cfg, &["install".to_owned()], &config_path, sys).await);
+    }
+    if cfg!(target_os = "macos") {
+        restart_worker_only(&real_ctx(sys))
+    } else if cfg!(target_os = "linux") {
+        super::systemd::restart_worker_only(&super::systemd::real_ctx(sys))
+    } else {
+        Err(
+            "background service management is not supported on this platform; restart `superaligned-worker` manually"
+                .to_owned(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1442,6 +1684,183 @@ mod tests {
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!Path::new(&worker_plist_path(&h)).exists());
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn service_restart_migrates_legacy_labels_and_legacy_binary_plists() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let h = temp();
+        let bin = Path::new(&h).join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let sa_exe = bin.join("superaligned");
+        let worker_exe = bin.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let legacy_srv_plist = plist_of(&h, LEGACY_LABEL);
+        let legacy_worker_plist = plist_of(&h, LEGACY_WORKER_LABEL);
+        std::fs::write(
+            &legacy_srv_plist,
+            "<plist><dict><key>ProgramArguments</key><array><string>/old/bin/bfm</string><string>serve</string></array></dict></plist>",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &legacy_worker_plist,
+            "<plist><dict><key>ProgramArguments</key><array><string>/old/bin/bfm-worker</string></array></dict></plist>",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let fake = Fake::new(
+            true,
+            &[
+                format!("gui/501/{LEGACY_LABEL}"),
+                format!("gui/501/{LEGACY_WORKER_LABEL}"),
+            ],
+        );
+        let run = |a: &[String]| fake.call(a);
+        let ops = LiveOps {
+            worker_listening: true,
+        };
+        let c = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        let config = cfg();
+
+        assert!(needs_server_migration(&c));
+        assert!(needs_worker_migration(&c));
+        assert_eq!(detect_loaded(&c), (true, true, true));
+        assert!(restart_server_only(&c).is_err());
+        assert!(restart_worker_only(&c).is_err());
+
+        let rst = run_service_with(&config, &argv(&["restart"]), "/x.toml", &c).await;
+        assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
+        assert!(!Path::new(&legacy_srv_plist).exists());
+        assert!(!Path::new(&legacy_worker_plist).exists());
+        assert!(!fake.has(&format!("gui/501/{LEGACY_LABEL}")));
+        assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        assert!(fake.has(&format!("gui/501/{LABEL}")));
+        assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(!fake.saw(&format!("kickstart -k gui/501/{LEGACY_LABEL}")));
+        assert!(!fake.saw(&format!("kickstart -k gui/501/{LEGACY_WORKER_LABEL}")));
+        let new_srv_body = std::fs::read_to_string(plist_path(&h)).unwrap_or_default();
+        assert!(
+            new_srv_body.contains(&sa_exe.to_string_lossy().into_owned()),
+            "{new_srv_body}"
+        );
+
+        let legacy_bin_worker_plist = render_worker_plist(&Unit {
+            exe: "/opt/old/bfm-worker",
+            config: "/tmp/worker.toml",
+            log: "/tmp/worker.log",
+            path: "/usr/bin",
+            home: &h,
+        });
+        std::fs::write(worker_plist_path(&h), legacy_bin_worker_plist)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(needs_worker_migration(&c));
+        assert_eq!(detect_loaded(&c), (true, true, true));
+
+        let rst2 = run_service_with(&config, &argv(&["restart"]), "/x.toml", &c).await;
+        assert_eq!(rst2.exit_code, 0, "{:?}", rst2.err);
+        assert!(!needs_worker_migration(&c));
+        let migrated_worker = std::fs::read_to_string(worker_plist_path(&h)).unwrap_or_default();
+        assert!(
+            migrated_worker.contains(&worker_exe.to_string_lossy().into_owned()),
+            "{migrated_worker}"
+        );
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_worker_service_install_restart_and_uninstall_clean_up_legacy_worker_label() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let h = temp();
+        let bin_dir = Path::new(&h).join("bin");
+        let _ = std::fs::create_dir_all(&bin_dir);
+        let sa_exe = bin_dir.join("superaligned");
+        let worker_bin = bin_dir.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let legacy_worker_plist = plist_of(&h, LEGACY_WORKER_LABEL);
+        std::fs::write(&legacy_worker_plist, "<plist><dict/></plist>")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let fake = Fake::new(true, &[format!("gui/501/{LEGACY_WORKER_LABEL}")]);
+        let run = |a: &[String]| fake.call(a);
+        let ops = NoOps {
+            listening: true,
+            ..Default::default()
+        };
+        let c = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        assert_eq!(detect_loaded(&c), (false, true, true));
+
+        let rst =
+            run_cloud_worker_service_with(&argv(&["restart"]), "https://app.superaligned.to", &c)
+                .await;
+        assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
+        assert!(!Path::new(&legacy_worker_plist).exists());
+        assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(!fake.has(&format!("gui/501/{LABEL}")));
+        assert!(!fake.saw(&format!("kickstart -k gui/501/{LEGACY_WORKER_LABEL}")));
+        assert_eq!(detect_loaded(&c), (false, true, false));
+
+        std::fs::write(&legacy_worker_plist, "<plist><dict/></plist>")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let _ = fake
+            .loaded
+            .lock()
+            .map(|mut l| l.push(format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        let inst =
+            run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
+                .await;
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+        assert!(!Path::new(&legacy_worker_plist).exists());
+        assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+
+        std::fs::write(&legacy_worker_plist, "<plist><dict/></plist>")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let _ = fake
+            .loaded
+            .lock()
+            .map(|mut l| l.push(format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        let un =
+            run_cloud_worker_service_with(&argv(&["uninstall"]), "https://app.superaligned.to", &c)
+                .await;
+        assert_eq!(un.exit_code, 0, "{:?}", un.err);
+        assert!(!Path::new(&legacy_worker_plist).exists());
+        assert!(!Path::new(&worker_plist_path(&h)).exists());
+        assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
+        assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(un.out.iter().any(|l| l.contains(LEGACY_WORKER_LABEL)));
 
         let _ = std::fs::remove_dir_all(&h);
     }

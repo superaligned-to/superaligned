@@ -83,6 +83,86 @@ impl<O: Ops> Linux<'_, O> {
     }
 }
 
+fn parse_exec_start_binary(val: &str) -> Option<String> {
+    let trimmed = val
+        .trim_start()
+        .trim_start_matches(['-', '@', '+', '!'])
+        .trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => return (!out.is_empty()).then_some(out.replace("%%", "%")),
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        out.push(next);
+                    }
+                }
+                _ => out.push(ch),
+            }
+        }
+        return (!out.is_empty()).then_some(out.replace("%%", "%"));
+    }
+    let token = trimmed.split_whitespace().next()?;
+    (!token.is_empty()).then(|| token.replace("%%", "%"))
+}
+
+fn unit_exec_start_program(raw: &str) -> Option<String> {
+    let mut found = None;
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if let Some(after_key) = trimmed.strip_prefix("ExecStart")
+            && let Some(after_eq) = after_key.trim_start().strip_prefix('=')
+            && let Some(prog) = parse_exec_start_binary(after_eq)
+        {
+            found = Some(prog);
+        }
+    }
+    found
+}
+
+fn unit_uses_legacy_binary(path: &str) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| unit_exec_start_program(&raw))
+        .is_some_and(|p| super::service::is_legacy_binary_path(&p))
+}
+
+pub fn needs_server_migration<O: Ops>(c: &Linux<'_, O>) -> bool {
+    Path::new(&c.legacy_unit_path()).exists()
+        || c.active_unit()
+            .is_some_and(|(u, p)| u == LEGACY_UNIT || unit_uses_legacy_binary(&p))
+}
+
+pub fn needs_worker_migration<O: Ops>(c: &Linux<'_, O>) -> bool {
+    Path::new(&c.legacy_worker_unit_path()).exists()
+        || c.active_worker_unit()
+            .is_some_and(|(u, p)| u == LEGACY_WORKER_UNIT || unit_uses_legacy_binary(&p))
+}
+
+pub fn detect_loaded<O: Ops>(c: &Linux<'_, O>) -> (bool, bool, bool) {
+    let unit = c.unit_path();
+    let worker_unit = c.worker_unit_path();
+    let is_active = |u: &str| {
+        let active = systemctl(c, &["is-active", u]);
+        active.status == Some(0) && active.stdout.trim() == "active"
+    };
+    let srv_new = Path::new(&unit).exists() && is_active(UNIT);
+    let srv_legacy = is_active(LEGACY_UNIT) || (srv_new && unit_uses_legacy_binary(&unit));
+    let worker_new = Path::new(&worker_unit).exists() && is_active(WORKER_UNIT);
+    let worker_legacy =
+        is_active(LEGACY_WORKER_UNIT) || (worker_new && unit_uses_legacy_binary(&worker_unit));
+    (
+        srv_new || srv_legacy,
+        worker_new || worker_legacy,
+        srv_legacy || worker_legacy,
+    )
+}
+
 fn systemd_user_dir(home: &str, xdg_config_home: Option<&str>) -> PathBuf {
     match xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
         Some(xdg) => Path::new(xdg).join("systemd/user"),
@@ -325,10 +405,17 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
 
     if health == Health::Answering {
         out.push(listening(cfg));
-        if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path)
-            && let Err(e) = install_worker(cfg, &worker_exe, c, &mut out)
-        {
-            return res(1, out, vec![e]);
+        if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) {
+            if let Err(e) = install_worker(cfg, &worker_exe, c, &mut out) {
+                return res(1, out, vec![e]);
+            }
+        } else {
+            let legacy_worker = c.legacy_worker_unit_path();
+            if Path::new(&legacy_worker).exists() {
+                let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
+                let _ = std::fs::remove_file(&legacy_worker);
+                let _ = systemctl(c, &["daemon-reload"]);
+            }
         }
         return res(0, out, Vec::new());
     }
@@ -470,7 +557,10 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
     res(u32::from(!err.is_empty()), out, err)
 }
 
-async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
+async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
+    if needs_server_migration(c) || needs_worker_migration(c) {
+        return install(cfg, config_path, c).await;
+    }
     let Some((unit_name, _)) = c.active_unit() else {
         let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
 
@@ -505,6 +595,12 @@ async fn restart<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
 }
 
 pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
+    if needs_worker_migration(c) {
+        return Err(
+            "legacy worker service requires migration; run `superaligned service install`"
+                .to_owned(),
+        );
+    }
     let w_unit = c.active_worker_unit().map_or(WORKER_UNIT, |(u, _)| u);
     let w_done = systemctl(c, &["restart", w_unit]);
     if w_done.status == Some(0) {
@@ -515,6 +611,12 @@ pub fn restart_worker_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
 }
 
 pub fn restart_server_only<O: Ops>(c: &Linux<'_, O>) -> Result<(), String> {
+    if needs_server_migration(c) {
+        return Err(
+            "legacy server service requires migration; run `superaligned service install`"
+                .to_owned(),
+        );
+    }
     let unit_name = c.active_unit().map_or(UNIT, |(u, _)| u);
     let done = systemctl(c, &["restart", unit_name]);
     if done.status == Some(0) {
@@ -656,75 +758,78 @@ pub fn real_ctx(sys: &Sys) -> Linux<'static, RealOps> {
     }
 }
 
+fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandResult {
+    let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
+        return res(
+            1,
+            Vec::new(),
+            vec!["could not find superaligned-worker or bfm-worker binary on PATH".to_owned()],
+        );
+    };
+    if let Err(e) = init::ensure_cloud_worker_config_with(
+        &c.home,
+        server_url,
+        &init::WorkerProviderChoice::Passthrough,
+        false,
+    ) {
+        return res(1, Vec::new(), vec![e]);
+    }
+    let raw_cfg = worker_config_path(&c.home).to_string_lossy().into_owned();
+    let worker_cfg = std::path::absolute(&raw_cfg)
+        .unwrap_or_else(|_| raw_cfg.into())
+        .to_string_lossy()
+        .into_owned();
+    let worker_log = worker_log_path(&c.home);
+    let worker_unit = c.worker_unit_path();
+    let worker_existed = Path::new(&worker_unit).exists();
+    for p in [&worker_log, &worker_unit] {
+        if let Some(d) = Path::new(p).parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+    }
+    let legacy_worker = c.legacy_worker_unit_path();
+    if Path::new(&legacy_worker).exists() {
+        let _ = systemctl(c, &["disable", "--now", LEGACY_WORKER_UNIT]);
+        let _ = std::fs::remove_file(&legacy_worker);
+    }
+    let body = render_standalone_worker_unit(&worker_exe, &worker_cfg, &worker_log, &c.env_path);
+    if let Err(e) = crate::private_file::write_private(&worker_unit, &body) {
+        return res(1, Vec::new(), vec![e.to_string()]);
+    }
+    for step in [
+        &["daemon-reload"][..],
+        &["enable", WORKER_UNIT],
+        &["restart", WORKER_UNIT],
+    ] {
+        let done = systemctl(c, step);
+        if done.status != Some(0) {
+            if !worker_existed {
+                let _ = std::fs::remove_file(&worker_unit);
+            }
+            return res(1, Vec::new(), vec![failed(&step.join(" "), &done)]);
+        }
+    }
+    let aclp_port = read_worker_aclp_port(&c.home);
+    res(
+        0,
+        vec![
+            format!("installed {WORKER_UNIT} (cloud mode -> {server_url})"),
+            format!("worker unit: {worker_unit}"),
+            format!("worker config: {worker_cfg}"),
+            format!("worker log: {worker_log}"),
+            format!("worker port: {aclp_port}"),
+        ],
+        Vec::new(),
+    )
+}
+
 pub fn run_cloud_worker<O: Ops>(
     sub: Option<&str>,
     server_url: &str,
     c: &Linux<'_, O>,
 ) -> CommandResult {
     match sub {
-        Some("install") => {
-            let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
-                return res(
-                    1,
-                    Vec::new(),
-                    vec![
-                        "could not find superaligned-worker or bfm-worker binary on PATH"
-                            .to_owned(),
-                    ],
-                );
-            };
-            if let Err(e) = init::ensure_cloud_worker_config_with(
-                &c.home,
-                server_url,
-                &init::WorkerProviderChoice::Passthrough,
-                false,
-            ) {
-                return res(1, Vec::new(), vec![e]);
-            }
-            let raw_cfg = worker_config_path(&c.home).to_string_lossy().into_owned();
-            let worker_cfg = std::path::absolute(&raw_cfg)
-                .unwrap_or_else(|_| raw_cfg.into())
-                .to_string_lossy()
-                .into_owned();
-            let worker_log = worker_log_path(&c.home);
-            let worker_unit = c.worker_unit_path();
-            let worker_existed = Path::new(&worker_unit).exists();
-            for p in [&worker_log, &worker_unit] {
-                if let Some(d) = Path::new(p).parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-            }
-            let body =
-                render_standalone_worker_unit(&worker_exe, &worker_cfg, &worker_log, &c.env_path);
-            if let Err(e) = crate::private_file::write_private(&worker_unit, &body) {
-                return res(1, Vec::new(), vec![e.to_string()]);
-            }
-            for step in [
-                &["daemon-reload"][..],
-                &["enable", WORKER_UNIT],
-                &["restart", WORKER_UNIT],
-            ] {
-                let done = systemctl(c, step);
-                if done.status != Some(0) {
-                    if !worker_existed {
-                        let _ = std::fs::remove_file(&worker_unit);
-                    }
-                    return res(1, Vec::new(), vec![failed(&step.join(" "), &done)]);
-                }
-            }
-            let aclp_port = read_worker_aclp_port(&c.home);
-            res(
-                0,
-                vec![
-                    format!("installed {WORKER_UNIT} (cloud mode -> {server_url})"),
-                    format!("worker unit: {worker_unit}"),
-                    format!("worker config: {worker_cfg}"),
-                    format!("worker log: {worker_log}"),
-                    format!("worker port: {aclp_port}"),
-                ],
-                Vec::new(),
-            )
-        }
+        Some("install") => install_cloud_worker(server_url, c),
         Some("uninstall") => {
             let legacy_worker = c.legacy_worker_unit_path();
             let had_legacy_worker = Path::new(&legacy_worker).exists();
@@ -763,6 +868,9 @@ pub fn run_cloud_worker<O: Ops>(
             res(u32::from(!err.is_empty()), out, err)
         }
         Some("restart") => {
+            if needs_worker_migration(c) {
+                return install_cloud_worker(server_url, c);
+            }
             let done = systemctl(c, &["restart", WORKER_UNIT]);
             if done.status != Some(0) {
                 return res(
@@ -805,7 +913,7 @@ pub async fn run<O: Ops>(
     Some(match sub {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c),
-        Some("restart") => restart(cfg, c).await,
+        Some("restart") => restart(cfg, config_path, c).await,
         Some("status") => status(cfg, c).await,
         _ => return None,
     })
@@ -1427,6 +1535,212 @@ mod tests {
 
         let cloud_missing = run_cloud_worker(Some("uninstall"), "https://app.example", &c);
         assert_eq!(cloud_missing.exit_code, 0, "{:?}", cloud_missing.err);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn systemd_restart_migrates_legacy_units_and_legacy_binary_execstart() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("bfm-unit-mig-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let sa_exe = bin.join("superaligned");
+        let worker_exe = bin.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let home = root.to_string_lossy().into_owned();
+        let unit_dir = systemd_user_dir(&home, None);
+        std::fs::create_dir_all(&unit_dir).unwrap_or_else(|e| panic!("{e}"));
+        let legacy_srv = unit_dir.join(LEGACY_UNIT);
+        let legacy_worker = unit_dir.join(LEGACY_WORKER_UNIT);
+        std::fs::write(
+            &legacy_srv,
+            "[Unit]\n[Service]\nExecStart=\"/old/bin/bfm\" serve --config \"/x.toml\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &legacy_worker,
+            "[Unit]\n[Service]\nExecStart=/old/bin/bfm-worker --config /tmp/w.toml\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let fake = |p: &str, a: &[&str]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(format!("{p} {}", a.join(" ")));
+            Exec {
+                status: Some(0),
+                stdout: "yes\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+
+        assert!(needs_server_migration(&c));
+        assert!(needs_worker_migration(&c));
+        assert!(restart_server_only(&c).is_err());
+        assert!(restart_worker_only(&c).is_err());
+
+        let rst = super::run(&test_cfg(), Some("restart"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("restart"));
+        assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
+        assert!(!legacy_srv.exists());
+        assert!(!legacy_worker.exists());
+        assert!(Path::new(&unit_path(&home)).exists());
+        assert!(Path::new(&worker_unit_path(&home)).exists());
+        let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user disable --now bfm.service"),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user disable --now bfm-worker.service"),
+            "{calls:?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|l| l == "systemctl --user restart bfm.service"),
+            "{calls:?}"
+        );
+
+        let legacy_exec = render_unit(
+            "/old/bin/bfm",
+            "/x.toml",
+            "/tmp/s.log",
+            &format!("{home}/bin"),
+        );
+        std::fs::write(unit_path(&home), legacy_exec).unwrap_or_else(|e| panic!("{e}"));
+        assert!(needs_server_migration(&c));
+
+        let rst2 = super::run(&test_cfg(), Some("restart"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("restart"));
+        assert_eq!(rst2.exit_code, 0, "{:?}", rst2.err);
+        assert!(!needs_server_migration(&c));
+        let updated_unit = std::fs::read_to_string(unit_path(&home)).unwrap_or_default();
+        assert!(
+            updated_unit.contains(&sa_exe.to_string_lossy().into_owned()),
+            "{updated_unit}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_worker_systemd_install_restart_and_detect_loaded_migrate_legacy_worker() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("bfm-unit-cw-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let sa_exe = bin.join("superaligned");
+        let worker_exe = bin.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let home = root.to_string_lossy().into_owned();
+        let unit_dir = systemd_user_dir(&home, None);
+        std::fs::create_dir_all(&unit_dir).unwrap_or_else(|e| panic!("{e}"));
+        let legacy_worker = unit_dir.join(LEGACY_WORKER_UNIT);
+        std::fs::write(
+            &legacy_worker,
+            "[Unit]\n[Service]\nExecStart=/old/bin/bfm-worker\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let fake = |p: &str, a: &[&str]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(format!("{p} {}", a.join(" ")));
+            if p == "systemctl" && a.get(1) == Some(&"is-active") {
+                let unit_name = a.get(2).copied().unwrap_or("");
+                let active = (unit_name == LEGACY_WORKER_UNIT && legacy_worker.exists())
+                    || (unit_name == WORKER_UNIT && Path::new(&worker_unit_path(&home)).exists());
+                return Exec {
+                    status: Some(if active { 0 } else { 3 }),
+                    stdout: if active {
+                        "active\n".to_owned()
+                    } else {
+                        "inactive\n".to_owned()
+                    },
+                    stderr: String::new(),
+                };
+            }
+            Exec {
+                status: Some(0),
+                stdout: "yes\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+
+        assert_eq!(detect_loaded(&c), (false, true, true));
+
+        let rst = run_cloud_worker(Some("restart"), "https://app.example", &c);
+        assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
+        assert!(!legacy_worker.exists());
+        assert!(Path::new(&worker_unit_path(&home)).exists());
+        assert!(!Path::new(&unit_path(&home)).exists());
+        assert_eq!(detect_loaded(&c), (false, true, false));
+
+        std::fs::write(
+            &legacy_worker,
+            "[Unit]\n[Service]\nExecStart=/old/bin/bfm-worker\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let inst = run_cloud_worker(Some("install"), "https://app.example", &c);
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+        assert!(!legacy_worker.exists());
+        let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user disable --now bfm-worker.service"),
+            "{calls:?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|l| l == "systemctl --user restart bfm-worker.service"),
+            "{calls:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

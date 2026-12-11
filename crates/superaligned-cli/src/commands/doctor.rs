@@ -53,7 +53,14 @@ pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
 }
 
 fn check_harness(deps: &HarnessProbe, out: &mut Vec<String>, err: &mut Vec<String>) -> bool {
-    let failed = harness::check_mcp(&deps.home, &deps.env, &|p| (deps.read_text)(p), out, err);
+    let failed = harness::check_mcp(
+        &deps.home,
+        &deps.env,
+        &|p| (deps.read_text)(p),
+        &|p| (deps.dir_exists)(p),
+        out,
+        err,
+    );
     harness::check_hook_binary(
         &deps.home,
         &deps.env,
