@@ -661,7 +661,10 @@ pub struct EdgeTypeSpec {
     pub role: Option<String>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires a &bool predicate signature"
+)]
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -1122,7 +1125,10 @@ fn resolve_hierarchy(
     Ok((ancestors, topo))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive DFS passes hierarchy inputs alongside four mutable traversal accumulators"
+)]
 fn dfs_hierarchy(
     node: &str,
     parents: &HashMap<String, Vec<String>>,

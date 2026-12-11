@@ -219,7 +219,10 @@ fn build_entity_section_indexed(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public entity section builder takes vocabulary, index, source, seeds, and filter closures"
+)]
 #[must_use]
 pub fn build_entity_section_indexed_where(
     vocab: &Vocabulary,

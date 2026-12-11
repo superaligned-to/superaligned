@@ -199,7 +199,10 @@ pub struct BatchUpdateLifecycleOp {
 }
 
 #[derive(Clone, Debug)]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "BatchWriteOp is stored inline in the public BatchOp enum"
+)]
 pub enum BatchOp {
     Write(BatchWriteOp),
     Retract(BatchRetractOp),
@@ -805,7 +808,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "batch write execution takes borrowed request, actor, policy, and mutable corpus context"
+    )]
     async fn exec_batch_write(
         &self,
         op: &BatchWriteOp,
@@ -1640,5 +1646,4 @@ fn validate_batch(
 
 mod corpus;
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests;

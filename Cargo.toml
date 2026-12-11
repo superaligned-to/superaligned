@@ -21,6 +21,9 @@ unsafe_code = "forbid"
 all = { level = "deny", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
 
 [workspace.dependencies]
 aclp = { version = "0.1", default-features = false }

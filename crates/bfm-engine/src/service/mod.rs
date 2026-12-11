@@ -5,6 +5,9 @@ pub mod entity_alias;
 pub mod fault;
 pub mod ontology;
 mod provenance;
-#[allow(clippy::module_inception)]
+#[expect(
+    clippy::module_inception,
+    reason = "preserves the public service::service module path"
+)]
 pub mod service;
 pub mod tls;

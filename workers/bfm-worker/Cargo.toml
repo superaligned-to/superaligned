@@ -2,7 +2,7 @@
 name = "bfm-worker"
 version = "0.5.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.98.0"
 description = "Superaligned worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
 license = "MIT"
 repository = "https://github.com/superaligned-to/superaligned"
@@ -43,6 +43,9 @@ unsafe_code = "forbid"
 all = { level = "deny", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
 
 [profile.dev]
 debug = 0

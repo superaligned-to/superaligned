@@ -1577,7 +1577,10 @@ fn redact_tokens(text: &str, first: Option<&str>, second: Option<&str>) -> Strin
     redact_secrets(&redact_secrets(text, first), second)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public chat runner takes HTTP client, endpoint config, MCP client, graph, and prompts"
+)]
 pub async fn chat_with_prompt(
     http: &reqwest::Client,
     base_url: &str,

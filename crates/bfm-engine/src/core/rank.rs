@@ -424,7 +424,10 @@ pub fn workspace_admits_vector(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public entity scope predicate takes graph, scope index, alias table, and scoping flags"
+)]
 #[must_use]
 pub fn entity_admitted_in_scope(
     graph: &GraphView,
@@ -613,7 +616,6 @@ pub fn seed_rejection(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn vector_seed_rejection(
     file: &MemoryFile,
@@ -831,7 +833,10 @@ fn entity_seeds(graph: &GraphView, prompt: &str, aliases: Option<&AliasTable>) -
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public entity seed extractor takes graph, prompt, aliases, scope, and ranking cutoffs"
+)]
 #[must_use]
 pub fn entity_seeds_scoped(
     graph: &GraphView,
@@ -1216,7 +1221,10 @@ struct PrincipalSeeds {
     role_matched: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public principal seed wrapper forwards all ranking and scope parameters"
+)]
 #[must_use]
 pub fn principal_seeds_scoped(
     source: &dyn MemorySource,
@@ -1251,7 +1259,10 @@ pub fn principal_seeds_scoped(
     .entities
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal principal seed resolver combines source, graph, scope, and filtering flags"
+)]
 fn principal_seeds_internal(
     source: &dyn MemorySource,
     graph: &GraphView,
@@ -1422,7 +1433,10 @@ fn principal_seeds_internal(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public memory rejection helper takes candidate, namespace, temporal, scope, and alias inputs"
+)]
 #[must_use]
 pub fn rejection_with_scope(
     file: &MemoryFile,

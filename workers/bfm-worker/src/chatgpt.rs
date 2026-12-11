@@ -587,7 +587,10 @@ fn extract_function_calls(output: &[Value]) -> Vec<FunctionCall> {
     calls
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public responses runner takes HTTP client, auth config, model, MCP client, graph, and prompts"
+)]
 pub async fn run_responses_agent(
     http: &reqwest::Client,
     store_path: &Path,

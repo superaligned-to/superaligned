@@ -165,7 +165,10 @@ pub fn search_bounded<G: Graph>(
                     continue;
                 }
                 let score = cur.score * e.weight * opts.hop_decay;
-                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                #[expect(
+                    clippy::neg_cmp_op_on_partial_ord,
+                    reason = "negated >= treats NaN scores as below the floor so they are culled"
+                )]
                 let below_floor = !(score >= opts.min_score);
                 if below_floor {
                     culled += 1;
