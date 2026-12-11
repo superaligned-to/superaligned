@@ -2,6 +2,26 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.2] - 2026-12-11
+
+### Fixes
+
+- **cli:** Migrate legacy 0.3.2 daemons on restart and harden openclaw connect
+- **openclaw:** Enforce group isolation across search, traverse, and aclp-hooks
+
+### Documentation
+
+- Align readme, docs, and nanoclaw skill with writing guidelines
+
+### Build and CI
+
+- Harden workflows for zizmor, upgrade node24 actions, and fix docker cache race
+
+### Chores
+
+- **rust:** Adopt clippy.toml, align lints and worker msrv, and bump yanked serde
+- **release:** Prepare 0.5.2
+
 ## [0.5.1] - 2026-12-11
 
 ### Features
@@ -22,6 +42,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Documentation
 
 - **cli:** Update MCP harness count to 26 and document cloud login
+- **changelog:** Update for v0.5.1
 
 ### Tests
 

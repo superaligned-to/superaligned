@@ -7,6 +7,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Fixes
 
 - Align openclaw plugin contracts and resolve engine, worker, cli, and sdk bugs
+- **openclaw:** Enforce group isolation across search, traverse, and aclp-hooks
 
 ### Refactors
 
