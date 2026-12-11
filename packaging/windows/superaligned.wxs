@@ -1,0 +1,37 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Superaligned"
+    Manufacturer="Superaligned S.r.l."
+    Version="$(var.Version)"
+    UpgradeCode="7A9F4D21-8E3B-4C5A-9B12-4F6D8E2C1A90"
+    Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="SuperalignedIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="SuperalignedIcon" />
+    <Property Id="ARPHELPLINK" Value="https://superaligned.to/docs" />
+    <Property Id="ARPURLINFOABOUT" Value="https://superaligned.to" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Superaligned">
+        <Directory Id="BINDIR" Name="bin" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Superaligned CLI" Level="1">
+      <ComponentGroupRef Id="Binaries" />
+    </Feature>
+
+    <ComponentGroup Id="Binaries" Directory="BINDIR">
+      <Component Id="SuperalignedCli" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="SuperalignedExe" Source="$(var.StageDir)\superaligned.exe" />
+        <File Id="AclpHookExe" Source="$(var.StageDir)\aclp-hook.exe" />
+        <File Id="SuperalignedWorkerExe" Source="$(var.StageDir)\superaligned-worker.exe" />
+        <Environment Id="PathEnv" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="no" />
+        <RemoveFolder Id="RemoveBinDir" Directory="BINDIR" On="uninstall" />
+        <RemoveFolder Id="RemoveInstallDir" Directory="INSTALLFOLDER" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

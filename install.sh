@@ -25,9 +25,7 @@ case "${os_name}/${arch_name}" in
     if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = "1" ]; then
       target="darwin-arm64"
     else
-      echo "Superaligned's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
-      echo "Build from a checkout instead: ${REPO_URL}#install" >&2
-      exit 1
+      target="darwin-x86_64"
     fi
     ;;
   Linux/x86_64|Linux/amd64)
@@ -37,7 +35,7 @@ case "${os_name}/${arch_name}" in
     target="linux-aarch64"
     ;;
   *)
-    echo "Superaligned's installer supports darwin-arm64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
+    echo "Superaligned's installer supports darwin-arm64, darwin-x86_64, linux-x86_64 and linux-aarch64. Detected: ${os_name} ${arch_name}." >&2
     echo "Build from a checkout instead: ${REPO_URL}#install" >&2
     exit 1
     ;;

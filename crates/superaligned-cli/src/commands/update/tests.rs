@@ -166,6 +166,10 @@ fn release_target_maps_all_supported_platforms() {
         Some("darwin-arm64")
     );
     assert_eq!(
+        release_target_for("macos", "x86_64").ok(),
+        Some("darwin-x86_64")
+    );
+    assert_eq!(
         release_target_for("linux", "x86_64").ok(),
         Some("linux-x86_64")
     );
@@ -177,7 +181,10 @@ fn release_target_maps_all_supported_platforms() {
         release_target_for("windows", "x86_64").ok(),
         Some("windows-x86_64")
     );
-    assert!(release_target_for("macos", "x86_64").is_err());
+    assert_eq!(
+        release_target_for("windows", "aarch64").ok(),
+        Some("windows-aarch64")
+    );
     assert!(release_target_for("freebsd", "x86_64").is_err());
 }
 

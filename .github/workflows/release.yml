@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - {
@@ -19,24 +19,48 @@ jobs:
               os: macos-14,
               triple: aarch64-apple-darwin,
               exe: "",
+              pkg_arch: arm64,
+              wix_arch: "",
+            }
+          - {
+              name: darwin-x86_64,
+              os: macos-14,
+              triple: x86_64-apple-darwin,
+              exe: "",
+              pkg_arch: x86_64,
+              wix_arch: "",
             }
           - {
               name: linux-x86_64,
               os: ubuntu-24.04,
               triple: x86_64-unknown-linux-musl,
               exe: "",
+              pkg_arch: "",
+              wix_arch: "",
             }
           - {
               name: linux-aarch64,
               os: ubuntu-24.04-arm,
               triple: aarch64-unknown-linux-musl,
               exe: "",
+              pkg_arch: "",
+              wix_arch: "",
             }
           - {
               name: windows-x86_64,
               os: windows-latest,
               triple: x86_64-pc-windows-msvc,
               exe: ".exe",
+              pkg_arch: "",
+              wix_arch: x64,
+            }
+          - {
+              name: windows-aarch64,
+              os: windows-11-arm,
+              triple: aarch64-pc-windows-msvc,
+              exe: ".exe",
+              pkg_arch: "",
+              wix_arch: arm64,
             }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -55,9 +79,34 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: node scripts/release-prepare.mjs --check-tag "$REF_NAME"
 
-      - name: Install musl tools
-        if: contains(matrix.triple, 'musl')
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Resolve release version
+        id: ver
+        run: |
+          version="$(node scripts/release-prepare.mjs --current)"
+          msi_version="$(printf '%s' "$version" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "msi_version=$msi_version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build and packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools rpm
+
+      - name: Install Windows packaging tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version 5.0.2
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files (x86)\NSIS'
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\NSIS'
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.dotnet\tools')
 
       - name: Install the pinned toolchain
         env:
@@ -86,7 +135,7 @@ jobs:
           "workers/bfm-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" --help
           "workers/bfm-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" --version
 
-      - name: Archive
+      - name: Stage binaries and tar.gz archive
         env:
           NAME: ${{ matrix.name }}
           TRIPLE: ${{ matrix.triple }}
@@ -97,7 +146,66 @@ jobs:
           cp "target/${TRIPLE}/release/aclp-hook${EXE}" "stage/aclp-hook${EXE}"
           cp "workers/bfm-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" "stage/superaligned-worker${EXE}"
           tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "aclp-hook${EXE}" "superaligned-worker${EXE}"
-          (cd out && { sha256sum "superaligned-${NAME}.tar.gz" 2>/dev/null || shasum -a 256 "superaligned-${NAME}.tar.gz"; } > "${NAME}.sha256")
+
+      - name: Package macOS installer (.pkg)
+        if: runner.os == 'macOS'
+        env:
+          NAME: ${{ matrix.name }}
+          PKG_ARCH: ${{ matrix.pkg_arch }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          APPLE_INSTALLER_SIGNING_IDENTITY: ${{ secrets.APPLE_INSTALLER_SIGNING_IDENTITY }}
+        run: packaging/macos/build-pkg.sh "$VERSION" "$PKG_ARCH" stage "out/superaligned-${NAME}.pkg"
+
+      - name: Package Linux installers (.deb and .rpm)
+        if: runner.os == 'Linux'
+        env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: packaging/linux/build-packages.sh "$VERSION" "$NAME" stage out
+
+      - name: Package Windows installers (.zip, -setup.exe, .msi)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          MSI_VERSION: ${{ steps.ver.outputs.msi_version }}
+          WIX_ARCH: ${{ matrix.wix_arch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageAbs = (Resolve-Path 'stage').Path
+          $outAbs = (Resolve-Path 'out').Path
+          $iconAbs = (Resolve-Path 'packaging\windows\icon.ico').Path
+          $outZip = Join-Path $outAbs "superaligned-$($env:NAME).zip"
+          $outExe = Join-Path $outAbs "superaligned-$($env:NAME)-setup.exe"
+          $outMsi = Join-Path $outAbs "superaligned-$($env:NAME).msi"
+
+          Compress-Archive -Path (Join-Path $stageAbs 'superaligned.exe'), (Join-Path $stageAbs 'aclp-hook.exe'), (Join-Path $stageAbs 'superaligned-worker.exe') -DestinationPath $outZip -Force
+
+          makensis "/DVERSION=$($env:VERSION)" "/DSTAGE_DIR=$stageAbs" "/DICON_PATH=$iconAbs" "/DOUTPUT_FILE=$outExe" packaging\windows\superaligned.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          wix build -arch $env:WIX_ARCH -d "Version=$($env:MSI_VERSION)" -d "StageDir=$stageAbs" -d "IconPath=$iconAbs" -o $outMsi packaging\windows\superaligned.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($artifact in @($outZip, $outExe, $outMsi)) {
+            if (-not (Test-Path -LiteralPath $artifact)) {
+              throw "expected Windows artifact missing: $artifact"
+            }
+          }
+
+      - name: Write per-target checksums
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          cd out
+          rm -f "${NAME}.sha256"
+          for f in superaligned-*; do
+            if [ -f "$f" ]; then
+              { sha256sum "$f" 2>/dev/null || shasum -a 256 "$f"; } >> "${NAME}.sha256"
+            fi
+          done
+          cat "${NAME}.sha256"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -106,46 +214,48 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: out
           merge-multiple: true
 
-      - name: Combine checksums and upload
+      - name: Build checksums.txt and latest.json
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+          else
+            tag="v$(node scripts/release-prepare.mjs --current)"
+          fi
+          node scripts/build-release-manifest.mjs --dir out --tag "$tag"
+          cat out/checksums.txt
+          cat out/latest.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-manifest
+          path: |
+            out/checksums.txt
+            out/latest.json
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           cd out
-          cat darwin-arm64.sha256 linux-x86_64.sha256 linux-aarch64.sha256 windows-x86_64.sha256 > checksums.txt
-          node - <<'EOF'
-          const fs = require("node:fs");
-          const tag = process.env.REF_NAME;
-          const version = tag.replace(/^v/, "");
-          const targets = ["darwin-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64"];
-          const assets = {};
-          for (const target of targets) {
-            const line = fs.readFileSync(target + ".sha256", "utf8").trim();
-            const [sha256, rawFile] = line.split(/\s+/);
-            const file = (rawFile || "superaligned-" + target + ".tar.gz").replace(/^\*/, "");
-            if (!sha256 || !/^[0-9a-fA-F]{64}$/.test(sha256)) {
-              throw new Error("invalid sha256 in " + target + ".sha256: " + line);
-            }
-            assets[target] = { file, sha256: sha256.toLowerCase() };
-          }
-          const manifest = {
-            version,
-            tag,
-            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-            assets,
-          };
-          fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
-          EOF
-          gh release create "$REF_NAME" --verify-tag --generate-notes ./*.tar.gz checksums.txt latest.json --repo "$REPO"
+          gh release create "$REF_NAME" --verify-tag --generate-notes superaligned-* checksums.txt latest.json --repo "$REPO"

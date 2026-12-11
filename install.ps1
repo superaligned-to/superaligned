@@ -56,51 +56,73 @@ function Install-Binary {
   }
 }
 
-$archive = 'superaligned-windows-x86_64.tar.gz'
+$arch = try {
+  [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+} catch {
+  $env:PROCESSOR_ARCHITECTURE
+}
+switch -Regex ($arch) {
+  '^Arm64$|^ARM64$' { $target = 'windows-aarch64' }
+  default { $target = 'windows-x86_64' }
+}
+
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('superaligned-install-' + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $workerInstalled = $false
 
 try {
-  $archivePath = Join-Path $tmp $archive
   $checksumsPath = Join-Path $tmp 'checksums.txt'
-
-  Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$archive" -OutFile $archivePath
   Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath
 
-  $expected = $null
+  $sums = @{}
   foreach ($line in Get-Content -Path $checksumsPath) {
     $trimmed = $line.Trim()
     if (-not $trimmed) { continue }
     $parts = $trimmed -split '\s+', 2
     if ($parts.Count -lt 2) { continue }
-    $fileName = $parts[1].TrimStart('*')
-    if ($fileName -eq $archive) {
-      $expected = $parts[0].ToLowerInvariant()
-      break
-    }
+    $sums[$parts[1].TrimStart('*')] = $parts[0].ToLowerInvariant()
   }
-  if (-not $expected) {
-    throw "checksums.txt has no entry for ${archive}; refusing to install."
+
+  $zipArchive = "superaligned-$target.zip"
+  $tarArchive = "superaligned-$target.tar.gz"
+  if ($sums.ContainsKey($zipArchive)) {
+    $archive = $zipArchive
+    $isZip = $true
+  } elseif ($sums.ContainsKey($tarArchive)) {
+    $archive = $tarArchive
+    $isZip = $false
+  } elseif ($target -eq 'windows-aarch64' -and $sums.ContainsKey('superaligned-windows-x86_64.tar.gz')) {
+    $archive = 'superaligned-windows-x86_64.tar.gz'
+    $isZip = $false
+  } else {
+    throw "checksums.txt has no entry for $zipArchive or $tarArchive; refusing to install."
   }
+
+  $expected = $sums[$archive]
+  $archivePath = Join-Path $tmp $archive
+  Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$archive" -OutFile $archivePath
 
   $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $expected) {
     throw "checksum mismatch for ${archive}: expected $expected, got $actual; refusing to install."
   }
 
-  $systemTar = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { '' }
-  if ($systemTar -and (Test-Path -LiteralPath $systemTar)) {
-    & $systemTar -xzf $archivePath -C $tmp
+  if ($isZip) {
+    Expand-Archive -LiteralPath $archivePath -DestinationPath $tmp -Force
   } else {
-    $tarCmd = Get-Command tar -ErrorAction SilentlyContinue
-    if (-not $tarCmd) {
-      throw 'tar was not found on PATH.'
+    $systemTar = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { '' }
+    if ($systemTar -and (Test-Path -LiteralPath $systemTar)) {
+      & $systemTar -xzf $archivePath -C $tmp
+    } else {
+      $tarCmd = Get-Command tar -ErrorAction SilentlyContinue
+      if (-not $tarCmd) {
+        throw 'tar was not found on PATH.'
+      }
+      & $tarCmd.Source -xzf $archivePath -C $tmp
     }
-    & $tarCmd.Source -xzf $archivePath -C $tmp
-  }
-  if ($LASTEXITCODE -ne 0) {
-    throw "tar failed with exit code $LASTEXITCODE"
+    if ($LASTEXITCODE -ne 0) {
+      throw "tar failed with exit code $LASTEXITCODE"
+    }
   }
 
   New-Item -ItemType Directory -Force -Path $installDir | Out-Null
