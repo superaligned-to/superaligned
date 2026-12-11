@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.3] - 2026-12-11
+
+### Fixes
+
+- **ci:** Create docker-container buildx builder for image push-by-digest
+- **embeddings:** Calibrate hybrid recall gating and raise query timeout to 20s
+
+### Chores
+
+- **release:** Prepare 0.5.3
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixes
@@ -12,6 +23,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Documentation
 
 - Align readme, docs, and nanoclaw skill with writing guidelines
+- **changelog:** Update for v0.5.2
 
 ### Build and CI
 
