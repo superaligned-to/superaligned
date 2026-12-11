@@ -32,6 +32,7 @@ use crate::store::testing::temp_dir;
 struct MockEmbedder {
     addr: SocketAddr,
     mode: Arc<AtomicUsize>,
+    fail_remaining: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -45,26 +46,54 @@ impl MockEmbedder {
             .local_addr()
             .unwrap_or_else(|e| panic!("local addr: {e}"));
         let mode = Arc::new(AtomicUsize::new(0));
+        let fail_remaining = Arc::new(AtomicUsize::new(0));
         let calls = Arc::new(AtomicUsize::new(0));
         let mode_bg = Arc::clone(&mode);
+        let fail_bg = Arc::clone(&fail_remaining);
         let calls_bg = Arc::clone(&calls);
 
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let mode = Arc::clone(&mode_bg);
+                let fail_remaining = Arc::clone(&fail_bg);
                 let calls = Arc::clone(&calls_bg);
                 tokio::spawn(async move {
                     let io = TokioIo::new(stream);
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let mode = Arc::clone(&mode);
+                        let fail_remaining = Arc::clone(&fail_remaining);
                         let calls = Arc::clone(&calls);
                         async move {
                             calls.fetch_add(1, Ordering::Relaxed);
+                            let rem = fail_remaining.load(Ordering::Relaxed);
+                            if rem > 0
+                                && fail_remaining
+                                    .compare_exchange(
+                                        rem,
+                                        rem - 1,
+                                        Ordering::Relaxed,
+                                        Ordering::Relaxed,
+                                    )
+                                    .is_ok()
+                            {
+                                let resp = Response::builder()
+                                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                                    .body(Full::new(Bytes::from_static(b"temporary overload")))
+                                    .unwrap_or_else(|e| panic!("{e}"));
+                                return Ok::<_, Infallible>(resp);
+                            }
                             let current = mode.load(Ordering::Relaxed);
                             if current == 1 {
                                 let resp = Response::builder()
                                     .status(StatusCode::INTERNAL_SERVER_ERROR)
                                     .body(Full::new(Bytes::from_static(b"embedder down")))
+                                    .unwrap_or_else(|e| panic!("{e}"));
+                                return Ok::<_, Infallible>(resp);
+                            }
+                            if current == 3 {
+                                let resp = Response::builder()
+                                    .status(StatusCode::BAD_REQUEST)
+                                    .body(Full::new(Bytes::from_static(b"invalid model")))
                                     .unwrap_or_else(|e| panic!("{e}"));
                                 return Ok::<_, Infallible>(resp);
                             }
@@ -116,6 +145,7 @@ impl MockEmbedder {
         Self {
             addr,
             mode,
+            fail_remaining,
             calls,
             task,
         }
@@ -137,6 +167,14 @@ impl MockEmbedder {
         self.mode.store(2, Ordering::Relaxed);
     }
 
+    fn set_bad_request(&self) {
+        self.mode.store(3, Ordering::Relaxed);
+    }
+
+    fn set_transient_failures(&self, count: usize) {
+        self.fail_remaining.store(count, Ordering::Relaxed);
+    }
+
     fn calls(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
     }
@@ -150,6 +188,21 @@ impl Drop for MockEmbedder {
 
 fn semantic_vector(text: &str) -> Vec<f32> {
     let lower = text.to_lowercase();
+    if lower.contains("paddle") && lower.contains("merchant of record") {
+        return vec![1.0, 0.0, 0.0, 0.0];
+    }
+    if lower.contains("billing") && lower.contains("vat compliance") {
+        return vec![0.569, 0.25, 0.783, 0.0];
+    }
+    if lower.contains("abbonamento") && lower.contains("iva") {
+        return vec![0.531, 0.30, 0.792, 0.0];
+    }
+    if lower.contains("product heroes") {
+        return vec![0.0, 1.0, 0.0, 0.0];
+    }
+    if lower.contains("knee hurts") && lower.contains("squatting") {
+        return vec![0.25, 0.25, 0.0, 0.935];
+    }
     if lower.contains("fly.io")
         || lower.contains("deployment target")
         || lower.contains("hosting platform")
@@ -839,5 +892,323 @@ async fn drop_graph_clears_vector_index_across_recreate() {
             .read()
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_thresholds() {
+    let dir = temp_dir("memory-qwen3-semantic-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = parse_config(
+        &json!({
+            "database_url": dir.database_url(),
+            "embeddings": {
+                "enabled": true,
+                "mode": "ollama",
+                "base_url": embedder.base_url(),
+                "model": "qwen3-embedding:0.6b"
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cfg.embeddings.effective_timeout_ms(), 20_000);
+    assert!((cfg.embeddings.min_cosine - 0.48).abs() < 1e-9);
+
+    let storage = Arc::new(dir.storage());
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let status_before = svc.embeddings().status_for("default", svc.storage()).await;
+    assert_eq!(status_before.timeout_ms, 20_000);
+
+    let mut write_paddle = BatchWriteOp::new(
+        "We use Paddle as our Merchant of Record for SaaS checkout and recurring plans.",
+        "decision",
+    );
+    write_paddle.workspace = Some("superaligned".to_owned());
+    write_paddle.condition = WriteCondition::Always;
+    let mut write_ph1 = BatchWriteOp::new(
+        "Product Heroes nostro evento a Milano con ospiti e programma.",
+        "fact",
+    );
+    write_ph1.workspace = Some("superaligned".to_owned());
+    write_ph1.condition = WriteCondition::Always;
+    let mut write_ph2 = BatchWriteOp::new(
+        "Product Heroes posto riservato per il workshop di novembre.",
+        "fact",
+    );
+    write_ph2.workspace = Some("superaligned".to_owned());
+    write_ph2.condition = WriteCondition::Always;
+    let mut write_ph3 = BatchWriteOp::new(
+        "Product Heroes nostro gruppo locale organizza incontri mensili.",
+        "fact",
+    );
+    write_ph3.workspace = Some("superaligned".to_owned());
+    write_ph3.condition = WriteCondition::Always;
+
+    let applied = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![
+                    BatchOp::Write(write_paddle),
+                    BatchOp::Write(write_ph1),
+                    BatchOp::Write(write_ph2),
+                    BatchOp::Write(write_ph3),
+                ],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written { id: paddle_id, .. } = applied.results[0].clone() else {
+        panic!("expected written paddle_id");
+    };
+
+    let indexed = svc
+        .embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(indexed, 4);
+
+    let en = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "who handles our billing, subscriptions, and VAT compliance?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(en.result.telemetry.vector_used);
+    assert_eq!(
+        en.result.included_memories.first().map(|m| m.id.as_str()),
+        Some(paddle_id.as_str()),
+        "zero-word-overlap EN query must rank Paddle #1 at default min_relevance"
+    );
+
+    let it_default = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "chi vende il nostro abbonamento e versa l'IVA al posto nostro".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(it_default.result.telemetry.vector_used);
+    assert_eq!(
+        it_default
+            .result
+            .included_memories
+            .first()
+            .map(|m| m.id.as_str()),
+        Some(paddle_id.as_str()),
+        "cross-lingual IT query must rank Paddle #1 at default min_relevance"
+    );
+
+    let zero_overrides = RecallOverrides {
+        min_relevance: Some(0.0),
+        ..RecallOverrides::default()
+    };
+    let it_zero = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "chi vende il nostro abbonamento e versa l'IVA al posto nostro".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: zero_overrides,
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        it_zero
+            .result
+            .included_memories
+            .first()
+            .map(|m| m.id.as_str()),
+        Some(paddle_id.as_str()),
+        "cross-lingual IT query must still rank Paddle #1 at min_relevance=0"
+    );
+
+    let neg = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "the doctor said my knee hurts when squatting".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(neg.result.telemetry.vector_used);
+    assert!(
+        neg.result.included_memories.is_empty(),
+        "negative query must still return zero memories at default min_relevance"
+    );
+}
+
+#[tokio::test]
+async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error() {
+    let dir = temp_dir("memory-embeddings-retry-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = parse_config(
+        &json!({
+            "database_url": dir.database_url(),
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": embedder.base_url(),
+                "model": "mock-embed-v1",
+                "timeout_ms": 2000,
+                "min_cosine": 0.45
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+
+    let mut write_fly = BatchWriteOp::new(
+        "Production services run on Fly.io in Frankfurt.",
+        "decision",
+    );
+    write_fly.workspace = Some("superaligned".to_owned());
+    let applied = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(write_fly)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written { id: fly_id, .. } = applied.results[0].clone() else {
+        panic!("expected written fly_id");
+    };
+    assert_eq!(
+        svc.embeddings()
+            .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        1
+    );
+
+    let before_transient = embedder.calls();
+    embedder.set_transient_failures(2);
+    let recovered = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Which hosting platform do we ship production to?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(recovered.result.telemetry.vector_used);
+    assert!(!recovered.result.telemetry.vector_degraded);
+    assert_eq!(embedder.calls() - before_transient, 3);
+    assert!(
+        recovered
+            .result
+            .included_memories
+            .iter()
+            .any(|m| m.id == fly_id)
+    );
+
+    let before_bad = embedder.calls();
+    embedder.set_bad_request();
+    let bad_req = recall(
+        &svc,
+        access
+            .permit::<Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String("Fly.io Frankfurt".to_owned())),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!bad_req.result.telemetry.vector_used);
+    assert!(bad_req.result.telemetry.vector_degraded);
+    assert_eq!(
+        embedder.calls() - before_bad,
+        1,
+        "non-retryable HTTP 400 must not retry"
     );
 }

@@ -1637,11 +1637,16 @@ const RRF_K: f64 = 60.0;
 fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
     let mut scores: HashMap<String, f64> = HashMap::new();
     for (idx, hit) in lexical.iter().enumerate() {
-        *scores.entry(hit.id.clone()).or_insert(0.0) += 1.0 / (RRF_K + (idx + 1) as f64);
+        let rel = hit.relevance.map_or(1.0, |r| r.clamp(0.05, 1.0));
+        let lex_weight = rel * rel;
+        *scores.entry(hit.id.clone()).or_insert(0.0) += lex_weight / (RRF_K + (idx + 1) as f64);
     }
-    let vec_weight = if lexical.is_empty() { 1.0 } else { 0.65 };
     for (idx, hit) in vector.iter().enumerate() {
-        *scores.entry(hit.id.clone()).or_insert(0.0) += vec_weight / (RRF_K + (idx + 1) as f64);
+        let cos = hit.cosine.clamp(0.0, 1.0);
+        let vec_weight = cos * cos;
+        if vec_weight > 0.0 {
+            *scores.entry(hit.id.clone()).or_insert(0.0) += vec_weight / (RRF_K + (idx + 1) as f64);
+        }
     }
     let mut fused: Vec<SearchHit> = scores
         .into_iter()
@@ -1711,7 +1716,8 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
     };
 
     let raw_seeds = if vector_used {
-        if seeded.min_cosine > 0.0 {
+        let enforce_similarity = request.min_relevance > 0.0 && seeded.min_cosine > 0.0;
+        if enforce_similarity {
             let lexical_floor = (seeded.min_cosine * 0.78).min(seeded.min_cosine);
             let mut semantically_ok = Vec::with_capacity(passing_lexical.len());
             for hit in passing_lexical {
@@ -1730,13 +1736,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             }
             passing_lexical = semantically_ok;
         }
-        let vector_floor =
-            if seeded.min_cosine > 0.0 && passing_lexical.is_empty() && request.min_relevance > 0.0
-            {
-                (seeded.min_cosine + 0.07).min(0.95)
-            } else {
-                seeded.min_cosine
-            };
+        let vector_floor = if enforce_similarity {
+            seeded.min_cosine
+        } else {
+            0.0
+        };
         let passing_lexical_ids: HashSet<&str> =
             passing_lexical.iter().map(|h| h.id.as_str()).collect();
         let mut passing_vector = Vec::with_capacity(seeded.vector.len());
@@ -2844,5 +2848,215 @@ mod tests {
             None
         ));
         assert!(workspace_admits(&files[1], "superaligned", &scope, None));
+    }
+
+    #[test]
+    fn semantic_only_match_above_min_cosine_survives_default_min_relevance() {
+        let files = vec![
+            mem(
+                "paddle",
+                "We use Paddle as our Merchant of Record for SaaS checkout.",
+                "team",
+                &[],
+            ),
+            mem(
+                "unrelated",
+                "Weekly standup notes about frontend CSS spacing.",
+                "team",
+                &[],
+            ),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "who handles our billing, subscriptions, and VAT compliance?".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let seeded = SeedOutcome {
+            lexical: Vec::new(),
+            vector: vec![
+                VectorHit {
+                    id: "paddle".to_owned(),
+                    cosine: 0.531,
+                },
+                VectorHit {
+                    id: "unrelated".to_owned(),
+                    cosine: 0.302,
+                },
+            ],
+            lexical_cosines: HashMap::new(),
+            min_cosine: 0.48,
+            vector_used: true,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let got = rank_seeded(&deps, &req, seeded);
+        assert_eq!(ids(&got.picked), ["paddle"]);
+        assert!(
+            got.dropped
+                .iter()
+                .any(|d| d.id == "unrelated" && d.reason == "below_similarity_threshold")
+        );
+    }
+
+    #[test]
+    fn cross_lingual_strong_semantic_outranks_weak_lexical_hits() {
+        let files = vec![
+            mem(
+                "paddle",
+                "We use Paddle as our Merchant of Record for SaaS checkout.",
+                "team",
+                &[],
+            ),
+            mem("ph1", "Product Heroes nostro evento a Milano.", "team", &[]),
+            mem("ph2", "Product Heroes posto riservato.", "team", &[]),
+            mem("ph3", "Product Heroes nostro gruppo.", "team", &[]),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let lexical = vec![
+            SearchHit::with_relevance("ph1", 3.2, 0.24),
+            SearchHit::with_relevance("ph2", 2.9, 0.22),
+            SearchHit::with_relevance("ph3", 2.7, 0.20),
+        ];
+        let vector = vec![
+            VectorHit {
+                id: "paddle".to_owned(),
+                cosine: 0.531,
+            },
+            VectorHit {
+                id: "ph1".to_owned(),
+                cosine: 0.302,
+            },
+            VectorHit {
+                id: "ph2".to_owned(),
+                cosine: 0.298,
+            },
+            VectorHit {
+                id: "ph3".to_owned(),
+                cosine: 0.291,
+            },
+        ];
+        let mut lexical_cosines = HashMap::new();
+        lexical_cosines.insert("ph1".to_owned(), 0.302);
+        lexical_cosines.insert("ph2".to_owned(), 0.298);
+        lexical_cosines.insert("ph3".to_owned(), 0.291);
+
+        let default_req = RankRequest {
+            prompt: "chi vende il nostro abbonamento e versa l'IVA al posto nostro".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let default_got = rank_seeded(
+            &deps,
+            &default_req,
+            SeedOutcome {
+                lexical: lexical.clone(),
+                vector: vector.clone(),
+                lexical_cosines: lexical_cosines.clone(),
+                min_cosine: 0.48,
+                vector_used: true,
+                vector_degraded: false,
+                dropped: Vec::new(),
+                as_of_ms: JUL_MS,
+            },
+        );
+        assert_eq!(ids(&default_got.picked), ["paddle"]);
+
+        let zero_req = RankRequest {
+            min_relevance: 0.0,
+            ..default_req
+        };
+        let zero_got = rank_seeded(
+            &deps,
+            &zero_req,
+            SeedOutcome {
+                lexical,
+                vector,
+                lexical_cosines,
+                min_cosine: 0.0,
+                vector_used: true,
+                vector_degraded: false,
+                dropped: Vec::new(),
+                as_of_ms: JUL_MS,
+            },
+        );
+        assert_eq!(ids(&zero_got.picked).first().copied(), Some("paddle"));
+    }
+
+    #[test]
+    fn negative_query_below_min_cosine_returns_empty_at_default_min_relevance() {
+        let files = vec![
+            mem("a", "Production services run on Fly.io.", "team", &[]),
+            mem("b", "Postgres schema version 14.", "team", &[]),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "the doctor said my knee hurts when squatting".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let seeded = SeedOutcome {
+            lexical: Vec::new(),
+            vector: vec![
+                VectorHit {
+                    id: "a".to_owned(),
+                    cosine: 0.302,
+                },
+                VectorHit {
+                    id: "b".to_owned(),
+                    cosine: 0.215,
+                },
+            ],
+            lexical_cosines: HashMap::new(),
+            min_cosine: 0.48,
+            vector_used: true,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let got = rank_seeded(&deps, &req, seeded);
+        assert!(got.picked.is_empty());
+        assert!(
+            got.dropped
+                .iter()
+                .all(|d| d.reason == "below_similarity_threshold")
+        );
     }
 }

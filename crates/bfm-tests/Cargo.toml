@@ -102,3 +102,7 @@ path = "tests/wire/acceptance_isolation/mod.rs"
 [[test]]
 name = "wire_acceptance_s02"
 path = "tests/wire/acceptance_s02/mod.rs"
+
+[[test]]
+name = "service_embeddings_warn_log"
+path = "tests/service/embeddings_warn_log.rs"

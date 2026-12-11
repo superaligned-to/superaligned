@@ -10,10 +10,10 @@ use super::validate::{enum_values, issue, type_name};
 pub const EMBEDDINGS_API_KEY_ENV: &str = "SUPERALIGNED_EMBEDDINGS_API_KEY";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub const DEFAULT_OLLAMA_MODEL: &str = "qwen3-embedding:0.6b";
-pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 250;
-pub const DEFAULT_REMOTE_TIMEOUT_MS: u64 = 350;
+pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 20_000;
+pub const DEFAULT_REMOTE_TIMEOUT_MS: u64 = 20_000;
 pub const DEFAULT_MIN_COSINE: f64 = 0.38;
-pub const DEFAULT_QWEN3_MIN_COSINE: f64 = 0.62;
+pub const DEFAULT_QWEN3_MIN_COSINE: f64 = 0.48;
 
 #[must_use]
 pub fn default_min_cosine_for(mode: EmbeddingMode, model: &str) -> f64 {

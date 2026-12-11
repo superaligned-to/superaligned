@@ -96,8 +96,9 @@ pub(crate) mod validate;
 pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use features::{
     DEFAULT_CORROBORATION_THRESHOLD, DEFAULT_DORMANCY_DAYS_EPHEMERAL, DEFAULT_LOCAL_TIMEOUT_MS,
-    DEFAULT_MIN_COSINE, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, DEFAULT_REMOTE_TIMEOUT_MS,
-    EMBEDDINGS_API_KEY_ENV, EmbeddingMode, EmbeddingsConfig, LearningConfig,
+    DEFAULT_MIN_COSINE, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, DEFAULT_QWEN3_MIN_COSINE,
+    DEFAULT_REMOTE_TIMEOUT_MS, EMBEDDINGS_API_KEY_ENV, EmbeddingMode, EmbeddingsConfig,
+    LearningConfig, default_min_cosine_for,
 };
 pub use parse::{
     AuthMode, Config, LogLevel, NO_DATABASE_URL, home_config_path, is_loopback_host,

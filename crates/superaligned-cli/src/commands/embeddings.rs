@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use bfm_engine::core::compat::Env;
 use bfm_engine::service::config::{
-    Config, DEFAULT_MIN_COSINE, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, EmbeddingMode,
-    load_config_file, read_config_path,
+    Config, DEFAULT_LOCAL_TIMEOUT_MS, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL,
+    DEFAULT_REMOTE_TIMEOUT_MS, EmbeddingMode, default_min_cosine_for, load_config_file,
+    read_config_path,
 };
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
@@ -137,8 +138,9 @@ pub fn render_embeddings_toml(choice: &EmbeddingsChoice) -> String {
             model,
             dimensions,
         } => {
+            let min_cos = default_min_cosine_for(EmbeddingMode::Ollama, model);
             let mut out = format!(
-                "\n[embeddings]\nenabled = true\nmode = \"ollama\"\nbase_url = {}\nmodel = {}\nmin_cosine = {DEFAULT_MIN_COSINE}\n",
+                "\n[embeddings]\nenabled = true\nmode = \"ollama\"\nbase_url = {}\nmodel = {}\nmin_cosine = {min_cos}\ntimeout_ms = {DEFAULT_LOCAL_TIMEOUT_MS}\n",
                 toml_str(base_url),
                 toml_str(model)
             );
@@ -153,8 +155,9 @@ pub fn render_embeddings_toml(choice: &EmbeddingsChoice) -> String {
             dimensions,
             api_key,
         } => {
+            let min_cos = default_min_cosine_for(EmbeddingMode::Openai, model);
             let mut out = format!(
-                "\n[embeddings]\nenabled = true\nmode = \"openai\"\nbase_url = {}\nmodel = {}\nmin_cosine = {DEFAULT_MIN_COSINE}\n",
+                "\n[embeddings]\nenabled = true\nmode = \"openai\"\nbase_url = {}\nmodel = {}\nmin_cosine = {min_cos}\ntimeout_ms = {DEFAULT_REMOTE_TIMEOUT_MS}\n",
                 toml_str(base_url),
                 toml_str(model)
             );
@@ -249,7 +252,20 @@ pub fn apply_embeddings_to_doc(
     if let Some(ms) = timeout_ms {
         tbl.insert(
             "timeout_ms",
-            toml_edit::value(i64::try_from(ms).unwrap_or(350)),
+            toml_edit::value(
+                i64::try_from(ms)
+                    .unwrap_or(i64::try_from(DEFAULT_LOCAL_TIMEOUT_MS).unwrap_or(20_000)),
+            ),
+        );
+    } else if !matches!(choice, EmbeddingsChoice::Off) && tbl.get("timeout_ms").is_none() {
+        let default_ms = match choice {
+            EmbeddingsChoice::Ollama { .. } => DEFAULT_LOCAL_TIMEOUT_MS,
+            EmbeddingsChoice::OpenAi { .. } => DEFAULT_REMOTE_TIMEOUT_MS,
+            EmbeddingsChoice::Off => DEFAULT_LOCAL_TIMEOUT_MS,
+        };
+        tbl.insert(
+            "timeout_ms",
+            toml_edit::value(i64::try_from(default_ms).unwrap_or(20_000)),
         );
     }
     Ok(())
@@ -449,6 +465,9 @@ fn format_status_lines(val: &Value) -> Vec<String> {
                 ram as f64 / (1024.0 * 1024.0)
             ));
         }
+        if let Some(timeout_ms) = val.get("timeoutMs").and_then(Value::as_u64) {
+            lines.push(format!("  timeout:    {timeout_ms} ms"));
+        }
         if let Some(p50) = val.get("queryP50Ms").and_then(Value::as_f64) {
             lines.push(format!("  query p50:  {p50:.1} ms"));
         }
@@ -496,6 +515,7 @@ async fn run_status(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -
                     "model": cfg.embeddings.model_identity(),
                     "baseUrl": cfg.embeddings.effective_base_url(),
                     "minCosine": cfg.embeddings.min_cosine,
+                    "timeoutMs": cfg.embeddings.effective_timeout_ms(),
                     "serverReachable": false,
                     "error": err,
                 });
@@ -518,6 +538,10 @@ async fn run_status(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -
                     if let Some(u) = cfg.embeddings.effective_base_url() {
                         lines.push(format!("  endpoint: {u}"));
                     }
+                    lines.push(format!(
+                        "  timeout:  {} ms",
+                        cfg.embeddings.effective_timeout_ms()
+                    ));
                 }
                 return CommandResult::ok(lines);
             }
@@ -907,6 +931,35 @@ mod tests {
             Some(DEFAULT_OLLAMA_BASE_URL)
         );
         assert_eq!(loaded.embeddings.effective_model(), DEFAULT_OLLAMA_MODEL);
+        assert_eq!(loaded.embeddings.effective_timeout_ms(), 20_000);
+
+        let rendered_qwen = render_embeddings_toml(&EmbeddingsChoice::Ollama {
+            base_url: DEFAULT_OLLAMA_BASE_URL.to_owned(),
+            model: DEFAULT_OLLAMA_MODEL.to_owned(),
+            dimensions: None,
+        });
+        assert!(
+            rendered_qwen.contains("min_cosine = 0.48"),
+            "{rendered_qwen}"
+        );
+        assert!(
+            rendered_qwen.contains("timeout_ms = 20000"),
+            "{rendered_qwen}"
+        );
+        let rendered_openai = render_embeddings_toml(&EmbeddingsChoice::OpenAi {
+            base_url: "https://api.openai.com/v1".to_owned(),
+            model: "text-embedding-3-small".to_owned(),
+            dimensions: None,
+            api_key: None,
+        });
+        assert!(
+            rendered_openai.contains("min_cosine = 0.38"),
+            "{rendered_openai}"
+        );
+        assert!(
+            rendered_openai.contains("timeout_ms = 20000"),
+            "{rendered_openai}"
+        );
 
         let srv = test_http::serve(|req| {
             let authed = req
@@ -929,7 +982,8 @@ mod tests {
                         "embedded": 4,
                         "total": 4,
                         "pending": 0,
-                        "errors": 0
+                        "errors": 0,
+                        "timeoutMs": 20000
                     })
                     .to_string(),
                 )
@@ -945,11 +999,9 @@ mod tests {
 
         let status_res = run_embeddings(&strs(&["status"]), Some(&cfg_str), &sys).await;
         assert_eq!(status_res.exit_code, 0, "{:?}", status_res.err);
-        assert!(
-            status_res.out.join("\n").contains("4/4"),
-            "{:?}",
-            status_res.out
-        );
+        let status_text = status_res.out.join("\n");
+        assert!(status_text.contains("4/4"), "{:?}", status_res.out);
+        assert!(status_text.contains("20000 ms"), "{:?}", status_res.out);
 
         let backfill_res = run_embeddings(&strs(&["backfill"]), Some(&cfg_str), &sys).await;
         assert_eq!(backfill_res.exit_code, 0, "{:?}", backfill_res.err);

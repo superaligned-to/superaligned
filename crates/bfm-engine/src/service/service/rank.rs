@@ -137,6 +137,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .unwrap_or_else(PoisonError::into_inner)
                     .is_empty();
             if has_vectors {
+                let embed_started = std::time::Instant::now();
                 match self.embeddings.embed_query(&rreq.prompt).await {
                     Ok(query_unit) => {
                         let scope = proj.scope_index();
@@ -166,7 +167,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         let vec_limit = usize::try_from(rreq.width.max(1))
                             .unwrap_or(16)
                             .saturating_mul(2);
-                        let min_cos = self.embeddings.min_cosine();
+                        let min_cos = if rreq.min_relevance > 0.0 {
+                            self.embeddings.min_cosine()
+                        } else {
+                            0.0
+                        };
                         let guard = index.read().unwrap_or_else(PoisonError::into_inner);
                         seeded.vector =
                             guard.search_cosine_min(&query_unit, vec_limit, min_cos, Some(&allow));
@@ -179,7 +184,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         seeded.vector_used = true;
                         seeded.vector_degraded = false;
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        let elapsed_ms = (embed_started.elapsed().as_secs_f64() * 1000.0 * 100.0)
+                            .round()
+                            / 100.0;
+                        crate::core::log::warn(
+                            "embeddings",
+                            "query embedding failed; falling back to BM25",
+                            &[
+                                ("graph", serde_json::Value::String(namespace.to_owned())),
+                                ("elapsed_ms", crate::core::json::num(elapsed_ms)),
+                                (
+                                    "timeout_ms",
+                                    serde_json::Value::from(
+                                        self.embeddings.config().effective_timeout_ms(),
+                                    ),
+                                ),
+                                ("error", serde_json::Value::String(err)),
+                            ],
+                        );
                         seeded.vector_used = false;
                         seeded.vector_degraded = true;
                     }

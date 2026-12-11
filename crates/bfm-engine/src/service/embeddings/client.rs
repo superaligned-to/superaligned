@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +8,11 @@ use crate::service::config::EmbeddingsConfig;
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_BATCH_TIMEOUT_MS: u64 = 30_000;
+const MAX_QUERY_ATTEMPTS: usize = 3;
+const INITIAL_RETRY_BACKOFF_MS: u64 = 200;
+const RETRY_BACKOFF_MULTIPLIER: u64 = 3;
+const MIN_RETRY_REMAINING_MS: u64 = 50;
+const SPLIT_BUDGET_THRESHOLD_MS: u64 = 2_000;
 const MAX_EMBED_INPUT_CHARS: usize = 6000;
 const QWEN3_QUERY_PREFIX: &str = "Instruct: Given a user prompt, retrieve directly relevant memories about the user's projects, decisions, and rules\nQuery: ";
 
@@ -139,12 +144,52 @@ impl EmbeddingClient {
 
     pub async fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
         let formatted = format_query_input(&self.model, text);
-        let mut results = self
-            .embed_with_timeout(&[formatted], self.query_timeout)
-            .await?;
-        results
-            .pop()
-            .ok_or_else(|| "embedding response returned zero vectors".to_owned())
+        let inputs = [formatted];
+        let deadline = Instant::now() + self.query_timeout;
+        let mut backoff_ms = INITIAL_RETRY_BACKOFF_MS;
+        let mut last_err: Option<String> = None;
+        for attempt in 0..MAX_QUERY_ATTEMPTS {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let is_last = attempt + 1 >= MAX_QUERY_ATTEMPTS;
+            let attempt_timeout = if !is_last
+                && self.query_timeout >= Duration::from_millis(SPLIT_BUDGET_THRESHOLD_MS)
+            {
+                (remaining / 2)
+                    .max(Duration::from_millis(MIN_RETRY_REMAINING_MS))
+                    .min(remaining)
+            } else {
+                remaining
+            };
+            match self.embed_once(&inputs, attempt_timeout).await {
+                Ok(mut results) => {
+                    return results
+                        .pop()
+                        .ok_or_else(|| "embedding response returned zero vectors".to_owned());
+                }
+                Err(failure) => {
+                    last_err = Some(failure.message);
+                    if !failure.retryable || is_last {
+                        break;
+                    }
+                    let wait = Duration::from_millis(backoff_ms);
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left <= wait + Duration::from_millis(MIN_RETRY_REMAINING_MS) {
+                        break;
+                    }
+                    tokio::time::sleep(wait).await;
+                    backoff_ms = backoff_ms.saturating_mul(RETRY_BACKOFF_MULTIPLIER);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            format!(
+                "embeddings request timed out after {}ms",
+                self.query_timeout.as_millis()
+            )
+        }))
     }
 
     pub async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
@@ -156,6 +201,16 @@ impl EmbeddingClient {
         texts: &[String],
         timeout: Duration,
     ) -> Result<Vec<Vec<f32>>, String> {
+        self.embed_once(texts, timeout)
+            .await
+            .map_err(|failure| failure.message)
+    }
+
+    async fn embed_once(
+        &self,
+        texts: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<Vec<f32>>, EmbedFailure> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
@@ -175,41 +230,54 @@ impl EmbeddingClient {
             req = req.bearer_auth(key);
         }
         let mut resp = req.send().await.map_err(|err| {
-            if err.is_timeout() {
+            let message = if err.is_timeout() {
                 format!(
                     "embeddings request timed out after {}ms",
                     timeout.as_millis()
                 )
             } else {
                 format!("embeddings request failed: {err}")
+            };
+            EmbedFailure {
+                message,
+                retryable: true,
             }
         })?;
         let status = resp.status();
         let mut body = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("failed reading embeddings response: {e}"))?
-        {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| EmbedFailure {
+            message: format!("failed reading embeddings response: {e}"),
+            retryable: true,
+        })? {
             if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-                return Err("embeddings response exceeded size limit".to_owned());
+                return Err(EmbedFailure {
+                    message: "embeddings response exceeded size limit".to_owned(),
+                    retryable: false,
+                });
             }
             body.extend_from_slice(&chunk);
         }
         if !status.is_success() {
             let preview = String::from_utf8_lossy(&body[..body.len().min(200)]);
-            return Err(format!(
-                "embeddings endpoint returned HTTP {status}: {preview}"
-            ));
+            let retryable = matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504);
+            return Err(EmbedFailure {
+                message: format!("embeddings endpoint returned HTTP {status}: {preview}"),
+                retryable,
+            });
         }
-        let parsed: EmbedResponse = serde_json::from_slice(&body)
-            .map_err(|e| format!("invalid embeddings JSON response: {e}"))?;
+        let parsed: EmbedResponse = serde_json::from_slice(&body).map_err(|e| EmbedFailure {
+            message: format!("invalid embeddings JSON response: {e}"),
+            retryable: false,
+        })?;
         if parsed.data.len() != texts.len() {
-            return Err(format!(
-                "embeddings count mismatch: requested {}, received {}",
-                texts.len(),
-                parsed.data.len()
-            ));
+            return Err(EmbedFailure {
+                message: format!(
+                    "embeddings count mismatch: requested {}, received {}",
+                    texts.len(),
+                    parsed.data.len()
+                ),
+                retryable: false,
+            });
         }
         let mut items = parsed.data;
         items.sort_by_key(|item| item.index);
@@ -217,41 +285,59 @@ impl EmbeddingClient {
         let mut out = Vec::with_capacity(items.len());
         for (idx, item) in items.into_iter().enumerate() {
             if item.index != idx {
-                return Err(format!(
-                    "embeddings index mismatch at slot {idx}: got {}",
-                    item.index
-                ));
+                return Err(EmbedFailure {
+                    message: format!(
+                        "embeddings index mismatch at slot {idx}: got {}",
+                        item.index
+                    ),
+                    retryable: false,
+                });
             }
             let slice = match self.dimensions {
                 Some(cap) if item.embedding.len() > cap => &item.embedding[..cap],
                 Some(cap) if item.embedding.len() < cap => {
-                    return Err(format!(
-                        "embeddings dims {} smaller than configured dimensions {cap}",
-                        item.embedding.len()
-                    ));
+                    return Err(EmbedFailure {
+                        message: format!(
+                            "embeddings dims {} smaller than configured dimensions {cap}",
+                            item.embedding.len()
+                        ),
+                        retryable: false,
+                    });
                 }
                 _ => item.embedding.as_slice(),
             };
             if slice.is_empty() {
-                return Err("embeddings endpoint returned empty vector".to_owned());
+                return Err(EmbedFailure {
+                    message: "embeddings endpoint returned empty vector".to_owned(),
+                    retryable: false,
+                });
             }
             match expected_dims {
                 None => expected_dims = Some(slice.len()),
                 Some(d) if d != slice.len() => {
-                    return Err(format!(
-                        "inconsistent embedding dimensions: expected {d}, got {}",
-                        slice.len()
-                    ));
+                    return Err(EmbedFailure {
+                        message: format!(
+                            "inconsistent embedding dimensions: expected {d}, got {}",
+                            slice.len()
+                        ),
+                        retryable: false,
+                    });
                 }
                 Some(_) => {}
             }
-            let unit = l2_normalize(slice).ok_or_else(|| {
-                "embeddings endpoint returned non-finite or zero vector".to_owned()
+            let unit = l2_normalize(slice).ok_or_else(|| EmbedFailure {
+                message: "embeddings endpoint returned non-finite or zero vector".to_owned(),
+                retryable: false,
             })?;
             out.push(unit);
         }
         Ok(out)
     }
+}
+
+struct EmbedFailure {
+    message: String,
+    retryable: bool,
 }
 
 #[cfg(test)]

@@ -34,6 +34,7 @@ pub struct EmbeddingsStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     pub ram_bytes: u64,
+    pub timeout_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query_p50_ms: Option<f64>,
 }
@@ -472,6 +473,7 @@ impl EmbeddingRuntime {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
             ram_bytes,
+            timeout_ms: self.cfg.effective_timeout_ms(),
             query_p50_ms: self.query_p50_ms(),
         }
     }
