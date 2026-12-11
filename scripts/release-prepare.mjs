@@ -20,14 +20,16 @@ export const RELEASE_FILES = Object.freeze([
 export const isSemver = (v) => semver.test(v);
 
 export function workspaceVersion(toml) {
-  const sec = toml.match(/^\[workspace\.package\]\n((?:(?!\[).*\n?)*)/m);
+  const normalized = toml.replace(/\r\n/g, "\n");
+  const sec = normalized.match(/^\[workspace\.package\]\n((?:(?!\[).*\n?)*)/m);
   const m = sec?.[1].match(/^version = "([^"]+)"/m);
   if (!m) throw new Error("no [workspace.package] version in Cargo.toml");
   return m[1];
 }
 
 export function workerVersion(toml) {
-  const sec = toml.match(/^\[package\]\n((?:(?!\[).*\n?)*)/m);
+  const normalized = toml.replace(/\r\n/g, "\n");
+  const sec = normalized.match(/^\[package\]\n((?:(?!\[).*\n?)*)/m);
   const m = sec?.[1].match(/^version = "([^"]+)"/m);
   if (!m) throw new Error("no [package] version in workers/bfm-worker/Cargo.toml");
   return m[1];
@@ -36,13 +38,13 @@ export function workerVersion(toml) {
 export function bump(toml, ver) {
   workspaceVersion(toml);
   return toml
-    .replace(/^(\[workspace\.package\]\n(?:(?!\[).*\n)*?version = ")[^"]+(")/m, `$1${ver}$2`)
+    .replace(/^(\[workspace\.package\]\r?\n(?:(?!\[).*\r?\n)*?version = ")[^"]+(")/m, `$1${ver}$2`)
     .replace(/^([\w-]+ = \{ path = "crates\/[^"]+", version = ")[^"]+(")/gm, `$1${ver}$2`);
 }
 
 export function bumpWorker(toml, ver) {
   workerVersion(toml);
-  return toml.replace(/^(\[package\]\n(?:(?!\[).*\n)*?version = ")[^"]+(")/m, `$1${ver}$2`);
+  return toml.replace(/^(\[package\]\r?\n(?:(?!\[).*\r?\n)*?version = ")[^"]+(")/m, `$1${ver}$2`);
 }
 
 export function checkTag(tag, workspaceVer, workerVer) {
