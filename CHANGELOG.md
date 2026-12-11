@@ -1,6 +1,44 @@
 # Changelog
 
-All notable changes to BFM. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
+All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
+
+## [0.5.1] - 2026-12-11
+
+### Features
+
+- **cli:** Add MCP support for all 26 harnesses and OSS community files
+- **sdks:** Simplify SDKs to elemental verbs, fix Windows tests, and refresh README
+- **release:** Build native installers for all desktop platforms
+
+### Fixes
+
+- Align openclaw plugin contracts and resolve engine, worker, cli, and sdk bugs
+- **ci:** Align typescript live example query and windows cli test assertions
+- **worker:** Percent-decode file URI paths on Windows and align doc examples
+- **release:** Use macos-15 runner and handle CRLF manifests on Windows
+- **release:** Assign static WiX component GUIDs and cache release builds
+- **release:** Omit wixpdb files from Windows MSI output
+
+### Documentation
+
+- **cli:** Update MCP harness count to 26 and document cloud login
+
+### Tests
+
+- **aclp-hooks:** Match windows double quotes in legacy command migration test
+- **aclp-hooks:** Json-escape transcript fixture path for windows
+
+### Build and CI
+
+- Enable workflow\_dispatch on CI and SDK workflows
+- Support npm trusted publishing oidc in release workflows and format tools docs
+- **windows:** Run non-postgres workspace crates in windows test job
+
+### Chores
+
+- **sdks:** Update yanked serde 1.0.229 to 1.0.230 and enable PyPI trusted publish
+- **release:** Prepare 0.3.0 SDKs and fix CI live tests
+- **release:** Prepare 0.5.1
 
 ## [0.5.0] - 2026-12-10
 
@@ -11,6 +49,12 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 - **worker:** Add async context curator and mid-turn hook injection
 - **cli:** Add config feature toggles and worker setup options
 - **cli:** Add structured remember, memory, and entity commands
+- **mcp:** Replace MCP tools with elemental CRUD verbs
+- Add optional zero-pgvector embeddings and toggleable async learning
+- **cloud:** Shared Postgres graph pool, CLI cloud login, and standalone cloud worker (#16)
+- Add mcp 2025-11-25 instructions, session orientation, and managed harness rules
+- **inference:** Add official Sign in with ChatGPT support for CLI and worker (#17)
+- Add principal anchoring in recall and harden consolidation for legacy entity refs
 
 ### Fixes
 
@@ -26,10 +70,19 @@ All notable changes to BFM. Generated from conventional commits with `git cliff 
 - **engine:** Use combined matched IDF for 1-2 term rarity gating
 - **engine:** Apply rarity gating specifically to single-term queries
 
+### Performance
+
+- Optimize hybrid embeddings recall, i8 vector index, and consolidation
+
+### Refactors
+
+- Rename public bfm binaries, services, and config to superaligned
+
 ### Documentation
 
 - Refresh CLI, worker, API, and self-hosting docs for v0.5.0
 - **skills:** Remove em dash from portable SKILL.md
+- **release:** Update changelog for 0.5.0
 
 ### Chores
 
