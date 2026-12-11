@@ -17,6 +17,12 @@ on:
       - .github/workflows/image.yml
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish
+        required: true
+        type: string
 
 permissions: {}
 
@@ -40,7 +46,7 @@ jobs:
         run: bash scripts/image-smoke.sh
 
   build:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))
     needs: smoke
     environment: release
     permissions:
@@ -76,10 +82,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Check the tag matches the workspace version
-        run: node scripts/release-prepare.mjs --check-tag "$GITHUB_REF_NAME"
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: node scripts/release-prepare.mjs --check-tag "$TAG"
+
+      - name: Set up Docker Buildx
+        run: docker buildx create --name release-builder --driver docker-container --use --bootstrap
 
       - name: Log in to GHCR
         env:
@@ -92,7 +104,7 @@ jobs:
           DOCKERFILE: ${{ matrix.dockerfile }}
           TARGET_IMAGE: ${{ matrix.image }}
           PLATFORM: ${{ matrix.platform }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           docker buildx build \
             --file "$DOCKERFILE" \
@@ -112,7 +124,7 @@ jobs:
           if-no-files-found: error
 
   merge:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))
     needs: build
     environment: release
     runs-on: ubuntu-24.04
@@ -143,7 +155,7 @@ jobs:
 
       - name: Create the version tags
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           server_sources=()
           for f in digests/server/*; do
@@ -163,7 +175,7 @@ jobs:
 
       - name: Record the digests
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           server_digest="$(docker buildx imagetools inspect "$IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
           worker_digest="$(docker buildx imagetools inspect "$WORKER_IMAGE:${TAG#v}" --format '{{json .Manifest}}' | jq -r .digest)"
