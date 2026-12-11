@@ -197,8 +197,9 @@ jobs:
           makensis "/DVERSION=$($env:VERSION)" "/DSTAGE_DIR=$stageAbs" "/DICON_PATH=$iconAbs" "/DOUTPUT_FILE=$outExe" packaging\windows\superaligned.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          wix build -arch $env:WIX_ARCH -d "Version=$($env:MSI_VERSION)" -d "StageDir=$stageAbs" -d "IconPath=$iconAbs" -o $outMsi packaging\windows\superaligned.wxs
+          wix build -arch $env:WIX_ARCH -pdbtype none -d "Version=$($env:MSI_VERSION)" -d "StageDir=$stageAbs" -d "IconPath=$iconAbs" -o $outMsi packaging\windows\superaligned.wxs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Path (Join-Path $outAbs '*.wixpdb') -Force -ErrorAction SilentlyContinue
 
           foreach ($artifact in @($outZip, $outExe, $outMsi)) {
             if (-not (Test-Path -LiteralPath $artifact)) {
