@@ -23,11 +23,20 @@
     </Feature>
 
     <ComponentGroup Id="Binaries" Directory="BINDIR">
-      <Component Id="SuperalignedCli" Guid="*">
-        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      <Component Id="SuperalignedCli" Guid="B8E34F12-6C19-4A77-8D2E-1F9A5C3B7E01">
+        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="SuperalignedExe" Type="integer" Value="1" KeyPath="yes" />
         <File Id="SuperalignedExe" Source="$(var.StageDir)\superaligned.exe" />
+      </Component>
+      <Component Id="AclpHook" Guid="C9F45A23-7D2A-4B88-9E3F-2A0B6D4C8F02">
+        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="AclpHookExe" Type="integer" Value="1" KeyPath="yes" />
         <File Id="AclpHookExe" Source="$(var.StageDir)\aclp-hook.exe" />
+      </Component>
+      <Component Id="SuperalignedWorker" Guid="DA056B34-8E3B-4C99-AF40-3B1C7E5D9003">
+        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="SuperalignedWorkerExe" Type="integer" Value="1" KeyPath="yes" />
         <File Id="SuperalignedWorkerExe" Source="$(var.StageDir)\superaligned-worker.exe" />
+      </Component>
+      <Component Id="SuperalignedEnv" Guid="EB167C45-9F4C-4DAA-B051-4C2D8F6EA104">
+        <RegistryValue Root="HKCU" Key="Software\Superaligned\CLI" Name="PathConfigured" Type="integer" Value="1" KeyPath="yes" />
         <Environment Id="PathEnv" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="no" />
         <RemoveFolder Id="RemoveBinDir" Directory="BINDIR" On="uninstall" />
         <RemoveFolder Id="RemoveInstallDir" Directory="INSTALLFOLDER" On="uninstall" />
