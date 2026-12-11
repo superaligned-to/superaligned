@@ -19,6 +19,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 mod concurrency;
+mod sources;
 pub use concurrency::{effective_concurrency, is_throttle_error};
 
 const MAX_CHUNK_CHARS: usize = 16_000;
@@ -32,6 +33,13 @@ pub fn import_usage() -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ImportSource {
     OpenClaw,
+    ClaudeMd(Vec<String>),
+    AgentsMd(Vec<String>),
+    CursorRules(Vec<String>),
+    SkillMd(Vec<String>),
+    ChatGpt(Vec<String>),
+    Claude(Vec<String>),
+    Obsidian(Vec<String>),
     Files(Vec<String>),
 }
 
@@ -131,19 +139,41 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
             "missing import source (expected `openclaw` or one or more file paths)".to_owned(),
         );
     }
-    let source = if positionals[0] == "openclaw" {
-        if positionals.len() > 1 {
-            return Err(format!("unexpected argument: {}", positionals[1]));
+    let source = match positionals[0].as_str() {
+        "openclaw" => {
+            if positionals.len() > 1 {
+                return Err(format!("unexpected argument: {}", positionals[1]));
+            }
+            ImportSource::OpenClaw
         }
-        ImportSource::OpenClaw
-    } else {
-        if dir.is_some() || agent.is_some() || include_groups {
-            return Err(
-                "--dir, --agent, and --include-groups are only supported with `superaligned import openclaw`"
-                    .to_owned(),
-            );
+        "claude-md" | "agents-md" | "cursor-rules" | "skill-md" | "chatgpt" | "claude"
+        | "obsidian" => {
+            if dir.is_some() || agent.is_some() || include_groups {
+                return Err(
+                    "--dir, --agent, and --include-groups are only supported with `superaligned import openclaw`"
+                        .to_owned(),
+                );
+            }
+            let rest_paths = positionals[1..].to_vec();
+            match positionals[0].as_str() {
+                "claude-md" => ImportSource::ClaudeMd(rest_paths),
+                "agents-md" => ImportSource::AgentsMd(rest_paths),
+                "cursor-rules" => ImportSource::CursorRules(rest_paths),
+                "skill-md" => ImportSource::SkillMd(rest_paths),
+                "chatgpt" => ImportSource::ChatGpt(rest_paths),
+                "claude" => ImportSource::Claude(rest_paths),
+                _ => ImportSource::Obsidian(rest_paths),
+            }
         }
-        ImportSource::Files(positionals)
+        _ => {
+            if dir.is_some() || agent.is_some() || include_groups {
+                return Err(
+                    "--dir, --agent, and --include-groups are only supported with `superaligned import openclaw`"
+                        .to_owned(),
+                );
+            }
+            ImportSource::Files(positionals)
+        }
     };
 
     Ok(ImportArgs {
@@ -1199,6 +1229,48 @@ pub async fn run_import(
                 args.agent.as_deref(),
                 args.include_groups,
             ) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::ClaudeMd(paths) => {
+            match sources::discover_markdown_source("claude-md", paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::AgentsMd(paths) => {
+            match sources::discover_markdown_source("agents-md", paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::CursorRules(paths) => {
+            match sources::discover_markdown_source("cursor-rules", paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::SkillMd(paths) => {
+            match sources::discover_markdown_source("skill-md", paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::ChatGpt(paths) => {
+            match sources::discover_chatgpt_export(paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::Claude(paths) => {
+            match sources::discover_claude_export(paths, &sys.cwd, &sys.home) {
+                Ok(d) => d,
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+        ImportSource::Obsidian(paths) => {
+            match sources::discover_obsidian(paths, &sys.cwd, &sys.home) {
                 Ok(d) => d,
                 Err(e) => return CommandResult::fail(vec![e]),
             }

@@ -4,8 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    auth, config, consolidate, doctor, embeddings, entity, hook, import, inference, init, install,
-    mcp, memory, serve, service, tool, uninstall, update, worker,
+    auth, config, consolidate, doctor, embeddings, entity, export, hook, import, inference, init,
+    install, mcp, memory, serve, service, tool, uninstall, update, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -104,6 +104,12 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "import" {
         return import::run_import(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "export" {
+        return export::run_export(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "pack" {
+        return export::run_pack(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "remember" {
         return memory::run_remember(rest, explicit_config.as_deref(), sys).await;
