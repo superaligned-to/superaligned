@@ -1,6 +1,6 @@
 [package]
 name = "bfm-worker"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Superaligned worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
