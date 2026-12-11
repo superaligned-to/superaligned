@@ -8,8 +8,9 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates crates
 COPY sdks/rust sdks/rust
 COPY workers/bfm-worker workers/bfm-worker
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/workers/bfm-worker/target \
+RUN --mount=type=cache,id=superaligned-worker-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=superaligned-worker-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=superaligned-worker-target,target=/src/workers/bfm-worker/target,sharing=locked \
     cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml --bin superaligned-worker \
     && install -D workers/bfm-worker/target/release/superaligned-worker /out/superaligned-worker \
     && install -d -m 0755 -o 65532 -g 65532 /out/state

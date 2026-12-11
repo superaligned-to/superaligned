@@ -5,19 +5,22 @@ on:
     tags: ["openclaw-plugin-v*"]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: plugins/openclaw
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
@@ -28,8 +31,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 26.11.1
-          cache: pnpm
-          cache-dependency-path: plugins/openclaw/pnpm-lock.yaml
+          package-manager-cache: false
 
       - name: Check the tag matches the package version
         if: startsWith(github.ref_name, 'openclaw-plugin-v')
@@ -75,6 +77,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
@@ -85,8 +89,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 26.11.1
-          cache: pnpm
-          cache-dependency-path: plugins/openclaw/pnpm-lock.yaml
+          package-manager-cache: false
 
       - name: Build TypeScript SDK dependency
         working-directory: sdks/typescript
@@ -99,6 +102,15 @@ jobs:
 
       - name: Build plugin
         run: pnpm run build
+
+      - name: Verify TypeScript SDK is published on npm
+        working-directory: .
+        run: |
+          SDK_VERSION="$(node -p "require('./sdks/typescript/package.json').version")"
+          if ! published="$(npm view "@superaligned/sdk@${SDK_VERSION}" version --registry=https://registry.npmjs.org 2>/dev/null)" || [ "$published" != "$SDK_VERSION" ]; then
+            echo "::error::@superaligned/sdk@${SDK_VERSION} is not published on registry.npmjs.org yet" >&2
+            exit 1
+          fi
 
       - name: Rewrite SDK file reference and publish to npm
         env:

@@ -15,9 +15,9 @@
   },
   "scripts": {
     "check:all": "node scripts/check-all.mjs",
-    "format": "biome check --write . && prettier --write pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
-    "check:format": "biome check . && prettier --check pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
-    "check:comments": "ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden",
+    "format": "biome check --write . && prettier --write pnpm-workspace.yaml sdks/typescript/pnpm-workspace.yaml plugins/openclaw/pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}'",
+    "check:format": "biome check . && prettier --check pnpm-workspace.yaml sdks/typescript/pnpm-workspace.yaml plugins/openclaw/pnpm-workspace.yaml '.github/workflows/*.{yml,yaml}' && markdownlint-cli2",
+    "check:comments": "ast-grep scan -c .ast-grep/sgconfig.yml --no-ignore hidden && node scripts/check-comments.mjs",
     "check:guards": "node scripts/sync-sdk-contracts.mjs --check && node scripts/check-access-full.mjs",
     "test:guards": "node --test scripts/*.test.mjs"
   },

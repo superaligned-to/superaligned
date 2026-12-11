@@ -6,7 +6,7 @@ zero2="0000000000000000000000000000000000000000000000000000000000000000"
 pat="^(feature|feat|bugfix|fix|hotfix|release|chore)/.+"
 invalid=""
 
-while read -r lref loid rref roid; do
+while read -r _ loid rref _; do
     if [ "$loid" = "$zero1" ] || [ "$loid" = "$zero2" ]; then
         continue
     fi

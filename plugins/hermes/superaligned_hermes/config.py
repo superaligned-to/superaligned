@@ -82,9 +82,7 @@ def _parse_int(
         try:
             value = int(env_val)
         except ValueError as err:
-            raise ValueError(
-                f"{label} must be an integer between {minimum} and {maximum}"
-            ) from err
+            raise ValueError(f"{label} must be an integer between {minimum} and {maximum}") from err
     else:
         return default
     if value < minimum or value > maximum:
@@ -102,9 +100,7 @@ def _parse_timeout(raw: object, env_val: str | None, default: float) -> float:
         try:
             value = float(env_val)
         except ValueError as err:
-            raise ValueError(
-                f"timeout_s must be a positive number up to {MAX_TIMEOUT_S}"
-            ) from err
+            raise ValueError(f"timeout_s must be a positive number up to {MAX_TIMEOUT_S}") from err
     else:
         return default
     if not math.isfinite(value) or value <= 0 or value > MAX_TIMEOUT_S:
@@ -184,7 +180,9 @@ def resolve_config(
     has_raw_signal = any(
         value is not None for value in (raw_url, raw_aclp, raw_graph, raw_token, raw_aclp_token)
     )
-    has_env_signal = any(_non_empty_str(source_env.get(key)) is not None for key in _ENV_SIGNAL_KEYS)
+    has_env_signal = any(
+        _non_empty_str(source_env.get(key)) is not None for key in _ENV_SIGNAL_KEYS
+    )
 
     return SuperalignedHermesConfig(
         url=url,

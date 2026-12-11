@@ -162,7 +162,13 @@ def live_mock_superaligned_server(
                         "revision": 5,
                         "as_of": "2026-12-03T00:00:00Z",
                         "hits": [
-                            {"id": "node-2", "score": 0.8, "hops": 1, "via": "about", "from": "node-1"}
+                            {
+                                "id": "node-2",
+                                "score": 0.8,
+                                "hops": 1,
+                                "via": "about",
+                                "from": "node-1",
+                            }
                         ],
                         "telemetry": {
                             "deepest_hop": 1,
@@ -256,7 +262,11 @@ def live_aclp_server(
     raw_app = aclp.create_app(cast(Any, callbacks), authorization=authorization)
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
-        if (delays or wire_log is not None) and scope.get("type") == "http" and scope.get("method") == "POST":
+        if (
+            (delays or wire_log is not None)
+            and scope.get("type") == "http"
+            and scope.get("method") == "POST"
+        ):
             chunks: list[dict[str, Any]] = []
             while True:
                 msg = await receive()
@@ -429,7 +439,9 @@ def test_is_available_is_local_only_with_zero_network_calls(
     provider = SuperalignedMemoryProvider(env=clean_env, cwd=tmp_path)
     assert provider.is_available() is False
 
-    explicit = SuperalignedMemoryProvider({"url": "http://127.0.0.1:8787"}, env=clean_env, cwd=tmp_path)
+    explicit = SuperalignedMemoryProvider(
+        {"url": "http://127.0.0.1:8787"}, env=clean_env, cwd=tmp_path
+    )
     assert explicit.is_available() is True
 
     disabled = SuperalignedMemoryProvider(
@@ -440,7 +452,7 @@ def test_is_available_is_local_only_with_zero_network_calls(
     bfm_dir = tmp_path / ".superaligned"
     bfm_dir.mkdir()
     bfm_toml = bfm_dir / "bfm.toml"
-    bfm_toml.write_text('listen_port = 8787\n', encoding="utf-8")
+    bfm_toml.write_text("listen_port = 8787\n", encoding="utf-8")
     assert provider.is_available() is True
     bfm_toml.unlink()
     assert provider.is_available() is False
@@ -548,7 +560,9 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
 
         recall_count_before = sum(1 for c in engine_state.calls if c.path.endswith("/recalls"))
         provider.queue_prefetch("Where does Orbit run PostgreSQL?", session_id="sess-hermes-1")
-        queued_result = provider.prefetch("Where does Orbit run PostgreSQL?", session_id="sess-hermes-1")
+        queued_result = provider.prefetch(
+            "Where does Orbit run PostgreSQL?", session_id="sess-hermes-1"
+        )
         assert "Coolify" in queued_result
         assert expected_guidance in queued_result
         recall_count_after = sum(1 for c in engine_state.calls if c.path.endswith("/recalls"))
@@ -577,7 +591,9 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
             "repo": "orbit",
             "captureOnly": True,
         }
-        model_output = cast(Mapping[str, Any], cast(Mapping[str, Any], aclp_events[2].params["outcome"])["output"])
+        model_output = cast(
+            Mapping[str, Any], cast(Mapping[str, Any], aclp_events[2].params["outcome"])["output"]
+        )
         assert model_output["structuredContent"] == {
             "cwd": r"C:\Users\alice\work\orbit\\",
             "repo": "orbit",
@@ -601,7 +617,12 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         traverse_tool = json.loads(
             provider.handle_tool_call(
                 "superaligned_traverse",
-                {"seeds": ["node-1"], "edge_types": ["about"], "direction": "outgoing", "max_hops": 2},
+                {
+                    "seeds": ["node-1"],
+                    "edge_types": ["about"],
+                    "direction": "outgoing",
+                    "max_hops": 2,
+                },
             )
         )
         assert traverse_tool["hits"][0]["id"] == "node-2"
@@ -609,7 +630,11 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         apply_shorthand = json.loads(
             provider.handle_tool_call(
                 "superaligned_apply",
-                {"content": "Pin Python 3.11+.", "category": "decision", "entity_ref": "project:orbit"},
+                {
+                    "content": "Pin Python 3.11+.",
+                    "category": "decision",
+                    "entity_ref": "project:orbit",
+                },
             )
         )
         assert apply_shorthand["revision"] == 6
@@ -630,7 +655,10 @@ def test_full_lifecycle_against_live_http_and_aclp_servers() -> None:
         assert len(apply_calls) == 4
         assert apply_calls[0].body["operations"][0]["category"] == "fact"
         assert apply_calls[1].body["operations"][0]["category"] == "preference"
-        assert any(c.method == "DELETE" and c.path == "/v1/graphs/engineering/nodes/mem-old" for c in engine_state.calls)
+        assert any(
+            c.method == "DELETE" and c.path == "/v1/graphs/engineering/nodes/mem-old"
+            for c in engine_state.calls
+        )
 
         provider.shutdown()
         provider.shutdown()
@@ -859,7 +887,9 @@ def test_queue_prefetch_after_and_during_shutdown_and_pruning(
     def _spam_queue() -> None:
         try:
             for idx in range(100):
-                concurrent_provider.queue_prefetch(f"Orbit query number {idx}?", session_id="sess-race")
+                concurrent_provider.queue_prefetch(
+                    f"Orbit query number {idx}?", session_id="sess-race"
+                )
         except BaseException as err:
             errors.append(err)
 

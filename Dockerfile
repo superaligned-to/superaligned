@@ -7,8 +7,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates crates
 COPY docs/openapi.json docs/openapi.json
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,id=superaligned-server-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=superaligned-server-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=superaligned-server-target,target=/src/target,sharing=locked \
     cargo build --release --locked -p superaligned-cli --bin superaligned-server \
     && install -D target/release/superaligned-server /out/superaligned-server
 
