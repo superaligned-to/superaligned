@@ -2,20 +2,28 @@
 
 ## Cheatsheet
 
+`superaligned init` writes `~/.superaligned/config.toml` with `database_url` and `listen_port`:
+
 ```toml
-# ~/.superaligned/config.toml
-database_url = "postgres://bfm:...@127.0.0.1:54329/bfm"   # superaligned init writes it
+database_url = "postgres://bfm:...@127.0.0.1:54329/bfm"
 listen_port = 8787
 ```
 
 ```bash
-superaligned init               # interactive setup -> ~/.superaligned/config.toml and worker.toml (--yes for defaults)
-superaligned config show        # inspect effective engine and worker feature toggles
-superaligned embeddings status  # check optional semantic embeddings coverage
-superaligned consolidate        # run idempotent memory consolidation and dormancy pass
-superaligned serve              # run the local server
-superaligned doctor             # check local setup
+superaligned init
+superaligned config show
+superaligned embeddings status
+superaligned consolidate
+superaligned serve
+superaligned doctor
 ```
+
+- `superaligned init`: interactive setup writing `~/.superaligned/config.toml` and `worker.toml` (pass `--yes` for defaults).
+- `superaligned config show`: inspect effective engine and worker feature toggles.
+- `superaligned embeddings status`: check optional semantic embeddings coverage.
+- `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
+- `superaligned serve`: run the local server.
+- `superaligned doctor`: check the local setup.
 
 Every config file of a local install is TOML:
 
@@ -93,22 +101,26 @@ Configure via `superaligned init --embeddings ollama|openai`, `superaligned embe
 ```toml
 [embeddings]
 enabled = true
-mode = "ollama"                          # "off", "ollama", or "openai"
-base_url = "http://127.0.0.1:11434/v1"   # Ollama or any OpenAI-compatible /v1 endpoint
-model = "qwen3-embedding:0.6b"           # default local model
-# dimensions = 512                       # optional Matryoshka dimension cap (16-4096)
-# timeout_ms = 250                       # interactive query budget (default 250ms local, 350ms remote)
-min_cosine = 0.38                        # semantic similarity floor in [0.0, 1.0]
+mode = "ollama"
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3-embedding:0.6b"
+min_cosine = 0.38
 ```
+
+- `mode`: `"off"`, `"ollama"`, or `"openai"`.
+- `base_url`: Ollama or any OpenAI-compatible `/v1` endpoint.
+- `model`: embedding model name (default local model: `qwen3-embedding:0.6b`).
+- `dimensions`: optional Matryoshka dimension cap (`16` to `4096`).
+- `timeout_ms`: optional interactive query budget (`250` ms default local, `350` ms remote).
+- `min_cosine`: semantic similarity floor in `[0.0, 1.0]`.
 
 Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
 
 ## Asynchronous learning
 
-Asynchronous learning (1-shot explicit corrections and constraints, inferred candidate corroboration, automatic supersession and contradiction handling, background consolidation, and type-specific decay curves) is configurable and toggleable via `superaligned config` across `config.toml` and `worker.toml`:
+Asynchronous learning (1-shot explicit corrections and constraints, inferred candidate corroboration, automatic supersession and contradiction handling, background consolidation, and type-specific decay curves) is configurable and toggleable via `superaligned config` across `~/.superaligned/config.toml` and `~/.superaligned/worker.toml`:
 
 ```toml
-# ~/.superaligned/config.toml
 [learning]
 enabled = true
 type_decay = true
@@ -142,16 +154,16 @@ Tokens carry:
 auth_mode = "tokens"
 
 [[users]]
-id = "ada"                  # 1 to 64 lowercase letters, digits, _ or -; not local
+id = "ada"
 name = "Ada Lovelace"
-kind = "user"               # "user" or "service"
-email = "ada@example.com"   # optional
-disabled = false            # optional
+kind = "user"
+email = "ada@example.com"
+disabled = false
 
 [[tokens]]
 id = "ada-laptop"
 user = "ada"
-hash = "<64 hex characters>"  # SHA-256 of the token
+hash = "<64 hex characters>"
 catalog = ["admin", "graph-create"]
 grants = { "*" = ["read", "write", "lifecycle", "ontology-admin", "erase"] }
 revoked = false
@@ -168,5 +180,7 @@ hash = "<64 hex characters>"
 grants = { default = ["read", "write"] }
 delegate = true
 ```
+
+In `[[users]]`, `id` uses 1 to 64 lowercase letters, digits, `_`, or `-` (never `local`), `kind` is `"user"` or `"service"`, and `email` and `disabled` are optional. In `[[tokens]]`, `hash` is the 64-character hex SHA-256 of the bearer token.
 
 Generate a token and hash with `token="$(openssl rand -hex 32)"` and `printf %s "$token" | shasum -a 256`. At least one active token of an enabled user must hold `catalog = ["admin"]`.

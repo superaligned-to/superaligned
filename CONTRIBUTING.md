@@ -93,6 +93,8 @@ Enable the in-repo hooks once per clone:
 git config core.hooksPath .githooks
 ```
 
+Setting a repo-local `core.hooksPath` overrides any global `core.hooksPath`. Teams using shared global hooks can chain `.githooks` via `hooks.originalHooksPath` instead.
+
 `commit-msg` requires a single conventional title line with no body or
 trailers. `pre-push` requires branches named `<type>/<description>` with type
 `feature`, `feat`, `bugfix`, `fix`, `hotfix`, `release` or `chore`; `main` is

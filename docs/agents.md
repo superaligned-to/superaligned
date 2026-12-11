@@ -29,13 +29,13 @@ MCP clients receive protocol-level `InitializeResult.instructions` (MCP `2025-11
 
 ## Backfilling existing memories
 
-Import existing OpenClaw workspace markdown files and session transcripts (or standalone local documents) into Superaligned:
+Import existing OpenClaw workspace markdown files and session transcripts into the active graph (pass `--dry-run` to preview files and sessions without importing, or `--graph ops` to target a specific graph), or import standalone markdown and text files:
 
 ```bash
-superaligned import openclaw                  # backfill ~/.openclaw into the active graph
-superaligned import openclaw --dry-run        # preview files and sessions without importing
-superaligned import openclaw --graph ops      # import into a specific graph
-superaligned import notes.md runbook.md       # import standalone markdown or text files
+superaligned import openclaw
+superaligned import openclaw --dry-run
+superaligned import openclaw --graph ops
+superaligned import notes.md runbook.md
 ```
 
 ## From the command line
@@ -47,24 +47,26 @@ superaligned recall "How do we deploy services?" --workspace backend
 superaligned recall "Who owns the billing service?" --principal person:alice
 superaligned recall "How do we deploy services?" --min-relevance 0.3 --strict-workspace=false
 superaligned recall "How do we deploy services?" --json
-superaligned recall "How do we deploy services?" --trace        # seeds, graph walk, ranking, selection
+superaligned recall "How do we deploy services?" --trace
 superaligned remember "Deploy services with rolling updates." --type procedure --about service:api --workspace backend
 superaligned memory list --about service:api --limit 10
 superaligned memory correct mem-1 "Deploy services with blue-green cutovers."
 superaligned entity add project backend --attr owner=platform
-superaligned config show                                        # inspect worker toggles and curator settings
-superaligned graph create ops --use                             # create a graph and make it active
-superaligned graph use ops                                      # switch active graph
-superaligned graph current                                      # print active graph name
-superaligned graph stats                                        # node and edge counts by type
+superaligned config show
+superaligned graph create ops --use
+superaligned graph use ops
+superaligned graph current
+superaligned graph stats
 superaligned graph search lexical "rolling updates" --limit 5
 superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure"}]'
 superaligned graph query --type project --where '{"status":"active"}'
 superaligned graph traverse mem-1,mem-2 --max-hops 2
 superaligned graph node get mem-1
-superaligned graph --help                                       # every graph command
-superaligned graph apply --help                                 # its arguments
+superaligned graph --help
+superaligned graph apply --help
 ```
+
+- `config show` inspects worker toggles and curator settings; `graph create --use`, `graph use`, and `graph current` manage the active graph; `graph stats` prints node and edge counts by type; and `--help` lists available subcommands and arguments.
 
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `graph get` and `graph delete` also accept an optional positional graph name.
 - Graph selection precedence: `--graph <name>`, then `SUPERALIGNED_GRAPH`, then `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`), then `default`. Deleting the active graph resets `~/.superaligned/graph` back to `default`.

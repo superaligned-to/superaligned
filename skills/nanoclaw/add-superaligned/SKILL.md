@@ -1,15 +1,15 @@
 ---
 
 name: add-superaligned
-description: Transform a NanoClaw installation to connect containerized Claude Agent SDK, Codex, or Cursor runners to a host Superaligned knowledge graph over Streamable HTTP MCP, host URL forwarding, and container lifecycle hooks.
+description: Connect a NanoClaw installation so containerized Claude Agent SDK, Codex, or Cursor runners use a host Superaligned knowledge graph over Streamable HTTP MCP, host URL forwarding, and container lifecycle hooks.
 license: MIT
 compatibility: Designed for NanoClaw hosts running Docker or Apple Containers with a host Superaligned engine on port 8787 and optional ACLP worker on port 8788.
 metadata: {"author": "Superaligned", "version": "0.1.0", "homepage": "https://superaligned.to", "repository": "https://github.com/superaligned-to/superaligned", "runtime": "nanoclaw"}
 ---
 
-# NanoClaw `/add-superaligned` Transformation Skill
+# NanoClaw `/add-superaligned` Setup Skill
 
-Apply this transformation to wire Superaligned deterministic, bitemporal knowledge graph memory into a NanoClaw workspace while preserving NanoClaw's container isolation and existing `CLAUDE.md` and `USER.md` files.
+Follow this setup to wire Superaligned deterministic, bitemporal knowledge graph memory into a NanoClaw workspace while preserving NanoClaw's container isolation and existing `CLAUDE.md` and `USER.md` files.
 
 ## Architecture
 
@@ -136,7 +136,7 @@ Append a short memory section to the NanoClaw group `CLAUDE.md` (keeping `CLAUDE
 
 ## Step 6: Verification
 
-Run these checks after applying the transformation:
+Run these checks after applying the setup:
 
 1. Host health:
 

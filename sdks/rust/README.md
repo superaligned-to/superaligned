@@ -52,7 +52,7 @@ async fn example(client: &Client) -> Result<(), superaligned::Error> {
 
 ## Elemental API
 
-Every core verb lives directly on `Client` (matching Superaligned's CLI and MCP surface) and defaults to the `"default"` graph — use `Client::builder(url).graph("work").build()?` or `client.with_graph("work")` to scope to another graph:
+Every core verb lives directly on `Client` (matching Superaligned's CLI and MCP surface) and defaults to the `"default"` graph. Use `Client::builder(url).graph("work").build()?` or `client.with_graph("work")` to scope to another graph:
 
 | Method | Purpose |
 | --- | --- |

@@ -30,4 +30,4 @@ The release workflows (`sdk-release-*.yml`) run on a tag, verify the tag matches
 | SDK release | Server     |
 | ----------- | ---------- |
 | 0.4.x       | 0.5 and up |
-| 0.2.x–0.3.x | 0.2 and up |
+| 0.2.x to 0.3.x | 0.2 and up |

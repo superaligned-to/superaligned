@@ -15,9 +15,12 @@
     "SECURITY.md",
     "assets/logos/README.md",
     "docs/*.md",
+    "docs/ontologies/README.md",
+    "plugins/*/README.md",
     "sdks/README.md",
     "sdks/*/README.md",
     "sdks/*/CONTRIBUTING.md",
+    "skills/**/*.md",
     "workers/bfm-worker/README.md"
   ],
   "ignores": ["node_modules/**"]

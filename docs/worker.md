@@ -19,22 +19,29 @@ When `superaligned-worker` is installed beside `superaligned` or on `PATH`, `sup
 Use `superaligned worker` and `superaligned config` to configure, toggle features, inspect, and operate the worker:
 
 ```sh
-superaligned worker setup               # interactive or flag-driven provider and feature setup
-superaligned config show                # inspect effective toggles, curator settings, and live daemon state
+superaligned worker setup
+superaligned config show
 superaligned config enable curator --restart
 superaligned config set min-relevance 0.5 --restart
-superaligned worker status              # show config, live health, curator metrics, and spool queues
-superaligned worker check               # verify worker config, engine, daemon, and provider
-superaligned worker logs --lines 100    # print recent worker log lines
-superaligned worker retry               # re-queue failed turns back into the active spool
+superaligned worker status
+superaligned worker check
+superaligned worker logs --lines 100
+superaligned worker retry
 ```
+
+- `superaligned worker setup`: interactive or flag-driven provider and feature setup.
+- `superaligned config show`: inspect effective toggles, curator settings, and live daemon state.
+- `superaligned worker status`: show config, live health, curator metrics, and spool queues.
+- `superaligned worker check`: verify worker config, engine, daemon, and provider.
+- `superaligned worker logs --lines 100`: print recent worker log lines.
+- `superaligned worker retry`: re-queue failed turns back into the active spool.
 
 `superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/config.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):
 
-- `superaligned config [show] [--json]` — print effective worker and engine feature toggles, `[curator]`, `[embeddings]`, `[learning]`, environment overrides, and live daemon drift.
-- `superaligned config enable|disable <feature> [--restart]` — toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), `dm-in-groups` (`allow-dm-in-groups`), `embeddings`, `learning`, `learning-corrections`, `learning-corroboration`, `learning-consolidation`, or `learning-decay`.
-- `superaligned config set <key> <value> [--restart]` — set validated top-level, `curator.*`, `embeddings.*`, or `learning.*` keys (kebab-case or snake_case).
-- `superaligned config reset <key> [--restart]` — remove a key so its default applies.
+- `superaligned config [show] [--json]`: print effective worker and engine feature toggles, `[curator]`, `[embeddings]`, `[learning]`, environment overrides, and live daemon drift.
+- `superaligned config enable|disable <feature> [--restart]`: toggle `curator` (`async-curator`), `mid-turn` (`mid-turn-injection`), `dedup` (`session-dedup`), `strict-workspace` (`workspace-scoping`), `relevance-threshold` (`min-relevance`), `dm-in-groups` (`allow-dm-in-groups`), `embeddings`, `learning`, `learning-corrections`, `learning-corroboration`, `learning-consolidation`, or `learning-decay`.
+- `superaligned config set <key> <value> [--restart]`: set validated top-level, `curator.*`, `embeddings.*`, or `learning.*` keys (kebab-case or snake_case).
+- `superaligned config reset <key> [--restart]`: remove a key so its default applies.
 
 You can also run `superaligned-worker` directly in the foreground or under your own service manager:
 
@@ -42,10 +49,9 @@ You can also run `superaligned-worker` directly in the foreground or under your 
 superaligned-worker
 ```
 
-It reads `~/.superaligned/worker.toml`, binds ACLP on `127.0.0.1:<aclp_port>`, replays the spool, and runs until SIGTERM or Ctrl-C. A standalone systemd user unit:
+It reads `~/.superaligned/worker.toml`, binds ACLP on `127.0.0.1:<aclp_port>`, replays the spool, and runs until SIGTERM or Ctrl-C. A standalone systemd user unit at `~/.config/systemd/user/superaligned-worker.service`:
 
 ```ini
-# ~/.config/systemd/user/superaligned-worker.service
 [Unit]
 Description=superaligned-worker
 After=superaligned.service
@@ -62,38 +68,40 @@ A launchd agent is the same idea: `ProgramArguments` = the binary with `--config
 
 ## Connect a harness
 
-Use `superaligned connect` to wire both Streamable HTTP MCP and zero-Node Rust ACLP hooks (27 ACLP hook harnesses and 26 MCP clients, 31 connectable harnesses total):
+Use `superaligned connect` to wire both Streamable HTTP MCP and zero-Node Rust ACLP hooks (27 ACLP hook harnesses and 26 MCP clients, 31 connectable harnesses total). Pass `--list` to inspect all 31 harnesses and connection status, `--all` to connect every detected harness, `<harness>` to connect one, or `--dry-run` to preview edits without writing files:
 
 ```sh
-superaligned connect --list               # inspect all 31 harnesses and connection status
-superaligned connect --all                # connect every detected harness
-superaligned connect claude-code          # connect one harness (MCP + ACLP hook)
-superaligned connect codex --dry-run      # preview edits without writing files
+superaligned connect --list
+superaligned connect --all
+superaligned connect claude-code
+superaligned connect codex --dry-run
 ```
 
-`superaligned-worker install` also installs zero-Node Rust ACLP hooks directly via `aclp-hooks` (no Node.js or `npx` required) and registers the worker in `~/.config/aclp/servers.json`:
+`superaligned-worker install` also installs zero-Node Rust ACLP hooks directly via `aclp-hooks` (no Node.js or `npx` required) and registers the worker in `~/.config/aclp/servers.json` (pass `--dry-run` to print planned changes only):
 
 ```sh
-superaligned-worker install claude-code            # install the ACLP hook and register superaligned-worker
-superaligned-worker install codex --dry-run        # print planned changes only
+superaligned-worker install claude-code
+superaligned-worker install codex --dry-run
 ```
 
 ## Verify the provider
 
+Run `superaligned worker check` to verify config, engine, daemon, and provider, or `superaligned-worker --check` to run the standalone worker provider probe:
+
 ```sh
-superaligned worker check                 # checks config, engine, daemon, and provider
-superaligned-worker --check               # run the standalone worker provider probe
+superaligned worker check
+superaligned-worker --check
 ```
 
 `superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents and OpenClaw history
 
-Use `superaligned import` to backfill an existing OpenClaw workspace (markdown memory files and session history, checkpointed in `import-state.json`) or standalone documents:
+Use `superaligned import` to backfill `~/.openclaw` into the active graph (pass `--dry-run` to preview discovered files and sessions) or import standalone documents:
 
 ```sh
-superaligned import openclaw              # backfill ~/.openclaw into the active graph
-superaligned import openclaw --dry-run    # preview discovered files and sessions
+superaligned import openclaw
+superaligned import openclaw --dry-run
 superaligned import runbooks/payments.md notes.md --graph ops
 ```
 
@@ -108,35 +116,35 @@ Each file is split on paragraphs into chunks of up to 16,000 characters. The age
 
 ## Configuration
 
+Example `~/.superaligned/worker.toml` (`token` is required when the engine runs with `auth_mode = "tokens"`, and `llm_base_url` / `llm_api_key` apply to `provider = "openai"`):
+
 ```toml
-# ~/.superaligned/worker.toml
 server_url = "http://127.0.0.1:8787"
-token = "..."                    # when the engine runs with auth_mode = "tokens"
+token = "..."
 aclp_port = 8788
 state_dir = "~/.superaligned/worker"
 idle_flush_ms = 30000
-max_concurrency = 4              # optional (defaults: 4 harness CLI, 8 openai/passthrough)
+max_concurrency = 4
 
-# Smart retrieval & injection defaults
 inject_max_items = 4
 inject_max_tokens = 600
 mid_turn_injection = true
 session_instructions = true
 session_dedup = true
 strict_workspace = true
-min_relevance = 0.42             # omit for engine default (0.42); set 0.0 to disable
+min_relevance = 0.42
 
-provider = "claude-code"         # passthrough, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot
-llm_model = "sonnet"             # optional for a harness CLI, required for openai
-llm_base_url = "https://api.openai.com/v1"   # openai only
-llm_api_key = "sk-..."                       # openai only
-harness_bin = "/opt/bin/claude"              # optional harness CLI path
+provider = "claude-code"
+llm_model = "sonnet"
+llm_base_url = "https://api.openai.com/v1"
+llm_api_key = "sk-..."
+harness_bin = "/opt/bin/claude"
 
 [curator]
-mode = "async"                   # off | async (auto-enabled when base_url + model resolve)
-base_url = "https://api.openai.com/v1"       # inherits llm_base_url for provider = "openai"
-model = "gpt-4.1-mini"                       # inherits llm_model for provider = "openai"
-api_key = "sk-..."                           # inherits llm_api_key when base_url is inherited
+mode = "async"
+base_url = "https://api.openai.com/v1"
+model = "gpt-4.1-mini"
+api_key = "sk-..."
 timeout_ms = 8000
 max_items = 3
 max_tokens = 450
@@ -145,10 +153,10 @@ min_interval_ms = 1500
 candidate_limit = 16
 
 [learning]
-enabled = true                   # master toggle for async learning behaviors
-correction_detection = true      # 1-shot explicit corrections & supersession
-inferred_corroboration = true    # inferred memories enter as candidate until corroborated
-consolidation = true             # scheduled background consolidation pass
+enabled = true
+correction_detection = true
+inferred_corroboration = true
+consolidation = true
 consolidation_interval_secs = 1800
 consolidation_batch_limit = 100
 corroboration_threshold = 2
@@ -224,7 +232,7 @@ On every `input.submitted` hook, the worker recalls memories from the routed gra
 - **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active and when to call `recall`, `correct`, and `remember`. Toggle with `superaligned config disable session-instructions --restart`.
 - **Per-session deduplication (`session_dedup = true`):** tracks memory IDs (and curated `source_ids`) already injected in the active session so the same memory is not repeated across turns or mid-turn hooks.
 - **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.
-- **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary — including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks — capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
+- **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary, including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks, capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
 
 Inspect live feature toggles, learning configuration, and curator counters (`runs`, `queued`, `delivered`, `dropped_ungrounded`, `dropped_dedup`, `errors`, `timeouts`) via `superaligned worker status`, `superaligned config show`, or `GET http://127.0.0.1:8788/healthz`.
 
@@ -270,10 +278,10 @@ Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"se
 
 ## Embedding in an application
 
-The crate is a library as well as a binary:
+The crate is a library as well as a binary (`run` binds `127.0.0.1:<aclp_port>`, `serve` uses a listener you bound, and `import` chunks and imports files):
 
 ```rust
-bfm_worker::run(cfg, shutdown).await?;            // binds 127.0.0.1:<aclp_port>
-bfm_worker::serve(cfg, listener, shutdown).await?; // uses a listener you bound
+bfm_worker::run(cfg, shutdown).await?;
+bfm_worker::serve(cfg, listener, shutdown).await?;
 bfm_worker::import(&cfg, "ops", &paths).await?;
 ```

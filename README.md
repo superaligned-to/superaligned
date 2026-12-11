@@ -19,17 +19,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/superaligned-to/superaligned/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?color=3559FF&label=release"></a>
-  <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned?color=3559FF&label=crates.io"></a>
-  <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/%40superaligned%2Fsdk?color=3559FF&label=npm"></a>
-  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-rust.yml"><img alt="Rust SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-rust.yml/badge.svg"></a>
-  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-typescript.yml"><img alt="TypeScript SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-typescript.yml/badge.svg"></a>
-  <a href="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-python.yml"><img alt="Python SDK" src="https://github.com/superaligned-to/superaligned/actions/workflows/sdk-python.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3559FF.svg"></a>
-</p>
-
-<p align="center">
   <sub>Works with</sub><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/works-with-dark.svg">
@@ -61,7 +50,7 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
-Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). Building from source (Rust 1.98+): `git clone https://github.com/superaligned-to/superaligned.git && cd superaligned && cargo build --release --locked -p superaligned-cli && cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml`, then add `target/release` and `workers/bfm-worker/target/release` to `PATH`. See [docs/quickstart.md](docs/quickstart.md).
+Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
 
 ## Agent setup prompt
 
@@ -176,69 +165,14 @@ async fn main() -> Result<(), superaligned::Error> {
 }
 ```
 
-## Cheatsheet
+## Documentation
 
-### CLI Commands
+- [docs/cheatsheet.md](docs/cheatsheet.md): Full CLI command reference with flags, schemas, extraction providers, and environment variables.
+- [docs/tools.md](docs/tools.md): All 23 MCP tools, 3 MCP prompts, and matching CLI and HTTP routes.
+- [docs/quickstart.md](docs/quickstart.md): Installation, background services, and first graph writes.
+- [docs/agents.md](docs/agents.md): Supported agent harnesses, Streamable HTTP MCP, and ACLP lifecycle hooks.
+- [docs/api.md](docs/api.md) and [docs/sdks.md](docs/sdks.md): HTTP API and TypeScript, Python, and Rust SDK guides.
+- [docs/worker.md](docs/worker.md) and [docs/self-hosting.md](docs/self-hosting.md): Background extraction worker and Docker Compose deployment.
+- [superaligned-to/aclp](https://github.com/superaligned-to/aclp) and [superaligned-to/aclp-sdk](https://github.com/superaligned-to/aclp-sdk): Agent Context Lifecycle Protocol specification and hook SDKs.
 
-| Command                                                                                           | Description                                                                                                 |
-| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `superaligned init`                                                                               | Set up local PostgreSQL storage, `config.toml`, and `worker.toml`                                           |
-| `superaligned login` / `logout`                                                                   | Authenticate the CLI and worker with Superaligned Personal Cloud                                            |
-| `superaligned config [show\|enable\|disable\|set\|reset]`                                         | Inspect, toggle, and tune worker retrieval, injection, and curator settings                                 |
-| `superaligned serve`                                                                              | Run the local HTTP and MCP memory server in the foreground                                                  |
-| `superaligned service <install\|uninstall\|restart\|status>`                                      | Manage background server and worker services (launchd / systemd)                                            |
-| `superaligned connect <harness\|--all\|--list>`                                                   | Connect one or all detected agent harnesses (MCP and [ACLP](https://github.com/superaligned-to/aclp) hooks) |
-| `superaligned disconnect <harness\|--all>`                                                        | Remove MCP entries and ACLP hooks from one or all agent harnesses                                           |
-| `superaligned worker <status\|setup\|check\|logs\|retry>`                                         | Configure, inspect, check, and retry the background extraction worker                                       |
-| `superaligned import <openclaw\|file...>`                                                         | Backfill OpenClaw memory/sessions or ingest local markdown/text files                                       |
-| `superaligned recall <prompt>`                                                                    | Recall token-budgeted ontology-aware memories for a prompt                                                  |
-| `superaligned remember <content>`                                                                 | Store a structured memory without hand-crafting raw JSON                                                    |
-| `superaligned memory <add\|get\|list\|search\|update\|correct\|retract\|forget\|link\|neighbors>` | Add, inspect, list, search, update, correct, retract, link, and traverse memories                           |
-| `superaligned entity <add\|get\|list\|link\|close>`                                               | Create, inspect, list, link, and close graph entity nodes                                                   |
-| `superaligned graph <list\|create\|get\|delete\|stats\|gc\|use\|current>`                         | Manage named graphs, stats, GC, and the active CLI graph                                                    |
-| `superaligned graph ontology <list\|create\|get\|import\|bind>`                                   | Manage and bind YAML/JSON ontology profiles                                                                 |
-| `superaligned graph apply <operations>`                                                           | Apply an atomic batch of graph and memory mutations                                                         |
-| `superaligned graph <nodes list\|node get\|node erase>`                                           | List, inspect, or permanently erase graph nodes                                                             |
-| `superaligned graph <edges list\|edge get>`                                                       | List or inspect directed graph edges                                                                        |
-| `superaligned graph search lexical <text>`                                                        | Run BM25 lexical search over nodes                                                                          |
-| `superaligned graph query`                                                                        | Run a structured property query over nodes                                                                  |
-| `superaligned graph traverse <seeds>`                                                             | Traverse a bounded k-hop neighborhood from seed nodes                                                       |
-| `superaligned mcp [harness]`                                                                      | Bridge STDIO JSON-RPC 2.0 MCP traffic to the local HTTP server                                              |
-| `superaligned hook <harness> <event>`                                                             | Execute an [ACLP](https://github.com/superaligned-to/aclp) lifecycle hook for an agent harness              |
-| `superaligned doctor`                                                                             | Check PostgreSQL storage, server, background services, worker, and harnesses                                |
-| `superaligned update`                                                                             | Download and atomically install the latest release binaries                                                 |
-| `superaligned help [command...]`                                                                  | Show grouped command help or version                                                                        |
-
-### MCP Tools
-
-| Tool              | Description                                                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recall`          | Return packed memory context for a prompt, under a strict token budget. Use before answering; use `search` for exact lexical lookups.                                     |
-| `search`          | Run a lexical BM25 search over nodes in a graph.                                                                                                                          |
-| `remember`        | Store a durable memory (fact, decision, preference, commitment, procedure, or correction) in a graph.                                                                     |
-| `get`             | Read a single node or edge by id in a graph, optionally at a specific revision or validity instant.                                                                       |
-| `list`            | List or query nodes (default) or edges in a graph with optional filters (`about`, `workspace`, `type`, `where`), sorting, and pagination.                                 |
-| `update`          | Update a memory's structured attributes or links, or replace an entity node's properties.                                                                                 |
-| `correct`         | Atomically write a replacement memory, link it with a `corrects` edge, and retract the outdated memory (unless `keep_old` is true).                                       |
-| `retract`         | Soft-retract an outdated or incorrect memory while preserving bitemporal audit history.                                                                                   |
-| `forget`          | Permanently erase a node and its edges across all revisions, leaving a tombstone.                                                                                         |
-| `link`            | Add a typed relationship edge between two nodes in a graph.                                                                                                               |
-| `neighbors`       | Traverse a bounded k-hop neighborhood from a node id or seed list in a graph.                                                                                             |
-| `entity_create`   | Create a typed canonical entity node (`person`, `project`, `company`, `tool`, `topic`, `resource`, `agent`) in a graph.                                                   |
-| `entity_close`    | Close an open entity node in a graph.                                                                                                                                     |
-| `batch`           | Apply an atomic multi-operation batch (`add_node`, `set_node`, `close_node`, `add_edge`, `set_edge`, `close_edge`, `write`, `retract`, `add_links`, `update_attributes`). |
-| `graph_list`      | List all graphs and their ontology bindings.                                                                                                                              |
-| `graph_create`    | Create a named graph with an optional ontology binding.                                                                                                                   |
-| `graph_get`       | Read metadata, ontology binding, and current revision of one graph.                                                                                                       |
-| `graph_delete`    | Delete a named graph and all of its stored schema state.                                                                                                                  |
-| `graph_stats`     | Read exact live node and edge counts grouped by type for one graph.                                                                                                       |
-| `graph_gc`        | Deterministically clean up orphan turns, synthetic `co_occurs` edges, and duplicate type-prefixed entity nodes.                                                           |
-| `ontology_get`    | Inspect the effective node and edge type definitions of a graph's ontology.                                                                                               |
-| `ontology_bind`   | Bind a graph to an ontology profile or schemaless mode.                                                                                                                   |
-| `ontology_import` | Import node and edge type definitions into an ontology graph.                                                                                                             |
-
-See [docs/cheatsheet.md](docs/cheatsheet.md) for the full table reference with flags, schemas, extraction providers, and environment variables.
-
-Full docs live in [docs/](docs/quickstart.md): [cheatsheet](docs/cheatsheet.md), [tools](docs/tools.md), [API](docs/api.md), [SDKs](docs/sdks.md), [agents](docs/agents.md), [worker](docs/worker.md), and [self-hosting](docs/self-hosting.md). For the lifecycle hook specification and standalone hook SDKs, see [superaligned-to/aclp](https://github.com/superaligned-to/aclp) and [superaligned-to/aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
-
-MIT licensed. See [LICENSE](LICENSE).
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licensed; see [LICENSE](LICENSE).

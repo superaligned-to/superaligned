@@ -42,11 +42,15 @@ Each graph has its own versioned ontology defining node types, edge types, prope
 | `PUT /v1/graphs/{graph}/ontology`         | `ontology-admin` |                | Bind or rebind a graph to an ontology profile or schemaless mode |
 | `POST /v1/graphs/{graph}/ontology/import` | `ontology-admin` |                | Import a JSON ontology document                                  |
 
-```bash
-# Export
-curl -fsS 'http://127.0.0.1:8787/v1/graphs/backend/ontology'
+Export a graph's ontology:
 
-# Import a custom ontology
+```bash
+curl -fsS 'http://127.0.0.1:8787/v1/graphs/backend/ontology'
+```
+
+Import a custom ontology:
+
+```bash
 curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/backend/ontology/import' \
   -H 'Content-Type: application/json' \
   -d '{
