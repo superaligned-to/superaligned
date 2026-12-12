@@ -64,6 +64,7 @@ fn check_harness(deps: &HarnessProbe, out: &mut Vec<String>, err: &mut Vec<Strin
     harness::check_hook_binary(
         &deps.home,
         &deps.env,
+        &|p| (deps.read_text)(p),
         &|p| (deps.hook_version)(p),
         &|p| (deps.dir_exists)(p),
         out,

@@ -445,3 +445,32 @@ fn doctor_warns_when_native_openclaw_and_legacy_aclp_coexist() {
         "{ext_text}"
     );
 }
+
+#[test]
+fn doctor_skips_hook_binary_check_when_only_native_openclaw_is_installed() {
+    let env = Env::new();
+    let mut files = BTreeMap::new();
+    files.insert(
+        "/home/op/.openclaw/openclaw.json".to_owned(),
+        r#"{"plugins":{"slots":{"memory":"superaligned"},"entries":{"superaligned":{"enabled":true}}}}"#
+            .to_owned(),
+    );
+    let mut deps = probe(files.clone(), env.clone());
+    deps.hook_version = Box::new(|_| None);
+    let text = norm(&run_harness_doctor_with(&deps).out.join("\n"));
+    assert!(text.contains("aclp hook (openclaw)"), "{text}");
+    assert!(!text.contains("aclp hook binary"), "{text}");
+
+    files.insert(
+        "/home/op/.claude/settings.json".to_owned(),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"superaligned hook claude-code UserPromptSubmit"}]}]}}"#
+            .to_owned(),
+    );
+    let mut deps = probe(files, env);
+    deps.hook_version = Box::new(|_| None);
+    let text = norm(&run_harness_doctor_with(&deps).out.join("\n"));
+    assert!(
+        text.contains("warning: aclp hook binary not found or not runnable"),
+        "{text}"
+    );
+}

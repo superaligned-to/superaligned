@@ -236,6 +236,35 @@ mod tests {
     }
 
     #[test]
+    fn disconnect_openclaw_removes_legacy_aclp_extension_next_to_native_plugin() {
+        let sys = temp_sys("oc-native");
+        let r = run_install(
+            None,
+            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let cfg = format!("{}/.openclaw/openclaw.json", sys.home);
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        doc["plugins"]["slots"] = serde_json::json!({ "memory": "superaligned" });
+        doc["plugins"]["entries"]["superaligned"] = serde_json::json!({ "enabled": true });
+        std::fs::write(&cfg, doc.to_string()).unwrap_or_else(|e| panic!("{e}"));
+        let ext = format!("{}/.openclaw/extensions/aclp", sys.home);
+        assert!(Path::new(&ext).join("index.js").exists());
+
+        let off = run_uninstall(&strs(&["openclaw"]), &sys);
+        assert_eq!(off.exit_code, 0, "{:?}", off.err);
+        assert!(!Path::new(&ext).exists(), "{:?}", off.out);
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert!(after["plugins"]["entries"].get("aclp").is_none(), "{after}");
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
     fn disconnect_all_previews_and_removes_every_connected_mcp_and_aclp_harness() {
         let sys = temp_sys("all");
         let none = run_uninstall(&strs(&["--all"]), &sys);

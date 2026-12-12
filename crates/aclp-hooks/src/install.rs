@@ -212,14 +212,8 @@ fn edit_ready(edit: &Edit, harness: &str) -> Result<bool, HookError> {
 fn revert_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {
     match edit {
         Edit::Hooks(e) => remove_hooks(e, harness),
-        Edit::File(e) if e.content.is_empty() => {
-            Ok(Change::new(e.path.clone(), ChangeAction::Unchanged))
-        }
         Edit::File(e) => remove_file(e, harness),
         Edit::Block(e) => remove_block(e, harness),
-        Edit::Json(e) if e.value.is_empty() => {
-            Ok(Change::new(e.path.clone(), ChangeAction::Unchanged))
-        }
         Edit::Json(e) => remove_json(e, harness),
         Edit::Toml(e) => remove_toml(e, harness),
         Edit::YamlList(e) => remove_yaml_list(e),
