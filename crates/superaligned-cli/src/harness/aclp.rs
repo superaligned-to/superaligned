@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use aclp_hooks::{
-    ALL_HARNESSES, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime,
+    ALL_HARNESSES, Change, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime,
     OpenclawPluginConfig, Plan, PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for,
     add_server, delete_file_credential, describe, ensure_hook_binary, find_server, install,
     load_registry, plan, remove_server, save_file_credential, status, uninstall, validate_endpoint,
@@ -273,6 +273,7 @@ pub fn apply_connect_with_openclaw(
     }
     let changes = install(&p).map_err(|e| e.to_string())?;
     register_worker_server_with_token(&env, server_name, aclp_url, harness, aclp_token.as_deref())?;
+    notes.extend(changes.iter().filter_map(backup_note));
     let mut lines: Vec<String> = changes
         .into_iter()
         .map(|c| {
@@ -290,6 +291,16 @@ pub fn apply_connect_with_openclaw(
         env.registry_path().display()
     ));
     Ok((lines, notes))
+}
+
+fn backup_note(c: &Change) -> Option<String> {
+    c.backup.as_ref().map(|bak| {
+        format!(
+            "{} was rewritten as plain JSON, so its comments and trailing commas are gone; the original is at {}",
+            c.path.display(),
+            bak.display()
+        )
+    })
 }
 
 fn push_unique(list: &mut Vec<String>, items: &[&str]) {
@@ -441,6 +452,7 @@ pub fn apply_disconnect(
                 c.path.display()
             ));
         }
+        lines.extend(backup_note(&c));
     }
     if prune_harness_from_registry(&env, server_name, harness)? {
         lines.push(format!(

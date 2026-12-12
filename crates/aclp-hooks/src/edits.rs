@@ -2,7 +2,8 @@ use serde_json::{Map, Value};
 
 use crate::error::HookError;
 use crate::files::{
-    is_executable, read_json_object, read_text, remove_if_exists, write_atomic, write_json,
+    is_executable, read_json_object, read_text, remove_if_exists, write_atomic, write_config,
+    write_json_config,
 };
 use crate::types::{BlockEdit, FileEdit, JsonEdit};
 
@@ -23,6 +24,7 @@ pub enum ChangeAction {
 pub struct Change {
     pub path: std::path::PathBuf,
     pub action: ChangeAction,
+    pub backup: Option<std::path::PathBuf>,
 }
 
 impl Change {
@@ -31,7 +33,14 @@ impl Change {
         Self {
             path: path.into(),
             action,
+            backup: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_backup(mut self, backup: Option<std::path::PathBuf>) -> Self {
+        self.backup = backup;
+        self
     }
 }
 
@@ -290,7 +299,7 @@ pub fn apply_block(edit: &BlockEdit, harness: &str) -> Result<Change, HookError>
     }
     out.push_str(&next);
     out.push_str(parts.after);
-    write_atomic(&edit.path, &out, 0o644)?;
+    write_config(&edit.path, &out, 0o777)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
 }
 
@@ -306,7 +315,7 @@ pub fn remove_block(edit: &BlockEdit, harness: &str) -> Result<Change, HookError
     if rest.trim().is_empty() {
         remove_if_exists(&edit.path)?;
     } else {
-        write_atomic(&edit.path, &rest, 0o644)?;
+        write_config(&edit.path, &rest, 0o777)?;
     }
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
 }
@@ -535,13 +544,13 @@ pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
     current.insert(edit.key.clone(), next_value);
     let segments = section_segments(&edit.section);
     set_nested_section(&mut doc, &segments, current);
-    let mode = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
+    let cap = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
         0o600
     } else {
-        0o644
+        0o777
     };
-    write_json(&edit.path, &doc, mode)?;
-    Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
+    let backup = write_json_config(&edit.path, &doc, cap)?;
+    Ok(Change::new(edit.path.clone(), ChangeAction::Merge).with_backup(backup))
 }
 
 pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
@@ -558,13 +567,13 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
     current.remove(&edit.key);
     let segments = section_segments(&edit.section);
     set_nested_section(&mut doc, &segments, current);
-    let mode = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
+    let cap = if is_openclaw_plugin_entry(edit) && doc_has_openclaw_secret(&doc) {
         0o600
     } else {
-        0o644
+        0o777
     };
-    write_json(&edit.path, &doc, mode)?;
-    Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
+    let backup = write_json_config(&edit.path, &doc, cap)?;
+    Ok(Change::new(edit.path.clone(), ChangeAction::Remove).with_backup(backup))
 }
 
 #[cfg(test)]

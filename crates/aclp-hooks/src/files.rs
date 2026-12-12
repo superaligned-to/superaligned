@@ -23,6 +23,11 @@ pub fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<(), HookErr
 }
 
 pub fn write_atomic_bytes(path: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
+    let resolved = match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    let path = resolved.as_path();
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -43,6 +48,29 @@ pub fn write_atomic_bytes(path: &Path, content: &[u8], mode: u32) -> Result<(), 
     }
 
     Ok(())
+}
+
+#[must_use]
+pub fn config_mode(path: &Path, cap: u32) -> u32 {
+    existing_mode(path).unwrap_or(0o600) & cap
+}
+
+#[cfg(unix)]
+fn existing_mode(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fs::metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn existing_mode(_path: &Path) -> Option<u32> {
+    None
+}
+
+pub fn write_config(path: &Path, content: &str, cap: u32) -> Result<(), HookError> {
+    write_atomic(path, content, config_mode(path, cap))
 }
 
 fn temp_sibling(path: &Path, pid: u32, seq: u64) -> PathBuf {
@@ -211,6 +239,30 @@ pub fn write_json(path: &Path, value: &impl Serialize, mode: u32) -> Result<(), 
     let mut rendered = serde_json::to_string_pretty(value)?;
     rendered.push('\n');
     write_atomic(path, &rendered, mode)
+}
+
+pub fn write_json_config(
+    path: &Path,
+    value: &impl Serialize,
+    cap: u32,
+) -> Result<Option<PathBuf>, HookError> {
+    let backup = backup_jsonc(path)?;
+    write_json(path, value, config_mode(path, cap))?;
+    Ok(backup)
+}
+
+fn backup_jsonc(path: &Path) -> Result<Option<PathBuf>, HookError> {
+    let Some(text) = read_text(path)? else {
+        return Ok(None);
+    };
+    if text.trim().is_empty() || serde_json::from_str::<Value>(&text).is_ok() {
+        return Ok(None);
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".memory-bak");
+    let bak = PathBuf::from(name);
+    fs::copy(path, &bak)?;
+    Ok(Some(bak))
 }
 
 #[cfg(unix)]

@@ -8,7 +8,7 @@ use crate::edits::{
     remove_toml, remove_yaml_list, toml_ready, yaml_list_ready,
 };
 use crate::error::HookError;
-use crate::files::{read_json_object, write_json};
+use crate::files::{read_json_object, write_json_config};
 use crate::types::{Edit, HooksEdit, Plan};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,8 +169,8 @@ fn apply_hooks(edit: &HooksEdit, harness: &str) -> Result<Change, HookError> {
     for (k, v) in with_hooks(edit, &doc, hooks) {
         merged.insert(k, v);
     }
-    write_json(&edit.path, &merged, 0o644)?;
-    Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
+    let backup = write_json_config(&edit.path, &merged, 0o777)?;
+    Ok(Change::new(edit.path.clone(), ChangeAction::Merge).with_backup(backup))
 }
 
 fn remove_hooks(edit: &HooksEdit, harness: &str) -> Result<Change, HookError> {
@@ -183,8 +183,8 @@ fn remove_hooks(edit: &HooksEdit, harness: &str) -> Result<Change, HookError> {
         return Ok(Change::new(edit.path.clone(), ChangeAction::Unchanged));
     }
     let updated = with_hooks(edit, &doc, after);
-    write_json(&edit.path, &updated, 0o644)?;
-    Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
+    let backup = write_json_config(&edit.path, &updated, 0o777)?;
+    Ok(Change::new(edit.path.clone(), ChangeAction::Remove).with_backup(backup))
 }
 
 fn apply_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {

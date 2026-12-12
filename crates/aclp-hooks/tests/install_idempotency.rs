@@ -714,3 +714,136 @@ fn antigravity_named_root_preserves_sibling_hook_groups() {
     };
     assert_eq!(after_remove, json!({ "lint-checker": lint_checker }));
 }
+
+#[cfg(unix)]
+fn file_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    match fs::metadata(path) {
+        Ok(meta) => meta.permissions().mode() & 0o777,
+        Err(err) => panic!("stat {} failed: {err}", path.display()),
+    }
+}
+
+#[cfg(unix)]
+fn set_file_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+        panic!("chmod {} failed: {err}", path.display());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn install_and_uninstall_keep_private_config_modes() {
+    for harness in ALL_HARNESSES {
+        let tmp = TempDir::new("mode");
+        let env = tmp.env();
+        let p = plan(harness, &env, &PlanOptions::default());
+        let mut seeded = Vec::new();
+        for edit in &p.edits {
+            if let Some(content) = seed_edit(edit) {
+                write_file(edit.path(), &content);
+                set_file_mode(edit.path(), 0o600);
+                seeded.push(edit.path().to_path_buf());
+            }
+        }
+        if let Err(err) = install(&p) {
+            panic!("{harness} install failed: {err}");
+        }
+        for path in &seeded {
+            assert_eq!(
+                file_mode(path),
+                0o600,
+                "{harness} install {}",
+                path.display()
+            );
+        }
+        if let Err(err) = uninstall(&p) {
+            panic!("{harness} uninstall failed: {err}");
+        }
+        for path in seeded.iter().filter(|p| p.exists()) {
+            assert_eq!(
+                file_mode(path),
+                0o600,
+                "{harness} uninstall {}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn new_shared_configs_are_created_private() {
+    let tmp = TempDir::new("newmode");
+    let env = tmp.env();
+    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
+    if let Err(err) = install(&p) {
+        panic!("gemini install failed: {err}");
+    }
+    let settings = env.home.join(".gemini").join("settings.json");
+    assert_eq!(file_mode(&settings), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn install_writes_through_symlinked_config() {
+    let tmp = TempDir::new("symlink");
+    let env = tmp.env();
+    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
+    let settings = env.home.join(".gemini").join("settings.json");
+    let real = tmp.0.join("dotfiles").join("gemini-settings.json");
+    write_file(&real, "{\n  \"theme\": \"dark\"\n}\n");
+    if let Some(parent) = settings.parent()
+        && let Err(err) = fs::create_dir_all(parent)
+    {
+        panic!("mkdir failed: {err}");
+    }
+    if let Err(err) = std::os::unix::fs::symlink(&real, &settings) {
+        panic!("symlink failed: {err}");
+    }
+    if let Err(err) = install(&p) {
+        panic!("gemini install failed: {err}");
+    }
+    let is_link = fs::symlink_metadata(&settings).is_ok_and(|m| m.file_type().is_symlink());
+    assert!(is_link, "settings.json must stay a symlink");
+    let doc: Value = match serde_json::from_str(&read_file(&real)) {
+        Ok(v) => v,
+        Err(err) => panic!("parse failed: {err}"),
+    };
+    assert_eq!(doc["theme"], "dark");
+    assert!(doc["hooks"].is_object(), "{doc}");
+}
+
+#[test]
+fn jsonc_rewrite_keeps_a_backup() {
+    let tmp = TempDir::new("jsonc");
+    let env = tmp.env();
+    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
+    let settings = env.home.join(".gemini").join("settings.json");
+    let original = "{\n  // my theme\n  \"theme\": \"dark\",\n}\n";
+    write_file(&settings, original);
+    let changes = match install(&p) {
+        Ok(c) => c,
+        Err(err) => panic!("gemini install failed: {err}"),
+    };
+    let bak = env.home.join(".gemini").join("settings.json.memory-bak");
+    assert!(
+        changes
+            .iter()
+            .any(|c| c.path == settings && c.backup.as_deref() == Some(bak.as_path())),
+        "{changes:?}"
+    );
+    assert_eq!(read_file(&bak), original);
+    let doc: Value = match serde_json::from_str(&read_file(&settings)) {
+        Ok(v) => v,
+        Err(err) => panic!("parse failed: {err}"),
+    };
+    assert_eq!(doc["theme"], "dark");
+
+    let again = match install(&p) {
+        Ok(c) => c,
+        Err(err) => panic!("gemini reinstall failed: {err}"),
+    };
+    assert!(again.iter().all(|c| c.backup.is_none()), "{again:?}");
+}

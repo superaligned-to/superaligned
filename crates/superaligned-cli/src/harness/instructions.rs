@@ -4,7 +4,7 @@ use std::path::Path;
 use bfm_engine::core::compat::{Env, env_value};
 use serde_json::{Map, Value, json};
 
-use super::install::strip_jsonc;
+use super::install::{backup_jsonc, strip_jsonc, write_atomic};
 use super::plan::{is_absolute, path_join};
 
 pub const MANAGED_HEADER: &str = "<!-- managed by superaligned -->";
@@ -249,15 +249,9 @@ fn has_fenced_block(raw: &str) -> bool {
     }
 }
 
-fn write_file(path: &str, body: &str) -> Result<(), String> {
-    let p = Path::new(path);
-    if let Some(parent) = p.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
-    }
-    fs::write(p, body).map_err(|e| format!("could not write {path}: {e}"))
+fn write_file(path: &str, body: &str, new_mode: u32) -> Result<(), String> {
+    let mode = crate::platform::mode(Path::new(path)).unwrap_or(new_mode);
+    write_atomic(path, body, mode).map_err(|e| format!("could not write {e}"))
 }
 
 fn try_remove_empty_dir(path: &Path) {
@@ -284,18 +278,25 @@ fn is_managed_antigravity_plugin(raw: &str) -> bool {
         == Some("superaligned")
 }
 
-fn opencode_add_instruction(config_path: &str, rule_path: &str) -> Result<Option<String>, String> {
+fn opencode_add_instruction(
+    config_path: &str,
+    rule_path: &str,
+    notes: &mut Vec<String>,
+) -> Result<bool, String> {
     let p = Path::new(config_path);
+    let mut jsonc = false;
     let mut doc = if p.exists() {
         let raw =
             fs::read_to_string(p).map_err(|e| format!("could not read {config_path}: {e}"))?;
+        jsonc = serde_json::from_str::<Value>(&raw).is_err();
         let cleaned = strip_jsonc(&raw);
         let parsed: Value = serde_json::from_str(&cleaned)
             .map_err(|e| format!("invalid JSON in {config_path}: {e}"))?;
         let Some(obj) = parsed.as_object().cloned() else {
-            return Ok(Some(format!(
+            notes.push(format!(
                 "skipped adding instructions path to {config_path}: root value is not a JSON object"
-            )));
+            ));
+            return Ok(false);
         };
         obj
     } else {
@@ -309,9 +310,10 @@ fn opencode_add_instruction(config_path: &str, rule_path: &str) -> Result<Option
             }
         }
         Some(_) => {
-            return Ok(Some(format!(
+            notes.push(format!(
                 "skipped adding instructions path to {config_path}: existing `instructions` is not an array"
-            )));
+            ));
+            return Ok(false);
         }
         None => {
             doc.insert(
@@ -325,11 +327,18 @@ fn opencode_add_instruction(config_path: &str, rule_path: &str) -> Result<Option
         "{}\n",
         serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default()
     );
-    write_file(config_path, &rendered)?;
-    Ok(None)
+    if jsonc {
+        notes.push(backup_jsonc(config_path).map_err(|e| e.0)?);
+    }
+    write_file(config_path, &rendered, 0o600)?;
+    Ok(true)
 }
 
-fn opencode_remove_instruction(config_path: &str, rule_path: &str) -> Result<bool, String> {
+fn opencode_remove_instruction(
+    config_path: &str,
+    rule_path: &str,
+    notes: &mut Vec<String>,
+) -> Result<bool, String> {
     let p = Path::new(config_path);
     let Ok(raw) = fs::read_to_string(p) else {
         return Ok(false);
@@ -353,7 +362,10 @@ fn opencode_remove_instruction(config_path: &str, rule_path: &str) -> Result<boo
         "{}\n",
         serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default()
     );
-    write_file(config_path, &rendered)?;
+    if serde_json::from_str::<Value>(&raw).is_err() {
+        notes.push(backup_jsonc(config_path).map_err(|e| e.0)?);
+    }
+    write_file(config_path, &rendered, 0o600)?;
     Ok(true)
 }
 
@@ -395,19 +407,19 @@ pub fn apply_install(
     let mut notes = Vec::new();
     match spec {
         TargetSpec::StandaloneMarkdown { path } => {
-            write_file(&path, &standalone_markdown())?;
+            write_file(&path, &standalone_markdown(), 0o644)?;
             written.push(format!("{path} (instructions)"));
         }
         TargetSpec::CursorMdc { path } => {
-            write_file(&path, &cursor_mdc())?;
+            write_file(&path, &cursor_mdc(), 0o644)?;
             written.push(format!("{path} (instructions)"));
         }
         TargetSpec::AntigravityPlugin {
             plugin_json,
             rules_md,
         } => {
-            write_file(&plugin_json, &antigravity_plugin_json())?;
-            write_file(&rules_md, &standalone_markdown())?;
+            write_file(&plugin_json, &antigravity_plugin_json(), 0o644)?;
+            write_file(&rules_md, &standalone_markdown(), 0o644)?;
             written.push(format!("{plugin_json} (plugin manifest)"));
             written.push(format!("{rules_md} (instructions)"));
         }
@@ -415,18 +427,16 @@ pub fn apply_install(
             rule_md,
             config_json,
         } => {
-            write_file(&rule_md, &standalone_markdown())?;
+            write_file(&rule_md, &standalone_markdown(), 0o644)?;
             written.push(format!("{rule_md} (instructions)"));
-            if let Some(note) = opencode_add_instruction(&config_json, &rule_md)? {
-                notes.push(note);
-            } else {
+            if opencode_add_instruction(&config_json, &rule_md, &mut notes)? {
                 written.push(format!("{config_json} (instructions registered)"));
             }
         }
         TargetSpec::FencedMarkdown { path } => {
             let existing = fs::read_to_string(&path).unwrap_or_default();
             let merged = merge_fenced_block(&existing, &fenced_block());
-            write_file(&path, &merged)?;
+            write_file(&path, &merged, 0o644)?;
             written.push(format!("{path} (instructions)"));
         }
     }
@@ -541,13 +551,15 @@ pub fn apply_uninstall(harness: &str, home: &str, env: &Env) -> Result<Vec<Strin
             config_json,
         } => {
             let removed_rule = remove_managed_standalone(&rule_md)?;
-            let removed_entry = opencode_remove_instruction(&config_json, &rule_md)?;
+            let mut notes = Vec::new();
+            let removed_entry = opencode_remove_instruction(&config_json, &rule_md, &mut notes)?;
             if let Some(rules_dir) = Path::new(&rule_md).parent() {
                 try_remove_empty_dir(rules_dir);
             }
             if removed_rule || removed_entry {
                 out.push(format!("removed instructions for {harness} at {rule_md}"));
             }
+            out.extend(notes);
         }
         TargetSpec::FencedMarkdown { path } => {
             let Ok(existing) = fs::read_to_string(&path) else {
@@ -559,7 +571,7 @@ pub fn apply_uninstall(harness: &str, home: &str, env: &Env) -> Result<Vec<Strin
             if stripped.trim().is_empty() {
                 fs::remove_file(&path).map_err(|e| format!("could not remove {path}: {e}"))?;
             } else {
-                write_file(&path, &stripped)?;
+                write_file(&path, &stripped, 0o644)?;
             }
             out.push(format!(
                 "removed instructions block for {harness} from {path}"
@@ -722,6 +734,7 @@ mod tests {
         write_file(
             &cfg_path,
             "{\n  \"model\": \"test/model\",\n  \"instructions\": [\"custom.md\"]\n}\n",
+            0o644,
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -763,6 +776,7 @@ mod tests {
         write_file(
             &codex_path,
             "# My Personal Codex Rules\n\nAlways use cargo fmt.\n",
+            0o644,
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -805,6 +819,7 @@ mod tests {
         write_file(
             &codex_path,
             &format!("{FENCE_START}\n# keep me\nStay safe.\n"),
+            0o644,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
@@ -817,6 +832,7 @@ mod tests {
         write_file(
             &codex_path,
             &format!("{FENCE_END}\n# reversed\n{FENCE_START}\n"),
+            0o644,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
@@ -855,12 +871,66 @@ mod tests {
                 .any(|(h, _)| *h == "opencode")
         );
         let oc_cfg = path_join(&[&home, ".config", "opencode", "opencode.json"]);
-        write_file(&oc_cfg, "{\"instructions\": []}\n").unwrap_or_else(|e| panic!("{e}"));
+        write_file(&oc_cfg, "{\"instructions\": []}\n", 0o644).unwrap_or_else(|e| panic!("{e}"));
         assert!(
             !installed(&home, &env, &read)
                 .iter()
                 .any(|(h, _)| *h == "opencode")
         );
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn opencode_jsonc_config_is_backed_up_and_keeps_its_mode() {
+        let home = temp_dir("opencode-jsonc");
+        let env = Env::default();
+        let cfg_path = path_join(&[&home, ".config", "opencode", "opencode.json"]);
+        let original = "{\n  // mine\n  \"model\": \"test/model\",\n}\n";
+        write_file(&cfg_path, original, 0o600).unwrap_or_else(|e| panic!("{e}"));
+
+        let (written, notes) =
+            apply_install("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written.len(), 2);
+        let bak = format!("{cfg_path}.memory-bak");
+        assert!(notes.iter().any(|n| n.contains(&bak)), "{notes:?}");
+        assert_eq!(fs::read_to_string(&bak).unwrap_or_default(), original);
+        assert_eq!(
+            crate::platform::mode(Path::new(&cfg_path)).unwrap_or(0o600),
+            0o600
+        );
+        let doc: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["model"], "test/model");
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fenced_block_writes_through_a_symlink_and_keeps_its_mode() {
+        let home = temp_dir("fenced-link");
+        let env = Env::default();
+        let real = path_join(&[&home, "dotfiles", "AGENTS.md"]);
+        write_file(&real, "# Mine\n", 0o600).unwrap_or_else(|e| panic!("{e}"));
+        let link = path_join(&[&home, ".codex", "AGENTS.md"]);
+        let _ = fs::create_dir_all(path_join(&[&home, ".codex"]));
+        std::os::unix::fs::symlink(&real, &link).unwrap_or_else(|e| panic!("{e}"));
+
+        apply_install("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let is_link = fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
+        assert!(is_link);
+        assert!(
+            fs::read_to_string(&real)
+                .unwrap_or_default()
+                .contains(FENCE_START)
+        );
+        assert_eq!(crate::platform::mode(Path::new(&real)), Some(0o600));
+
+        apply_uninstall("codex", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()));
+        assert_eq!(fs::read_to_string(&real).unwrap_or_default(), "# Mine\n");
+        assert_eq!(crate::platform::mode(Path::new(&real)), Some(0o600));
 
         let _ = fs::remove_dir_all(&home);
     }

@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use bfm_engine::core::compat::Env;
@@ -7,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
-    is_yaml_harness, mcp_config_path_in, mcp_key, path_dirname, plan_for_env,
+    is_yaml_harness, mcp_config_path_in, mcp_key, plan_for_env,
 };
 use super::yaml::{merge_yaml_doc, registered_yaml_keys, remove_yaml_at};
 
@@ -385,33 +384,16 @@ fn io_err(target: &str, e: std::io::Error) -> InstallError {
 }
 
 pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), InstallError> {
-    let resolved = match fs::symlink_metadata(target) {
-        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(target)
-            .map_err(|e| io_err(target, e))?
-            .to_string_lossy()
-            .into_owned(),
-        _ => target.to_owned(),
-    };
-    let target = resolved.as_str();
-    let dir = path_dirname(target);
-    fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
-    let tmp = format!("{target}.memory-{}.tmp", std::process::id());
-    let res = (|| {
-        let mut f = crate::platform::opts(mode)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)?;
-        f.write_all(contents.as_bytes())?;
-        drop(f);
-        crate::platform::set_mode(Path::new(&tmp), mode)?;
-        fs::rename(&tmp, target)
-    })();
-    if let Err(e) = res {
-        let _ = fs::remove_file(Path::new(&tmp));
-        return Err(io_err(target, e));
-    }
-    Ok(())
+    aclp_hooks::files::write_atomic(Path::new(target), contents, mode)
+        .map_err(|e| InstallError(format!("{target}: {e}")))
+}
+
+pub(crate) fn backup_jsonc(target: &str) -> Result<String, InstallError> {
+    let bak = format!("{target}.memory-bak");
+    fs::copy(target, &bak).map_err(|e| io_err(&bak, e))?;
+    Ok(format!(
+        "{target} was rewritten as plain JSON, so its comments and trailing commas are gone; the original is at {bak}"
+    ))
 }
 
 fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
@@ -444,12 +426,7 @@ fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
         serde_json::to_string_pretty(&Value::Object(merged)).unwrap_or_default()
     );
     let note = if jsonc {
-        let bak = format!("{}.memory-bak", t.path);
-        fs::copy(&t.path, &bak).map_err(|e| io_err(&bak, e))?;
-        Some(format!(
-            "{} was rewritten as plain JSON, so its comments and trailing commas are gone; the original is at {bak}",
-            t.path
-        ))
+        Some(backup_jsonc(&t.path)?)
     } else {
         None
     };
@@ -589,19 +566,21 @@ pub fn disconnect(
     home: &str,
     env: &Env,
     remove_if_empty: bool,
-) -> Result<Option<String>, InstallError> {
+) -> Result<Option<(String, Option<String>)>, InstallError> {
     if !is_harness_id(harness) {
         return fail(format!("unknown harness: {harness}"));
     }
     let path = mcp_config_path_in(harness, home, env);
     let key = mcp_key(harness);
     if is_toml_harness(harness) {
-        return remove_toml_at(&path, key, remove_if_empty).map(|changed| changed.then_some(path));
+        return remove_toml_at(&path, key, remove_if_empty)
+            .map(|changed| changed.then_some((path, None)));
     }
     if is_yaml_harness(harness) {
-        return remove_yaml_at(&path, key, remove_if_empty).map(|changed| changed.then_some(path));
+        return remove_yaml_at(&path, key, remove_if_empty)
+            .map(|changed| changed.then_some((path, None)));
     }
-    let (Some(mut root), _) = read_json_object(&path)? else {
+    let (Some(mut root), jsonc) = read_json_object(&path)? else {
         return Ok(None);
     };
     if !remove_json_at(&mut root, key) {
@@ -609,15 +588,20 @@ pub fn disconnect(
     }
     if remove_if_empty && root.is_empty() {
         fs::remove_file(&path).map_err(|e| io_err(&path, e))?;
-        return Ok(Some(path));
+        return Ok(Some((path, None)));
     }
     let mode = crate::platform::mode(Path::new(&path)).unwrap_or(0o600);
     let out = format!(
         "{}\n",
         serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default()
     );
+    let note = if jsonc {
+        Some(backup_jsonc(&path)?)
+    } else {
+        None
+    };
     write_atomic(&path, &out, mode)?;
-    Ok(Some(path))
+    Ok(Some((path, note)))
 }
 
 #[cfg(test)]
@@ -1046,5 +1030,60 @@ mod tests {
             "/opt/bin/superaligned"
         );
         assert!(!servers2.contains_key("bfm"));
+    }
+
+    #[test]
+    fn disconnect_backs_up_a_jsonc_config_and_keeps_its_mode() {
+        let h = Home::new();
+        let env = Env::default();
+        let path = mcp_config_path_in("gemini-cli", &h.s(), &env);
+        let _ = fs::create_dir_all(Path::new(&path).parent().unwrap_or(Path::new(".")));
+        let original = "{\n  // mine\n  \"theme\": \"dark\",\n  \"mcpServers\": {\"superaligned\": {\"httpUrl\": \"http://127.0.0.1:8787/mcp\"}},\n}\n";
+        let _ = fs::write(&path, original);
+        let _ = crate::platform::set_mode(Path::new(&path), 0o640);
+
+        let removed =
+            disconnect("gemini-cli", &h.s(), &env, false).unwrap_or_else(|e| panic!("{e}"));
+        let bak = format!("{path}.memory-bak");
+        let Some((written, Some(note))) = removed else {
+            panic!("expected a disconnect with a backup note");
+        };
+        assert_eq!(written, path);
+        assert!(note.contains(&bak), "{note}");
+        assert_eq!(fs::read_to_string(&bak).unwrap_or_default(), original);
+        let doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc, serde_json::json!({"theme": "dark"}));
+        #[cfg(unix)]
+        assert_eq!(crate::platform::mode(Path::new(&path)), Some(0o640));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connect_writes_through_a_symlinked_config() {
+        let h = Home::new();
+        let env = Env::default();
+        let path = mcp_config_path_in("gemini-cli", &h.s(), &env);
+        let _ = fs::create_dir_all(Path::new(&path).parent().unwrap_or(Path::new(".")));
+        let real = format!("{}/real-settings.json", h.s());
+        let _ = fs::write(&real, "{\"theme\": \"dark\"}\n");
+        std::os::unix::fs::symlink(&real, &path).unwrap_or_else(|e| panic!("{e}"));
+
+        connect(
+            &InstallOpts {
+                harness: "gemini-cli".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: Some("tok_1".to_owned()),
+                home: h.s(),
+            },
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()));
+        let doc: Value = serde_json::from_str(&fs::read_to_string(&real).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["theme"], "dark");
+        assert!(doc["mcpServers"]["superaligned"].is_object(), "{doc}");
+        assert_eq!(crate::platform::mode(Path::new(&real)), Some(0o600));
     }
 }

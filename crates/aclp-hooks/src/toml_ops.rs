@@ -4,7 +4,7 @@ use toml_edit::{Array, DocumentMut, Item, Table};
 
 use crate::edits::{Change, ChangeAction, MANAGED, split_block};
 use crate::error::HookError;
-use crate::files::{read_text, remove_if_exists, write_atomic};
+use crate::files::{read_text, remove_if_exists, write_config};
 use crate::types::TomlEdit;
 
 fn toml_args_of(table: &Table) -> Option<Vec<String>> {
@@ -140,7 +140,7 @@ pub fn apply_toml(edit: &TomlEdit, harness: &str) -> Result<Change, HookError> {
     if !rendered.ends_with('\n') {
         rendered.push('\n');
     }
-    write_atomic(&edit.path, &rendered, 0o644)?;
+    write_config(&edit.path, &rendered, 0o777)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
 }
 
@@ -155,7 +155,7 @@ pub fn remove_toml(edit: &TomlEdit, harness: &str) -> Result<Change, HookError> 
         if rest.trim().is_empty() {
             remove_if_exists(&edit.path)?;
         } else {
-            write_atomic(&edit.path, &rest, 0o644)?;
+            write_config(&edit.path, &rest, 0o777)?;
         }
         return Ok(Change::new(edit.path.clone(), ChangeAction::Remove));
     }
@@ -172,7 +172,7 @@ pub fn remove_toml(edit: &TomlEdit, harness: &str) -> Result<Change, HookError> 
         if rendered.trim().is_empty() {
             remove_if_exists(&edit.path)?;
         } else {
-            write_atomic(&edit.path, &rendered, 0o644)?;
+            write_config(&edit.path, &rendered, 0o777)?;
         }
         return Ok(Change::new(edit.path.clone(), ChangeAction::Remove));
     }
