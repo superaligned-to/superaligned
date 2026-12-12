@@ -66,6 +66,8 @@ uuid = { version = "1.28", features = ["v4"] }
 url = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
 rprompts = "0.1"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [profile.dev]
 debug = 0

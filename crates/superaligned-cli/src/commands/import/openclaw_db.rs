@@ -1,0 +1,224 @@
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement, params};
+use serde_json::Value;
+
+pub struct DbWindow {
+    pub session_id: String,
+    pub session_key: String,
+    pub is_group: bool,
+}
+
+fn zstd_text(buf: &[u8]) -> Result<String, String> {
+    let mut out = String::new();
+    ruzstd::decoding::StreamingDecoder::new(buf)
+        .map_err(|e| e.to_string())?
+        .read_to_string(&mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        params![name],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+}
+
+fn read_cold_archive(
+    bytes: &[u8],
+    name: &str,
+    events: &mut BTreeMap<i64, String>,
+    warnings: &mut Vec<String>,
+) {
+    let text = match zstd_text(bytes) {
+        Ok(t) => t,
+        Err(e) => {
+            warnings.push(format!("could not decompress cold archive {name}: {e}"));
+            return;
+        }
+    };
+    for line in text.lines() {
+        let Ok(rec) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if rec.get("kind").and_then(Value::as_str) != Some("event") {
+            continue;
+        }
+        if let Some(seq) = rec.pointer("/row/seq").and_then(Value::as_i64)
+            && let Some(json) = rec.pointer("/row/event_json").and_then(Value::as_str)
+        {
+            events.entry(seq).or_insert_with(|| json.to_owned());
+        }
+    }
+}
+
+fn read_cold(
+    session_id: &str,
+    cold_dir: &Path,
+    archive_stmt: &mut Statement<'_>,
+    chunk_stmt: Option<&mut Statement<'_>>,
+    events: &mut BTreeMap<i64, String>,
+    warnings: &mut Vec<String>,
+) -> rusqlite::Result<()> {
+    let Some((storage, name, blob)) = archive_stmt
+        .query_row(params![session_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+            ))
+        })
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let mut archives = match chunk_stmt {
+        Some(stmt) => stmt
+            .query_map(params![session_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    if archives.is_empty() {
+        archives.push((name, blob));
+    }
+    for (name, blob) in archives {
+        let bytes = match blob {
+            Some(b) if storage == "sqlite" => b,
+            _ => match std::fs::read(cold_dir.join(&name)) {
+                Ok(b) => b,
+                Err(e) => {
+                    warnings.push(format!(
+                        "could not read cold archive {}: {e}",
+                        cold_dir.join(&name).display()
+                    ));
+                    continue;
+                }
+            },
+        };
+        read_cold_archive(&bytes, &name, events, warnings);
+    }
+    Ok(())
+}
+
+pub fn for_each_window(
+    db: &Path,
+    cold_dir: &Path,
+    warnings: &mut Vec<String>,
+    mut f: impl FnMut(&DbWindow, Vec<String>),
+) -> Result<(), String> {
+    let sql_err = |e: rusqlite::Error| format!("could not read {}: {e}", db.display());
+    let conn = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(sql_err)?;
+
+    let windows = conn
+        .prepare(
+            "SELECT session_id, session_key, chat_type, session_scope FROM session_windows \
+             ORDER BY session_key, created_at, session_id",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(sql_err)?;
+
+    let mut events_stmt = conn
+        .prepare(
+            "SELECT seq, event_json, event_zstd FROM transcript_events \
+             WHERE session_id = ?1 ORDER BY seq",
+        )
+        .map_err(sql_err)?;
+    let mut archive_stmt =
+        if has_table(&conn, "session_transcript_cold_archives").map_err(sql_err)? {
+            Some(
+                conn.prepare(
+                    "SELECT storage, archive_name, archive_blob \
+                 FROM session_transcript_cold_archives WHERE session_id = ?1",
+                )
+                .map_err(sql_err)?,
+            )
+        } else {
+            None
+        };
+    let mut chunk_stmt =
+        if has_table(&conn, "session_transcript_cold_archive_chunks").map_err(sql_err)? {
+            Some(
+                conn.prepare(
+                    "SELECT archive_name, archive_blob FROM session_transcript_cold_archive_chunks \
+                     WHERE session_id = ?1 ORDER BY chunk_index",
+                )
+                .map_err(sql_err)?,
+            )
+        } else {
+            None
+        };
+
+    for (session_id, session_key, chat_type, scope) in windows {
+        let mut events: BTreeMap<i64, String> = BTreeMap::new();
+        if let Some(stmt) = archive_stmt.as_mut() {
+            read_cold(
+                &session_id,
+                cold_dir,
+                stmt,
+                chunk_stmt.as_mut(),
+                &mut events,
+                warnings,
+            )
+            .map_err(sql_err)?;
+        }
+        let rows = events_stmt
+            .query_map(params![session_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                ))
+            })
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+            .map_err(sql_err)?;
+        for (seq, json, zstd) in rows {
+            let text = match (json, zstd) {
+                (Some(j), _) => j,
+                (None, Some(b)) => match zstd_text(&b) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        warnings.push(format!(
+                            "could not decompress event {seq} of session {session_id}: {e}"
+                        ));
+                        continue;
+                    }
+                },
+                (None, None) => continue,
+            };
+            events.insert(seq, text);
+        }
+        let is_group = matches!(chat_type.as_deref(), Some("group" | "channel"))
+            || matches!(scope.as_str(), "group" | "channel");
+        f(
+            &DbWindow {
+                session_id,
+                session_key,
+                is_group,
+            },
+            events.into_values().collect(),
+        );
+    }
+    Ok(())
+}

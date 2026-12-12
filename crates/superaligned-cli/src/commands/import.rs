@@ -19,6 +19,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 mod concurrency;
+mod openclaw_db;
 mod sources;
 pub use concurrency::{effective_concurrency, is_throttle_error};
 
@@ -516,14 +517,27 @@ pub fn parse_openclaw_session(
         .and_then(|s| s.to_str())
         .unwrap_or("session");
     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or(stem);
+    Ok(parse_openclaw_events(
+        raw.lines(),
+        looks_like_group_marker(fname) || looks_like_group_marker(stem),
+        None,
+        &format!("openclaw:{agent_id}:{stem}"),
+        default_workspace,
+    ))
+}
 
-    let mut is_group = looks_like_group_marker(fname) || looks_like_group_marker(stem);
-    let mut session_key: Option<String> = None;
+fn parse_openclaw_events<S: AsRef<str>>(
+    events: impl IntoIterator<Item = S>,
+    mut is_group: bool,
+    mut session_key: Option<String>,
+    fallback_key: &str,
+    default_workspace: Option<&str>,
+) -> ParsedSession {
     let mut workspace: Option<String> = default_workspace.map(str::to_owned);
     let mut turns: Vec<String> = Vec::new();
 
-    for line in raw.lines() {
-        let trimmed = line.trim();
+    for line in events {
+        let trimmed = line.as_ref().trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -589,14 +603,13 @@ pub fn parse_openclaw_session(
 
     let turn_count = turns.len();
     let transcript = turns.join("\n\n");
-    let final_key = session_key.unwrap_or_else(|| format!("openclaw:{agent_id}:{stem}"));
-    Ok(ParsedSession {
+    ParsedSession {
         is_group,
-        session_key: final_key,
+        session_key: session_key.unwrap_or_else(|| fallback_key.to_owned()),
         workspace,
         transcript,
         turn_count,
-    })
+    }
 }
 
 pub fn discover_openclaw(
@@ -788,7 +801,67 @@ pub fn discover_openclaw(
 
     let mut session_items = Vec::new();
     for (agent_id, agent_path) in &agent_dirs {
+        let agent_ws = agent_path.join("workspace");
+        let default_ws = agent_workspace_map
+            .get(agent_id)
+            .cloned()
+            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)))
+            .or_else(|| {
+                inherits_default_ws(agent_id)
+                    .then(|| inherited_default_ws.clone())
+                    .flatten()
+            });
+
         let sessions_dir = agent_path.join("sessions");
+        let db = agent_path.join("agent").join("openclaw-agent.sqlite");
+        if db.is_file() {
+            let canon = canonical_string(&db);
+            let display = db
+                .strip_prefix(openclaw_dir)
+                .map(|r| r.display().to_string())
+                .unwrap_or_else(|_| db.display().to_string());
+            let mut warnings = Vec::new();
+            let res = openclaw_db::for_each_window(
+                &db,
+                &sessions_dir.join("cold"),
+                &mut warnings,
+                |w, events| {
+                    let parsed = parse_openclaw_events(
+                        &events,
+                        w.is_group || looks_like_group_marker(&w.session_key),
+                        Some(w.session_key.clone()),
+                        &w.session_key,
+                        default_ws.as_deref(),
+                    );
+                    if parsed.is_group && !include_groups {
+                        outcome.skipped_groups += 1;
+                        return;
+                    }
+                    if parsed.turn_count == 0 || parsed.transcript.trim().is_empty() {
+                        return;
+                    }
+                    let digest = sha256_hex(&parsed.transcript);
+                    let doc_ref = format!("{display}#{}", w.session_id);
+                    session_items.push(ImportItem {
+                        kind: ItemKind::Session,
+                        source_key: format!("openclaw:session:{canon}#{}", w.session_id),
+                        display_path: doc_ref.clone(),
+                        session_key: parsed.session_key,
+                        document_ref: Some(doc_ref),
+                        workspace: parsed.workspace,
+                        text: parsed.transcript,
+                        sha256: digest,
+                        turn_count: Some(parsed.turn_count),
+                    });
+                },
+            );
+            outcome.warnings.extend(warnings);
+            if let Err(e) = res {
+                outcome.warnings.push(e);
+            }
+            continue;
+        }
+
         if !sessions_dir.is_dir() {
             continue;
         }
@@ -806,17 +879,6 @@ pub fn discover_openclaw(
             })
             .collect();
         files.sort();
-
-        let agent_ws = agent_path.join("workspace");
-        let default_ws = agent_workspace_map
-            .get(agent_id)
-            .cloned()
-            .or_else(|| agent_ws.is_dir().then(|| canonical_string(&agent_ws)))
-            .or_else(|| {
-                inherits_default_ws(agent_id)
-                    .then(|| inherited_default_ws.clone())
-                    .flatten()
-            });
 
         for file in files {
             let parsed = match parse_openclaw_session(&file, agent_id, default_ws.as_deref()) {
