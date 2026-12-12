@@ -213,6 +213,21 @@ impl EmbeddingRuntime {
             .remove(graph);
     }
 
+    pub fn retain_indexes(&self, keep: impl Fn(&str) -> bool) {
+        self.indexes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|g, _| keep(g));
+        self.loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|g, _| keep(g));
+        self.graph_locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|g, lock| keep(g) || Arc::strong_count(lock) > 1);
+    }
+
     pub fn invalidate_loaded(&self, graph: &str) {
         self.loaded
             .lock()
@@ -488,8 +503,10 @@ impl EmbeddingRuntime {
                 if *stop.borrow() {
                     break;
                 }
+                graphs.evict().await;
                 let mut did_work = false;
                 if let Ok(list) = graphs.graphs().list().await {
+                    let held = graphs.held_services();
                     for g in list {
                         if *stop.borrow() {
                             return;
@@ -497,18 +514,15 @@ impl EmbeddingRuntime {
                         if g.ontology_ref.is_metamodel() {
                             continue;
                         }
-                        let Ok(svc) = graphs.get(&g.name).await else {
+                        let Some((_, svc)) = held.iter().find(|(name, _)| *name == g.name) else {
                             continue;
                         };
-                        match self
+                        if let Ok(n) = self
                             .backfill_once(&g.name, svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
                             .await
+                            && n > 0
                         {
-                            Ok(n) if n > 0 => {
-                                did_work = true;
-                            }
-                            Ok(_) => {}
-                            Err(_) => {}
+                            did_work = true;
                         }
                     }
                 }

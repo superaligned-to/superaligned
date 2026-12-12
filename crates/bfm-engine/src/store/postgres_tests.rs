@@ -367,6 +367,47 @@ async fn an_idempotency_body_is_kept_per_fingerprint_and_replaced() {
 }
 
 #[tokio::test]
+async fn idempotency_rows_past_retention_are_pruned() {
+    let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL idempotency test skipped: BFM_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_idem_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let st = store.storage();
+    let old = "team\u{0}batch\u{0}old";
+    let new = "team\u{0}batch\u{0}new";
+    st.idem_put(old, "{}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .execute(
+            "update idempotency set created_at = now() - interval '31 days'",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    st.idem_put(new, "{}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pruned = store
+        .backend()
+        .idem_prune(crate::store::idempotency::IDEMPOTENCY_RETENTION_DAYS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(pruned, 1);
+    assert_eq!(st.idem_get(old).await.ok(), Some(None));
+    assert_eq!(st.idem_get(new).await.ok(), Some(Some("{}".to_owned())));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
 async fn the_default_schema_is_bfm() {
     let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
         eprintln!("default schema test skipped: BFM_TEST_DATABASE_URL is unset");

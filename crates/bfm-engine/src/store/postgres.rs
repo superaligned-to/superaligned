@@ -491,6 +491,7 @@ pub(crate) struct Backend {
     locked: Arc<Semaphore>,
     pub(crate) changes: crate::store::changes::ChangeLog,
     ontology: std::sync::RwLock<Option<Arc<derive::Ontology>>>,
+    pub(crate) idem_pruned: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 impl Backend {
