@@ -1070,6 +1070,7 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
     assert_eq!(dm.workspace.as_deref(), Some("/srv/otto"));
     assert!(
         dm.display_path
+            .replace('\\', "/")
             .ends_with("agent/openclaw-agent.sqlite#w-dm"),
         "{}",
         dm.display_path
