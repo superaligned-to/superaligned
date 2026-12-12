@@ -211,6 +211,7 @@ const startMockSuperalignedServer = async (options?: {
   readonly traverseHits?: readonly Record<string, unknown>[];
   readonly recallDelayMs?: number;
   readonly nodeDelayMs?: number;
+  readonly edges?: Readonly<Record<string, { readonly from: string; readonly to: string }>>;
 }) => {
   const calls: RecordedHttpCall[] = [];
   const server = createHttpServer(async (req, res) => {
@@ -329,6 +330,17 @@ const startMockSuperalignedServer = async (options?: {
         content,
         provenance: {},
       });
+      return;
+    }
+
+    if (method === "GET" && /^\/v1\/graphs\/[^/]+\/edges\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.split("/")[5] ?? "");
+      const edge = options?.edges?.[id];
+      if (edge === undefined) {
+        sendJson(res, 404, { error: { code: "not_found", message: `edge ${id} not found` } });
+        return;
+      }
+      sendJson(res, 200, { id, type: "about", from: edge.from, to: edge.to, properties: {}, provenance: {} });
       return;
     }
 
@@ -1202,6 +1214,150 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.equal(lastRecall?.workspace, "orbit");
     } finally {
       await aclp.close();
+      await engine.close();
+    }
+  });
+
+  it("rejects group apply operations that reference nodes or edges outside the group workspace", async () => {
+    const ws = "openclaw:group:whatsapp:120363999@g.us";
+    const engine = await startMockSuperalignedServer({
+      nodeWorkspaces: {
+        "node-g1": ws,
+        "node-g2": ws,
+        "node-dm": "personal-dm",
+      },
+      missingNodes: new Set(["node-missing"]),
+      edges: {
+        "edge-g": { from: "node-g1", to: "node-g2" },
+        "edge-dm": { from: "node-g1", to: "node-dm" },
+      },
+    });
+    try {
+      const harness = createMockApi({ url: engine.url, graph: "default", mode: "exclusive" });
+      createSuperalignedPlugin({ env: {} }).register(harness.api);
+      const apply = harness.resolveTools({ sessionKey: "agent:main:whatsapp:group:120363999@g.us" }).get(
+        "superaligned_apply",
+      );
+      assert.ok(apply);
+      const applyCount = (): number => engine.calls.filter((call) => call.path.endsWith("/apply")).length;
+
+      const cases: ReadonlyArray<{
+        readonly name: string;
+        readonly ok: Record<string, unknown>;
+        readonly bad: Record<string, unknown>;
+      }> = [
+        {
+          name: "retract",
+          ok: { op: "retract", target_id: "node-g1" },
+          bad: { op: "retract", target_id: "node-dm" },
+        },
+        {
+          name: "update_lifecycle",
+          ok: { op: "update_lifecycle", target_id: "node-g1", status: "superseded", superseded_by: "node-g2" },
+          bad: { op: "update_lifecycle", target_id: "node-g1", status: "superseded", superseded_by: "node-dm" },
+        },
+        {
+          name: "update_attributes",
+          ok: { op: "update_attributes", target_id: "node-g1", patch: { color: "blue" } },
+          bad: { op: "update_attributes", target_id: "node-dm", patch: { color: "blue" } },
+        },
+        {
+          name: "add_links",
+          ok: { op: "add_links", target_id: "node-g1", links: [{ targetId: "node-g2", kind: "related" }] },
+          bad: { op: "add_links", target_id: "node-g1", links: [{ targetId: "node-dm", kind: "related" }] },
+        },
+        {
+          name: "close_node",
+          ok: { op: "close_node", id: "node-g1" },
+          bad: { op: "close_node", id: "node-dm" },
+        },
+        {
+          name: "set_node",
+          ok: { op: "set_node", id: "node-g1", type: "fact", properties: { workspace: ws } },
+          bad: { op: "set_node", id: "node-dm", type: "fact", properties: { workspace: ws } },
+        },
+        {
+          name: "add_edge",
+          ok: { op: "add_edge", type: "about", from: "node-g1", to: "node-g2" },
+          bad: { op: "add_edge", type: "about", from: "node-g1", to: "node-dm" },
+        },
+        {
+          name: "set_edge",
+          ok: { op: "set_edge", id: "edge-g", type: "about", from: "node-g1", to: "node-g2" },
+          bad: { op: "set_edge", id: "edge-dm", type: "about", from: "node-g1", to: "node-g2" },
+        },
+        {
+          name: "close_edge",
+          ok: { op: "close_edge", id: "edge-g" },
+          bad: { op: "close_edge", id: "edge-dm" },
+        },
+        {
+          name: "write supersedes",
+          ok: { op: "write", content: "n", category: "fact", supersedes: ["node-g1"] },
+          bad: { op: "write", content: "n", category: "fact", supersedes: ["node-dm"] },
+        },
+        {
+          name: "write derived_from",
+          ok: { op: "write", content: "n", category: "fact", derived_from: ["node-g1"] },
+          bad: { op: "write", content: "n", category: "fact", derived_from: ["node-dm"] },
+        },
+        {
+          name: "write links",
+          ok: { op: "write", content: "n", category: "fact", links: [{ targetId: "node-g1", kind: "related" }] },
+          bad: { op: "write", content: "n", category: "fact", links: [{ targetId: "node-dm", kind: "related" }] },
+        },
+        {
+          name: "missing node",
+          ok: { op: "retract", target_id: "node-g2" },
+          bad: { op: "retract", target_id: "node-missing" },
+        },
+        {
+          name: "missing edge",
+          ok: { op: "close_edge", id: "edge-g" },
+          bad: { op: "close_edge", id: "edge-missing" },
+        },
+      ];
+
+      for (const c of cases) {
+        const before = applyCount();
+        await apply.execute(`call-ok-${c.name}`, { operations: [c.ok] });
+        assert.equal(applyCount(), before + 1, `${c.name} inside the workspace should reach /apply`);
+        await assert.rejects(
+          () => apply.execute(`call-bad-${c.name}`, { operations: [c.ok, c.bad] }),
+          /outside the workspace of an isolated group chat/,
+          c.name,
+        );
+        assert.equal(applyCount(), before + 1, `${c.name} outside the workspace must not reach /apply`);
+      }
+
+      const before = applyCount();
+      await apply.execute("call-refs", {
+        operations: [
+          { op: "add_node", ref_id: "$n", type: "fact", properties: { workspace: ws } },
+          { op: "write", ref_id: "w", content: "n", category: "fact" },
+          { op: "add_edge", type: "about", from: "$n", to: "w" },
+          { op: "set_node", id: "n", type: "fact", properties: { workspace: ws } },
+        ],
+      });
+      assert.equal(applyCount(), before + 1);
+      await assert.rejects(
+        () =>
+          apply.execute("call-late-ref", {
+            operations: [
+              { op: "add_edge", type: "about", from: "node-g1", to: "$late" },
+              { op: "add_node", ref_id: "late", type: "fact", properties: { workspace: ws } },
+            ],
+          }),
+        /outside the workspace of an isolated group chat/,
+      );
+
+      const dm = harness.resolveTools({ sessionKey: "agent:main:whatsapp:direct:+15551234" }).get("superaligned_apply");
+      assert.ok(dm);
+      const nodeLookups = engine.calls.filter((call) => call.method === "GET").length;
+      await dm.execute("call-dm", { operations: [{ op: "retract", target_id: "node-dm" }] });
+      assert.equal(applyCount(), before + 2);
+      assert.equal(engine.calls.filter((call) => call.method === "GET").length, nodeLookups);
+    } finally {
       await engine.close();
     }
   });
