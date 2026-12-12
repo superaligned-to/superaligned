@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.0] - 2026-12-12
+
+### Breaking changes
+
+- **rename:** "bfm" is gone. The crates are `superaligned-engine`, `superaligned-tests` and `superaligned-worker`. Every `BFM_*` env var is now `SUPERALIGNED_*`, with no fallbacks. The `BFM-On-Behalf-Of` header is now `Superaligned-On-Behalf-Of`. The SDKs export `SuperalignedClient` and `SuperalignedError` (TypeScript: `makeSuperalignedClient`). The `bfm.toml` config fallback is removed; `~/.superaligned/bfm.toml` is moved to `config.toml` once (#34)
+
+### Migrations
+
+- **storage:** On first start, the PostgreSQL schemas `bfm` and `bfm_g_<graph>` are renamed to `memory` and `memory_g_<graph>` in one transaction. Graph names can be up to 54 bytes. The engine never touches Superaligned Desktop's `superaligned` role and schema (#34)
+- **local:** The managed cluster and `init --docker` rename the role `bfm` to `memory` and the database `bfm` to `superaligned`. The database rename waits until nothing else is connected, then the config's `database_url` is updated. The docker container becomes `superaligned-postgres`, and compose gets a one-shot `db-rename` service (#34)
+
 ## [0.5.9] - 2026-12-12
 
 ### Fixes
