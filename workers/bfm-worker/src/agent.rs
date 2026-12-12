@@ -2,11 +2,13 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tokio::time::Instant;
 
 use crate::buffer::Turn;
 use crate::config::{HarnessKind, InferenceProvider, LearningConfig};
@@ -35,6 +37,10 @@ const MAX_ERROR_CHARS: usize = 500;
 const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
 const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
+const RATE_LIMIT_TRIES: u32 = 10;
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
+
+static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 const STRIPPED: &[&str] = &[
     "SUPERALIGNED_TOKEN",
@@ -1578,6 +1584,58 @@ fn redact_tokens(text: &str, first: Option<&str>, second: Option<&str>) -> Strin
     redact_secrets(&redact_secrets(text, first), second)
 }
 
+fn parse_secs(raw: &str) -> Option<Duration> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .and_then(|n| Duration::try_from_secs_f64(n).ok())
+}
+
+fn retry_hint(body: &str) -> Option<Duration> {
+    let lower = body.to_ascii_lowercase();
+    ["back in ", "try again in "].iter().find_map(|k| {
+        let rest = &lower[lower.find(k)? + k.len()..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let n = parse_secs(&rest[..end])?;
+        Some(if rest[end..].starts_with("ms") {
+            n / 1000
+        } else {
+            n
+        })
+    })
+}
+
+fn jitter(d: Duration) -> Duration {
+    let r = u32::try_from(uuid::Uuid::new_v4().as_u128() % 1000).unwrap_or(0);
+    d * r / 10_000
+}
+
+fn pause(url: &str, wait: Duration) {
+    let until = Instant::now() + wait;
+    let mut m = PAUSES.lock().unwrap_or_else(PoisonError::into_inner);
+    let cur = m.entry(url.to_owned()).or_insert(until);
+    *cur = (*cur).max(until);
+}
+
+async fn wait_pause(url: &str) {
+    loop {
+        let until = PAUSES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(url)
+            .copied();
+        let Some(left) = until.and_then(|u| u.checked_duration_since(Instant::now())) else {
+            return;
+        };
+        if left.is_zero() {
+            return;
+        }
+        tokio::time::sleep(left + jitter(left)).await;
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "public chat runner takes HTTP client, endpoint config, MCP client, graph, and prompts"
@@ -1616,8 +1674,10 @@ pub async fn chat_with_prompt(
     ];
     let mut log = String::new();
     for _ in 0..MAX_ROUNDS {
-        let mut raw_res = None;
-        for attempt in 0u32..3 {
+        let mut errs = 0u32;
+        let mut limited = 0u32;
+        let res = loop {
+            wait_pause(&url).await;
             let mut req = http
                 .post(&url)
                 .json(&json!({"model": model, "messages": msgs, "tools": tools}));
@@ -1632,22 +1692,33 @@ pub async fn chat_with_prompt(
             })?;
             let status = res.status();
             if status.is_success() {
-                raw_res = Some(res);
-                break;
+                break res;
             }
+            let header = res
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_secs);
             let text = res.text().await.unwrap_or_default();
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && limited < RATE_LIMIT_TRIES {
+                limited += 1;
+                let wait = header
+                    .or_else(|| retry_hint(&text))
+                    .unwrap_or_else(|| Duration::from_secs(1 << limited.min(9)))
+                    .min(MAX_RATE_LIMIT_WAIT);
+                pause(&url, wait + jitter(wait));
+                continue;
+            }
+            if status.is_server_error() && errs < 2 {
+                errs += 1;
+                tokio::time::sleep(Duration::from_millis(100 * u64::from(errs))).await;
+                continue;
+            }
             let safe = crate::hook::truncate_chars(
                 &redact_tokens(&text, api_key, mcp.token.as_deref()),
                 MAX_ERROR_CHARS,
             );
-            if attempt < 2 && (status.as_u16() == 429 || status.is_server_error()) {
-                tokio::time::sleep(Duration::from_millis(100 * u64::from(attempt + 1))).await;
-                continue;
-            }
             return Err(format!("llm returned HTTP {status}: {safe}"));
-        }
-        let Some(res) = raw_res else {
-            return Err("llm request exhausted retries".to_owned());
         };
         let raw: Value = res.json().await.map_err(|e| {
             format!(
@@ -1761,6 +1832,23 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_hints_come_from_the_error_body() {
+        let pool = "Every account is out of quota; the earliest account is back in 59s";
+        assert_eq!(retry_hint(pool), Some(Duration::from_secs(59)));
+        assert_eq!(
+            retry_hint("Rate limit reached. Please try again in 1.5s."),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(
+            retry_hint("Please try again in 120ms."),
+            Some(Duration::from_millis(120))
+        );
+        assert_eq!(retry_hint("rate limited"), None);
+        assert_eq!(parse_secs(" 7 "), Some(Duration::from_secs(7)));
+        assert_eq!(parse_secs("Wed, 21 Oct 2026 07:28:00 GMT"), None);
+    }
 
     #[test]
     fn prompt_for_learning_respects_master_and_sub_feature_toggles() {

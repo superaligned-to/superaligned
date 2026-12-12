@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use bfm_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
@@ -32,6 +34,8 @@ struct Mock {
     list_params: Arc<Mutex<Vec<Value>>>,
     applies: Arc<Mutex<Vec<(String, Value)>>>,
     tools: Arc<Mutex<Vec<&'static str>>>,
+    retry_after: Arc<Mutex<VecDeque<Option<&'static str>>>>,
+    seen: Arc<Mutex<Vec<Instant>>>,
 }
 
 fn lock<T: Clone>(m: &Mutex<T>) -> T {
@@ -69,13 +73,27 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
     }
 }
 
-async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> Response {
     if let Ok(mut c) = m.chats.lock() {
         c.push(req);
     }
+    if let Ok(mut t) = m.seen.lock() {
+        t.push(Instant::now());
+    }
     let next = m.answers.lock().ok().and_then(|mut a| a.pop_front());
     let (status, body) = next.unwrap_or_else(|| (StatusCode::OK, say("done")));
-    (status, Json(body))
+    let hint = m
+        .retry_after
+        .lock()
+        .ok()
+        .and_then(|mut a| a.pop_front())
+        .flatten();
+    let mut res = (status, Json(body)).into_response();
+    if let Some(h) = hint {
+        res.headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static(h));
+    }
+    res
 }
 
 async fn apply(State(m): State<Mock>, Path(g): Path<String>, Json(b): Json<Value>) -> Json<Value> {
@@ -852,4 +870,104 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
     let fspool = std::fs::read_to_string(fdir.join(SPOOL)).unwrap_or_default();
     assert!(fspool.contains("Never drop this turn."), "{fspool}");
     let _ = std::fs::remove_dir_all(&fdir);
+}
+
+#[tokio::test]
+async fn a_rate_limited_turn_waits_out_the_hint_and_is_not_failed() {
+    let m = Mock::default();
+    let limited = |msg: &str| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error": {"message": msg, "type": "rate_limit_error", "code": "429"}}),
+        )
+    };
+    if let Ok(mut r) = m.retry_after.lock() {
+        r.extend([Some("1"), None, Some("0"), Some("0")]);
+    }
+    let url = spawn(
+        &m,
+        vec![
+            limited("rate limited"),
+            limited("Every account is out of quota; the earliest account is back in 1s"),
+            limited("rate limited"),
+            limited("rate limited"),
+            (StatusCode::OK, say("done")),
+        ],
+    )
+    .await;
+    let dir = tmp();
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    buf.push(
+        "s-429",
+        turn("t1", "user", "Keep this through the rate limit."),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let w = Worker::new(&cfg(&url, openai(&url), dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let t0 = Instant::now();
+    flush(&w, &buf, Duration::from_millis(1)).await;
+    let took = t0.elapsed();
+
+    assert_eq!(buf.pending(), 0);
+    assert_eq!(buf.stats().failed_turns, 0);
+    assert!(!dir.join(FAILED).exists());
+    let seen = lock(&m.seen);
+    assert_eq!(seen.len(), 5);
+    assert!(seen[1] - seen[0] >= Duration::from_secs(1), "{seen:?}");
+    assert!(seen[2] - seen[1] >= Duration::from_secs(1), "{seen:?}");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_rate_limit_pauses_every_call_to_the_provider() {
+    use bfm_worker::agent::chat_with_prompt;
+
+    let m = Mock::default();
+    if let Ok(mut r) = m.retry_after.lock() {
+        r.push_back(Some("1"));
+    }
+    let url = spawn(
+        &m,
+        vec![(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error": {"message": "rate limited"}}),
+        )],
+    )
+    .await;
+    let w = Worker::new(&cfg(&url, openai(&url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    let base = format!("{url}/v1");
+    let call = || {
+        let (mcp, base) = (w.agent.mcp.clone(), base.clone());
+        async move {
+            chat_with_prompt(
+                &reqwest::Client::new(),
+                &base,
+                "m1",
+                Some(KEY),
+                &mcp,
+                "default",
+                "sys",
+                "task",
+            )
+            .await
+        }
+    };
+    let a = tokio::spawn(call());
+    while lock(&m.seen).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let b = tokio::spawn(call());
+    for h in [a, b] {
+        h.await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let seen = lock(&m.seen);
+    assert_eq!(seen.len(), 3);
+    for t in &seen[1..] {
+        assert!(*t - seen[0] >= Duration::from_secs(1), "{seen:?}");
+    }
 }
