@@ -107,7 +107,14 @@ pub fn has_legacy_command(value: &str, harness: &str) -> bool {
 }
 
 fn owned_commands(value: &str, harness: &str) -> Vec<bool> {
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    let tokens: Vec<&str> = value
+        .lines()
+        .filter(|l| {
+            let l = l.trim_start();
+            !l.starts_with('#') && !l.starts_with("//")
+        })
+        .flat_map(str::split_whitespace)
+        .collect();
     let mut found = Vec::new();
     for i in 0..tokens.len() {
         let bin = clean_bin_name(tokens[i]);
@@ -579,6 +586,16 @@ pub fn remove_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_marker_comments_are_not_legacy_commands() {
+        let crush = "# >>> Managed by aclp (crush)\nhook add Stop --name aclp --command ''\"'\"'/h/.config/aclp/bin/aclp-hook'\"'\"' crush Stop' --timeout 5\n# <<< Managed by aclp (crush)\n";
+        assert!(owns_command(crush, "crush"));
+        assert!(!has_legacy_command(crush, "crush"));
+        let codex = "# Managed by aclp (chatgpt-desktop)\n[mcp_servers.aclp]\ncommand = \"/h/.local/bin/superaligned\"\nargs = [\"mcp\", \"chatgpt-desktop\"]\n";
+        assert!(!has_legacy_command(codex, "chatgpt-desktop"));
+        assert!(has_legacy_command("// x\naclp codex Stop", "codex"));
+    }
 
     #[test]
     fn legacy_node_runtime_and_subcommand_commands_are_owned_and_flagged() {
