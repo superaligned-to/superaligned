@@ -118,9 +118,14 @@ pub fn conf_body(addr: &Addr) -> String {
             "listen_addresses = '{LOOPBACK}'\nport = {port}\nunix_socket_directories = ''\n"
         ),
     };
+    let shm = if cfg!(target_os = "linux") {
+        "dynamic_shared_memory_type = mmap\n"
+    } else {
+        ""
+    };
     format!(
         "{net}shared_buffers = 256MB\neffective_cache_size = 2GB\nwork_mem = 32MB\nmaintenance_work_mem = 128MB\n\
-         random_page_cost = 1.1\njit = off\nmax_parallel_workers_per_gather = 0\n"
+         random_page_cost = 1.1\njit = off\nmax_parallel_workers_per_gather = 0\n{shm}"
     )
 }
 
@@ -360,6 +365,10 @@ mod tests {
         assert!(body.contains("listen_addresses = ''"));
         assert!(body.contains("unix_socket_directories = '/tmp/it''s'"));
         assert!(body.contains("unix_socket_permissions = 0700"));
+        assert_eq!(
+            body.contains("dynamic_shared_memory_type = mmap\n"),
+            cfg!(target_os = "linux")
+        );
     }
 
     fn tcp(port: u16) -> Addr {

@@ -188,6 +188,7 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 - The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `superaligned-server` can create the catalog schema (`bfm`) and per-graph schemas.
 - Keep `SUPERALIGNED_PG_POOL_MAX` below your database's connection limit.
 - Catalog tables live in schema `bfm` by default; add `?schema=<name>` to `SUPERALIGNED_DATABASE_URL` to use another schema.
+- On a systemd host, a PostgreSQL that runs as a regular (non-system) OS user loses its shared memory when that user's last login session ends, because systemd-logind defaults to `RemoveIPC=yes`. New connections then fail with `could not open shared memory segment "/PostgreSQL.NNN"`. Create the service user with `useradd --system`, or set `dynamic_shared_memory_type = mmap` in `postgresql.conf`, or set `RemoveIPC=no` in `/etc/systemd/logind.conf`. The local cluster that `superaligned` manages on Linux already uses `mmap`.
 
 ### TLS
 

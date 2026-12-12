@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio_postgres::Client;
 
 use crate::store::port::StoreError;
+use crate::store::postgres::store_error;
 
 pub const DEFAULT_SCHEMA: &str = "bfm";
 
@@ -115,10 +116,7 @@ pub const BASELINE_STATEMENTS: [&str; 27] = [
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
 
 async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
-    client
-        .batch_execute(sql)
-        .await
-        .map_err(|error| StoreError::message(error.to_string()))
+    client.batch_execute(sql).await.map_err(store_error)
 }
 
 pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
@@ -126,7 +124,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
         .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
+        .map_err(store_error)?;
     run(
         client,
         &format!("create schema if not exists {}", quote_schema(schema)),
@@ -136,7 +134,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     let rows = client
         .query(SELECT_SCHEMA_VERSION, &[])
         .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
+        .map_err(store_error)?;
     if let Some(row) = rows.first() {
         let version: i32 = row.get(0);
         if version == 13 {
@@ -149,7 +147,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
                     &[&CURRENT_VERSION],
                 )
                 .await
-                .map_err(|error| StoreError::message(error.to_string()))?;
+                .map_err(store_error)?;
             return Ok(row.get(1));
         }
         if version != CURRENT_VERSION {
@@ -164,7 +162,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     client
         .execute(INSERT_SCHEMA_VERSION, &[&identity])
         .await
-        .map_err(|error| StoreError::message(error.to_string()))?;
+        .map_err(store_error)?;
     Ok(identity)
 }
 

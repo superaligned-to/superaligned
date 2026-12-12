@@ -91,7 +91,33 @@ fn closed_error() -> StoreError {
 }
 
 pub(crate) fn store_error(error: tokio_postgres::Error) -> StoreError {
-    StoreError::message(error.to_string())
+    StoreError::message(describe_error(&error))
+}
+
+#[must_use]
+pub(crate) fn describe_error(error: &tokio_postgres::Error) -> String {
+    let mut out = error.to_string();
+    if let Some(db) = error.as_db_error() {
+        out.push_str(&format!(
+            ": {}: {} (SQLSTATE {})",
+            db.severity(),
+            db.message(),
+            db.code().code()
+        ));
+        if let Some(detail) = db.detail() {
+            out.push_str(&format!("; DETAIL: {detail}"));
+        }
+        if let Some(hint) = db.hint() {
+            out.push_str(&format!("; HINT: {hint}"));
+        }
+        return out;
+    }
+    let mut src = std::error::Error::source(error);
+    while let Some(e) = src {
+        out.push_str(&format!(": {e}"));
+        src = e.source();
+    }
+    out
 }
 
 #[must_use]
