@@ -778,7 +778,9 @@ const sanitizeBatchOperationsForGroup = (
     if (!Array.isArray(val)) {
       throw new Error(`superaligned_apply ${label} must be an array`);
     }
-    val.forEach((item: unknown, i: number) => addRef(`${label}[${i}]`, item, false, resolvesRefs));
+    val.forEach((item: unknown, i: number) => {
+      addRef(`${label}[${i}]`, item, false, resolvesRefs);
+    });
   };
   const addLinkRefs = (label: string, val: unknown): void => {
     if (val === undefined || val === null) {

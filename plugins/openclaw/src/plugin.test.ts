@@ -1235,9 +1235,9 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
     try {
       const harness = createMockApi({ url: engine.url, graph: "default", mode: "exclusive" });
       createSuperalignedPlugin({ env: {} }).register(harness.api);
-      const apply = harness.resolveTools({ sessionKey: "agent:main:whatsapp:group:120363999@g.us" }).get(
-        "superaligned_apply",
-      );
+      const apply = harness
+        .resolveTools({ sessionKey: "agent:main:whatsapp:group:120363999@g.us" })
+        .get("superaligned_apply");
       assert.ok(apply);
       const applyCount = (): number => engine.calls.filter((call) => call.path.endsWith("/apply")).length;
 
