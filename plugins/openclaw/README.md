@@ -42,6 +42,8 @@ The plugin is published on npm, not ClawHub. OpenClaw installs from ClawHub by d
 
 If the agent uses a restricted tool profile (for example `tools.profile: "coding"`), the four `superaligned_*` tools are registered but hidden from the agent until the plugin id is allowed. Add `superaligned` to `agents.entries.<id>.tools.alsoAllow` for one agent, or to `tools.alsoAllow` for all agents.
 
+If an earlier `superaligned connect openclaw` installed the legacy `aclp` extension (`~/.openclaw/extensions/aclp`), remove it so tools and hooks do not register twice. `openclaw plugins uninstall aclp` refuses it because it was copied in rather than installed by OpenClaw. Run `superaligned connect openclaw` again once the native plugin is enabled, which removes the extension directory and `plugins.entries.aclp`; `superaligned disconnect openclaw` removes them too.
+
 To run in companion mode alongside `memory-core`:
 
 ```bash

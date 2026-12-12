@@ -437,9 +437,23 @@ fn legacy_hook_configs(
         .collect()
 }
 
+fn only_native_openclaw(home: &str, env: &Env, read: &dyn Fn(&str) -> Option<String>) -> bool {
+    let cfg = hook_env_for(home, env)
+        .home
+        .join(".openclaw")
+        .join("openclaw.json")
+        .to_string_lossy()
+        .into_owned();
+    read(&cfg).is_some_and(|raw| openclaw_native_superaligned_ready(&raw))
+        && installed_aclp(home, env, read)
+            .iter()
+            .all(|(h, _, _)| *h == HarnessId::Openclaw.as_str())
+}
+
 pub fn check_hook_binary(
     home: &str,
     env: &Env,
+    read: &dyn Fn(&str) -> Option<String>,
     hook_version: &dyn Fn(&str) -> Option<String>,
     dir_exists: &dyn Fn(&str) -> bool,
     out: &mut Vec<String>,
@@ -457,6 +471,7 @@ pub fn check_hook_binary(
                 ));
             }
         }
+        None if only_native_openclaw(home, env, read) => {}
         None => out.push(format!(
             "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <harness>)"
         )),
