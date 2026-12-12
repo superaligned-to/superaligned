@@ -925,3 +925,58 @@ def test_format_memory_block_neutralizes_superaligned_memory_tags() -> None:
     assert '<superaligned-memory graph="ops&quot;x">' in rendered
     assert "[/superaligned-memory>" in rendered
     assert "[superaligned-memory>" in rendered
+
+
+def test_on_memory_write_replace_and_remove_resolve_previous_content() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    old = "Orbit deploys via Coolify."
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        calls.append((req.url.path, body))
+        if req.url.path.endswith("/search/lexical"):
+            hits = [
+                {
+                    "id": i,
+                    "type": "fact",
+                    "score": 1.0,
+                    "node": {"id": i, "type": "fact", "content": c},
+                }
+                for i, c in (
+                    ("mem-old", old),
+                    ("mem-other", "Orbit deploys via Coolify on Fridays."),
+                )
+            ]
+            return httpx.Response(200, json={"graph": "g", "revision": 1, "hits": hits})
+        return httpx.Response(200, json={"revision": 2, "idempotent_replay": False, "results": []})
+
+    provider = SuperalignedMemoryProvider(
+        {"url": "http://engine.test", "graph": "g"},
+        env={},
+        httpx_transport=httpx.MockTransport(handler),
+    )
+    provider.on_memory_write(
+        "replace", "memory", "Orbit deploys via Kamal.", {"previous_content": f"{old}\n"}
+    )
+    provider.on_memory_write("remove", "user", "", {"previous_content": old})
+
+    assert calls[0] == ("/v1/graphs/g/search/lexical", {"text": old, "limit": 20})
+    path, body = calls[1]
+    assert path == "/v1/graphs/g/apply"
+    write = body["operations"][0]
+    assert write["content"] == "Orbit deploys via Kamal."
+    assert write["supersedes"] == ["mem-old"]
+    assert write["supersession_cause"] == "correction"
+    assert calls[2][0] == "/v1/graphs/g/search/lexical"
+    path, body = calls[3]
+    assert path == "/v1/graphs/g/apply"
+    assert body["operations"] == [
+        {
+            "op": "retract",
+            "target_id": "mem-old",
+            "cause": "direct",
+            "reason": "removed from Hermes memory",
+        }
+    ]
+    assert len(calls) == 4
+    provider.shutdown()

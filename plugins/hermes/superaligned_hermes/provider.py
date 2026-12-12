@@ -509,6 +509,13 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             return
         self._emit_aclp("session.ended", {"sessionId": sid, "reason": "completed"})
 
+    def _find_prev(self, client: superaligned.Client, graph: str, prev: object) -> list[str]:
+        text = _non_empty(prev)
+        if text is None:
+            return []
+        res = client.graphs.search_lexical(graph, text, limit=20)
+        return [h.id for h in res.hits if (h.node.content or "").strip() == text]
+
     def on_memory_write(
         self,
         action: str,
@@ -526,6 +533,21 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                 node_id = _non_empty(meta.get("node_id"))
                 if node_id is not None:
                     client.graphs.erase_node(graph, node_id)
+                    return
+                ids = self._find_prev(client, graph, meta.get("previous_content"))
+                if ids:
+                    client.graphs.apply(
+                        graph,
+                        [
+                            {
+                                "op": "retract",
+                                "target_id": i,
+                                "cause": "direct",
+                                "reason": "removed from Hermes memory",
+                            }
+                            for i in ids
+                        ],
+                    )
                 return
 
             cleaned = _non_empty(content)
@@ -548,6 +570,12 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
             entity_ref = _non_empty(meta.get("entity_ref"))
             if entity_ref is not None:
                 write_op["entity_ref"] = entity_ref
+            if normalized_action == "replace":
+                prev_ids = self._find_prev(client, graph, meta.get("previous_content"))
+                if prev_ids:
+                    write_op["supersedes"] = list(prev_ids)
+                    write_op["supersession_cause"] = "correction"
+                    write_op["retraction_reason"] = "replaced in Hermes memory"
             idempotency_key = _non_empty(meta.get("idempotency_key"))
 
             client.graphs.apply(
