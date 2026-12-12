@@ -61,6 +61,12 @@ pub fn is_throttle_error(err: &str) -> bool {
         || lower.contains("503")
 }
 
+#[must_use]
+pub fn is_quota_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("usage limit") || lower.contains("usage_limit") || lower.contains("quota")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdaptiveWindow {
     current_limit: usize,
@@ -179,6 +185,16 @@ pub(super) async fn execute_pending_items(
             }
             Ok((idx, item, Err(e))) => {
                 window.record_error(&e);
+                if is_quota_error(&e) && !pending.is_empty() {
+                    indexed_failures.push((
+                        usize::MAX,
+                        format!(
+                            "import stopped: provider usage limit reached; {} item(s) not attempted, re-run after the limit resets to continue",
+                            pending.len()
+                        ),
+                    ));
+                    pending.clear();
+                }
                 indexed_failures.push((idx, format!("{}: {e}", item.display_path)));
             }
             Err(join_err) => {
@@ -296,6 +312,15 @@ mod tests {
         ] {
             assert!(!is_throttle_error(msg), "expected non-throttle: {msg}");
         }
+    }
+
+    #[test]
+    fn quota_error_detection_matches_usage_limits() {
+        assert!(is_quota_error(
+            "codex exited with exit status: 1: You've hit your usage limit. Try again at 7:10 PM."
+        ));
+        assert!(is_quota_error("insufficient_quota"));
+        assert!(!is_quota_error("HTTP 429: Too Many Requests"));
     }
 
     #[test]
