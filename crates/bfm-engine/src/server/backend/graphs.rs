@@ -1,6 +1,7 @@
 use crate::core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
+use crate::core::search::nodes::is_visible;
 use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
 use crate::core::types::{MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::service::fault::Fault;
@@ -105,6 +106,21 @@ fn parse_revision_param(raw: Option<&str>) -> Result<Option<i64>, Fail> {
     Ok(Some(rev))
 }
 
+async fn checked_revision<S: StorageLike>(storage: &S, revision: Option<i64>) -> Result<i64, Fail> {
+    let cur = storage
+        .graph_revision()
+        .await
+        .map_err(|e| fail_of(&Fault::from(e)))?;
+    if let (Some(cur), Some(req)) = (cur, revision)
+        && req > cur
+    {
+        return Err(Fail::range(format!(
+            "revision {req} is out of range (current: {cur})"
+        )));
+    }
+    Ok(cur.unwrap_or(0))
+}
+
 pub(super) fn parse_as_of_param(raw: Option<&str>) -> Result<Option<f64>, Fail> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -114,12 +130,13 @@ pub(super) fn parse_as_of_param(raw: Option<&str>) -> Result<Option<f64>, Fail> 
     Ok(Some(ms))
 }
 
+const DEFAULT_LIST_LIMIT: usize = 100;
 const MAX_LIST_LIMIT: usize = 1000;
 const MAX_LIST_OFFSET: usize = 1_000_000;
 
-fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
+fn parse_limit_param(raw: Option<&str>) -> Result<usize, Fail> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
+        return Ok(DEFAULT_LIST_LIMIT);
     };
     let limit = raw
         .parse::<usize>()
@@ -129,7 +146,40 @@ fn parse_limit_param(raw: Option<&str>) -> Result<Option<usize>, Fail> {
             "limit must be between 1 and {MAX_LIST_LIMIT}"
         )));
     }
-    Ok(Some(limit))
+    Ok(limit)
+}
+
+async fn page_as_of<T, F, Fut>(
+    limit: usize,
+    offset: usize,
+    mut fetch: F,
+    keep: impl Fn(&T) -> bool,
+) -> Result<Vec<T>, Fail>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<Vec<T>, Fail>>,
+{
+    let mut kept = Vec::new();
+    let mut skipped = 0;
+    let mut scanned = 0;
+    loop {
+        let page = fetch(scanned).await?;
+        let n = page.len();
+        scanned += n;
+        for x in page {
+            if !keep(&x) {
+                continue;
+            }
+            if skipped < offset {
+                skipped += 1;
+                continue;
+            }
+            kept.push(x);
+        }
+        if n < MAX_LIST_LIMIT || kept.len() > limit {
+            return Ok(kept);
+        }
+    }
 }
 
 fn parse_offset_param(raw: Option<&str>) -> Result<usize, Fail> {
@@ -737,39 +787,27 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let limit = parse_limit_param(c.url.get("limit"))?;
                 let offset = parse_offset_param(c.url.get("offset"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let current_rev = svc
-                    .storage()
-                    .graph_revision()
-                    .await
-                    .map_err(|e| fault(Fault::from(e)))?
-                    .unwrap_or(0);
-                let (sql_limit, sql_offset) = if as_of.is_some() {
-                    (None, None)
-                } else {
-                    (
-                        limit.map(|n| n.saturating_add(1)),
-                        (offset > 0 || limit.is_some()).then_some(offset),
-                    )
+                let st = svc.storage();
+                let current_rev = checked_revision(st, revision).await?;
+                let fetch = |cap: usize, skip: usize| async move {
+                    st.list_nodes_filtered(kind_filter, revision, Some(cap), Some(skip))
+                        .await
+                        .map_err(|e| fault(Fault::from(e)))
                 };
-                let mut nodes = svc
-                    .storage()
-                    .list_nodes_filtered(kind_filter, revision, sql_limit, sql_offset)
-                    .await
-                    .map_err(|e| fault(Fault::from(e)))?;
-                if let Some(ms) = as_of {
-                    nodes.retain(|n| {
-                        is_interval_valid_as_of(n.valid_at.as_deref(), n.invalid_at.as_deref(), ms)
-                    });
-                    let iter = nodes.into_iter().skip(offset);
-                    nodes = match limit {
-                        Some(cap) => iter.take(cap.saturating_add(1)).collect(),
-                        None => iter.collect(),
-                    };
-                }
-                let has_more = limit.is_some_and(|cap| nodes.len() > cap);
-                if has_more && let Some(cap) = limit {
-                    nodes.truncate(cap);
-                }
+                let mut nodes = match as_of {
+                    None => fetch(limit + 1, offset).await?,
+                    Some(ms) => {
+                        page_as_of(
+                            limit,
+                            offset,
+                            |skip| fetch(MAX_LIST_LIMIT, skip),
+                            |n| is_visible(n, ms),
+                        )
+                        .await?
+                    }
+                };
+                let has_more = nodes.len() > limit;
+                nodes.truncate(limit);
                 let items: Vec<Value> = nodes.iter().map(node_json).collect();
                 let mut out = Map::new();
                 out.insert("graph".to_owned(), json!(graph_name));
@@ -796,20 +834,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                checked_revision(svc.storage(), revision).await?;
                 let found = svc
                     .storage()
                     .node_by_id(id, revision)
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
-                    .filter(|n| {
-                        as_of.is_none_or(|ms| {
-                            is_interval_valid_as_of(
-                                n.valid_at.as_deref(),
-                                n.invalid_at.as_deref(),
-                                ms,
-                            )
-                        })
-                    });
+                    .filter(|n| as_of.is_none_or(|ms| is_visible(n, ms)));
                 let node = found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
                 Ok(Out::Json(node_json(&node)))
             }
@@ -842,46 +873,40 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let limit = parse_limit_param(c.url.get("limit"))?;
                 let offset = parse_offset_param(c.url.get("offset"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
-                let current_rev = svc
-                    .storage()
-                    .graph_revision()
-                    .await
-                    .map_err(|e| fault(Fault::from(e)))?
-                    .unwrap_or(0);
-                let (sql_limit, sql_offset) = if as_of.is_some() {
-                    (None, None)
-                } else {
-                    (
-                        limit.map(|n| n.saturating_add(1)),
-                        (offset > 0 || limit.is_some()).then_some(offset),
-                    )
-                };
-                let mut edges = svc
-                    .storage()
-                    .list_edges_filtered(
+                let st = svc.storage();
+                let current_rev = checked_revision(st, revision).await?;
+                let fetch = |cap: usize, skip: usize| async move {
+                    st.list_edges_filtered(
                         kind_filter,
                         from_filter,
                         to_filter,
                         revision,
-                        sql_limit,
-                        sql_offset,
+                        Some(cap),
+                        Some(skip),
                     )
                     .await
-                    .map_err(|e| fault(Fault::from(e)))?;
-                if let Some(ms) = as_of {
-                    edges.retain(|e| {
-                        is_interval_valid_as_of(e.valid_at.as_deref(), e.invalid_at.as_deref(), ms)
-                    });
-                    let iter = edges.into_iter().skip(offset);
-                    edges = match limit {
-                        Some(cap) => iter.take(cap.saturating_add(1)).collect(),
-                        None => iter.collect(),
-                    };
-                }
-                let has_more = limit.is_some_and(|cap| edges.len() > cap);
-                if has_more && let Some(cap) = limit {
-                    edges.truncate(cap);
-                }
+                    .map_err(|e| fault(Fault::from(e)))
+                };
+                let mut edges = match as_of {
+                    None => fetch(limit + 1, offset).await?,
+                    Some(ms) => {
+                        page_as_of(
+                            limit,
+                            offset,
+                            |skip| fetch(MAX_LIST_LIMIT, skip),
+                            |e: &Edge| {
+                                is_interval_valid_as_of(
+                                    e.valid_at.as_deref(),
+                                    e.invalid_at.as_deref(),
+                                    ms,
+                                )
+                            },
+                        )
+                        .await?
+                    }
+                };
+                let has_more = edges.len() > limit;
+                edges.truncate(limit);
                 let items: Vec<Value> = edges.iter().map(edge_json).collect();
                 let mut out = Map::new();
                 out.insert("graph".to_owned(), json!(graph_name));
@@ -908,6 +933,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                checked_revision(svc.storage(), revision).await?;
                 let found = svc
                     .storage()
                     .edge_by_id(id, revision)
@@ -1054,9 +1080,9 @@ mod tests {
 
     #[test]
     fn list_limit_and_offset_enforce_schema_bounds() {
-        assert_eq!(parse_limit_param(None).ok(), Some(None));
-        assert_eq!(parse_limit_param(Some("1")).ok(), Some(Some(1)));
-        assert_eq!(parse_limit_param(Some("1000")).ok(), Some(Some(1000)));
+        assert_eq!(parse_limit_param(None).ok(), Some(DEFAULT_LIST_LIMIT));
+        assert_eq!(parse_limit_param(Some("1")).ok(), Some(1));
+        assert_eq!(parse_limit_param(Some("1000")).ok(), Some(1000));
         assert!(parse_limit_param(Some("0")).is_err());
         assert!(parse_limit_param(Some("1001")).is_err());
 

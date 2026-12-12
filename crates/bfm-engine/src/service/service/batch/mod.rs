@@ -1599,8 +1599,10 @@ fn validate_batch(
                         "update_lifecycle requires at least one of status, origin, corroborate_session, confirm, or invalid_at",
                     ));
                 }
+                check_instant("invalid_at", lc.invalid_at.as_deref())?;
             }
             BatchOp::AddNode(n) => {
+                check_validity(n.valid_at.as_deref(), n.invalid_at.as_deref())?;
                 reject_memory_category_node_op("add_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
@@ -1611,6 +1613,7 @@ fn validate_batch(
                 if n.id.trim().is_empty() {
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
+                check_validity(n.valid_at.as_deref(), n.invalid_at.as_deref())?;
                 reject_memory_category_node_op("set_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
@@ -1626,6 +1629,7 @@ fn validate_batch(
                 if e.from.trim().is_empty() || e.to.trim().is_empty() {
                     return Err(Fault::bad_request("edge endpoints must not be empty"));
                 }
+                check_validity(e.valid_at.as_deref(), e.invalid_at.as_deref())?;
             }
             BatchOp::SetEdge(e) => {
                 if e.id.trim().is_empty() || e.from.trim().is_empty() || e.to.trim().is_empty() {
@@ -1633,6 +1637,7 @@ fn validate_batch(
                         "edge id and endpoints must not be empty",
                     ));
                 }
+                check_validity(e.valid_at.as_deref(), e.invalid_at.as_deref())?;
             }
             BatchOp::CloseEdge(c) => {
                 if c.id.trim().is_empty() {
@@ -1642,6 +1647,20 @@ fn validate_batch(
         }
     }
     Ok(())
+}
+
+fn check_instant(field: &str, value: Option<&str>) -> Result<(), Fault> {
+    match value {
+        Some(v) if crate::core::temporal::parse_instant(v).is_none() => Err(Fault::bad_request(
+            format!("{field} must be a parseable ISO 8601 timestamp"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn check_validity(valid_at: Option<&str>, invalid_at: Option<&str>) -> Result<(), Fault> {
+    check_instant("valid_at", valid_at)?;
+    check_instant("invalid_at", invalid_at)
 }
 
 mod corpus;

@@ -182,6 +182,72 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     .await;
     assert_eq!(st, 400);
 
+    for (op, field) in [
+        (
+            json!({"op": "add_node", "type": "person", "properties": {"name": "Ada"}, "valid_at": "not-a-date"}),
+            "valid_at",
+        ),
+        (
+            json!({"op": "set_node", "id": "n-1", "type": "person", "properties": {"name": "Ada"}, "invalid_at": "yesterday"}),
+            "invalid_at",
+        ),
+        (
+            json!({"op": "add_edge", "type": "works_on", "from": "a", "to": "b", "valid_at": "2025-13-45"}),
+            "valid_at",
+        ),
+        (
+            json!({"op": "set_edge", "id": "e-1", "type": "works_on", "from": "a", "to": "b", "invalid_at": "soon"}),
+            "invalid_at",
+        ),
+        (
+            json!({"op": "update_lifecycle", "target_id": "mem-0000000a", "invalid_at": "never"}),
+            "invalid_at",
+        ),
+    ] {
+        let (st, v, _) = req(
+            port,
+            "POST",
+            "/v1/graphs/team_graph/apply",
+            Some(&json!({"operations": [op]})),
+            None,
+        )
+        .await;
+        assert_eq!(st, 400, "{v}");
+        assert!(v.to_string().contains(field), "{v}");
+    }
+
+    for (body, field) in [
+        (
+            json!({"operations": [{"op": "write", "content": "a\u{0}b", "category": "fact"}]}),
+            "operations[0].content",
+        ),
+        (
+            json!({"operations": [{"op": "add_node", "type": "person", "properties": {"name": "Ada", "tags": ["x\u{0}"]}}]}),
+            "operations[0].properties.tags[0]",
+        ),
+    ] {
+        let (st, v, _) = req(
+            port,
+            "POST",
+            "/v1/graphs/team_graph/apply",
+            Some(&body),
+            None,
+        )
+        .await;
+        assert_eq!(st, 400, "{v}");
+        assert!(v.to_string().contains(field), "{v}");
+    }
+    let (st, v, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/team_graph/nodes?type=per%00son",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{v}");
+    assert!(v.to_string().contains("type"), "{v}");
+
     let batch = json!({
         "idempotency_key": "batch-1",
         "operations": [
@@ -300,6 +366,18 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(st, 200, "{n_old}");
     assert_eq!(n_old["properties"]["name"], "Ada");
 
+    let future = rev2 + 100;
+    for target in [
+        format!("/v1/graphs/team_graph/nodes/{p1_id}?revision={future}"),
+        format!("/v1/graphs/team_graph/edges/{e1_id}?revision={future}"),
+        format!("/v1/graphs/team_graph/nodes?revision={future}"),
+        format!("/v1/graphs/team_graph/edges?revision={future}"),
+    ] {
+        let (st, v, _) = req(port, "GET", &target, None, None).await;
+        assert_eq!(st, 400, "{target}: {v}");
+        assert!(v.to_string().contains("out of range"), "{v}");
+    }
+
     let (st, list_2025, _) = req(
         port,
         "GET",
@@ -377,6 +455,12 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
 
     let (st, _, _) = req(port, "DELETE", "/v1/graphs/default", None, None).await;
     assert_eq!(st, 400);
+
+    let (st, refused, _) = req(port, "DELETE", "/v1/graphs/onto_app", None, None).await;
+    assert_eq!(st, 409, "{refused}");
+    assert!(refused.to_string().contains("team_graph"), "{refused}");
+    let (st, _, _) = req(port, "GET", "/v1/graphs/onto_app", None, None).await;
+    assert_eq!(st, 200);
 
     let (st, del, _) = req(port, "DELETE", "/v1/graphs/team_graph", None, None).await;
     assert_eq!(st, 200, "{del}");
@@ -1209,6 +1293,112 @@ async fn nodes_and_edges_paginate_with_offset_has_more_and_as_of() {
         let (st, resp, _) = req(port, "GET", bad, None, None).await;
         assert_eq!(st, 400, "{bad}: {resp}");
     }
+
+    let ops: Vec<Value> = (0..105)
+        .map(|k| json!({"op": "add_node", "type": "bulk", "properties": {"k": k}}))
+        .collect();
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/pg_page/apply",
+        Some(&json!({"operations": ops})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    for target in [
+        "/v1/graphs/pg_page/nodes?type=bulk",
+        "/v1/graphs/pg_page/nodes?type=bulk&as_of=2030-01-01T00:00:00Z",
+    ] {
+        let (st, page, _) = req(port, "GET", target, None, None).await;
+        assert_eq!(st, 200, "{page}");
+        assert_eq!(
+            page["nodes"].as_array().map(Vec::len),
+            Some(100),
+            "{target}"
+        );
+        assert_eq!(page["has_more"], true, "{target}");
+        assert_eq!(page["next_offset"], 100, "{target}");
+    }
+    let (st, resp, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/pg_page/nodes?limit=1001",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{resp}");
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_reads_as_of_hide_memories_before_they_were_created() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, applied, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({"operations": [{"op": "write", "content": "The cache runs on Redis.", "category": "fact"}]})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{applied}");
+    let id = applied["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{applied}"))
+        .to_owned();
+
+    let (st, _, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, _, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{id}?as_of=2000-01-01T00:00:00Z"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 404);
+
+    let ids_at = |page: &Value| -> Vec<String> {
+        page["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (st, now, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/default/nodes?as_of=2100-01-01T00:00:00Z&limit=1000",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{now}");
+    assert!(ids_at(&now).contains(&id), "{now}");
+    let (st, then, _) = req(
+        port,
+        "GET",
+        "/v1/graphs/default/nodes?as_of=2000-01-01T00:00:00Z&limit=1000",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{then}");
+    assert!(!ids_at(&then).contains(&id), "{then}");
 
     live.stop().await;
 }

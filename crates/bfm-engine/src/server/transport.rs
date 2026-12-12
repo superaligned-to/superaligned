@@ -165,6 +165,11 @@ impl ParsedUrl {
     }
 
     #[must_use]
+    pub fn params(&self) -> &[(String, String)] {
+        &self.params
+    }
+
+    #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         self.params
             .iter()
