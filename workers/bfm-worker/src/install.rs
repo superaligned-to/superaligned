@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use aclp_hooks::{
-    ALL_HARNESSES, HarnessId, HarnessScope, HookEnv, HookRuntime, PlanOptions, Scope, ServerAuth,
-    ServerEntry, add_server, describe, find_server, install as apply_plan, plan, remove_server,
+    ALL_HARNESSES, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime, PlanOptions, Scope,
+    ServerAuth, ServerEntry, add_server, describe, find_server, install as apply_plan, plan,
+    remove_server, save_file_credential,
 };
 
 pub const SERVER: &str = "superaligned";
@@ -26,8 +27,17 @@ pub const REQUESTS: [&str; 4] = [
 ];
 
 #[must_use]
-pub fn url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/aclp")
+pub fn url(listen: &str, port: u16) -> String {
+    let host = match listen.trim() {
+        "" | "0.0.0.0" => "127.0.0.1",
+        "::" | "::0" => "::1",
+        h => h,
+    };
+    if host.contains(':') {
+        format!("http://[{host}]:{port}/aclp")
+    } else {
+        format!("http://{host}:{port}/aclp")
+    }
 }
 
 pub fn parse_harness(raw: &str) -> Result<HarnessId, String> {
@@ -72,6 +82,7 @@ fn merged_server_entry(
     existing: Option<&ServerEntry>,
     harness: HarnessId,
     endpoint: String,
+    token: bool,
 ) -> ServerEntry {
     let harnesses = match existing.map(|s| &s.harnesses) {
         Some(HarnessScope::All) => HarnessScope::All,
@@ -102,7 +113,11 @@ fn merged_server_entry(
         harnesses,
         events,
         requests,
-        auth: existing.map_or_else(ServerAuth::default, |s| s.auth.clone()),
+        auth: if token {
+            ServerAuth::Token
+        } else {
+            existing.map_or_else(ServerAuth::default, |s| s.auth.clone())
+        },
         on_error: existing.and_then(|s| s.on_error),
     }
 }
@@ -111,22 +126,25 @@ pub fn install(
     env: &HookEnv,
     runtime: &HookRuntime,
     harness: &str,
+    listen: &str,
     port: u16,
+    token: Option<&str>,
     dry: bool,
 ) -> Result<Vec<String>, String> {
+    let token = token.map(str::trim).filter(|t| !t.is_empty());
     let harness_id = parse_harness(harness)?;
     let opts = PlanOptions {
         scope: Scope::User,
         runtime: runtime.clone(),
     };
     let hook_plan = plan(harness_id, env, &opts);
-    let endpoint = url(port);
+    let endpoint = url(listen, port);
     let existing = find_server(env, SERVER).map_err(|e| format!("read aclp registry: {e}"))?;
     let legacy = find_server(env, LEGACY_SERVER)
         .map_err(|e| format!("read aclp registry: {e}"))?
         .filter(|s| s.endpoint == endpoint);
     let seed = existing.as_ref().or(legacy.as_ref());
-    let desired = merged_server_entry(seed, harness_id, endpoint.clone());
+    let desired = merged_server_entry(seed, harness_id, endpoint.clone(), token.is_some());
 
     if dry {
         let mut out = describe(&hook_plan);
@@ -149,6 +167,10 @@ pub fn install(
 
     apply_plan(&hook_plan)
         .map_err(|e| format!("install aclp hooks for {}: {e}", harness_id.as_str()))?;
+    if let Some(tok) = token {
+        save_file_credential(env, SERVER, &Credential::token(tok))
+            .map_err(|e| format!("save aclp credential: {e}"))?;
+    }
     let mut out = vec![format!("aclp hook installed for {}", harness_id.as_str())];
     if existing.as_ref() == Some(&desired) && legacy.is_none() {
         out.push(format!(
@@ -168,11 +190,17 @@ pub fn install(
     Ok(out)
 }
 
-pub fn install_current(harness: &str, port: u16, dry: bool) -> Result<Vec<String>, String> {
+pub fn install_current(
+    harness: &str,
+    listen: &str,
+    port: u16,
+    token: Option<&str>,
+    dry: bool,
+) -> Result<Vec<String>, String> {
     let env = HookEnv::current();
     let exe = std::env::current_exe().ok();
     let runtime = runtime_for(exe.as_deref());
-    install(&env, &runtime, harness, port, dry)
+    install(&env, &runtime, harness, listen, port, token, dry)
 }
 
 #[cfg(test)]
@@ -197,7 +225,8 @@ mod tests {
         let dir = temp_dir("dry");
         let env = HookEnv::with_paths(&dir, &dir);
         let rt = HookRuntime::superaligned("superaligned");
-        let out = install(&env, &rt, "claude-code", 8788, true).unwrap_or_else(|e| panic!("{e}"));
+        let out = install(&env, &rt, "claude-code", "127.0.0.1", 8788, None, true)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(out.iter().any(|l| l.contains("settings.json")), "{out:?}");
         assert!(
             out.iter().any(|l| l.contains("http://127.0.0.1:8788/aclp")
@@ -218,7 +247,8 @@ mod tests {
         let dir = temp_dir("real");
         let env = HookEnv::with_paths(&dir, &dir);
         let rt = HookRuntime::superaligned("/opt/bin/superaligned");
-        let out = install(&env, &rt, "claude-code", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        let out = install(&env, &rt, "claude-code", "127.0.0.1", 9123, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(out[0], "aclp hook installed for claude-code");
         assert_eq!(
             out[1],
@@ -258,14 +288,15 @@ mod tests {
         );
         assert!(!entry.events.iter().any(|e| e == "workspace.changed"));
 
-        let again =
-            install(&env, &rt, "claude-code", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        let again = install(&env, &rt, "claude-code", "127.0.0.1", 9123, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             again[1],
             "superaligned-worker is already registered for claude-code at http://127.0.0.1:9123/aclp"
         );
 
-        let second = install(&env, &rt, "codex", 9123, false).unwrap_or_else(|e| panic!("{e}"));
+        let second = install(&env, &rt, "codex", "127.0.0.1", 9123, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             second[1],
             "registered superaligned-worker for codex at http://127.0.0.1:9123/aclp"
@@ -276,6 +307,36 @@ mod tests {
             HarnessScope::Only(vec![HarnessId::ClaudeCode, HarnessId::Codex])
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_registers_listen_address_and_worker_token() {
+        let dir = temp_dir("token");
+        let env = HookEnv::with_paths(&dir, &dir);
+        let rt = HookRuntime::superaligned("superaligned");
+        let out = install(
+            &env,
+            &rt,
+            "claude-code",
+            "100.64.0.7",
+            9100,
+            Some("worker-tok"),
+            false,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            out[1],
+            "registered superaligned-worker for claude-code at http://100.64.0.7:9100/aclp"
+        );
+        let reg = load_registry(&env).unwrap_or_else(|e| panic!("read: {e}"));
+        assert_eq!(reg.servers[0].endpoint, "http://100.64.0.7:9100/aclp");
+        assert_eq!(reg.servers[0].auth, ServerAuth::Token);
+        let cred = aclp_hooks::read_file_credential(&env, SERVER)
+            .unwrap_or_else(|e| panic!("read cred: {e}"))
+            .unwrap_or_else(|| panic!("expected credential"));
+        assert_eq!(cred.access_token, "worker-tok");
+        assert_eq!(url("::", 8788), "http://[::1]:8788/aclp");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -298,7 +359,8 @@ mod tests {
         save_registry(&env, &initial).unwrap_or_else(|e| panic!("save: {e}"));
 
         let rt = HookRuntime::superaligned("superaligned");
-        let out = install(&env, &rt, "codex", 9000, false).unwrap_or_else(|e| panic!("{e}"));
+        let out = install(&env, &rt, "codex", "127.0.0.1", 9000, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             out[1],
             "registered superaligned-worker for codex at http://127.0.0.1:9000/aclp"

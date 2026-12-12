@@ -283,7 +283,9 @@ pub enum ParseOutcome {
     },
     Install {
         harness: String,
+        aclp_listen_address: String,
         aclp_port: u16,
+        aclp_token: Option<String>,
         dry: bool,
     },
     Probe {
@@ -1090,7 +1092,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         };
         return Ok(ParseOutcome::Install {
             harness: harness.clone(),
+            aclp_listen_address,
             aclp_port,
+            aclp_token,
             dry,
         });
     }
@@ -1569,7 +1573,9 @@ instructions = "Extract incidents and affected services."
             parse_args(&args, &env),
             Ok(ParseOutcome::Install {
                 harness: "codex".to_owned(),
+                aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
                 aclp_port: 9001,
+                aclp_token: None,
                 dry: true
             })
         );
