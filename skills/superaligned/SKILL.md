@@ -62,11 +62,11 @@ When token authentication is enabled, include `"headers": { "Authorization": "Be
 Install the native memory plugin (`@superaligned/openclaw`) for exclusive memory slot ownership (`plugins.slots.memory: "superaligned"`) or companion mode alongside `memory-core`:
 
 ```bash
-openclaw plugins install @superaligned/openclaw
+openclaw plugins install npm:@superaligned/openclaw --pin --force
 openclaw plugins enable superaligned
 openclaw config set plugins.slots.memory superaligned
 openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess true --strict-json
-openclaw config set plugins.entries.superaligned.hooks.allowPromptInjection true --strict-json
+openclaw config set plugins.entries.superaligned.hooks.allowPromptModification true --strict-json
 ```
 
 Use `openclaw config set plugins.entries.superaligned.config.mode companion` to run alongside `MEMORY.md`, or connect with the zero-npm `aclp` extension and Streamable HTTP MCP via `superaligned connect openclaw`. To backfill existing OpenClaw markdown files and sessions into Superaligned, run `superaligned import openclaw`.

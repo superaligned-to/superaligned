@@ -42,6 +42,13 @@ has its own tag prefix.
 | `@superaligned/openclaw` | `plugins/openclaw` | `openclaw-plugin-v`        |
 | `superaligned-hermes`    | `plugins/hermes`   | `hermes-plugin-v` (manual) |
 
+`@superaligned/openclaw` publishes with a `^` range on the `@superaligned/sdk`
+version in `sdks/typescript/package.json`, and its publish job fails if that
+version is not on npm yet. When a plugin release needs a new SDK, push the
+`sdk-ts-v` tag first and wait for its release to finish before pushing the
+`openclaw-plugin-v` tag. If the plugin job already failed on that check, re-run
+it once the SDK is published.
+
 ## Internal crates
 
 `bfm-engine`, `aclp-hooks`, `superaligned-cli`, `bfm-worker`, and `bfm-tests` set `publish = false`

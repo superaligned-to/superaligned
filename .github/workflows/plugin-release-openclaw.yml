@@ -108,7 +108,7 @@ jobs:
         run: |
           SDK_VERSION="$(node -p "require('./sdks/typescript/package.json').version")"
           if ! published="$(npm view "@superaligned/sdk@${SDK_VERSION}" version --registry=https://registry.npmjs.org 2>/dev/null)" || [ "$published" != "$SDK_VERSION" ]; then
-            echo "::error::@superaligned/sdk@${SDK_VERSION} is not published on registry.npmjs.org yet" >&2
+            echo "::error::@superaligned/sdk@${SDK_VERSION} is not published on registry.npmjs.org yet; release sdk-ts-v${SDK_VERSION} first, then re-run this job" >&2
             exit 1
           fi
 

@@ -279,7 +279,7 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
 fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
     let mut hooks = Map::new();
     hooks.insert("allowConversationAccess".to_owned(), Value::Bool(true));
-    hooks.insert("allowPromptInjection".to_owned(), Value::Bool(true));
+    hooks.insert("allowPromptModification".to_owned(), Value::Bool(true));
     let mut entry = Map::new();
     entry.insert("enabled".to_owned(), Value::Bool(true));
     entry.insert("hooks".to_owned(), Value::Object(hooks));
