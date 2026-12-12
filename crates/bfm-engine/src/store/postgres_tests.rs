@@ -463,3 +463,45 @@ async fn schema_version_reports_current_stale_and_closed() {
     assert!(store.storage().schema_version().await.is_err());
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn a_refused_connection_names_the_io_cause() {
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let err = tokio_postgres::connect(
+        &format!("postgres://u:s3cret@127.0.0.1:{port}/db"),
+        tokio_postgres::NoTls,
+    )
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("nothing listens on {port}"));
+    let text = store_error(err).to_string();
+    assert!(text.starts_with("error connecting to server: "), "{text}");
+    assert!(text.to_lowercase().contains("refused"), "{text}");
+    assert!(!text.contains("s3cret"), "{text}");
+}
+
+#[tokio::test]
+async fn a_server_error_names_the_message_and_sqlstate() {
+    let Some(url) = crate::core::compat::env_var("BFM_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL error formatting test skipped: BFM_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let err = client
+        .batch_execute(
+            "do $$ begin raise exception 'shm gone' using errcode = '58P01', detail = 'segment missing', hint = 'restart postgres'; end $$",
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the block must raise"));
+    let text = store_error(err).to_string();
+    assert_eq!(
+        text,
+        "db error: ERROR: shm gone (SQLSTATE 58P01); DETAIL: segment missing; HINT: restart postgres"
+    );
+    drop(client);
+    let _ = driver.await;
+}
