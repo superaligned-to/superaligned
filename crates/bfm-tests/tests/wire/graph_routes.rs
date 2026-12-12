@@ -1793,3 +1793,134 @@ async fn apply_rejects_memory_category_node_ops_and_gc_repairs_legacy_malformed_
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
+    let admin_tok = "adm-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    let creator_tok = "crt-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    let reader_tok = "rdr-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [{"id": "u1", "kind": "user", "name": "U1"}],
+        "tokens": [
+            {"id": "t-adm", "user": "u1", "hash": token_hash(admin_tok), "catalog": ["admin"], "grants": {"*": ["read", "write", "ontology-admin"]}},
+            {"id": "t-crt", "user": "u1", "hash": token_hash(creator_tok), "catalog": ["graph-create"], "grants": {}},
+            {"id": "t-rdr", "user": "u1", "hash": token_hash(reader_tok), "catalog": ["graph-create"], "grants": {"priv_onto": ["read"]}}
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "priv_onto", "ontology": "metamodel"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/priv_onto/ontology/import",
+        Some(&json!({
+            "name": "priv_onto",
+            "node_types": [{"name": "person", "description": "A person"}],
+            "edge_types": []
+        })),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_pin_denied", "ontology": {"graph": "priv_onto"}})),
+        Some(creator_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "pinning without read must be refused: {v}");
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "g_pin_ok", "ontology": {"graph": "priv_onto"}})),
+        Some(reader_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn internal_embedding_routes_check_scope_on_the_requested_graph() {
+    let admin_tok = "adm-int-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    let alpha_tok = "alp-int-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [{"id": "u1", "kind": "user", "name": "U1"}],
+        "tokens": [
+            {"id": "t-adm", "user": "u1", "hash": token_hash(admin_tok), "catalog": ["admin"], "grants": {}},
+            {"id": "t-alp", "user": "u1", "hash": token_hash(alpha_tok), "catalog": [], "grants": {"alpha": ["read", "erase"]}}
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "alpha", "ontology": "none"})),
+        Some(admin_tok),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+
+    let (st, v, _) = req(
+        port,
+        "GET",
+        "/v1/internal/embeddings/status?graph=alpha",
+        None,
+        Some(alpha_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v, _) = req(
+        port,
+        "GET",
+        "/v1/internal/embeddings/status",
+        None,
+        Some(alpha_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "{v}");
+
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/internal/embeddings/clear",
+        Some(&json!({"graph": "alpha"})),
+        Some(alpha_tok),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v, _) = req(
+        port,
+        "POST",
+        "/v1/internal/embeddings/clear",
+        Some(&json!({"graph": "default"})),
+        Some(alpha_tok),
+    )
+    .await;
+    assert_eq!(st, 403, "{v}");
+
+    live.stop().await;
+}
