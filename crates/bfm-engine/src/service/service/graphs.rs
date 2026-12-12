@@ -244,6 +244,26 @@ impl GraphServices {
             return Err(Fault::bad_request(format!("Invalid graph name: {name}")));
         }
         let _one = self.opening.lock().await;
+        let pinned: Vec<String> = self
+            .graphs
+            .list()
+            .await?
+            .into_iter()
+            .filter(|g| {
+                g.name != name
+                    && matches!(&g.ontology_ref, GraphOntology::Pinned(r) if r.graph == name)
+            })
+            .map(|g| g.name)
+            .collect();
+        if !pinned.is_empty() {
+            return Err(Fault::service(
+                ServiceCode::Conflict,
+                format!(
+                    "graph {name} is the ontology of graphs: {}",
+                    pinned.join(", ")
+                ),
+            ));
+        }
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

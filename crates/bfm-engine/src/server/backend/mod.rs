@@ -46,6 +46,52 @@ pub fn fail_of(fault: &Fault) -> Fail {
     }
 }
 
+fn nul_field(path: &str, val: &Value) -> Option<String> {
+    match val {
+        Value::String(s) if s.contains('\0') => Some(path.to_owned()),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| nul_field(&format!("{path}[{i}]"), v)),
+        Value::Object(map) => map.iter().find_map(|(k, v)| {
+            let field = if path.is_empty() {
+                k.clone()
+            } else {
+                format!("{path}.{k}")
+            };
+            if k.contains('\0') {
+                return Some(field);
+            }
+            nul_field(&field, v)
+        }),
+        _ => None,
+    }
+}
+
+fn reject_nul<P>(call: &Call<'_, P>) -> Result<(), Fail> {
+    let field = call
+        .id
+        .filter(|id| id.contains('\0'))
+        .map(|_| "id".to_owned())
+        .or_else(|| {
+            call.url
+                .params()
+                .iter()
+                .find(|(k, v)| k.contains('\0') || v.contains('\0'))
+                .map(|(k, _)| k.clone())
+        })
+        .or_else(|| {
+            nul_field("", call.body).map(|f| if f.is_empty() { "body".to_owned() } else { f })
+        });
+    match field {
+        Some(f) => Err(Fail::new(
+            400,
+            format!("{f} must not contain NUL characters"),
+        )),
+        None => Ok(()),
+    }
+}
+
 impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(self.svc.readiness())
@@ -61,6 +107,7 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
 
     fn call<'a>(&'a self, call: &'a Call<'a, P>) -> Fut<'a, Result<Out, Fail>> {
         Box::pin(async move {
+            reject_nul(call)?;
             let call = &Call {
                 key: call.key,
                 id: call.id,
