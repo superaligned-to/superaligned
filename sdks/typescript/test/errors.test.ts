@@ -59,6 +59,9 @@ describe('client failures', () => {
       { baseUrl: 'http://h', onBehalfOf: '' },
       { baseUrl: 'http://h', onBehalfOf: 'has space' },
       { baseUrl: 'http://h', timeoutMs: 0 },
+      { baseUrl: 'http://h', timeoutMs: 1.5 },
+      { baseUrl: 'http://h', timeoutMs: Number.NaN },
+      { baseUrl: 'http://h', timeoutMs: 5_000_000_000 },
     ]
     for (const opts of bad) {
       const err = await Effect.runPromise(Effect.flip(makeSuperalignedClient(opts)))
@@ -71,6 +74,9 @@ describe('client failures', () => {
     const c = await clientOf(m.fetch)
     const bad: ReadonlyArray<Effect.Effect<unknown, SuperalignedError>> = [
       c.health({ onBehalfOf: 'bad token' }),
+      c.health({ timeoutMs: -1 }),
+      c.health({ timeoutMs: 2.5 }),
+      c.health({ timeoutMs: Number.POSITIVE_INFINITY }),
       c.recall({ prompt: 'x', limit: -1 }),
       c.graphs.apply('default', { operations: [] }),
       c.recall({ prompt: 'x', budgetTokens: 0 }),
