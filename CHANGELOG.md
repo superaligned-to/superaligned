@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.9] - 2026-12-12
+
+### Fixes
+
+- **worker:** On an HTTP 429 from the LLM provider, the worker waits for `Retry-After` or the provider's "back in Ns" hint (capped at 5 minutes, with jitter) and pauses every call to that provider for the window. Rate limits no longer use up the 3-attempt budget, so a backlog re-queued with `superaligned worker retry` no longer floods a rate-limited pool and fails its turns into `failed.jsonl` (#35)
+
 ## [0.5.8] - 2026-12-12
 
 ### Security
