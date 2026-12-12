@@ -819,21 +819,37 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
         let ty = node_type.ok_or_else(|| {
             McpError::bad_request("type is required when replacing entity properties")
         })?;
+        if properties.is_some_and(|p| !p.is_object()) {
+            return Err(McpError::bad_request("properties must be an object"));
+        }
+        let cur = if properties.is_none() || valid_at.is_none() || invalid_at.is_none() {
+            backend
+                .route(
+                    principal,
+                    &RouteCall {
+                        key: "GET /v1/graphs/{graph}/nodes/{id}",
+                        graph: graph.as_deref(),
+                        id: Some(&id),
+                        query: Vec::new(),
+                        body: Value::Object(Map::new()),
+                    },
+                )
+                .await?
+        } else {
+            Value::Null
+        };
         let mut op = Map::new();
         op.insert("op".to_owned(), text("set_node"));
         op.insert("id".to_owned(), Value::String(id));
         op.insert("type".to_owned(), Value::String(ty));
-        if let Some(props) = properties {
-            if !props.is_object() {
-                return Err(McpError::bad_request("properties must be an object"));
+        for (k, given) in [
+            ("properties", properties.cloned()),
+            ("valid_at", valid_at.map(Value::String)),
+            ("invalid_at", invalid_at.map(Value::String)),
+        ] {
+            if let Some(v) = given.or_else(|| cur.get(k).filter(|v| !v.is_null()).cloned()) {
+                op.insert(k.to_owned(), v);
             }
-            op.insert("properties".to_owned(), props.clone());
-        }
-        if let Some(v) = valid_at {
-            op.insert("valid_at".to_owned(), Value::String(v));
-        }
-        if let Some(v) = invalid_at {
-            op.insert("invalid_at".to_owned(), Value::String(v));
         }
         ops.push(Value::Object(op));
     } else {
@@ -1955,7 +1971,8 @@ mod tests {
             upd_calls[0].body["operations"].as_array().map(Vec::len),
             Some(2)
         );
-        assert_eq!(upd_calls[1].body["operations"][0]["op"], "set_node");
+        assert_eq!(upd_calls[1].key, "GET /v1/graphs/{graph}/nodes/{id}");
+        assert_eq!(upd_calls[2].body["operations"][0]["op"], "set_node");
 
         assert!(
             call_tool(
@@ -2183,6 +2200,57 @@ mod tests {
         assert_eq!(pong["jsonrpc"], "2.0");
         assert_eq!(pong["id"], 2);
         assert_eq!(pong["result"], obj(vec![]));
+    }
+
+    struct NodeBackend(Mutex<Vec<Value>>);
+
+    impl McpBackend for NodeBackend {
+        async fn route(&self, _ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+            if call.key == "GET /v1/graphs/{graph}/nodes/{id}" {
+                return Ok(json!({
+                    "id": "e1",
+                    "type": "person",
+                    "properties": {"name": "Ada"},
+                    "valid_at": "2025-01-01T00:00:00Z",
+                    "invalid_at": "2026-01-01T00:00:00Z",
+                }));
+            }
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(call.body["operations"][0].clone());
+            Ok(Value::Null)
+        }
+    }
+
+    #[tokio::test]
+    async fn entity_update_keeps_unspecified_fields() {
+        let backend = NodeBackend(Mutex::new(Vec::new()));
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        for args in [
+            json!({"id": "e1", "type": "agent"}),
+            json!({"id": "e1", "type": "person", "invalid_at": "2027-01-01T00:00:00Z"}),
+            json!({"id": "e1", "type": "person", "properties": {"name": "Grace"}}),
+        ] {
+            assert!(call_tool(&backend, &ctx, "update", &args).await.is_ok());
+        }
+        let ops = std::mem::take(&mut *backend.0.lock().unwrap_or_else(PoisonError::into_inner));
+        assert_eq!(
+            ops,
+            vec![
+                json!({"op": "set_node", "id": "e1", "type": "agent", "properties": {"name": "Ada"},
+                    "valid_at": "2025-01-01T00:00:00Z", "invalid_at": "2026-01-01T00:00:00Z"}),
+                json!({"op": "set_node", "id": "e1", "type": "person", "properties": {"name": "Ada"},
+                    "valid_at": "2025-01-01T00:00:00Z", "invalid_at": "2027-01-01T00:00:00Z"}),
+                json!({"op": "set_node", "id": "e1", "type": "person", "properties": {"name": "Grace"},
+                    "valid_at": "2025-01-01T00:00:00Z", "invalid_at": "2026-01-01T00:00:00Z"}),
+            ]
+        );
     }
 
     #[tokio::test]
