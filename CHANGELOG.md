@@ -2,6 +2,23 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.7] - 2026-12-12
+
+### Security
+
+- **cli:** `superaligned update` no longer keeps the release archive's file owner. Run as root on Linux, it used to install `superaligned` owned by uid 1001, so another local user could replace a root-run binary. Every binary is now installed as the invoking user, mode 0755 (#23)
+- **hooks:** Connecting or disconnecting a harness no longer rewrites shared configs (Gemini, Qwen, Hermes, Codex, Claude Code) as 0644, which exposed the MCP bearer token to every local user. Existing modes are kept, new files are 0600, symlinked configs stay symlinks, JSONC originals are backed up to `.memory-bak`, and writes are atomic (#25)
+
+### Fixes
+
+- **cli:** `superaligned update` installs every binary in the release (`superaligned-worker` and `aclp-hook` too) and reinstalls the background services, so 0.3.x `bfm*` units move to the new binaries; `doctor` warns when the worker and CLI versions differ (#23)
+- **cli:** `superaligned import openclaw` reads sessions from OpenClaw 2026.11+'s per-agent SQLite database, including zstd-compressed and cold-archived transcript events (#24)
+- **store:** `serve` and `doctor` print the Postgres error cause (message, SQLSTATE, detail, hint) instead of a bare `db error`, and the managed Linux cluster uses `dynamic_shared_memory_type = mmap` so systemd `RemoveIPC` cannot break new connections (#21)
+- **worker:** `superaligned worker retry` re-queues failed turns in the running daemon through `POST /retry` instead of appending to a spool the daemon would overwrite; provider failures keep the stderr tail and redact keys; `doctor` counts only errors since the last worker start (#22)
+- **engine:** Refuse to drop an ontology graph other graphs are pinned to (409); validate `valid_at`/`invalid_at` on graph operations; MCP `update` keeps unspecified entity fields; reject NUL characters with 400 instead of 500; node GET/list `as_of` uses the same visibility rules as query and search; reject revisions beyond the current one (#26)
+- **engine:** Node and edge lists are paged: without `limit` they return 100 rows with `has_more` and `next_offset` instead of the whole graph (maximum 1000) (#26)
+- **openclaw:** Install from npm (`npm:@superaligned/openclaw`) and write `allowPromptModification`, the hook key OpenClaw accepts (#20)
+
 ## [0.5.6] - 2026-12-12
 
 ### Fixes
