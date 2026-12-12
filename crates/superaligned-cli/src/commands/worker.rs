@@ -626,7 +626,7 @@ pub async fn run_worker(
         "setup" => run_setup(rest, explicit_config, sys),
         "check" => run_check(rest, sys).await,
         "logs" => run_logs(rest, sys),
-        "retry" => run_retry(rest, sys),
+        "retry" => run_retry(rest, sys).await,
         other => {
             let mut err = vec![format!("unknown worker command: {other}")];
             err.extend(worker_usage());
@@ -1569,7 +1569,23 @@ fn line_dedup_key(raw: &str, parsed: &Value) -> String {
     }
 }
 
-fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
+async fn request_worker_retry(endpoint: &str, aclp_token: Option<&str>) -> Result<Value, String> {
+    let http = client()?;
+    let url = format!("{}/retry", endpoint.trim_end_matches('/'));
+    let mut req = http.post(&url).timeout(HEALTH_TIMEOUT);
+    if let Some(tok) = aclp_token.filter(|t| !t.trim().is_empty()) {
+        req = req.bearer_auth(tok);
+    }
+    let res = req.send().await.map_err(|e| failure_text(&e))?;
+    let status = res.status().as_u16();
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    let body = res.text().await.map_err(|e| failure_text(&e))?;
+    serde_json::from_str(&body).map_err(|e| format!("invalid /retry JSON: {e}"))
+}
+
+async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_retry_usage());
     }
@@ -1588,6 +1604,20 @@ fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
 
     if !failed_path.exists() {
         return CommandResult::ok(vec!["no failed turns to retry".to_owned()]);
+    }
+    if let Ok(res) = request_worker_retry(&cfg.aclp_endpoint(), cfg.aclp_token.as_deref()).await {
+        let count = |k: &str| res.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let (turns, sessions, dups) = (count("turns"), count("sessions"), count("duplicates"));
+        if turns == 0 && dups == 0 {
+            return CommandResult::ok(vec!["no failed turns to retry".to_owned()]);
+        }
+        let mut out = vec![format!(
+            "re-queued {turns} turn(s) across {sessions} session(s) in the running worker"
+        )];
+        if dups > 0 {
+            out.push(format!("skipped {dups} duplicate turn(s)"));
+        }
+        return CommandResult::ok(out);
     }
     let failed_raw = match std::fs::read_to_string(&failed_path) {
         Ok(text) => text,

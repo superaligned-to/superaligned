@@ -925,6 +925,70 @@ async fn healthz_readyz_probe_and_bearer_auth_work_end_to_end() {
 }
 
 #[tokio::test]
+async fn retry_endpoint_requeues_failed_turns_into_the_running_worker() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    let mut config = cfg(&url, &dir, Duration::from_secs(600));
+    config.aclp_token = Some("worker-secret-token".to_owned());
+    let live = start(config).await;
+    let http = test_http();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.join(bfm_worker::buffer::FAILED),
+        concat!(
+            r#"{"session":"s-failed","id":"t1","role":"user","content":"The billing service lives in Frankfurt.","at":"2026-12-01T10:00:00Z"}"#,
+            "\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let unauthorized = http
+        .post(format!("{}/retry", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(unauthorized.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let wrong_method = http
+        .get(format!("{}/retry", live.base_url))
+        .header("authorization", "Bearer worker-secret-token")
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        wrong_method.status(),
+        reqwest::StatusCode::METHOD_NOT_ALLOWED
+    );
+
+    let res = http
+        .post(format!("{}/retry", live.base_url))
+        .header("authorization", "Bearer worker-secret-token")
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        res.json::<Value>().await.unwrap_or_default(),
+        json!({"turns": 1, "sessions": 1, "duplicates": 0})
+    );
+    assert!(
+        until(|| writes(&calls).iter().any(|op| op
+            .to_string()
+            .contains("billing service lives in Frankfurt")))
+        .await,
+        "{:?}",
+        calls.lock().map(|c| c.clone()).unwrap_or_default()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(bfm_worker::buffer::FAILED)).unwrap_or_default(),
+        ""
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn openclaw_capture_only_tools_and_assistant_messages_behave_correctly() {
     let (url, calls) = engine().await;
     let dir = tmp();

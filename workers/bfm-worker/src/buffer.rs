@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,13 @@ pub struct BufferStats {
     pub spool_sessions: usize,
     pub spool_turns: usize,
     pub failed_turns: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Requeued {
+    pub turns: usize,
+    pub sessions: usize,
+    pub duplicates: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -290,6 +297,50 @@ impl Buffer {
         Ok(true)
     }
 
+    pub fn requeue_failed(&self) -> Result<Requeued, String> {
+        let path = self.path.with_file_name(FAILED);
+        let mut st = self.lock();
+        let Ok(f) = File::open(&path) else {
+            return Ok(Requeued::default());
+        };
+        let mut seen: BTreeSet<(String, String)> = st
+            .sessions
+            .iter()
+            .flat_map(|(s, p)| p.turns.iter().map(|t| (s.clone(), t.id.clone())))
+            .collect();
+        let mut out = Requeued::default();
+        let mut sessions = BTreeSet::new();
+        let now = Instant::now();
+        for raw in BufReader::new(f).lines() {
+            let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
+            let Ok(line) = serde_json::from_str::<Line>(&raw) else {
+                continue;
+            };
+            if !seen.insert((line.session.clone(), line.turn.id.clone())) {
+                out.duplicates += 1;
+                continue;
+            }
+            let p = st.sessions.entry(line.session.clone()).or_insert(Pending {
+                turns: Vec::new(),
+                seen: now,
+                ended: false,
+                flush: true,
+                fails: 0,
+            });
+            p.flush = true;
+            p.fails = 0;
+            p.turns.push(line.turn);
+            sessions.insert(line.session);
+            out.turns += 1;
+        }
+        out.sessions = sessions.len();
+        if out.turns > 0 {
+            self.rewrite(&mut st)?;
+        }
+        File::create(&path).map_err(|e| format!("clear {}: {e}", path.display()))?;
+        Ok(out)
+    }
+
     #[must_use]
     pub fn pending(&self) -> usize {
         self.lock().sessions.values().map(|p| p.turns.len()).sum()
@@ -339,6 +390,46 @@ mod tests {
             agent_id: None,
             is_group: false,
         }
+    }
+
+    #[test]
+    fn requeue_failed_moves_failed_turns_back_and_makes_them_due_now() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..MAX_TRIES {
+            b.failed("a", 2).unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(b.pending(), 0);
+        assert_eq!(b.stats().failed_turns, 2);
+        b.push("a", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+
+        let r = b.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            r,
+            Requeued {
+                turns: 1,
+                sessions: 1,
+                duplicates: 1
+            }
+        );
+        assert_eq!(b.stats().failed_turns, 0);
+        let due = b.due(Duration::from_secs(3600));
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            due[0].1.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["2", "1"]
+        );
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.pending(), 2);
+        assert_eq!(
+            b.requeue_failed().unwrap_or_else(|e| panic!("{e}")),
+            Requeued::default()
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
