@@ -671,6 +671,16 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     return Err(Fail::range(format!("invalid graph name: {name}")));
                 }
                 let ontology = parse_create_ontology(c.body)?;
+                if let CreateGraphOntology::Ref {
+                    graph: ref ont_name,
+                    ..
+                } = ontology
+                {
+                    let ont_graph = GraphName::parse(ont_name).ok_or_else(|| {
+                        Fail::range(format!("invalid ontology graph name: {ont_name}"))
+                    })?;
+                    let _ont_read = c.access.permit::<Read>(&ont_graph)?;
+                }
                 let created = b.graphs.create_graph(name, ontology).await.map_err(fault)?;
                 Ok(Out::Coded(201, graph_json(&created, Some(0))))
             }

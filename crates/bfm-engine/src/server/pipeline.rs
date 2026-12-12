@@ -370,15 +370,21 @@ impl<G: Auth> Server<G> {
             return Ok(err_reply(405, "method not allowed").with_header("allow", "POST"));
         }
         let rpc = key == "POST /mcp";
-        let hit = match_route(self.backend.routes(), key)
+        let routed = match_route(self.backend.routes(), key);
+        let internal = routed.is_none();
+        let hit = routed
             .or_else(|| match_route(self.backend.internal_routes(), key))
             .filter(|_| !rpc);
-        let effective_graph = match hit.as_ref().and_then(|(_, params)| params.graph()) {
+        let path_graph = hit.as_ref().and_then(|(_, params)| params.graph());
+        let effective_graph = match path_graph {
             Some(raw) => GraphName::parse(raw)
                 .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
             None => GraphName::default(),
         };
-        if let Some((route, _)) = &hit {
+        let deferred = internal && path_graph.is_none();
+        if let Some((route, _)) = &hit
+            && !deferred
+        {
             route.need.check(&admitted.access, &effective_graph)?;
         }
 
@@ -387,6 +393,19 @@ impl<G: Auth> Server<G> {
         let body = read_body(body, head, require_json, limit).await?;
         if !rpc && hit.is_none() {
             return Err(Fail::new(404, format!("no such route: {key}")));
+        }
+        if let Some((route, _)) = hit.as_ref().filter(|_| deferred) {
+            let raw = if method == "GET" {
+                url.get("graph")
+            } else {
+                body.get("graph").and_then(Value::as_str)
+            };
+            let target = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => GraphName::parse(raw)
+                    .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
+                None => GraphName::default(),
+            };
+            route.need.check(&admitted.access, &target)?;
         }
         if let Err(fail) = refuse_namespace(url, &body, rpc) {
             return Ok(refuse(rpc, &body, &fail));
