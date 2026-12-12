@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.1] - 2026-12-12
+
+### Fixes
+
+- **openclaw:** Document installing from npm (`openclaw plugins install npm:@superaligned/openclaw --pin --force`; the plugin is not on ClawHub), use the `allowPromptModification` hook key that OpenClaw accepts, and note that restricted tool profiles need `superaligned` in `tools.alsoAllow` (#20)
+
 ## [openclaw-plugin-v0.3.0] - 2026-12-11
 
 ### Fixes

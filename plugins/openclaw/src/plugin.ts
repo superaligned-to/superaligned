@@ -53,7 +53,7 @@ import type {
 export const PLUGIN_ID = "superaligned" as const;
 export const PLUGIN_NAME = "Superaligned Memory" as const;
 export const PLUGIN_KIND = "memory" as const;
-export const PLUGIN_VERSION = "0.3.0" as const;
+export const PLUGIN_VERSION = "0.3.1" as const;
 
 const TOOL_NAMES = [
   "superaligned_recall",
