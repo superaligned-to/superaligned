@@ -30,6 +30,8 @@ const SOFT_ERROR_MARKERS: &[&str] = &["connection"];
 
 const INFO_MARKERS: &[&str] = &["listening on", "started", "ready", "flushed"];
 
+const WORKER_START_MARKER: &str = "superaligned-worker: started ";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum RoutedGraphState {
@@ -174,6 +176,11 @@ fn scan_log_file(path: &Path) -> Option<(usize, Option<String>)> {
     let mut error_count = 0usize;
     let mut last_error: Option<String> = None;
     for line in text.lines() {
+        if line.trim_start().starts_with(WORKER_START_MARKER) {
+            error_count = 0;
+            last_error = None;
+            continue;
+        }
         if is_worker_error_line(line) {
             error_count += 1;
             last_error = Some(line.trim().to_owned());

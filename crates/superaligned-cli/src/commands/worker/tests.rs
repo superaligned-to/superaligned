@@ -653,6 +653,43 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[test]
+fn inspect_worker_log_counts_only_errors_since_the_last_worker_start() {
+    let sys = temp_sys("log-since-start");
+    let state_dir = Path::new(&sys.home).join(".superaligned").join("worker");
+    let primary = worker_log_path(&sys.home);
+    if let Some(parent) = Path::new(&primary).parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(
+        &primary,
+        concat!(
+            "superaligned-worker: session s1: error: codex exited with exit status: 1: \n",
+            "superaligned-worker: session s1: gave up after 3 attempts; turns kept in failed.jsonl\n",
+            "superaligned-worker: started v0.5.6 pid 41 on 127.0.0.1:8788\n",
+            "superaligned-worker: session s2: request timed out after 30s\n",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let summary = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(summary.error_count, 1);
+    assert_eq!(
+        summary.last_error.as_deref(),
+        Some("superaligned-worker: session s2: request timed out after 30s")
+    );
+
+    std::fs::write(
+        &primary,
+        "superaligned-worker: session s1: gave up after 3 attempts; turns kept in failed.jsonl\nsuperaligned-worker: started v0.5.7 pid 42 on 127.0.0.1:8788\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let clean = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(clean.error_count, 0);
+    assert_eq!(diagnostics::worker_log_warning(&clean, true), None);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
 #[tokio::test]
 async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_unavailable() {
     let sys = temp_sys("fallback-log");

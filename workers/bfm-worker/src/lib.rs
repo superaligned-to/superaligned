@@ -436,6 +436,13 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
                 cfg.aclp_listen_address, cfg.aclp_port
             )
         })?;
+    eprintln!(
+        "superaligned-worker: started v{} pid {} on {}:{}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        cfg.aclp_listen_address,
+        cfg.aclp_port
+    );
     serve(cfg, listener, shutdown).await
 }
 
