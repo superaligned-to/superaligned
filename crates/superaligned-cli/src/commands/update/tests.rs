@@ -8,6 +8,9 @@ use super::install::old_backup_path;
 use super::*;
 use crate::args::strs;
 #[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
+
+#[cfg(unix)]
 use crate::pg::dist::sha256_file;
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -101,6 +104,10 @@ fn make_release_archive_opts(
     };
     write_exec_script(&stage.join("superaligned"), &main_script);
     write_exec_script(&stage.join("superaligned-worker"), &worker_script);
+    write_exec_script(
+        &stage.join("aclp-hook"),
+        &format!("#!/bin/sh\necho \"aclp-hook {version}\"\n"),
+    );
     let archive = root.join(format!("archive-{}.tar.gz", uuid::Uuid::new_v4().simple()));
     let status = std::process::Command::new("tar")
         .arg("-czf")
@@ -109,6 +116,7 @@ fn make_release_archive_opts(
         .arg(&stage)
         .arg("superaligned")
         .arg("superaligned-worker")
+        .arg("aclp-hook")
         .status()
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(status.success());
@@ -120,6 +128,73 @@ fn make_release_archive_opts(
 #[cfg(unix)]
 fn make_release_archive(root: &Path, version: &str, fail_version: bool) -> (Vec<u8>, String) {
     make_release_archive_opts(root, version, fail_version, false)
+}
+
+#[cfg(unix)]
+fn current_uid_of(dir: &Path) -> u32 {
+    let probe = dir.join(format!("uid-probe-{}", uuid::Uuid::new_v4().simple()));
+    fs::write(&probe, b"").unwrap_or_else(|e| panic!("{e}"));
+    let uid = fs::metadata(&probe)
+        .map(|m| m.uid())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = fs::remove_file(&probe);
+    uid
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn extract_ignores_archive_ownership() {
+    let root = temp_dir("owner");
+    let stage = root.join("stage");
+    write_exec_script(&stage.join("superaligned"), "#!/bin/sh\necho ok\n");
+    let gnu = std::process::Command::new("tar")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("GNU tar"));
+    let owner_args: &[&str] = if gnu {
+        &["--owner=4242", "--group=4242", "--numeric-owner"]
+    } else {
+        &["--uid", "4242", "--gid", "4242"]
+    };
+    let archive = root.join("foreign.tar.gz");
+    let status = std::process::Command::new("tar")
+        .args(owner_args)
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&stage)
+        .arg("superaligned")
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(status.success());
+    let listing = std::process::Command::new("tar")
+        .args(["--numeric-owner", "-tvzf"])
+        .arg(&archive)
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        String::from_utf8_lossy(&listing.stdout).contains("4242"),
+        "{}",
+        String::from_utf8_lossy(&listing.stdout)
+    );
+
+    let out = root.join("out");
+    fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{e}"));
+    install::extract_archive(&archive, &out)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let own_uid = current_uid_of(&root);
+    let extracted = fs::metadata(out.join("superaligned")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(extracted.uid(), own_uid);
+
+    let dst = root.join("bin").join("superaligned");
+    fs::create_dir_all(root.join("bin")).unwrap_or_else(|e| panic!("{e}"));
+    install::install_bin(&out.join("superaligned"), &dst, false).unwrap_or_else(|e| panic!("{e}"));
+    let installed = fs::metadata(&dst).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(installed.uid(), own_uid);
+    assert_eq!(installed.mode() & 0o777, 0o755);
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[cfg(unix)]
@@ -497,9 +572,11 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
     assert_eq!(forced_doc["service_restarted"], true);
     assert!(!marker_file.exists());
 
+    let own_uid = current_uid_of(&root);
     for (bin, want) in [
         (&main_bin, "superaligned 0.9.0"),
         (&worker_bin, "superaligned-worker 0.9.0"),
+        (&bin_dir.join("aclp-hook"), "aclp-hook 0.9.0"),
     ] {
         let out = std::process::Command::new(bin)
             .arg("--version")
@@ -507,6 +584,9 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), want);
+        let meta = fs::metadata(bin).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(meta.uid(), own_uid, "{}", bin.display());
+        assert_eq!(meta.mode() & 0o777, 0o755, "{}", bin.display());
     }
 
     let leftovers: Vec<String> = fs::read_dir(&bin_dir)
@@ -857,19 +937,14 @@ impl ServiceRestartOps for FakeRestartOps {
         CommandResult::ok(vec!["installed cloud worker".to_owned()])
     }
 
-    async fn run_local_service(
+    async fn install_local_service(
         &self,
         _cfg: &bfm_engine::service::config::Config,
-        action: &str,
         _config_path: &str,
         _sys: &Sys,
     ) -> CommandResult {
-        if action == "install" {
-            self.record("local_install");
-        } else {
-            self.record("local_restart");
-        }
-        CommandResult::ok(vec![action.to_owned()])
+        self.record("local_install");
+        CommandResult::ok(vec!["install".to_owned()])
     }
 }
 
@@ -900,7 +975,7 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
     let cloud_normal_ops = FakeRestartOps::new((false, true, false));
     let restarted = restart_service_with(None, &sys, &cloud_normal_ops).await;
     assert_eq!(restarted, ServiceRestart::Restarted);
-    assert_eq!(cloud_normal_ops.calls(), vec!["restart_worker_only"]);
+    assert_eq!(cloud_normal_ops.calls(), vec!["install_cloud_worker"]);
 
     let local_root = temp_dir("local-mig");
     let local_home = local_root.join("home");
@@ -916,6 +991,16 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
     let local_res = restart_service_with(None, &local_sys, &local_mig_ops).await;
     assert_eq!(local_res, ServiceRestart::Restarted);
     assert_eq!(local_mig_ops.calls(), vec!["local_install"]);
+
+    let local_normal_ops = FakeRestartOps::new((true, true, false));
+    let reinstalled = restart_service_with(None, &local_sys, &local_normal_ops).await;
+    assert_eq!(reinstalled, ServiceRestart::Restarted);
+    assert_eq!(local_normal_ops.calls(), vec!["local_install"]);
+
+    let worker_only_ops = FakeRestartOps::new((false, true, false));
+    let worker_only = restart_service_with(None, &local_sys, &worker_only_ops).await;
+    assert_eq!(worker_only, ServiceRestart::Restarted);
+    assert_eq!(worker_only_ops.calls(), vec!["restart_worker_only"]);
 
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&local_root);

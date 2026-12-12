@@ -389,11 +389,31 @@ async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
     let lines = doctor_report(&sys.home).await;
     let joined = lines.join("\n");
     assert!(joined.contains("worker: healthy v0.2.1"), "{joined}");
+    assert!(
+        joined.contains(&format!(
+            "worker: warning: superaligned-worker v0.2.1 does not match superaligned v{}",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{joined}"
+    );
     assert!(joined.contains("superaligned worker setup"), "{joined}");
     assert!(joined.contains("1 failed turn(s)"), "{joined}");
     assert!(joined.contains("superaligned worker retry"), "{joined}");
 
     let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[test]
+fn version_mismatch_warning_fires_only_when_versions_differ() {
+    assert_eq!(
+        diagnostics::version_mismatch_warning("0.5.5", "v0.5.5"),
+        None
+    );
+    let warn = diagnostics::version_mismatch_warning("0.3.2", "0.5.5").unwrap_or_default();
+    assert!(
+        warn.contains("v0.3.2 does not match superaligned v0.5.5"),
+        "{warn}"
+    );
 }
 
 #[test]

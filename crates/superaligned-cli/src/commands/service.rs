@@ -907,7 +907,10 @@ pub fn restart_server_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
 }
 
 pub fn real_ctx(sys: &Sys) -> SvcCtx<'static, RealOps> {
-    let exe = crate::install_paths::hook_binary_path();
+    real_ctx_for(sys, crate::install_paths::hook_binary_path())
+}
+
+pub fn real_ctx_for(sys: &Sys, exe: String) -> SvcCtx<'static, RealOps> {
     let env_path = crate::platform::service_path(&sys.home, &exe, &sys.env);
     SvcCtx {
         home: sys.home.clone(),
@@ -1131,15 +1134,26 @@ pub async fn run_service(
     config_path: &str,
     sys: &Sys,
 ) -> CommandResult {
+    let exe = crate::install_paths::hook_binary_path();
+    run_service_as(cfg, argv, config_path, sys, &exe).await
+}
+
+pub async fn run_service_as(
+    cfg: &Config,
+    argv: &[String],
+    config_path: &str,
+    sys: &Sys,
+    exe: &str,
+) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;
     }
     if cfg!(target_os = "macos") {
-        return run_service_with(cfg, argv, config_path, &real_ctx(sys)).await;
+        return run_service_with(cfg, argv, config_path, &real_ctx_for(sys, exe.to_owned())).await;
     }
     if cfg!(target_os = "linux") {
         let sub = argv.first().map(String::as_str);
-        let linux = super::systemd::real_ctx(sys);
+        let linux = super::systemd::real_ctx_for(sys, exe.to_owned());
         return match super::systemd::run(cfg, sub, config_path, &linux).await {
             Some(done) => done,
             None => {

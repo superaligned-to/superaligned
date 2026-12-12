@@ -106,6 +106,46 @@ pub fn swap_binary(src: &Path, dst: &Path, windows_rename_dance: bool) -> Result
     }
 }
 
+pub(crate) async fn extract_archive(archive: &Path, dir: &Path) -> Result<(), String> {
+    let out = tokio::process::Command::new(crate::platform::tar_program())
+        .args(["--no-same-owner", "-xzf"])
+        .arg(archive)
+        .arg("-C")
+        .arg(dir)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("tar: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tar failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn install_bin(
+    src: &Path,
+    dst: &Path,
+    windows_rename_dance: bool,
+) -> Result<(), String> {
+    let name = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stage = dst.with_file_name(format!(".{name}.tmp.{}", std::process::id()));
+    let _ = fs::remove_file(&stage);
+    let done = fs::copy(src, &stage)
+        .map_err(|e| format!("{}: {e}", stage.display()))
+        .and_then(|_| swap_binary(&stage, dst, windows_rename_dance));
+    if done.is_err() {
+        let _ = fs::remove_file(&stage);
+    }
+    done
+}
+
 fn is_regular_non_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
 }
@@ -162,26 +202,9 @@ pub(crate) async fn extract_verify_and_install(
     let extract_dir = staging.path().join("extract");
     crate::platform::create_private_dir(&extract_dir)
         .map_err(|e| format!("{}: {e}", extract_dir.display()))?;
-    let tar_out = tokio::process::Command::new(crate::platform::tar_program())
-        .args(["-xzf"])
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&extract_dir)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| format!("tar: {e}"))?;
-    if !tar_out.status.success() {
-        return Err(format!(
-            "tar failed ({}): {}",
-            tar_out.status,
-            String::from_utf8_lossy(&tar_out.stderr).trim()
-        ));
-    }
+    extract_archive(&archive_path, &extract_dir).await?;
     let main_name = format!("superaligned{exe_suffix}");
     let legacy_main_name = format!("bfm{exe_suffix}");
-    let worker_name = format!("superaligned-worker{exe_suffix}");
-    let hook_name = format!("aclp-hook{exe_suffix}");
     let staged_main = extract_dir.join(&main_name);
     if !is_regular_non_symlink(&staged_main) {
         return Err(format!(
@@ -189,20 +212,18 @@ pub(crate) async fn extract_verify_and_install(
             release.asset_file
         ));
     }
-    crate::platform::set_mode(&staged_main, 0o755)
-        .map_err(|e| format!("{}: {e}", staged_main.display()))?;
-    smoke_test_binary(&staged_main).await?;
-    let staged_worker = extract_dir.join(&worker_name);
-    if is_regular_non_symlink(&staged_worker) {
-        crate::platform::set_mode(&staged_worker, 0o755)
-            .map_err(|e| format!("{}: {e}", staged_worker.display()))?;
-        smoke_test_binary(&staged_worker).await?;
-    }
-    let staged_hook = extract_dir.join(&hook_name);
-    if is_regular_non_symlink(&staged_hook) {
-        crate::platform::set_mode(&staged_hook, 0o755)
-            .map_err(|e| format!("{}: {e}", staged_hook.display()))?;
-        smoke_test_binary(&staged_hook).await?;
+    let mut bins: Vec<String> = fs::read_dir(&extract_dir)
+        .map_err(|e| format!("{}: {e}", extract_dir.display()))?
+        .flatten()
+        .filter(|e| is_regular_non_symlink(&e.path()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    bins.sort_by_key(|n| *n != main_name);
+    for name in &bins {
+        let staged = extract_dir.join(name);
+        crate::platform::set_mode(&staged, 0o755)
+            .map_err(|e| format!("{}: {e}", staged.display()))?;
+        smoke_test_binary(&staged).await?;
     }
     if windows_rename_dance {
         cleanup_stale_backups(target_dir, exe_suffix);
@@ -211,13 +232,16 @@ pub(crate) async fn extract_verify_and_install(
         Some(n) if n == main_name || n == legacy_main_name => target_dir.join(&main_name),
         _ => install_target.to_path_buf(),
     };
-    swap_binary(&staged_main, &main_dst, windows_rename_dance)?;
-    for sibling in [&worker_name, &hook_name] {
-        let src = extract_dir.join(sibling);
-        let dst = target_dir.join(sibling);
-        if dst != main_dst && is_regular_non_symlink(&src) {
-            swap_binary(&src, &dst, windows_rename_dance)?;
+    for name in &bins {
+        let dst = if *name == main_name {
+            main_dst.clone()
+        } else {
+            target_dir.join(name)
+        };
+        if *name != main_name && dst == main_dst {
+            continue;
         }
+        install_bin(&extract_dir.join(name), &dst, windows_rename_dance)?;
     }
     Ok(main_dst)
 }
