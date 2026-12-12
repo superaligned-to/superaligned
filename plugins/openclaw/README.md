@@ -31,12 +31,16 @@ All recall and lifecycle hooks fail open: if the Superaligned HTTP API or ACLP e
 Start Superaligned locally (HTTP API on `127.0.0.1:8787`, ACLP worker on `127.0.0.1:8788/aclp`), then enable the plugin in OpenClaw:
 
 ```bash
-openclaw plugins install @superaligned/openclaw
+openclaw plugins install npm:@superaligned/openclaw --pin --force
 openclaw plugins enable superaligned
 openclaw config set plugins.slots.memory superaligned
 openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess true --strict-json
-openclaw config set plugins.entries.superaligned.hooks.allowPromptInjection true --strict-json
+openclaw config set plugins.entries.superaligned.hooks.allowPromptModification true --strict-json
 ```
+
+The plugin is published on npm, not ClawHub. OpenClaw installs from ClawHub by default, so the `npm:` prefix is required; `--force` confirms the non-ClawHub source and replaces an existing install, and `--pin` records the exact resolved version.
+
+If the agent uses a restricted tool profile (for example `tools.profile: "coding"`), the four `superaligned_*` tools are registered but hidden from the agent until the plugin id is allowed. Add `superaligned` to `agents.entries.<id>.tools.alsoAllow` for one agent, or to `tools.alsoAllow` for all agents.
 
 To run in companion mode alongside `memory-core`:
 

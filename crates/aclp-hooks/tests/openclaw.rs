@@ -479,7 +479,7 @@ fn openclaw_auto_enables_in_openclaw_json_preserves_user_config_and_uninstalls_c
             "config": { "graph": "work", "url": "http://127.0.0.1:8787" },
             "hooks": {
                 "allowConversationAccess": true,
-                "allowPromptInjection": true
+                "allowPromptModification": true
             }
         })
     );

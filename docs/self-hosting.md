@@ -72,7 +72,7 @@ docker compose up -d --wait
 OpenClaw supports two Superaligned integrations:
 
 - **Zero-npm `aclp` extension** (`superaligned connect openclaw`): registers under `plugins.entries.aclp` and talks directly to both the engine HTTP API (`url`, `token`) and the worker ACLP endpoint (`aclpUrl`, `aclpToken`).
-- **Standalone `@superaligned/openclaw` plugin** (`openclaw plugins install @superaligned/openclaw`): registers under `plugins.entries.superaligned` for exclusive `plugins.slots.memory: "superaligned"` ownership or `companion` mode alongside `memory-core`; see [`plugins/openclaw/README.md`](../plugins/openclaw/README.md).
+- **Standalone `@superaligned/openclaw` plugin** (`openclaw plugins install npm:@superaligned/openclaw --pin --force`): registers under `plugins.entries.superaligned` for exclusive `plugins.slots.memory: "superaligned"` ownership or `companion` mode alongside `memory-core`; see [`plugins/openclaw/README.md`](../plugins/openclaw/README.md).
 
 For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same Docker network as `compose.yml`, point it at the internal service URLs (`http://server:8787` and `http://worker:8788`). If OpenClaw runs on the VPS host, point it at loopback (`http://127.0.0.1:8787` and `http://127.0.0.1:8788`):
 
@@ -91,7 +91,7 @@ For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same D
         },
         "hooks": {
           "allowConversationAccess": true,
-          "allowPromptInjection": true
+          "allowPromptModification": true
         }
       }
     }
