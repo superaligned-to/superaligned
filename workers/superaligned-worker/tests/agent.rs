@@ -711,6 +711,47 @@ async fn import_with_runs_files_concurrently_preserving_output_and_chunk_order()
 }
 
 #[tokio::test]
+async fn an_import_that_writes_then_hits_the_round_cap_keeps_its_writes() {
+    use superaligned_worker::agent::MAX_ROUNDS;
+
+    let m = Mock::default();
+    let answers: Vec<(StatusCode, Value)> = (0..MAX_ROUNDS)
+        .map(|i| {
+            (
+                StatusCode::OK,
+                use_tool(
+                    &format!("c{i}"),
+                    "batch",
+                    &json!({"graph": "default", "operations": [{"op": "write", "content": format!("fact {i}"), "category": "fact"}]}),
+                ),
+            )
+        })
+        .collect();
+    let url = spawn(&m, answers).await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let p = dir.join("long.md");
+    std::fs::write(&p, "A long session with many durable facts.")
+        .unwrap_or_else(|e| panic!("write: {e}"));
+    let path = p.display().to_string();
+    let out = import_with(
+        &cfg(&url, openai(&url), dir.clone()),
+        "default",
+        std::slice::from_ref(&path),
+        Some("s-long"),
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("import failed: {e}"));
+    assert_eq!(out, [format!("{path}: 1 chunk(s) written to default")]);
+    let calls = lock(&m.calls);
+    assert_eq!(calls.len(), MAX_ROUNDS);
+    assert!(calls.iter().all(|(n, _)| n == "batch"));
+    assert_eq!(lock(&m.chats).len(), MAX_ROUNDS);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_shapes() {
     use superaligned_worker::agent::{MAX_ROUNDS, chat_with_prompt};
 

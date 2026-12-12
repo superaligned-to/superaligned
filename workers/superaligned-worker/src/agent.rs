@@ -1744,6 +1744,9 @@ pub async fn chat_with_prompt(
             msgs.push(json!({"role": "tool", "tool_call_id": c["id"], "content": out}));
         }
     }
+    if log.lines().any(|l| l == "batch") {
+        return Ok(log);
+    }
     Err(format!(
         "llm exceeded {MAX_ROUNDS} tool rounds without finishing"
     ))
