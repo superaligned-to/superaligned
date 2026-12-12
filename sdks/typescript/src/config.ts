@@ -8,6 +8,11 @@ const TOKEN_PATTERN = /^[\x21-\x7e]+$/
 
 export const isValidToken = (value: string): boolean => TOKEN_PATTERN.test(value)
 
+const MAX_TIMEOUT_MS = 4_294_967_295
+
+export const isValidTimeout = (ms: number): boolean =>
+  Number.isInteger(ms) && ms > 0 && ms <= MAX_TIMEOUT_MS
+
 export interface SuperalignedOptions {
   readonly baseUrl: string
   readonly bearer?: string
@@ -53,8 +58,8 @@ export const parseSettings = (opts: SuperalignedOptions): Settings | ConfigError
     return new ConfigError({ message: 'graph must be a non-empty string' })
   }
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return new ConfigError({ message: 'timeoutMs must be a positive number' })
+  if (!isValidTimeout(timeoutMs)) {
+    return new ConfigError({ message: 'timeoutMs must be a positive integer' })
   }
   return {
     base: opts.baseUrl.replace(/\/+$/, ''),

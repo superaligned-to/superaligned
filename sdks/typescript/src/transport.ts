@@ -1,5 +1,11 @@
 import { Effect, Schema } from 'effect'
-import { isValidToken, MAX_REQUEST_BYTES, type RequestOptions, type Settings } from './config.ts'
+import {
+  isValidTimeout,
+  isValidToken,
+  MAX_REQUEST_BYTES,
+  type RequestOptions,
+  type Settings,
+} from './config.ts'
 import {
   CancelledError,
   DecodeError,
@@ -109,6 +115,9 @@ const sendRaw = (
           message: 'onBehalfOf must be a non-empty token id without spaces or control characters',
         }),
       )
+    }
+    if (opts?.timeoutMs !== undefined && !isValidTimeout(opts.timeoutMs)) {
+      return Effect.fail(new InvalidRequest({ message: 'timeoutMs must be a positive integer' }))
     }
     const json = spec.body === undefined ? undefined : JSON.stringify(spec.body)
     if (json !== undefined && new TextEncoder().encode(json).byteLength > MAX_REQUEST_BYTES) {
