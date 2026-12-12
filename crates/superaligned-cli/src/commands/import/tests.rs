@@ -1137,6 +1137,7 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn worker_import_stops_after_provider_usage_limit() {
     use std::os::unix::fs::PermissionsExt as _;
