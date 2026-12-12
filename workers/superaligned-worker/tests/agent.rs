@@ -921,7 +921,7 @@ async fn a_rate_limited_turn_waits_out_the_hint_and_is_not_failed() {
 
 #[tokio::test]
 async fn a_rate_limit_pauses_every_call_to_the_provider() {
-    use bfm_worker::agent::chat_with_prompt;
+    use superaligned_worker::agent::chat_with_prompt;
 
     let m = Mock::default();
     if let Ok(mut r) = m.retry_after.lock() {
