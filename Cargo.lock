@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "aclp-hooks"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "aclp",
  "chrono",
@@ -110,7 +110,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bfm-engine"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "chrono",
  "http-body-util",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "bfm-tests"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "bfm-engine",
  "serde_json",
@@ -1678,7 +1678,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superaligned-cli"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "aclp-hooks",
  "bfm-engine",

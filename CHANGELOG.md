@@ -2,6 +2,16 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.5] - 2026-12-12
+
+### Features
+
+- **server:** Turn on embeddings from `SUPERALIGNED_EMBEDDINGS_MODE`, `SUPERALIGNED_EMBEDDINGS_BASE_URL` and `SUPERALIGNED_EMBEDDINGS_MODEL`, so a hosted server can enable semantic recall without a config file. The API key stays in `SUPERALIGNED_EMBEDDINGS_API_KEY`.
+
+### Chores
+
+- **release:** Prepare 0.5.5
+
 ## [0.5.4] - 2026-12-12
 
 ### Features
