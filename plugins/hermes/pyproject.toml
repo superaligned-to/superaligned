@@ -24,6 +24,9 @@ classifiers = [
   "Typing :: Typed",
 ]
 
+[project.entry-points."hermes_agent.memory_providers"]
+superaligned = "superaligned_hermes"
+
 [dependency-groups]
 dev = [
   "httpx>=0.28",

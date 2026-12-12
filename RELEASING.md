@@ -49,6 +49,17 @@ version is not on npm yet. When a plugin release needs a new SDK, push the
 `openclaw-plugin-v` tag. If the plugin job already failed on that check, re-run
 it once the SDK is published.
 
+The Python packages repeat their version outside `pyproject.toml`: bump
+`__version__` in `sdks/python/src/superaligned/__init__.py` and `USER_AGENT` in
+`sdks/python/src/superaligned/_core.py` with the SDK, and `PLUGIN_VERSION` in
+`plugins/hermes/superaligned_hermes/provider.py` and `version` in
+`plugins/hermes/plugin.yaml` with the Hermes plugin. Their tests fail on a
+mismatch.
+
+`superaligned-hermes` depends on `superaligned` and `superaligned-aclp` from
+PyPI. `superaligned-aclp` is released from `superaligned-to/aclp-sdk` with a
+`py-v` tag. Publish both before uploading the plugin.
+
 ## Internal crates
 
 `bfm-engine`, `aclp-hooks`, `superaligned-cli`, `bfm-worker`, and `bfm-tests` set `publish = false`
