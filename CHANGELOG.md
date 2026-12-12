@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.1] - 2026-12-12
+
+### Fixes
+
+- **cli:** `superaligned import openclaw` streams each session's events from OpenClaw's SQLite store instead of loading the whole session before parsing. Peak memory no longer grows with the largest session: a 490 MB session had pushed a dry run to ~756 MB RSS on a 4 GB host (#36)
+
 ## [0.6.0] - 2026-12-12
 
 ### Breaking changes
