@@ -94,9 +94,17 @@ async fn main() {
         ),
         Ok(ParseOutcome::Install {
             harness,
+            aclp_listen_address,
             aclp_port,
+            aclp_token,
             dry,
-        }) => done(install_current(&harness, aclp_port, dry)),
+        }) => done(install_current(
+            &harness,
+            &aclp_listen_address,
+            aclp_port,
+            aclp_token.as_deref(),
+            dry,
+        )),
         Ok(ParseOutcome::Probe { url }) => match bfm_worker::probe_health(&url).await {
             Ok(()) => 0,
             Err(e) => {

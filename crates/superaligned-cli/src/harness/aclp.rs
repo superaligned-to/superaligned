@@ -144,8 +144,15 @@ pub fn resolve_aclp_url_with_env(
 ) -> Result<String, String> {
     let url = match explicit {
         Some(u) => u.trim().to_owned(),
-        None => env_trimmed(env, "SUPERALIGNED_ACLP_URL")
-            .unwrap_or_else(|| format!("http://127.0.0.1:{}/aclp", read_worker_aclp_port(home))),
+        None => env_trimmed(env, "SUPERALIGNED_ACLP_URL").unwrap_or_else(|| {
+            format!(
+                "{}/aclp",
+                aclp_endpoint(
+                    &read_worker_aclp_listen_address(home),
+                    read_worker_aclp_port(home)
+                )
+            )
+        }),
     };
     validate_endpoint(&url).map_err(|e| e.to_string())?;
     Ok(url)
@@ -661,6 +668,29 @@ mod tests {
             Some("env-worker-tok")
         );
 
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn default_aclp_url_follows_worker_listen_address() {
+        let sys = temp_sys("listen-addr");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            "aclp_listen_address = \"100.64.0.7\"\naclp_port = 9100\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            resolve_aclp_url_with_env(None, &sys.home, &sys.env).as_deref(),
+            Ok("http://100.64.0.7:9100/aclp")
+        );
+        std::fs::write(sa_dir.join("worker.toml"), "aclp_listen_address = \"::\"\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            resolve_aclp_url_with_env(None, &sys.home, &sys.env).as_deref(),
+            Ok("http://[::1]:8788/aclp")
+        );
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

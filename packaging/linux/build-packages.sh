@@ -26,7 +26,7 @@ case "$target_name" in
     ;;
 esac
 
-rpm_version="$(printf '%s' "$version" | tr '-' '~')"
+pkg_version="$(printf '%s' "$version" | tr '-' '~')"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -41,7 +41,7 @@ done
 installed_kb="$(du -sk "$deb_root/usr" | cut -f1)"
 cat > "$deb_root/DEBIAN/control" <<EOF
 Package: superaligned
-Version: ${version}
+Version: ${pkg_version}
 Section: devel
 Priority: optional
 Architecture: ${deb_arch}
@@ -70,7 +70,7 @@ cat > "$rpm_top/SPECS/superaligned.spec" <<EOF
 %global __strip /bin/true
 
 Name: superaligned
-Version: ${rpm_version}
+Version: ${pkg_version}
 Release: 1
 Summary: Multiplayer memory engine and CLI for humans and AI agents
 License: MIT
