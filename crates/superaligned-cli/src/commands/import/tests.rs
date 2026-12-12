@@ -1196,3 +1196,57 @@ async fn worker_import_stops_after_provider_usage_limit() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[test]
+fn openclaw_db_merges_live_and_cold_events_in_seq_order() {
+    let sys = temp_sys("sqlite-merge");
+    let oc = build_sqlite_openclaw(Path::new(&sys.home));
+    let agent = oc.join("agents/main");
+    let db = agent.join("agent/openclaw-agent.sqlite");
+    let cold = agent.join("sessions/cold");
+    let conn = rusqlite::Connection::open(&db).unwrap_or_else(|e| panic!("{e}"));
+    let put_cold = |sid: &str, ch: char, events: &[(i64, &str)]| {
+        let name = format!("{}.jsonl.zst", ch.to_string().repeat(64));
+        std::fs::write(cold.join(&name), cold_archive(sid, events))
+            .unwrap_or_else(|e| panic!("{e}"));
+        conn.execute(
+            "INSERT INTO session_transcript_cold_archives VALUES (?1, ?2, 'file', NULL)",
+            rusqlite::params![sid, name],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    };
+    put_cold("w-mix", 'd', &[(1, "c1"), (3, "c3"), (4, "c4"), (6, "c6")]);
+    put_cold("w-cold", 'e', &[(1, "k1"), (2, "k2")]);
+    conn.execute_batch(
+        "INSERT INTO session_windows VALUES
+           ('w-mix', 'agent:main:mix', 'conversation', 4, 'direct'),
+           ('w-cold', 'agent:main:cold', 'conversation', 5, 'direct');",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    for (seq, json, blob) in [
+        (1, Some("l1"), None),
+        (2, None, Some(zstd("l2"))),
+        (4, None, None),
+        (5, Some("l5"), None),
+    ] {
+        conn.execute(
+            "INSERT INTO transcript_events (session_id, seq, event_json, created_at, event_zstd) VALUES ('w-mix', ?1, ?2, 1, ?3)",
+            rusqlite::params![seq, json, blob],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    drop(conn);
+
+    let collect = |id: &str| {
+        let mut got = Vec::new();
+        let mut warnings = Vec::new();
+        openclaw_db::for_each_window(&db, &cold, Some(id), &mut warnings, |_, events| {
+            got.extend(events);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        got
+    };
+    assert_eq!(collect("w-mix"), ["l1", "l2", "c3", "c4", "l5", "c6"]);
+    assert_eq!(collect("w-cold"), ["k1", "k2"]);
+}

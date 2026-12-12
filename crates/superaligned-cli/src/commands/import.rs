@@ -226,7 +226,7 @@ pub fn item_text(item: &ImportItem) -> Result<Cow<'_, str>, String> {
     let mut text = None;
     let mut warnings = Vec::new();
     openclaw_db::for_each_window(&s.db, &s.cold, Some(&s.id), &mut warnings, |_, events| {
-        text = Some(parse_openclaw_events(&events, false, None, "", None).transcript);
+        text = Some(parse_openclaw_events(events, false, None, "", None).transcript);
     })?;
     text.map(Cow::Owned)
         .ok_or_else(|| format!("session {} not found in {}", s.id, s.db.display()))
@@ -847,7 +847,7 @@ pub fn discover_openclaw(
             let cold = sessions_dir.join("cold");
             let res = openclaw_db::for_each_window(&db, &cold, None, &mut warnings, |w, events| {
                 let parsed = parse_openclaw_events(
-                    &events,
+                    events,
                     w.is_group || looks_like_group_marker(&w.session_key),
                     Some(w.session_key.clone()),
                     &w.session_key,
